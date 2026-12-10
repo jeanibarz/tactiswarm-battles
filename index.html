@@ -218,6 +218,26 @@
     box-shadow: inset 0 0 0 1px rgba(251,113,133,0.45);
   }
 
+  .vol-ctl {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--text-muted);
+  }
+  .vol-ctl input {
+    flex: 1;
+    min-width: 0;
+    accent-color: #3fd28f;
+    cursor: pointer;
+  }
+  .vol-ctl output {
+    width: 4ch;
+    text-align: right;
+  }
   .pill-btn {
     background: #0d1524;
     border: 1px solid var(--border-dim);
@@ -1545,10 +1565,10 @@
         <button class="seg-btn" data-view="blue">Blue Honest</button>
         <button class="seg-btn" data-view="red">Red Honest</button>
       </div>
-      <button class="pill-btn on" id="ghostToggle" title="Toggle JEPA Belief Ghosts & Memory Overlay">
+      <button class="pill-btn" id="ghostToggle" title="Toggle JEPA Belief Ghosts & Memory Overlay">
         JEPA Ghosts
       </button>
-      <button class="pill-btn on" id="ringsToggle" title="Toggle acoustic sound rings (gunfire & footstep noise circles)">Rings</button>
+      <button class="pill-btn" id="ringsToggle" title="Toggle acoustic sound rings (gunfire & footstep noise circles)">Rings</button>
       <button class="pill-btn on" id="radioToggle" title="Toggle Tactical Radio Callout Bubbles [B]">Radio [B]</button>
       <button class="pill-btn shake-on" id="shakeToggle" title="Toggle Damped Micro-Shake">
         Shake
@@ -1629,9 +1649,9 @@
   <div class="row"><b class="red">Red</b> <span data-k="red">…</span></div>
   <div class="row">Self-play RL checkpoints, replayed in the real viewer. Press V for the 2D radar.
     <a href="https://www.jean-ibarz.com/" title="Back to the CV">by Jean Ibarz</a></div>
-  <div class="row credits">Sounds: freesound.org (CC0); smoke grenade by pfranzen,
-    <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>
-    (<a href="static/sfx/CREDITS.md">all credits</a>)</div>
+  <div class="row credits"><span>Sounds from freesound.org, CC0 except the smoke grenade by
+    pfranzen (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).
+    <a href="static/sfx/CREDITS.md">All sound credits</a></span></div>
 </div>
 
     <!-- 1-Click Human Drop-In -->
@@ -1656,6 +1676,11 @@
           Clutch 0.35×
         </button>
       </div>
+      <label class="vol-ctl" title="Volume of all sounds">
+        <span>Volume</span>
+        <input type="range" id="sfxVolume" min="0" max="100" step="1" value="100" aria-label="Volume of all sounds">
+        <output id="sfxVolumeVal" for="sfxVolume">100%</output>
+      </label>
     </div>
 
     <!-- Compact Pre-Allocated Squad Roster & Click-to-Follow -->
@@ -1886,6 +1911,8 @@
     radioToggle: document.getElementById("radioToggle"),
     shakeToggle: document.getElementById("shakeToggle"),
     sfxToggle: document.getElementById("sfxToggle"),
+    sfxVolume: document.getElementById("sfxVolume"),
+    sfxVolumeVal: document.getElementById("sfxVolumeVal"),
     fpsBadge: document.getElementById("fpsBadge"),
     connChip: document.getElementById("connChip"),
     presetChip: document.getElementById("presetChip"),
@@ -1985,9 +2012,10 @@
 
   // ================= URL QUERY PARAMS =================
   const urlParams = new URLSearchParams(window.location.search);
-  // ?view=2.5d|3d|2d wins; otherwise a host page may preset window.TACTISWARM_VIEW_DEFAULTS.view.
+  // Opens in the 2.5D diorama. ?view=2d|2.5d wins; a host page may preset
+  // window.TACTISWARM_VIEW_DEFAULTS.view. Without WebGL, setRenderMode falls back to 2D.
   const initialViewParam = (
-    urlParams.get("view") || (window.TACTISWARM_VIEW_DEFAULTS || {}).view || ""
+    urlParams.get("view") || (window.TACTISWARM_VIEW_DEFAULTS || {}).view || "2.5d"
   ).toLowerCase();
   const wantInitial25D = initialViewParam === "2.5d" || initialViewParam === "3d";
   const testMode = urlParams.get("test") === "1" || urlParams.get("test") === "true";
@@ -2007,12 +2035,13 @@
   let tickMs = 50;
 
   let viewMode = "xray"; // "xray" | "blue" | "red"
-  // Overlay defaults: on in the local viewer; a host page (e.g. the public replay
-  // site) can preset window.TACTISWARM_VIEW_DEFAULTS, and ?ghosts=0|1 / ?rings=0|1 override both.
+  // JEPA ghosts and sound rings start hidden everywhere. A host page may preset
+  // window.TACTISWARM_VIEW_DEFAULTS.ghosts / .soundRings = true, and ?ghosts=0|1 /
+  // ?rings=0|1 override both.
   const viewDefaults = window.TACTISWARM_VIEW_DEFAULTS || {};
   function overlayDefault(param, fallback) {
     const raw = urlParams.get(param);
-    if (raw === null) return fallback !== false;
+    if (raw === null) return fallback === true;  // overlays start hidden unless asked for
     return !["0", "false", "off", "no"].includes(raw.toLowerCase());
   }
   let showGhosts = overlayDefault("ghosts", viewDefaults.ghosts);
@@ -2136,12 +2165,35 @@
     let lastHealMs = 0;
     let lastBeepTick = -1;
 
+    // Master volume: every sound (recordings and synth) goes through one gain node.
+    // The slider value v in [0, 1] maps to gain v^2, so it feels even to the ear.
+    const VOLUME_KEY = "tactiswarm-sfx-volume";
+    let volume = 1;
+    try {
+      const saved = parseFloat(localStorage.getItem(VOLUME_KEY));
+      if (Number.isFinite(saved)) volume = Math.min(1, Math.max(0, saved));
+    } catch (_) { /* storage unavailable: keep full volume */ }
+    let master = null;
+
+    function setVolume(v) {
+      volume = Math.min(1, Math.max(0, Number(v) || 0));
+      try { localStorage.setItem(VOLUME_KEY, String(volume)); } catch (_) { /* not persisted */ }
+      if (master && ac) master.gain.setTargetAtTime(volume * volume, ac.currentTime, 0.02);
+    }
+
+    function getVolume() {
+      return volume;
+    }
+
     function ensure() {
       if (!sfxEnabled) return null;
       if (!ac) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return null;
         ac = new AudioCtx();
+        master = ac.createGain();
+        master.gain.value = volume * volume;
+        master.connect(ac.destination);
         loadSamples(ac);
       }
       if (ac.state === "suspended") {
@@ -2163,8 +2215,10 @@
     // ---- Recorded one-shots (viewer/sfx/*.mp3, see viewer/sfx/CREDITS.md) ----
     // Each play* function below tries its recording first and falls back to its
     // procedural synth while the files are still loading or if one fails to load.
+    // Voices sit about 3 dB above the effects so callouts cut through gunfire
+    // (the reload take carries a soldier's voice).
     const SAMPLE_GAIN = {
-      shotgun: 0.5, carbine: 0.42, dmr: 0.5, reload: 0.45, ricochet: 0.4,
+      shotgun: 0.5, carbine: 0.42, dmr: 0.5, reload: 0.63, ricochet: 0.4,
       bullet_impact: 0.45, helmet_dink: 0.45, shield_clang: 0.45, door_breach: 0.55,
       flashbang: 0.55, smoke_grenade: 0.4, ping: 0.4, bomb_beep: 0.35, heal: 0.4,
       round_stinger: 0.45,
@@ -2202,7 +2256,7 @@
         sampleBus.ratio.value = 4;
         sampleBus.attack.value = 0.003;
         sampleBus.release.value = 0.18;
-        sampleBus.connect(a.destination);
+        sampleBus.connect(master);
       }
       return sampleBus;
     }
@@ -2256,7 +2310,7 @@
         const g = a.createGain();
         g.gain.setValueAtTime(0.14, t);
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-        src.connect(lp).connect(g).connect(a.destination);
+        src.connect(lp).connect(g).connect(master);
         src.start(t);
         src.stop(t + 0.17);
 
@@ -2267,7 +2321,7 @@
         const og = a.createGain();
         og.gain.setValueAtTime(0.145, t);
         og.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
-        osc.connect(og).connect(a.destination);
+        osc.connect(og).connect(master);
         osc.start(t);
         osc.stop(t + 0.16);
       } else if (w === 2) {
@@ -2281,7 +2335,7 @@
         const g = a.createGain();
         g.gain.setValueAtTime(0.11, t);
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
-        src.connect(hp).connect(g).connect(a.destination);
+        src.connect(hp).connect(g).connect(master);
         src.start(t);
         src.stop(t + 0.06);
 
@@ -2296,7 +2350,7 @@
         const wg = a.createGain();
         wg.gain.setValueAtTime(0.055, t);
         wg.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
-        whip.connect(wbp).connect(wg).connect(a.destination);
+        whip.connect(wbp).connect(wg).connect(master);
         whip.start(t);
         whip.stop(t + 0.095);
 
@@ -2307,7 +2361,7 @@
         const pg = a.createGain();
         pg.gain.setValueAtTime(0.085, t);
         pg.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
-        punch.connect(pg).connect(a.destination);
+        punch.connect(pg).connect(master);
         punch.start(t);
         punch.stop(t + 0.085);
       } else {
@@ -2321,7 +2375,7 @@
         const g = a.createGain();
         g.gain.setValueAtTime(0.085, t);
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.052);
-        src.connect(bp).connect(g).connect(a.destination);
+        src.connect(bp).connect(g).connect(master);
         src.start(t);
         src.stop(t + 0.058);
 
@@ -2332,7 +2386,7 @@
         const og = a.createGain();
         og.gain.setValueAtTime(0.068, t);
         og.gain.exponentialRampToValueAtTime(0.001, t + 0.052);
-        osc.connect(og).connect(a.destination);
+        osc.connect(og).connect(master);
         osc.start(t);
         osc.stop(t + 0.056);
       }
@@ -2357,7 +2411,7 @@
         const g = a.createGain();
         g.gain.setValueAtTime(0.055, t + offsets[i]);
         g.gain.exponentialRampToValueAtTime(0.001, t + offsets[i] + 0.032);
-        osc.connect(g).connect(a.destination);
+        osc.connect(g).connect(master);
         osc.start(t + offsets[i]);
         osc.stop(t + offsets[i] + 0.036);
       }
@@ -2379,7 +2433,7 @@
       const g = a.createGain();
       g.gain.setValueAtTime(0.055, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-      osc.connect(g).connect(a.destination);
+      osc.connect(g).connect(master);
       osc.start(t);
       osc.stop(t + 0.17);
     }
@@ -2396,7 +2450,7 @@
       const g = a.createGain();
       g.gain.setValueAtTime(0.08, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
-      osc.connect(g).connect(a.destination);
+      osc.connect(g).connect(master);
       osc.start(t);
       osc.stop(t + 0.15);
     }
@@ -2417,7 +2471,7 @@
       g.gain.setValueAtTime(0.001, t);
       g.gain.linearRampToValueAtTime(0.07, t + 0.05);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
-      src.connect(bp).connect(g).connect(a.destination);
+      src.connect(bp).connect(g).connect(master);
       src.start(t);
       src.stop(t + 0.44);
     }
@@ -2434,7 +2488,7 @@
       const g = a.createGain();
       g.gain.setValueAtTime(0.06, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
-      osc.connect(g).connect(a.destination);
+      osc.connect(g).connect(master);
       osc.start(t);
       osc.stop(t + 0.26);
     }
@@ -2450,7 +2504,7 @@
       const g = a.createGain();
       g.gain.setValueAtTime(0.032, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
-      osc.connect(g).connect(a.destination);
+      osc.connect(g).connect(master);
       osc.start(t);
       osc.stop(t + 0.07);
     }
@@ -2468,7 +2522,7 @@
         const g = a.createGain();
         g.gain.setValueAtTime(0.065, t + idx * 0.09);
         g.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.09 + 0.28);
-        osc.connect(g).connect(a.destination);
+        osc.connect(g).connect(master);
         osc.start(t + idx * 0.09);
         osc.stop(t + idx * 0.09 + 0.3);
       });
@@ -2527,7 +2581,7 @@
         const g = a.createGain();
         g.gain.setValueAtTime(gains[i], t);
         g.gain.exponentialRampToValueAtTime(0.0008, t + 0.17);
-        osc.connect(g).connect(a.destination);
+        osc.connect(g).connect(master);
         osc.start(t);
         osc.stop(t + 0.18);
       }
@@ -2549,7 +2603,7 @@
       const og = a.createGain();
       og.gain.setValueAtTime(0.16, t);
       og.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
-      osc.connect(og).connect(a.destination);
+      osc.connect(og).connect(master);
       osc.start(t);
       osc.stop(t + 0.21);
       // Wood splinter crackle burst
@@ -2563,7 +2617,7 @@
       const ng = a.createGain();
       ng.gain.setValueAtTime(0.13, t);
       ng.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
-      src.connect(bp).connect(ng).connect(a.destination);
+      src.connect(bp).connect(ng).connect(master);
       src.start(t);
       src.stop(t + 0.25);
     }
@@ -2585,7 +2639,7 @@
       const ng = a.createGain();
       ng.gain.setValueAtTime(0.15, t);
       ng.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
-      src.connect(hp).connect(ng).connect(a.destination);
+      src.connect(hp).connect(ng).connect(master);
       src.start(t);
       src.stop(t + 0.15);
       // Subtle brief high tactical ring
@@ -2595,7 +2649,7 @@
       const rg = a.createGain();
       rg.gain.setValueAtTime(0.022, t);
       rg.gain.exponentialRampToValueAtTime(0.0005, t + 0.36);
-      ring.connect(rg).connect(a.destination);
+      ring.connect(rg).connect(master);
       ring.start(t);
       ring.stop(t + 0.38);
     }
@@ -2618,7 +2672,7 @@
         g.gain.setValueAtTime(0.001, t + i * 0.085);
         g.gain.linearRampToValueAtTime(0.042, t + i * 0.085 + 0.02);
         g.gain.exponentialRampToValueAtTime(0.0008, t + i * 0.085 + 0.22);
-        osc.connect(g).connect(a.destination);
+        osc.connect(g).connect(master);
         osc.start(t + i * 0.085);
         osc.stop(t + i * 0.085 + 0.24);
       }
@@ -2643,7 +2697,7 @@
         const g = a.createGain();
         g.gain.setValueAtTime(gains[i], t);
         g.gain.exponentialRampToValueAtTime(0.0008, t + 0.21);
-        osc.connect(g).connect(a.destination);
+        osc.connect(g).connect(master);
         osc.start(t);
         osc.stop(t + 0.22);
       }
@@ -2655,13 +2709,13 @@
       const tg = a.createGain();
       tg.gain.setValueAtTime(0.08, t);
       tg.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
-      thump.connect(tg).connect(a.destination);
+      thump.connect(tg).connect(master);
       thump.start(t);
       thump.stop(t + 0.095);
     }
 
     return {
-      unlock, playShot, playReload, playRicochet, playFlankHit,
+      unlock, setVolume, getVolume, playShot, playReload, playRicochet, playFlankHit,
       playSmoke, playPing, playBombBeep, playRoundStinger, maybeFuseBeep,
       playDink, playShieldClang, playDoorBreach, playFlashPop, playHeal,
     };
@@ -7493,6 +7547,17 @@
     });
   }
 
+  if (ui.sfxVolume) {
+    const showVolume = () => {
+      if (ui.sfxVolumeVal) ui.sfxVolumeVal.textContent = `${ui.sfxVolume.value}%`;
+    };
+    ui.sfxVolume.value = String(Math.round(SFX.getVolume() * 100));
+    showVolume();
+    ui.sfxVolume.addEventListener("input", () => {
+      SFX.setVolume(Number(ui.sfxVolume.value) / 100);
+      showVolume();
+    });
+  }
   ui.sfxToggle.addEventListener("click", () => {
     sfxEnabled = !sfxEnabled;
     ui.sfxToggle.classList.toggle("sfx-on", sfxEnabled);
