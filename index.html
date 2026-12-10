@@ -1629,6 +1629,9 @@
   <div class="row"><b class="red">Red</b> <span data-k="red">…</span></div>
   <div class="row">Self-play RL checkpoints, replayed in the real viewer. Press V for the 2D radar.
     <a href="https://www.jean-ibarz.com/" title="Back to the CV">by Jean Ibarz</a></div>
+  <div class="row credits">Sounds: freesound.org (CC0); smoke grenade by pfranzen,
+    <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>
+    (<a href="static/sfx/CREDITS.md">all credits</a>)</div>
 </div>
 
     <!-- 1-Click Human Drop-In -->
@@ -2139,6 +2142,7 @@
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return null;
         ac = new AudioCtx();
+        loadSamples(ac);
       }
       if (ac.state === "suspended") {
         ac.resume().catch(() => {});
@@ -2156,12 +2160,87 @@
       ensure();
     }
 
+    // ---- Recorded one-shots (viewer/sfx/*.mp3, see viewer/sfx/CREDITS.md) ----
+    // Each play* function below tries its recording first and falls back to its
+    // procedural synth while the files are still loading or if one fails to load.
+    const SAMPLE_GAIN = {
+      shotgun: 0.5, carbine: 0.42, dmr: 0.5, reload: 0.45, ricochet: 0.4,
+      bullet_impact: 0.45, helmet_dink: 0.45, shield_clang: 0.45, door_breach: 0.55,
+      flashbang: 0.55, smoke_grenade: 0.4, ping: 0.4, bomb_beep: 0.35, heal: 0.4,
+      round_stinger: 0.45,
+    };
+    const MAX_VOICES = 6;  // per sound, so a firefight cannot pile up dozens of tails
+    const samples = new Map();
+    const activeVoices = new Map();
+    let samplesRequested = false;
+    let sampleBus = null;
+
+    function loadSamples(a) {
+      if (samplesRequested || typeof fetch !== "function") return;
+      samplesRequested = true;
+      const base = window.TACTISWARM_SFX_BASE || "static/sfx/";
+      for (const name of Object.keys(SAMPLE_GAIN)) {
+        fetch(base + name + ".mp3")
+          .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); })
+          .then((buf) => new Promise((res, rej) => {
+            // Callback form for old Safari; newer browsers also return a promise that
+            // rejects on bad data, so catch it to keep the console clean.
+            const p = a.decodeAudioData(buf, res, rej);
+            if (p && typeof p.catch === "function") p.catch(rej);
+          }))
+          .then((decoded) => samples.set(name, decoded))
+          .catch(() => {});  // this sound keeps its procedural fallback
+      }
+    }
+
+    function sampleOut(a) {
+      if (!sampleBus) {
+        // Gentle bus compressor: many overlapping shots must not clip the output.
+        sampleBus = a.createDynamicsCompressor();
+        sampleBus.threshold.value = -14;
+        sampleBus.knee.value = 8;
+        sampleBus.ratio.value = 4;
+        sampleBus.attack.value = 0.003;
+        sampleBus.release.value = 0.18;
+        sampleBus.connect(a.destination);
+      }
+      return sampleBus;
+    }
+
+    // Returns true when the recording handled the sound (played, or dropped
+    // because MAX_VOICES copies are already ringing); false means "use the synth".
+    function playSample(name, opts = {}) {
+      const a = ensure();
+      const buf = a && samples.get(name);
+      if (!buf) return false;
+      const voices = activeVoices.get(name) || 0;
+      if (voices >= MAX_VOICES) return true;
+      const src = a.createBufferSource();
+      src.buffer = buf;
+      const jitter = opts.jitter ?? 0.04;  // small pitch spread so repeats do not sound cloned
+      src.playbackRate.value = (opts.rate || 1) * (1 + (Math.random() * 2 - 1) * jitter);
+      const g = a.createGain();
+      g.gain.value = (SAMPLE_GAIN[name] ?? 0.4) * (opts.gain ?? 1);
+      let node = src.connect(g);
+      if (opts.pan && a.createStereoPanner) {
+        const pan = a.createStereoPanner();
+        pan.pan.value = opts.pan;
+        node = node.connect(pan);
+      }
+      node.connect(sampleOut(a));
+      activeVoices.set(name, voices + 1);
+      src.onended = () => activeVoices.set(name, Math.max(0, (activeVoices.get(name) || 1) - 1));
+      src.start(a.currentTime + (opts.delay || 0));
+      return true;
+    }
+
     function playShot(weapon, isBlue) {
       const w = (weapon === 0 || weapon === 2) ? weapon : 1;
       const nowMs = performance.now();
       const minGap = w === 0 ? 75 : w === 2 ? 70 : 48;
       if (nowMs - lastShotMs[w] < minGap) return;
       lastShotMs[w] = nowMs;
+      if (playSample(["shotgun", "carbine", "dmr"][w], { pan: isBlue ? -0.15 : 0.15 })) return;
       const a = ensure();
       if (!a || !noiseBuf) return;
       const t = a.currentTime;
@@ -2263,6 +2342,7 @@
       const nowMs = performance.now();
       if (nowMs - lastReloadMs < 130) return;
       lastReloadMs = nowMs;
+      if (playSample("reload")) return;
       const a = ensure();
       if (!a) return;
       const t = a.currentTime;
@@ -2287,6 +2367,7 @@
       const nowMs = performance.now();
       if (nowMs - lastRicochetMs < 80) return;
       lastRicochetMs = nowMs;
+      if (playSample("ricochet")) return;
       const a = ensure();
       if (!a) return;
       const t = a.currentTime;
@@ -2304,6 +2385,7 @@
     }
 
     function playFlankHit() {
+      if (playSample("bullet_impact")) return;
       const a = ensure();
       if (!a) return;
       const t = a.currentTime;
@@ -2320,6 +2402,7 @@
     }
 
     function playSmoke() {
+      if (playSample("smoke_grenade")) return;
       const a = ensure();
       if (!a || !noiseBuf) return;
       const t = a.currentTime;
@@ -2340,6 +2423,7 @@
     }
 
     function playPing() {
+      if (playSample("ping")) return;
       const a = ensure();
       if (!a) return;
       const t = a.currentTime;
@@ -2355,10 +2439,11 @@
       osc.stop(t + 0.26);
     }
 
-    function playBombBeep(urgent) {
+    function playBombBeep(urgent, delay = 0) {
+      if (playSample("bomb_beep", { rate: urgent ? 1.12 : 1, jitter: urgent ? 0 : 0.03, delay })) return;
       const a = ensure();
       if (!a) return;
-      const t = a.currentTime;
+      const t = a.currentTime + delay;
       const osc = a.createOscillator();
       osc.type = "square";
       osc.frequency.setValueAtTime(urgent ? 1760 : 1380, t);
@@ -2371,6 +2456,7 @@
     }
 
     function playRoundStinger(winner) {
+      if (playSample("round_stinger", { jitter: 0 })) return;
       const a = ensure();
       if (!a) return;
       const t = a.currentTime;
@@ -2388,8 +2474,32 @@
       });
     }
 
+    // While a site is being armed, key presses at uneven gaps: someone typing the timer.
+    // Tracked per site: the sim never lowers a site's progress, so a half-armed
+    // site A must not mask arming that starts from zero on site B.
+    const lastPlantProg = [0, 0];
+    let nextKeyMs = 0;
+    function maybePlantKeys(frame) {
+      const prog = [frame.site_a_prog || 0, frame.site_b_prog || 0];
+      const rising = prog[0] > lastPlantProg[0] + 1e-4 || prog[1] > lastPlantProg[1] + 1e-4;
+      lastPlantProg[0] = prog[0];
+      lastPlantProg[1] = prog[1];
+      if (!rising || frame.armed_site) return;
+      const nowMs = performance.now();
+      if (nowMs < nextKeyMs) return;
+      const presses = 1 + Math.floor(Math.random() * 3);
+      let delay = 0;
+      for (let i = 0; i < presses; i++) {
+        playBombBeep(false, delay);
+        delay += 0.07 + Math.random() * 0.16;
+      }
+      nextKeyMs = nowMs + delay * 1000 + 120 + Math.random() * 380;
+    }
+
     function maybeFuseBeep(frame) {
-      if (!frame || !frame.armed_site || frame.done) return;
+      if (!frame || frame.done) return;
+      maybePlantKeys(frame);
+      if (!frame.armed_site) return;
       const rem = frame.fuse_remaining || 0;
       const cadence = rem <= 60 ? 5 : rem <= 120 ? 10 : 18;
       if (frame.tick !== lastBeepTick && frame.tick % cadence === 0) {
@@ -2402,6 +2512,7 @@
       const nowMs = performance.now();
       if (nowMs - lastDinkMs < 75) return;
       lastDinkMs = nowMs;
+      if (playSample("helmet_dink")) return;
       const a = ensure();
       if (!a) return;
       const t = a.currentTime;
@@ -2426,6 +2537,7 @@
       const nowMs = performance.now();
       if (nowMs - lastBreachMs < 90) return;
       lastBreachMs = nowMs;
+      if (playSample("door_breach")) return;
       const a = ensure();
       if (!a || !noiseBuf) return;
       const t = a.currentTime;
@@ -2460,6 +2572,7 @@
       const nowMs = performance.now();
       if (nowMs - lastFlashMs < 110) return;
       lastFlashMs = nowMs;
+      if (playSample("flashbang")) return;
       const a = ensure();
       if (!a || !noiseBuf) return;
       const t = a.currentTime;
@@ -2491,6 +2604,7 @@
       const nowMs = performance.now();
       if (nowMs - lastHealMs < 450) return;
       lastHealMs = nowMs;
+      if (playSample("heal")) return;
       const a = ensure();
       if (!a) return;
       const t = a.currentTime;
@@ -2514,6 +2628,7 @@
       const nowMs = performance.now();
       if (nowMs - lastShieldClangMs < 75) return;
       lastShieldClangMs = nowMs;
+      if (playSample("shield_clang")) return;
       const a = ensure();
       if (!a) return;
       const t = a.currentTime;
