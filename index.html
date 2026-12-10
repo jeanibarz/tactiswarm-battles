@@ -648,6 +648,44 @@
   }
 
   /* Floating Top-Left Arena Badges */
+  .sound-hint {
+    position: absolute;
+    left: 50%;
+    bottom: 18px;
+    transform: translateX(-50%);
+    z-index: 6;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    border: 1px solid #3fd28f;
+    background: rgba(10, 16, 27, 0.92);
+    color: #d9f7e8;
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  }
+  .sound-hint::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #3fd28f;
+  }
+  .sound-hint[hidden] {
+    display: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .sound-hint::before {
+      animation: soundHintPulse 1.4s ease-in-out infinite;
+    }
+    @keyframes soundHintPulse {
+      50% { opacity: 0.25; }
+    }
+  }
   .arena-meta {
     position: absolute;
     top: 12px;
@@ -1594,6 +1632,9 @@
         <span class="meta-chip" id="ruleChip" style="display:none">PAPER WALLS</span>
       </div>
 
+      <button type="button" class="sound-hint" id="soundHint" hidden
+        title="Browsers keep sound off until you interact with the page">Sound is off: click anywhere to turn it on</button>
+
       <div class="event-ticker" id="eventTicker"></div>
 
       <div class="round-banner" id="roundBanner">
@@ -2196,7 +2237,8 @@
         master.connect(ac.destination);
         loadSamples(ac);
       }
-      if (ac.state === "suspended") {
+      // "suspended" before the first gesture; Safari also uses "interrupted" (calls, other apps).
+      if (ac.state !== "running" && ac.state !== "closed") {
         ac.resume().catch(() => {});
       }
       if (!noiseBuf && ac) {
@@ -2210,6 +2252,15 @@
 
     function unlock() {
       ensure();
+    }
+
+    // True once the browser actually lets us play sound (after a click or key press).
+    function isRunning() {
+      return !!ac && ac.state === "running";
+    }
+
+    function isSupported() {
+      return !!(window.AudioContext || window.webkitAudioContext);
     }
 
     // ---- Recorded one-shots (viewer/sfx/*.mp3, see viewer/sfx/CREDITS.md) ----
@@ -2715,14 +2766,31 @@
     }
 
     return {
-      unlock, setVolume, getVolume, playShot, playReload, playRicochet, playFlankHit,
+      unlock, isRunning, isSupported, setVolume, getVolume, playShot, playReload, playRicochet, playFlankHit,
       playSmoke, playPing, playBombBeep, playRoundStinger, maybeFuseBeep,
       playDink, playShieldClang, playDoorBreach, playFlashPop, playHeal,
     };
   })();
 
-  window.addEventListener("pointerdown", () => SFX.unlock(), { once: true });
-  window.addEventListener("keydown", () => SFX.unlock(), { once: true });
+  // Every gesture retries the unlock until audio actually runs: on iOS Safari a
+  // pointerdown alone may not count, and Safari can later "interrupt" audio.
+  // unlock() is a no-op once the context is running.
+  for (const type of ["pointerdown", "click", "touchend", "keydown"]) {
+    window.addEventListener(type, () => { if (!SFX.isRunning()) SFX.unlock(); }, { passive: true });
+  }
+
+  // Browsers keep audio off until the first click or key press; tell visitors so
+  // they do not think the game is silent. Shown while SFX is on, the browser
+  // supports Web Audio, and audio is not running (also after an interruption).
+  const soundHint = document.getElementById("soundHint");
+  if (soundHint) {
+    soundHint.addEventListener("click", () => SFX.unlock());
+    const refreshSoundHint = () => {
+      soundHint.hidden = !sfxEnabled || !SFX.isSupported() || SFX.isRunning();
+    };
+    refreshSoundHint();
+    if (SFX.isSupported()) setInterval(refreshSoundHint, 500);
+  }
 
   // ================= MATH HELPERS =================
   function lerp(a, b, t) { return a + (b - a) * t; }
