@@ -3449,7 +3449,7 @@ export function createDiorama3D(canvas, opts = {}) {
 
     // 14. Render Live Snapshot Acoustic Sound Rings (capped to top 6 by ttl, clamped radius, arena-clipped) & Tactical Pings
     let fRingUsed = 0;
-    const sounds = frame.sounds || [];
+    const sounds = st.showSoundRings === false ? [] : (frame.sounds || []);
     let topSoundCount = 0;
     for (let i = 0; i < sounds.length; i++) {
       const ttl = sounds[i].ttl || 1;

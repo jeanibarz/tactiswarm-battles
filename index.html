@@ -1548,6 +1548,7 @@
       <button class="pill-btn on" id="ghostToggle" title="Toggle JEPA Belief Ghosts & Memory Overlay">
         JEPA Ghosts
       </button>
+      <button class="pill-btn on" id="ringsToggle" title="Toggle acoustic sound rings (gunfire & footstep noise circles)">Rings</button>
       <button class="pill-btn on" id="radioToggle" title="Toggle Tactical Radio Callout Bubbles [B]">Radio [B]</button>
       <button class="pill-btn shake-on" id="shakeToggle" title="Toggle Damped Micro-Shake">
         Shake
@@ -1626,7 +1627,7 @@
     <button type="button" data-k="next" title="Next battle">▶</button></div>
   <div class="row"><b class="blue">Blue</b> <span data-k="blue">…</span></div>
   <div class="row"><b class="red">Red</b> <span data-k="red">…</span></div>
-  <div class="row">Self-play RL checkpoints, replayed in the real viewer. Press V for 2.5D.
+  <div class="row">Self-play RL checkpoints, replayed in the real viewer. Press V for the 2D radar.
     <a href="https://www.jean-ibarz.com/" title="Back to the CV">by Jean Ibarz</a></div>
 </div>
 
@@ -1878,6 +1879,7 @@
     btnMode2D: document.getElementById("btnMode2D"),
     btnMode25D: document.getElementById("btnMode25D"),
     ghostToggle: document.getElementById("ghostToggle"),
+    ringsToggle: document.getElementById("ringsToggle"),
     radioToggle: document.getElementById("radioToggle"),
     shakeToggle: document.getElementById("shakeToggle"),
     sfxToggle: document.getElementById("sfxToggle"),
@@ -1980,7 +1982,10 @@
 
   // ================= URL QUERY PARAMS =================
   const urlParams = new URLSearchParams(window.location.search);
-  const initialViewParam = (urlParams.get("view") || "").toLowerCase();
+  // ?view=2.5d|3d|2d wins; otherwise a host page may preset window.TACTISWARM_VIEW_DEFAULTS.view.
+  const initialViewParam = (
+    urlParams.get("view") || (window.TACTISWARM_VIEW_DEFAULTS || {}).view || ""
+  ).toLowerCase();
   const wantInitial25D = initialViewParam === "2.5d" || initialViewParam === "3d";
   const testMode = urlParams.get("test") === "1" || urlParams.get("test") === "true";
 
@@ -1999,8 +2004,19 @@
   let tickMs = 50;
 
   let viewMode = "xray"; // "xray" | "blue" | "red"
-  let showGhosts = true;
+  // Overlay defaults: on in the local viewer; a host page (e.g. the public replay
+  // site) can preset window.TACTISWARM_VIEW_DEFAULTS, and ?ghosts=0|1 / ?rings=0|1 override both.
+  const viewDefaults = window.TACTISWARM_VIEW_DEFAULTS || {};
+  function overlayDefault(param, fallback) {
+    const raw = urlParams.get(param);
+    if (raw === null) return fallback !== false;
+    return !["0", "false", "off", "no"].includes(raw.toLowerCase());
+  }
+  let showGhosts = overlayDefault("ghosts", viewDefaults.ghosts);
+  let showSoundRings = overlayDefault("rings", viewDefaults.soundRings);
   let showRadio = true;
+  if (ui.ghostToggle) ui.ghostToggle.classList.toggle("on", showGhosts);
+  if (ui.ringsToggle) ui.ringsToggle.classList.toggle("on", showSoundRings);
   let sfxEnabled = true;
   let coachTeam = 0; // 0 = Blue, 1 = Red
   let lastCoachPayload = null;
@@ -4410,6 +4426,7 @@
           now,
           viewMode,
           showGhosts,
+          showSoundRings,
           showRadio,
           humanActive: !replayState.active && humanState.active,
           humanAgentIdx,
@@ -4965,7 +4982,7 @@
     }
 
     // 11. Pulsing Acoustic Sound Rings (visible through walls & fog!)
-    const sounds = displayFrame.sounds || [];
+    const sounds = showSoundRings ? (displayFrame.sounds || []) : [];
     for (let i = 0; i < sounds.length; i++) {
       drawSoundRing(ctx, sounds[i], tile, now);
     }
@@ -7262,6 +7279,14 @@
     ui.ghostToggle.classList.toggle("on", showGhosts);
     pipForceRedraw = true;
   });
+
+  if (ui.ringsToggle) {
+    ui.ringsToggle.addEventListener("click", () => {
+      showSoundRings = !showSoundRings;
+      ui.ringsToggle.classList.toggle("on", showSoundRings);
+      pipForceRedraw = true;
+    });
+  }
 
   if (ui.radioToggle) {
     ui.radioToggle.addEventListener("click", () => {

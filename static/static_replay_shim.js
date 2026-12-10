@@ -9,6 +9,9 @@
 (() => {
   "use strict";
   const POLICY_HZ = 20;
+  // Visitor defaults: open in the 2.5D diorama with belief ghosts and sound rings
+  // hidden (header buttons, [V], or ?view=2d&ghosts=1&rings=1 change them).
+  window.TACTISWARM_VIEW_DEFAULTS = { view: "2.5d", ghosts: false, soundRings: false };
   const BASE = new URL("./", document.baseURI);
   const realFetch = window.fetch.bind(window);
 
