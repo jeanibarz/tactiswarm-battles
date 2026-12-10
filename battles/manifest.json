@@ -6,27 +6,27 @@
    "red_label": "slice4b_v2_10m_s42_latest.pt (75.5% WR)",
    "best_model_side": "blue",
    "winner": "Red",
-   "win_reason": "bomb_defused",
-   "ticks": 366,
+   "win_reason": "red_eliminated",
+   "ticks": 279,
    "kills_blue": 4,
    "kills_red": 5,
-   "map_seed": 77,
+   "map_seed": 88,
    "preset_name": "Classic 5v5",
-   "excitement_score": 185.5
+   "excitement_score": 157.5
   },
   {
    "file": "01.json.gz",
    "blue_label": "slice3a_10m_s43_latest.pt (78.7% WR)",
    "red_label": "slice4b_v2_10m_s42_latest.pt (75.5% WR)",
    "best_model_side": "blue",
-   "winner": "Blue",
-   "win_reason": "blue_eliminated",
-   "ticks": 494,
-   "kills_blue": 5,
-   "kills_red": 3,
+   "winner": "Red",
+   "win_reason": "red_eliminated",
+   "ticks": 234,
+   "kills_blue": 3,
+   "kills_red": 5,
    "map_seed": 23,
    "preset_name": "Classic 5v5",
-   "excitement_score": 173.5
+   "excitement_score": 139.5
   },
   {
    "file": "02.json.gz",
@@ -35,12 +35,12 @@
    "best_model_side": "blue",
    "winner": "Red",
    "win_reason": "red_eliminated",
-   "ticks": 307,
-   "kills_blue": 4,
+   "ticks": 217,
+   "kills_blue": 2,
    "kills_red": 5,
-   "map_seed": 31,
+   "map_seed": 11,
    "preset_name": "Classic 5v5",
-   "excitement_score": 160.5
+   "excitement_score": 133.5
   },
   {
    "file": "03.json.gz",
@@ -49,12 +49,12 @@
    "best_model_side": "red",
    "winner": "Blue",
    "win_reason": "site_detonated",
-   "ticks": 422,
-   "kills_blue": 3,
-   "kills_red": 5,
-   "map_seed": 31,
+   "ticks": 420,
+   "kills_blue": 4,
+   "kills_red": 4,
+   "map_seed": 23,
    "preset_name": "Classic 5v5",
-   "excitement_score": 172.5
+   "excitement_score": 178.5
   },
   {
    "file": "04.json.gz",
@@ -62,13 +62,13 @@
    "red_label": "slice3a_10m_s43_latest.pt (78.7% WR)",
    "best_model_side": "red",
    "winner": "Blue",
-   "win_reason": "blue_eliminated",
-   "ticks": 415,
-   "kills_blue": 5,
-   "kills_red": 3,
-   "map_seed": 77,
+   "win_reason": "site_detonated",
+   "ticks": 403,
+   "kills_blue": 4,
+   "kills_red": 5,
+   "map_seed": 123,
    "preset_name": "Classic 5v5",
-   "excitement_score": 166.5
+   "excitement_score": 175.5
   },
   {
    "file": "05.json.gz",
@@ -76,13 +76,13 @@
    "red_label": "slice3a_10m_s43_latest.pt (78.7% WR)",
    "best_model_side": "red",
    "winner": "Blue",
-   "win_reason": "blue_eliminated",
-   "ticks": 270,
-   "kills_blue": 5,
+   "win_reason": "site_detonated",
+   "ticks": 446,
+   "kills_blue": 4,
    "kills_red": 3,
    "map_seed": 42,
    "preset_name": "Classic 5v5",
-   "excitement_score": 165.5
+   "excitement_score": 172.5
   }
  ],
  "best_model": {

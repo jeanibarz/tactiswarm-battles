@@ -79,7 +79,10 @@
     const steps = player.battle.steps;
     if (player.idx >= steps.length) {
       stopTimer();
-      nextBattle();
+      nextBattle().catch((err) => {
+        console.error("Next battle failed to load:", err);
+        setTimeout(() => nextBattle().catch(() => {}), 3000);
+      });
       return;
     }
     const step = steps[player.idx++];
@@ -98,6 +101,7 @@
   }
 
   async function nextBattle(delta = 1) {
+    await ready;
     stopTimer();
     await loadBattle(player.pos + delta);
     emit("map", { ...player.battle.init_map, reason: "init" });
@@ -200,8 +204,8 @@
     }
     const banner = document.getElementById("replayShimBanner");
     if (banner) {
-      banner.querySelector("[data-k=prev]").addEventListener("click", () => nextBattle(-1));
-      banner.querySelector("[data-k=next]").addEventListener("click", () => nextBattle(1));
+      banner.querySelector("[data-k=prev]").addEventListener("click", () => nextBattle(-1).catch(console.error));
+      banner.querySelector("[data-k=next]").addEventListener("click", () => nextBattle(1).catch(console.error));
     }
     updateBanner();
   });
