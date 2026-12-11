@@ -2,112 +2,112 @@
  "battles": [
   {
    "file": "00.json.gz",
-   "blue_label": "slice3a_10m_s43_latest.pt (78.7% WR)",
-   "red_label": "slice4b_v2_10m_s42_latest.pt (75.5% WR)",
+   "blue_label": "tier2_40m_s42_latest.pt (82.0% WR)",
+   "red_label": "tier3_60m_s42_best.pt (81.2% WR)",
    "best_model_side": "blue",
-   "winner": "Red",
-   "win_reason": "red_eliminated",
-   "ticks": 279,
+   "winner": "Blue",
+   "win_reason": "site_detonated",
+   "ticks": 462,
+   "kills_blue": 4,
+   "kills_red": 4,
+   "map_seed": 31,
+   "preset_name": "Classic 5v5",
+   "excitement_score": 119.43
+  },
+  {
+   "file": "01.json.gz",
+   "blue_label": "tier2_40m_s42_latest.pt (82.0% WR)",
+   "red_label": "tier3_60m_s42_best.pt (81.2% WR)",
+   "best_model_side": "blue",
+   "winner": "Blue",
+   "win_reason": "site_detonated",
+   "ticks": 461,
    "kills_blue": 4,
    "kills_red": 5,
    "map_seed": 88,
    "preset_name": "Classic 5v5",
-   "excitement_score": 157.5
-  },
-  {
-   "file": "01.json.gz",
-   "blue_label": "slice3a_10m_s43_latest.pt (78.7% WR)",
-   "red_label": "slice4b_v2_10m_s42_latest.pt (75.5% WR)",
-   "best_model_side": "blue",
-   "winner": "Red",
-   "win_reason": "red_eliminated",
-   "ticks": 234,
-   "kills_blue": 3,
-   "kills_red": 5,
-   "map_seed": 23,
-   "preset_name": "Classic 5v5",
-   "excitement_score": 139.5
+   "excitement_score": 101.77
   },
   {
    "file": "02.json.gz",
-   "blue_label": "slice3a_10m_s43_latest.pt (78.7% WR)",
-   "red_label": "slice4b_v2_10m_s42_latest.pt (75.5% WR)",
+   "blue_label": "tier2_40m_s42_latest.pt (82.0% WR)",
+   "red_label": "tier3_60m_s42_best.pt (81.2% WR)",
    "best_model_side": "blue",
-   "winner": "Red",
-   "win_reason": "red_eliminated",
-   "ticks": 217,
-   "kills_blue": 2,
-   "kills_red": 5,
-   "map_seed": 11,
+   "winner": "Blue",
+   "win_reason": "blue_eliminated",
+   "ticks": 527,
+   "kills_blue": 5,
+   "kills_red": 3,
+   "map_seed": 19,
    "preset_name": "Classic 5v5",
-   "excitement_score": 133.5
+   "excitement_score": 91.23
   },
   {
    "file": "03.json.gz",
-   "blue_label": "slice4b_v2_10m_s42_latest.pt (75.5% WR)",
-   "red_label": "slice3a_10m_s43_latest.pt (78.7% WR)",
+   "blue_label": "tier3_60m_s42_best.pt (81.2% WR)",
+   "red_label": "tier2_40m_s42_latest.pt (82.0% WR)",
    "best_model_side": "red",
    "winner": "Blue",
    "win_reason": "site_detonated",
-   "ticks": 420,
+   "ticks": 510,
    "kills_blue": 4,
    "kills_red": 4,
-   "map_seed": 23,
+   "map_seed": 7,
    "preset_name": "Classic 5v5",
-   "excitement_score": 178.5
+   "excitement_score": 107.3
   },
   {
    "file": "04.json.gz",
-   "blue_label": "slice4b_v2_10m_s42_latest.pt (75.5% WR)",
-   "red_label": "slice3a_10m_s43_latest.pt (78.7% WR)",
+   "blue_label": "tier3_60m_s42_best.pt (81.2% WR)",
+   "red_label": "tier2_40m_s42_latest.pt (82.0% WR)",
    "best_model_side": "red",
    "winner": "Blue",
    "win_reason": "site_detonated",
-   "ticks": 403,
+   "ticks": 436,
    "kills_blue": 4,
    "kills_red": 5,
-   "map_seed": 123,
+   "map_seed": 77,
    "preset_name": "Classic 5v5",
-   "excitement_score": 175.5
+   "excitement_score": 96.51
   },
   {
    "file": "05.json.gz",
-   "blue_label": "slice4b_v2_10m_s42_latest.pt (75.5% WR)",
-   "red_label": "slice3a_10m_s43_latest.pt (78.7% WR)",
+   "blue_label": "tier3_60m_s42_best.pt (81.2% WR)",
+   "red_label": "tier2_40m_s42_latest.pt (82.0% WR)",
    "best_model_side": "red",
    "winner": "Blue",
-   "win_reason": "site_detonated",
-   "ticks": 446,
-   "kills_blue": 4,
-   "kills_red": 3,
-   "map_seed": 42,
+   "win_reason": "blue_eliminated",
+   "ticks": 372,
+   "kills_blue": 5,
+   "kills_red": 4,
+   "map_seed": 19,
    "preset_name": "Classic 5v5",
-   "excitement_score": 172.5
+   "excitement_score": 94.58
   }
  ],
  "best_model": {
-  "checkpoint": "slice3a_10m_s43_latest.pt",
+  "checkpoint": "tier2_40m_s42_latest.pt",
   "eval": {
-   "eval_file": "slice3a_10m_s43_eval_latest_s23.json",
-   "train_step": 10014720,
-   "mean_win_rate_pct": 78.7,
+   "eval_file": "tier2_40m_s42_eval_latest_s23.json",
+   "train_step": 40058880,
+   "mean_win_rate_pct": 82.0,
    "vs_bots_pct": {
-    "rush": 78.9,
-    "hold": 89.1,
-    "tactical": 68.0
+    "rush": 79.7,
+    "hold": 91.4,
+    "tactical": 75.0
    }
   }
  },
  "opponent_model": {
-  "checkpoint": "slice4b_v2_10m_s42_latest.pt",
+  "checkpoint": "tier3_60m_s42_best.pt",
   "eval": {
-   "eval_file": "slice4b_v2_10m_s42_eval_latest_s23.json",
-   "train_step": 10014720,
-   "mean_win_rate_pct": 75.5,
+   "eval_file": "tier3_60m_s42_eval_best_s23.json",
+   "train_step": 47923200,
+   "mean_win_rate_pct": 81.2,
    "vs_bots_pct": {
-    "rush": 73.4,
-    "hold": 89.1,
-    "tactical": 64.1
+    "rush": 81.2,
+    "hold": 90.6,
+    "tactical": 71.9
    }
   }
  }

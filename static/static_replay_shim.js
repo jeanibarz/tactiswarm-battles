@@ -8,6 +8,8 @@
 // static hosting. Battles autoplay and loop; "Next battle" skips ahead.
 (() => {
   "use strict";
+  // Synchronous showcase mode marker (zero FOUC via [data-live-only]/[data-showcase-only] CSS).
+  document.documentElement.dataset.mode = "showcase";
   const POLICY_HZ = 20;
   // Visitor defaults: open in the 2.5D diorama with belief ghosts and sound rings
   // hidden (header buttons, [V], or ?view=2d&ghosts=1&rings=1 change them).
@@ -20,8 +22,11 @@
     order: [],
     pos: 0,
     battle: null, // { state, init_map, steps, meta }
+    shimMapVersionBase: 0,
+    origInitMapVersion: 0,
     idx: 0,
     paused: false,
+    pauseAt: NaN,
     speed: 1,
     timer: null,
     sources: new Set(),
@@ -59,19 +64,59 @@
     for (const src of player.sources) src._dispatch(type, data);
   }
 
+  function compactCheckpointName(label) {
+    const s = String(label || "").replace(/\s*\([^)]*\)\s*$/, "").replace(/\.pt$/i, "");
+    return s || "model";
+  }
+
   function updateBanner() {
-    const el = document.getElementById("replayShimBanner");
-    if (!el || !player.battle) return;
+    if (!player.battle) return;
     const m = player.battle.meta;
-    el.querySelector("[data-k=idx]").textContent = `${player.pos + 1}/${player.order.length}`;
-    el.querySelector("[data-k=blue]").textContent = m.blue_label;
-    el.querySelector("[data-k=red]").textContent = m.red_label;
+    const idxText = `${player.pos + 1}/${player.order.length}`;
+    const el = document.getElementById("replayShimBanner");
+    if (el) {
+      const idxEl = el.querySelector("[data-k=idx]");
+      const blueEl = el.querySelector("[data-k=blue]");
+      const redEl = el.querySelector("[data-k=red]");
+      if (idxEl) idxEl.textContent = idxText;
+      if (blueEl) blueEl.textContent = m.blue_label;
+      if (redEl) redEl.textContent = m.red_label;
+    }
+    const topIdx = document.getElementById("showcaseIdx");
+    if (topIdx) topIdx.textContent = idxText;
+    const mobIdx = document.getElementById("mobileShowcaseIdx");
+    if (mobIdx) mobIdx.textContent = idxText;
+    const matchupBtn = document.getElementById("showcaseMatchupBtn");
+    if (matchupBtn) {
+      const shortMatch = `${compactCheckpointName(m.blue_label)} vs ${compactCheckpointName(m.red_label)}`;
+      const labelSpan = matchupBtn.querySelector("[data-k=matchup]");
+      if (labelSpan) labelSpan.textContent = shortMatch;
+      else matchupBtn.textContent = shortMatch;
+      matchupBtn.title = `${m.blue_label} vs ${m.red_label} — Click for battle info`;
+    }
+    window.dispatchEvent(
+      new CustomEvent("tactiswarm:showcase-battle", {
+        detail: { pos: player.pos, total: player.order.length, meta: m },
+      })
+    );
+  }
+
+  function remapMapVersion(origMv) {
+    const delta = Math.max(0, (Number(origMv) || 0) - player.origInitMapVersion);
+    return player.shimMapVersionBase + delta;
+  }
+
+  function currentInitMap() {
+    const m = player.battle.init_map;
+    return m ? { ...m, map_version: player.shimMapVersionBase } : m;
   }
 
   async function loadBattle(pos) {
     player.pos = ((pos % player.order.length) + player.order.length) % player.order.length;
     const meta = player.manifest.battles[player.order[player.pos]];
     const bundle = await loadJson(`battles/${meta.file}`);
+    player.shimMapVersionBase += 100;
+    player.origInitMapVersion = Number(bundle.init_map && bundle.init_map.map_version) || 0;
     player.battle = { ...bundle, meta };
     player.idx = 0;
     updateBanner();
@@ -88,9 +133,18 @@
       });
       return;
     }
+    if (Number.isFinite(player.pauseAt) && player.idx > player.pauseAt) {
+      player.paused = true;
+      emit("state", { type: "state", state: currentState() });
+      return;
+    }
     const step = steps[player.idx++];
-    if (step.map) emit("map", step.map);
-    emit("frame", { ...step.frame, speed: player.speed });
+    if (step.map) emit("map", { ...step.map, map_version: remapMapVersion(step.map.map_version) });
+    emit("frame", {
+      ...step.frame,
+      map_version: remapMapVersion(step.frame.map_version),
+      speed: player.speed,
+    });
   }
 
   function startTimer() {
@@ -106,8 +160,11 @@
   async function nextBattle(delta = 1) {
     await ready;
     stopTimer();
+    player.paused = false;
+    player.pauseAt = NaN;
     await loadBattle(player.pos + delta);
-    emit("map", { ...player.battle.init_map, reason: "init" });
+    emit("map", { ...currentInitMap(), reason: "init" });
+    emit("state", { type: "state", state: currentState() });
     startTimer();
   }
 
@@ -116,8 +173,16 @@
     if (!player.manifest.battles || player.manifest.battles.length === 0) {
       throw new Error("No recorded battles in manifest");
     }
-    player.order = shuffled(player.manifest.battles.length);
-    await loadBattle(0);
+    // ?battle=K pins the start battle (no shuffle) and ?pause_at=T pauses at tick T,
+    // so screenshots of the renderer can be compared run to run.
+    const q = new URLSearchParams(location.search);
+    const pinned = parseInt(q.get("battle"), 10);
+    player.pauseAt = parseInt(q.get("pause_at"), 10);
+    player.order = Number.isFinite(pinned)
+      ? Array.from({ length: player.manifest.battles.length }, (_, i) => i)
+      : shuffled(player.manifest.battles.length);
+    if (Number.isFinite(pinned)) player.pos = Math.min(Math.max(pinned, 0), player.order.length - 1);
+    await loadBattle(player.pos);
   })();
 
   function jsonResponse(obj) {
@@ -130,20 +195,30 @@
   async function handleApi(path, init) {
     await ready;
     if (path === "/api/state") return jsonResponse(currentState());
-    if (path === "/api/map") return jsonResponse(player.battle.init_map);
+    if (path === "/api/map") return jsonResponse(currentInitMap());
     if (path === "/api/control") {
       let body = {};
       try { body = JSON.parse((init && init.body) || "{}"); } catch (_) {}
-      if (typeof body.paused === "boolean") player.paused = body.paused;
+      if (typeof body.paused === "boolean") {
+        player.paused = body.paused;
+        if (!body.paused) {
+          player.pauseAt = NaN;
+          if (!player.timer) startTimer();
+        }
+      }
       if (typeof body.speed === "number" && body.speed > 0) {
         player.speed = body.speed;
         if (player.timer) startTimer();
       }
       if (body.reset) {
         player.idx = 0;
-        emit("map", { ...player.battle.init_map, reason: "init" });
+        player.paused = false;
+        player.pauseAt = NaN;
+        player.shimMapVersionBase += 100;
+        emit("map", { ...currentInitMap(), reason: "init" });
+        if (!player.timer) startTimer();
       }
-      if (body.map_seed !== undefined) await nextBattle(1);
+      if (body.map_seed !== undefined || body.map_id !== undefined) await nextBattle(1);
       return jsonResponse({ ok: true, state: currentState(), map_changed: false });
     }
     // human_input, coach and anything else: accepted and ignored in replay mode.
@@ -170,8 +245,11 @@
           this.readyState = 1;
           this._dispatch("open", "");
           const chip = document.getElementById("connChip");
-          if (chip) chip.textContent = "RECORDED REPLAY";
-          this._dispatch("map", JSON.stringify(player.battle.init_map));
+          if (chip) {
+            chip.textContent = "RECORDED REPLAY";
+            chip.title = "RECORDED REPLAY";
+          }
+          this._dispatch("map", JSON.stringify(currentInitMap()));
           startTimer();
         },
         (err) => {
@@ -198,18 +276,39 @@
 
   window.addEventListener("DOMContentLoaded", () => {
     const seedBtn = document.getElementById("newSeedBtn");
-    if (seedBtn) seedBtn.textContent = "⏭ Next battle";
+    if (seedBtn) {
+      seedBtn.textContent = "⏭";
+      seedBtn.title = "Next recorded battle";
+      seedBtn.setAttribute("aria-label", "Next recorded battle");
+    }
     const resetBtn = document.getElementById("resetBtn");
-    if (resetBtn) resetBtn.textContent = "↺ Restart";
+    if (resetBtn) {
+      resetBtn.textContent = "↺";
+      resetBtn.title = "Restart battle";
+      resetBtn.setAttribute("aria-label", "Restart battle");
+    }
+    const panelLbl = document.getElementById("panelToggleLabel");
+    if (panelLbl) panelLbl.textContent = "Info";
+    const tabLabLbl = document.getElementById("tabLabLabel");
+    if (tabLabLbl) tabLabLbl.textContent = "Stats";
+    const mobSheetLbl = document.getElementById("mobileSheetLabel");
+    if (mobSheetLbl) mobSheetLbl.textContent = "Info";
     for (const id of ["blueSelect", "redSelect"]) {
       const el = document.getElementById(id);
       if (el) el.disabled = true;
     }
-    const banner = document.getElementById("replayShimBanner");
-    if (banner) {
-      banner.querySelector("[data-k=prev]").addEventListener("click", () => nextBattle(-1).catch(console.error));
-      banner.querySelector("[data-k=next]").addEventListener("click", () => nextBattle(1).catch(console.error));
-    }
+    document.querySelectorAll("[data-showcase-prev], #replayShimBanner [data-k=prev]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        if (e.detail > 0) btn.blur();
+        nextBattle(-1).catch(console.error);
+      });
+    });
+    document.querySelectorAll("[data-showcase-next], #replayShimBanner [data-k=next]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        if (e.detail > 0) btn.blur();
+        nextBattle(1).catch(console.error);
+      });
+    });
     updateBanner();
   });
 })();

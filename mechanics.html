@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TactiSwarm 2D — Player &amp; AI Mechanics Guide</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1322'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='bold' font-size='14' fill='%2338bdf8'%3ETS%3C/text%3E%3C/svg%3E" />
+<style>
+  :root {
+    --bg: #060a10;
+    --panel: #0c121e;
+    --card: #111a2b;
+    --border: #1c2a42;
+    --border-hi: #2e4568;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --dim: #64748b;
+    --blue: #38bdf8;
+    --red: #fb7185;
+    --amber: #f59e0b;
+    --emerald: #34d399;
+    --purple: #a78bfa;
+    --mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.55; -webkit-font-smoothing: antialiased; }
+  header {
+    position: sticky; top: 0; z-index: 40;
+    background: rgba(8, 13, 22, 0.94); backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+    padding: 11px 22px; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .mark {
+    width: 30px; height: 30px; border-radius: 7px; background: #0b1b32; border: 1px solid #0284c7;
+    color: var(--blue); font-family: var(--mono); font-weight: 800; font-size: 13px;
+    display: grid; place-items: center;
+  }
+  .brand h1 { font-size: 15.5px; font-weight: 700; }
+  .brand small { display: block; color: var(--muted); font-size: 11.5px; }
+  nav { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+  nav a {
+    color: var(--muted); text-decoration: none; font-size: 12px; font-weight: 600;
+    padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); transition: 0.15s;
+  }
+  nav a:hover { color: var(--text); border-color: var(--blue); background: var(--card); }
+  nav a.back { color: var(--blue); border-color: #0284c7; background: rgba(56, 189, 248, 0.09); }
+
+  main { max-width: 1340px; margin: 0 auto; padding: 22px 18px 64px; display: flex; flex-direction: column; gap: 26px; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tab-btn {
+    padding: 9px 16px; border-radius: 9px; border: 1px solid var(--border-hi);
+    background: var(--panel); color: var(--muted); font-size: 13.5px; font-weight: 700; cursor: pointer; transition: 0.15s;
+  }
+  .tab-btn:hover { color: var(--text); }
+  .tab-btn.active { background: rgba(56, 189, 248, 0.14); color: var(--blue); border-color: var(--blue); }
+  .tab-btn.rfc.active { background: rgba(167, 139, 250, 0.15); color: var(--purple); border-color: var(--purple); }
+  .tab-pane { display: none; flex-direction: column; gap: 24px; }
+  .tab-pane.active { display: flex; }
+
+  .block { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 20px 22px; }
+  .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .sec-head h2 { font-size: 17.5px; display: flex; align-items: center; gap: 8px; }
+  .pill { font-family: var(--mono); font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border-hi); color: var(--blue); background: rgba(56,189,248,0.08); }
+  .pill.live { color: var(--emerald); border-color: rgba(52,211,153,0.5); background: rgba(52,211,153,0.1); }
+  .pill.rfc { color: var(--purple); border-color: rgba(167,139,250,0.5); background: rgba(167,139,250,0.1); }
+  .pill.amber { color: var(--amber); border-color: rgba(245,158,11,0.5); background: rgba(245,158,11,0.1); }
+
+  .role-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 15px; }
+  .card h3 { font-size: 14.5px; margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between; }
+  .card p, .card li { font-size: 13px; color: var(--muted); }
+  .card ul { padding-left: 17px; margin-top: 6px; }
+  .card li { margin-bottom: 4px; }
+
+  .stat-bar { display: flex; gap: 10px; flex-wrap: wrap; margin: 8px 0; font-family: var(--mono); font-size: 11.5px; }
+  .stat-chip { background: #080e19; border: 1px solid var(--border); padding: 3px 7px; border-radius: 5px; color: var(--text); }
+
+  .lab-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 960px) { .lab-grid { grid-template-columns: 1fr; } }
+  .canvas-wrap { background: #070b12; border: 1px solid var(--border-hi); border-radius: 10px; overflow: hidden; position: relative; }
+  canvas { display: block; width: 100%; height: auto; cursor: crosshair; touch-action: none; }
+  .hint {
+    position: absolute; bottom: 8px; left: 10px; background: rgba(6,10,16,0.88);
+    border: 1px solid var(--border); color: var(--muted); font-size: 11px; padding: 3px 8px; border-radius: 5px; pointer-events: none;
+  }
+  .controls { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 11px; }
+  .ctrl-row { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 3px; }
+  .ctrl-row .num { font-family: var(--mono); color: var(--blue); font-weight: 700; }
+  input[type=range] { width: 100%; accent-color: var(--blue); cursor: pointer; }
+  .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  button.chip {
+    background: var(--panel); color: var(--muted); border: 1px solid var(--border);
+    padding: 5px 9px; border-radius: 7px; font-size: 12px; font-weight: 600; cursor: pointer; transition: 0.15s;
+  }
+  button.chip:hover { color: var(--text); border-color: var(--blue); }
+  button.chip.active { background: rgba(56,189,248,0.15); color: var(--blue); border-color: var(--blue); }
+  .readout {
+    background: #080e18; border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px;
+    font-family: var(--mono); font-size: 11.8px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .rline { display: flex; justify-content: space-between; gap: 8px; }
+  .rk { color: var(--muted); }
+  .rv { font-weight: 700; }
+
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12.8px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; background: #0a101b; }
+  code { font-family: var(--mono); font-size: 11.8px; background: #080f1d; color: #7dd3fc; padding: 1px 5px; border-radius: 4px; }
+  kbd {
+    font-family: var(--mono); font-size: 11px; background: #0f172a; color: var(--text);
+    border: 1px solid var(--border-hi); border-radius: 4px; padding: 2px 6px; font-weight: 700;
+  }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 860px) { .two-col { grid-template-columns: 1fr; } }
+  .callout { padding: 11px 14px; border-radius: 8px; font-size: 12.8px; border-left: 3px solid var(--blue); background: rgba(56,189,248,0.07); }
+  .callout.emerald { border-left-color: var(--emerald); background: rgba(52,211,153,0.07); }
+  .callout.purple { border-left-color: var(--purple); background: rgba(167,139,250,0.08); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="mark">TS</div>
+    <div>
+      <h1>TactiSwarm 2D — Player &amp; AI Mechanics Guide</h1>
+      <small>Living visual manual synced with <code>sim/tactiswarm_core.c</code> · Interactive diagrams for players &amp; RL researchers</small>
+    </div>
+  </div>
+  <nav>
+    <a class="back" href="./">← Back to Arena</a>
+    <a href="#roles" onclick="switchTab('live')">Roles &amp; Weapons</a>
+    <a href="#combat-live" onclick="switchTab('live')">Damage &amp; Cones</a>
+    <a href="#acoustics-live" onclick="switchTab('live')">Utility &amp; Sound</a>
+    <a href="#controls-ai" onclick="switchTab('live')">Controls &amp; AI Contract</a>
+    <a href="#rfc-m8" onclick="switchTab('rfc')" style="color:var(--purple);border-color:var(--purple);">Realism Overhaul Lab (RFC)</a>
+  </nav>
+</header>
+
+<main>
+  <div class="tabs">
+    <button class="tab-btn active" id="tabBtnLive" onclick="switchTab('live')">Live Engine Mechanics (Current Simulator)</button>
+    <button class="tab-btn rfc" id="tabBtnRfc" onclick="switchTab('rfc')">Upcoming Realism Overhaul Lab (M1–M8 &amp; B1–B10)</button>
+  </div>
+
+  <!-- ============================= TAB 1: LIVE ENGINE MECHANICS ============================= -->
+  <div class="tab-pane active" id="paneLive">
+
+    <section class="block" id="roles">
+      <div class="sec-head">
+        <h2>1. Objective, Squad Roles &amp; Firearms <span class="pill live">LIVE IN ENGINE</span></h2>
+        <span class="pill">60 Hz Physics · 20 Hz Policy · 700-tick (35.0 s) Rounds</span>
+      </div>
+      <div class="callout emerald" style="margin-bottom:14px;">
+        <strong>Round Objective:</strong> <strong>Blue (Attack)</strong> arms Site A or B (<code>80 ticks = 4.0 s</code> uncontested, +35% faster per extra teammate) and protects the <code>240-tick (12.0 s)</code> fuse—or eliminates Red. <strong>Red (Defend)</strong> runs down the <code>35.0 s</code> clock, eliminates Blue pre-plant, or defuses an armed site in <code>60 ticks (3.0 s)</code>.
+      </div>
+      <div class="role-grid">
+        <div class="card">
+          <h3>Breacher <span class="pill">Role 0 · Frontliner</span></h3>
+          <div class="stat-bar">
+            <span class="stat-chip">120 HP</span><span class="stat-chip">60 Armor</span><span class="stat-chip">80 Shield</span><span class="stat-chip">1.00× Speed</span><span class="stat-chip">100° FOV</span>
+          </div>
+          <ul>
+            <li><strong>Shotgun:</strong> <code>5</code> pellets × <code>13 → 5</code> dmg (<code>10–18 m</code>, max <code>20 m</code>), cd <code>10 t</code>, mag <code>8</code>, reload <code>36 t</code>, spread <code>6.5°</code> base / <code>5.5°</code> move.</li>
+            <li><strong>Ballistic Shield:</strong> Raised when walking with Shotgun (<code>0.85×</code> speed); blocks <code>65%</code> of frontal damage within <code>±48°</code> (<code>10 t</code> raise delay after firing).</li>
+            <li><strong>2× Bouncing Flashbangs:</strong> <code>18.0 m/s</code>, 1 wall bounce, <code>12 t</code> fuse; blinds <code>40 t</code> (2.0 s, <code>3.0 m</code> vision) within <code>14.0 m</code> / <code>±80°</code>, concusses <code>18 t</code> within <code>5.0 m</code>.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Smoker <span class="pill">Role 1 · Support / Medic</span></h3>
+          <div class="stat-bar">
+            <span class="stat-chip">100 HP</span><span class="stat-chip">40 Armor</span><span class="stat-chip">30 Med Pool</span><span class="stat-chip">1.00× Speed</span><span class="stat-chip">100° FOV</span>
+          </div>
+          <ul>
+            <li><strong>Carbine:</strong> <code>1</code> round × <code>22 → 15</code> dmg (<code>10–26 m</code>, max <code>30 m</code>), cd <code>3 t</code>, mag <code>24</code>, reload <code>40 t</code>, spread <code>1.8°</code> base / <code>14.0°</code> move.</li>
+            <li><strong>2× Smoke Grenades:</strong> <code>4.5 m</code> radius cloud lasting <code>8 s</code> (<code>160 t</code>), blocking LOS &amp; vision rays (<code>smoke_cd = 10 t</code>).</li>
+            <li><strong>Buddy Field-Heal:</strong> Restores <code>0.75 HP/t</code> (up to <code>85%</code> max HP) to a wounded ally within <code>2.40 m</code> when both are calm for <code>20 t</code> (1.0 s).</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Scout <span class="pill">Role 2 · Marksman / Flanker</span></h3>
+          <div class="stat-bar">
+            <span class="stat-chip">90 HP</span><span class="stat-chip">25 Armor</span><span class="stat-chip">1.15× Speed</span><span class="stat-chip">+20° FOV (120°)</span>
+          </div>
+          <ul>
+            <li><strong>DMR:</strong> <code>1</code> round × <code>46</code> flat dmg up to <code>30 m</code> (<strong><code>92</code> dmg on <code>2×</code> flank!</strong>), cd <code>9 t</code>, mag <code>8</code>, reload <code>34 t</code>, spread <code>0.8°</code> base / <code>20.0°</code> move.</li>
+            <li><strong>1× Smoke Grenade:</strong> <code>4.5 m</code> radius, <code>8 s</code> duration for solo disengage or crossfire setup.</li>
+            <li><strong>High Mobility:</strong> <code>1.15×</code> walk (<code>4.5 m/s</code> base) and sprint (<code>7.2 m/s</code> base) speed + widest <code>120°</code> vision cone.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="combat-live">
+      <div class="sec-head">
+        <h2>2. Interactive Live Damage Pipeline: Shield, Flank Cone, Cover, Helmet &amp; Armor <span class="pill live">DRAG SHOOTER</span></h2>
+        <span class="pill">TS_AGENT_RADIUS = 0.65 m</span>
+      </div>
+      <div class="lab-grid">
+        <div class="canvas-wrap">
+          <canvas id="liveCombatCanvas" width="760" height="420"></canvas>
+          <div class="hint">Drag the RED shooter around the defender to inspect ±48° Shield, 120° Front / 2.0× Flank Cone, and Directional Low Cover!</div>
+        </div>
+        <div class="controls">
+          <div>
+            <div class="ctrl-row"><label>Defender Setup</label></div>
+            <div class="btn-row" id="liveDefBtns">
+              <button class="chip active" data-def="breacher">Breacher (Shield Up)</button>
+              <button class="chip" data-def="cover_crouch">Smoker (Crouched Low Cover)</button>
+              <button class="chip" data-def="cover_stand">Smoker (Standing Low Cover)</button>
+            </div>
+          </div>
+          <div>
+            <div class="ctrl-row"><label>Incoming Weapon</label></div>
+            <div class="btn-row" id="liveWepBtns">
+              <button class="chip active" data-wep="dmr">DMR (46 dmg)</button>
+              <button class="chip" data-wep="carbine">Carbine (22 dmg)</button>
+              <button class="chip" data-wep="shotgun">Shotgun (5×13)</button>
+            </div>
+          </div>
+          <div class="readout" id="liveCombatReadout"></div>
+          <div class="card" style="padding:11px;">
+            <h3 style="font-size:13px;">5-Stage Damage Order (<code>sim/tactiswarm_core.c</code>)</h3>
+            <ul>
+              <li><strong>1. Flank (<code>2.0×</code>):</strong> Outside target's front <code>120°</code> cone (<code>dot &lt; 0.5</code>); bypasses Shield &amp; Armor.</li>
+              <li><strong>2. Shield (<code>±48°</code>):</strong> Absorbs <code>65%</code> frontal dmg into <code>80 HP</code> shield (mutually exclusive with cover).</li>
+              <li><strong>3. Low Cover:</strong> Shot crosses <code>LOW_COVER</code> ≤<code>1.45 m</code> from target &amp; ≥<code>1.50 m</code> from shooter → <code>0.50×</code> stand / <code>0.35×</code> crouch / <code>0.65×</code> DMR.</li>
+              <li><strong>4. Helmet (<code>0.50×</code> once):</strong> Non-shotgun hits with post-shield dmg ≥<code>38.0</code> shatter helmet at half damage.</li>
+              <li><strong>5. Armor:</strong> <code>0.70×</code> frontal HP passthrough with <code>0.45</code> combined cover×armor floor.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="acoustics-live">
+      <div class="sec-head">
+        <h2>3. Acoustics, Movement, Breaching &amp; Utility Radii <span class="pill live">LIVE DIAGRAM</span></h2>
+      </div>
+      <div class="lab-grid">
+        <div class="canvas-wrap">
+          <canvas id="soundCanvas" width="760" height="330"></canvas>
+          <div class="hint">Exact to-scale acoustic detection rings (TS_TOK_SOUND) &amp; utility effect radii in meters.</div>
+        </div>
+        <div class="card">
+          <h3>Live Movement, Environment &amp; Utility Rules</h3>
+          <ul>
+            <li><strong>Walk vs Sprint &amp; Winded Lockout:</strong> <code>4.5 m/s</code> silent walk vs <code>7.2 m/s</code> sprint (<code>12 m</code> footsteps, unified <code>&gt; 0.05</code> stamina threshold; draining to <code>≤ 0.05</code> triggers a <code>12</code>-tick winded lockout at <code>0.0</code>).</li>
+            <li><strong>Tactical Realism Opt-In (<code>TS_RULE_TACTICAL_REALISM</code>, bit 12):</strong> Forward-only sprint (<code>±15°/t</code> turn cap), <code>0.85×</code> strafe / <code>0.72×</code> backpedal, slew blur above <code>0.45 rad</code> (up to <code>0.65</code> cut), <code>100</code>-tick memory + 2-tick spin-by gate, <code>0.02</code>/t consecutive whip-turn drain, <code>100</code>-tick ping cd (<code>4.0 m</code> dedup, <code>4</code>-tick fire delay, <code>6</code>-tick shield drop, <code>6.0 m</code> voice ring <code>kind=6</code>), <code>40</code>-tick utility cd (<code>8</code>-tick holster, <code>10</code>-tick shield drop), <code>8</code>-tick shield hysteresis, allied blocking (<code>≤ 2.5 m</code> crouch shoot-over), and sharper moving/turning spread.</li>
+            <li><strong>Wooden Doors (<code>TS_TILE_DOOR</code>):</strong> Blocks vision &amp; bullets; <code>3 HP</code> (1 shotgun blast or 3 rifle hits) or instant <strong>sprint kick-breach</strong> (emits <code>16 m</code> breach sound).</li>
+            <li><strong>Cardinal Vault:</strong> Sprint into adjacent <code>LOW_COVER</code> (or press <kbd>Space</kbd>) to vault in <code>6 t</code> for <code>0.25</code> stamina (<code>1.50×</code> spread while vaulting).</li>
+            <li><strong>Suppression:</strong> Near-misses within <code>1.80 m</code> (<code>2.40 m</code> heavy) add up to <code>+8°</code> spread &amp; <code>-15%</code> speed; decays after <code>10</code> calm ticks.</li>
+            <li><strong>Auto-Reload &amp; Scavenge:</strong> Auto-reloads on empty (<code>8 m</code> click) or calm walking &lt;75% mag; auto-swaps dropped weapons within <code>1.50 m</code> when empty (or press <kbd>F</kbd>).</li>
+            <li><strong>Tactical Ping:</strong> Projects marker up to <code>22 m</code> (<code>80 t</code> TTL, <code>20 t</code> cd); reveals allies outside radio range under <code>PROXIMITY_RADIO</code>.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="controls-ai">
+      <div class="sec-head">
+        <h2>4. Human Controls &amp; AI Honest-View Contract <span class="pill live">STRICT CONTRACT</span></h2>
+      </div>
+      <div class="two-col">
+        <div class="card">
+          <h3>Human Drop-In Keyboard &amp; Mouse Controls</h3>
+          <table>
+            <tbody>
+              <tr><td><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> / Arrows</td><td>8-way movement (<code>move_dir 0..8</code>)</td></tr>
+              <tr><td><kbd>Mouse</kbd> + <kbd>LMB</kbd></td><td>Aim &amp; Fire weapon</td></tr>
+              <tr><td><kbd>Shift</kbd></td><td>Sprint, door kick-breach &amp; cardinal auto-vault</td></tr>
+              <tr><td><kbd>E</kbd> / <kbd>Q</kbd></td><td>Throw Utility (Flash/Smoke) / Send Tactical Ping</td></tr>
+              <tr><td><kbd>Space</kbd> / <kbd>C</kbd> / <kbd>R</kbd> / <kbd>F</kbd></td><td>Vault / Crouch Toggle / Reload / Swap Weapon</td></tr>
+              <tr><td><kbd>V</kbd> / <kbd>B</kbd> / <kbd>I</kbd> / <kbd>M</kbd></td><td>2D↔2.5D View / Radio Bubbles / Inspector Panel / Mute Audio</td></tr>
+              <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> / <kbd>?</kbd></td><td>Fog-of-War (X-Ray / Blue / Red) / Quick Reference Modal</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="card">
+          <h3>AI Agent Honest-View Observation &amp; Action Space</h3>
+          <ul>
+            <li><strong>Self Obs (<code>50</code> floats):</strong> Pos, vel, aim <code>(cos, sin)</code>, HP, stamina, alive, team, role one-hot, utility &amp; cooldowns, Site A/B vectors &amp; progress, armed/fuse/time, ammo/reload/spread/suppression, crouch/vault/armor/helmet/blind/medkit/weapon/drop, shield HP &amp; raised state.</li>
+            <li><strong>Vision Rays (<code>24 × 2</code>):</strong> 24 DDA rays across FOV returning <code>[dist_norm, hit_type]</code> (<code>WALL</code>, <code>THIN_COVER</code>, <code>DOOR</code>, <code>SMOKE</code>, <code>ALLY</code>, <code>ENEMY</code>).</li>
+            <li><strong>Entity Tokens (<code>≤ 32 × 16</code>):</strong> Permutation-invariant set of allies (direct or 10-tick delayed radio), visible enemies, decayed last-seen memory (<code>200 t</code>), smokes, heard sounds, and team pings.</li>
+            <li><strong>Factored Actions (<code>9 × 7 × 5</code>):</strong> <code>move_dir</code> (idle + 8 dirs), <code>aim_delta</code> (<code>{-45°, -15°, -5°, 0°, +5°, +15°, +45°}</code>), <code>stance_act</code> (<code>walk, sprint, fire, utility, ping</code>).</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- ============================= TAB 2: UPCOMING REALISM OVERHAUL LAB ============================= -->
+  <div class="tab-pane" id="paneRfc">
+
+    <section class="block" id="rfc-m8">
+      <div class="sec-head">
+        <h2>M8 Interactive Lab — Reduced Cover Hitboxes &amp; Automatic Wall-Corner Leaning <span class="pill rfc">UPCOMING · RFC #31 / ISSUE #32</span></h2>
+        <span class="pill">TS_RULE_TACTICAL_REALISM (bit 12)</span>
+      </div>
+      <div class="callout purple" style="margin-bottom:14px;">
+        <strong>Why this overhaul exists:</strong> Auditing the recorded self-play matches revealed 360° LIDAR spinning, 118 pings/min spam, an infinite silent-sprint stamina bug, 17.3% shots phasing through teammates, and almost zero cover play. These mechanics make realistic tactical play strictly optimal (0-byte ABI delta).
+      </div>
+      <div class="lab-grid">
+        <div class="canvas-wrap">
+          <canvas id="coverCanvas" width="760" height="440"></canvas>
+          <div class="hint">Drag the RED shooter anywhere to test Low-Cover shrunk hitboxes, grazing cover sparks, reciprocal-LOS Wall-Corner Lean, and flanking!</div>
+        </div>
+        <div class="controls">
+          <div>
+            <div class="ctrl-row"><label>Cover Mode</label></div>
+            <div class="btn-row" id="m8ModeBtns">
+              <button class="chip active" data-mode="low_crouch">Low Cover (Crouched 0.36 m)</button>
+              <button class="chip" data-mode="low_stand">Low Cover (Standing 0.46 m)</button>
+              <button class="chip" data-mode="wall_lean">Wall-Corner Lean (0.40 m)</button>
+              <button class="chip" data-mode="open">Exposed (0.65 m)</button>
+            </div>
+          </div>
+          <div>
+            <div class="ctrl-row"><label>Shooter Spread (±deg)</label><span class="num" id="vSpread">6.0°</span></div>
+            <input type="range" id="sSpread" min="1.0" max="16.0" step="0.5" value="6.0" />
+          </div>
+          <div class="readout" id="m8Readout"></div>
+          <div class="callout emerald">
+            <strong>Reciprocal LOS Guarantee:</strong> Wall-corner leaning shifts <em>both</em> outgoing eye/muzzle and incoming hitscan to <code>L = pos ± 0.35 m</code> (<code>r = 0.40 m</code>), preventing one-way wall glitches while rewarding cover with <code>0.75×</code> spread and <code>0.65×</code> suppression (vs <code>1.35×</code> in open).
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="sec-head">
+        <h2>M1 / M2 / M3 &amp; M6 Interactive Labs — Anti-Spin, Slew Blur &amp; Allied Bullet Blocking <span class="pill live">M3 LIVE · M1/M2/M4–M7 LIVE (BIT 12)</span></h2>
+      </div>
+      <div class="two-col">
+        <div class="controls">
+          <h3 style="font-size:14px;">M1/M2 Directional Speed &amp; Slew-Gated Vision <span class="pill live">LIVE · BIT 12</span></h3>
+          <div class="canvas-wrap"><canvas id="spinCanvas" width="600" height="290"></canvas></div>
+          <div>
+            <div class="ctrl-row"><label>Move Angle vs Aim</label><span class="num" id="vMoveAng">0° (Forward)</span></div>
+            <input type="range" id="sMoveAng" min="-180" max="180" step="5" value="0" />
+          </div>
+          <div class="btn-row" id="m2Presets">
+            <button class="chip active" data-tb="0.0" data-spin="0">Steady (26 m)</button>
+            <button class="chip" data-tb="0.353" data-spin="0">1× ±45° Flick (26 m)</button>
+            <button class="chip" data-tb="1.85" data-spin="900">900°/s Spin (9.1 m!)</button>
+          </div>
+          <div class="readout" id="m12Readout"></div>
+        </div>
+
+        <div class="controls">
+          <h3 style="font-size:14px;">M6 Allied-Body Blocking &amp; Crouched Shoot-Over (≤ 2.5 m) <span class="pill live">LIVE · BIT 12</span></h3>
+          <div class="canvas-wrap"><canvas id="allyCanvas" width="600" height="290"></canvas></div>
+          <div class="btn-row" id="m6StanceBtns">
+            <button class="chip active" data-cr="0">Standing Ally (Blocks Shot)</button>
+            <button class="chip" data-cr="1">Crouched Ally (Shoot-Over ≤ 2.5 m)</button>
+          </div>
+          <div class="readout" id="m6Readout"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="sec-head">
+        <h2>Next-Wave Tactical Depth (B1–B10) &amp; AI Regularization (A1–A4) <span class="pill amber">ROADMAP</span></h2>
+      </div>
+      <div class="role-grid">
+        <div class="card"><h3>B1 · First-Shot Focus</h3><p>Holding steady (<code>speed ≤ 0.5 m/s</code>, calm <code>≥ 8 t</code>) grants <code>0.55×</code> first-shot spread — rewarding real angle-holding.</p></div>
+        <div class="card"><h3>B2 · Bullet Tagging</h3><p>Non-shield flesh hits slow movement <code>-35%</code> for <code>8 t</code> &amp; cancel sprint. Breacher shields absorb tagging (<code>0%</code> slow).</p></div>
+        <div class="card"><h3>B3 / B4 · Bouncing Smoke &amp; Fog</h3><p><code>12 m/s</code>, 1-bounce smoke canisters (<code>0.5 s</code> billowing bloom; crouched = <code>4.5 m</code> short drop) + <code>2.5 m</code> inside-smoke fog cap &amp; muzzle reveal.</p></div>
+        <div class="card"><h3>B5 / B7 · Protected &amp; Fake Defuse</h3><p>Hands-off plant/defuse pauses when firing/sprinting (<code>50%</code> checkpoint) + <code>14 m</code> keypad audio ring enabling CS-style fake-defuse mindgames.</p></div>
+        <div class="card"><h3>B8 · Suppressed Tunnel-Vision</h3><p>Heavy suppression (<code>≥ 0.50</code>) clamps turn rate to <code>±15°/t</code>, unlocking Smoker-pin + Scout-flank squad combos.</p></div>
+        <div class="card"><h3>A1–A4 · AI Realism Stack</h3><p>Prior-Anchored Masked KL (replaces uniform entropy spam), event-gated CAPS smoothness (keeps 50 ms flick reflexes), clean BC bots, and <code>τ = 0.65</code> playback.</p></div>
+      </div>
+    </section>
+
+  </div>
+</main>
+
+<script>
+function switchTab(name) {
+  const isLive = name === 'live';
+  document.getElementById('paneLive').classList.toggle('active', isLive);
+  document.getElementById('paneRfc').classList.toggle('active', !isLive);
+  document.getElementById('tabBtnLive').classList.toggle('active', isLive);
+  document.getElementById('tabBtnRfc').classList.toggle('active', !isLive);
+  if (!isLive && window._redrawRfc) window._redrawRfc();
+}
+
+// ==================== LIVE COMBAT INTERACTIVE DIAGRAM ====================
+(() => {
+  const cv = document.getElementById('liveCombatCanvas');
+  const ctx = cv.getContext('2d');
+  const S = 70, OX = 390, OY = 210;
+  const toPx = (wx, wy) => [OX + wx * S, OY - wy * S];
+  const toW  = (px, py) => [(px - OX) / S, (OY - py) / S];
+  const st = { def: 'breacher', wep: 'dmr', sx: -3.5, sy: 0.4, drag: false };
+
+  function segRect(x0, y0, x1, y1, rx0, ry0, rx1, ry1) {
+    let t0 = 0, t1 = 1, dx = x1 - x0, dy = y1 - y0;
+    for (const [p, q] of [[-dx, x0 - rx0], [dx, rx1 - x0], [-dy, y0 - ry0], [dy, ry1 - y0]]) {
+      if (Math.abs(p) < 1e-8) { if (q < 0) return false; }
+      else { const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } }
+    }
+    return true;
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.strokeStyle = '#142034'; ctx.lineWidth = 1;
+    for (let x = -5; x <= 5; x++) { const [px] = toPx(x, 0); ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, cv.height); ctx.stroke(); }
+    for (let y = -3; y <= 3; y++) { const [, py] = toPx(0, y); ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(cv.width, py); ctx.stroke(); }
+
+    const [dx0, dy0] = toPx(0, 0);
+    // Defender faces West (angle PI). Front 120 deg = [120..240 deg] -> in canvas (+y down) PI +/- 60deg
+    // Flank zone (2.0x) outside front 120 deg
+    ctx.fillStyle = 'rgba(167,139,250,0.12)'; ctx.strokeStyle = 'rgba(167,139,250,0.45)'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(dx0, dy0); ctx.arc(dx0, dy0, 2.3 * S, -Math.PI * 2/3, Math.PI * 2/3); ctx.closePath(); ctx.fill(); ctx.stroke();
+    // Front 120 deg safe cone
+    ctx.fillStyle = 'rgba(56,189,248,0.10)'; ctx.strokeStyle = 'rgba(56,189,248,0.4)';
+    ctx.beginPath(); ctx.moveTo(dx0, dy0); ctx.arc(dx0, dy0, 2.3 * S, Math.PI * 2/3, Math.PI * 4/3); ctx.closePath(); ctx.fill(); ctx.stroke();
+
+    const isBreacher = st.def === 'breacher';
+    const isCover = !isBreacher;
+    if (isBreacher) {
+      // ±48 deg frontal shield arc
+      ctx.fillStyle = 'rgba(56,189,248,0.45)'; ctx.strokeStyle = '#e0f2fe'; ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.arc(dx0, dy0, 0.92 * S, Math.PI - 48 * Math.PI/180, Math.PI + 48 * Math.PI/180);
+      ctx.arc(dx0, dy0, 0.72 * S, Math.PI + 48 * Math.PI/180, Math.PI - 48 * Math.PI/180, true);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    } else {
+      // Low cover sandbag at [-1.7..-0.8] x [-0.55..0.55]
+      const [cx0, cy1] = toPx(-1.7, 0.55), [cx1, cy0] = toPx(-0.8, -0.55);
+      ctx.fillStyle = '#92400e'; ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.roundRect(cx0, cy1, cx1 - cx0, cy0 - cy1, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fef3c7'; ctx.font = 'bold 10px monospace'; ctx.textAlign = 'center';
+      ctx.fillText('LOW COVER', (cx0 + cx1)/2, (cy0 + cy1)/2 + 3.5);
+    }
+
+    // Defender body r = 0.65m
+    ctx.fillStyle = 'rgba(56,189,248,0.72)'; ctx.strokeStyle = '#e0f2fe'; ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.arc(dx0, dy0, 0.65 * S, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(dx0, dy0); ctx.lineTo(dx0 - 0.65 * S, dy0); ctx.stroke();
+
+    // Compute exact 5-stage live damage
+    const dist = Math.hypot(st.sx, st.sy) || 1e-6;
+    const dotFront = (-1) * (st.sx / dist);
+    const isFlank = dotFront < 0.5;
+    const shieldHit = isBreacher && !isFlank && dotFront >= Math.cos(48 * Math.PI / 180);
+    const covCross = isCover && Math.hypot(st.sx - (-1.25), st.sy) >= 1.50 && segRect(st.sx, st.sy, 0, 0, -1.7, -0.55, -0.8, 0.55);
+
+    const raw = st.wep === 'dmr' ? 46 : (st.wep === 'carbine' ? 22 : 13);
+    const pellets = st.wep === 'shotgun' ? 5 : 1;
+    const afterShield = shieldHit ? raw * 0.35 : raw;
+    const flankMult = isFlank ? 2.0 : 1.0;
+    const covMult = covCross ? (st.wep === 'dmr' ? 0.65 : (st.def === 'cover_crouch' ? 0.35 : 0.50)) : 1.0;
+    const helm = (st.wep !== 'shotgun' && afterShield * flankMult >= 38.0) ? 0.50 : 1.0;
+    const preArmor = afterShield * flankMult * helm;
+    const finalPerPellet = !isFlank ? preArmor * Math.max(0.45, covMult * 0.70) : preArmor * covMult;
+
+    // Shot line
+    const [spx, spy] = toPx(st.sx, st.sy);
+    ctx.strokeStyle = isFlank ? '#a78bfa' : (shieldHit ? '#38bdf8' : (covCross ? '#f59e0b' : '#fb7185'));
+    ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.moveTo(spx, spy); ctx.lineTo(dx0, dy0); ctx.stroke();
+
+    ctx.fillStyle = '#fb7185'; ctx.strokeStyle = '#ffe4e6'; ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.arc(spx, spy, 0.34 * S, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ffe4e6'; ctx.font = 'bold 10px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('DRAG', spx, spy + 3.5);
+
+    ctx.fillStyle = '#d8b4fe'; ctx.font = 'bold 10px monospace';
+    ctx.fillText('2.0× FLANK ZONE (outside 120°)', OX + 1.65 * S, 24);
+    ctx.fillStyle = '#7dd3fc';
+    ctx.fillText('FRONT 120°', OX - 2.05 * S, 24);
+
+    document.getElementById('liveCombatReadout').innerHTML = `
+      <div class="rline"><span class="rk">Angle / Zone</span><span class="rv" style="color:${isFlank ? 'var(--purple)' : 'var(--blue)'}">${isFlank ? 'FLANK (2.0×, ignores shield & armor!)' : 'FRONTAL 120°'}</span></div>
+      <div class="rline"><span class="rk">Shield / Cover</span><span class="rv">${shieldHit ? '<span style="color:var(--blue)">SHIELD BLOCK (-65%)</span>' : (covCross ? `<span style="color:var(--amber)">LOW COVER (${covMult.toFixed(2)}×)</span>` : 'None')}</span></div>
+      <div class="rline"><span class="rk">Helmet Dink (≥38)</span><span class="rv">${helm < 1 ? '<span style="color:var(--emerald)">YES (0.50× once)</span>' : 'No'}</span></div>
+      <div class="rline"><span class="rk">Final HP Damage</span><span class="rv" style="color:var(--red)">${(finalPerPellet * pellets).toFixed(1)} HP ${pellets > 1 ? `(${pellets}×${finalPerPellet.toFixed(1)})` : ''}</span></div>
+    `;
+  }
+
+  function ptr(e) { const r = cv.getBoundingClientRect(); return toW((e.clientX - r.left)*(cv.width/r.width), (e.clientY - r.top)*(cv.height/r.height)); }
+  cv.addEventListener('pointerdown', e => { st.drag = true; const [x, y] = ptr(e); st.sx = Math.max(-5, Math.min(4.8, x)); st.sy = Math.max(-2.6, Math.min(2.6, y)); cv.setPointerCapture(e.pointerId); draw(); });
+  cv.addEventListener('pointermove', e => { if (!st.drag) return; const [x, y] = ptr(e); st.sx = Math.max(-5, Math.min(4.8, x)); st.sy = Math.max(-2.6, Math.min(2.6, y)); draw(); });
+  cv.addEventListener('pointerup', () => { st.drag = false; });
+  document.querySelectorAll('#liveDefBtns button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#liveDefBtns button').forEach(x => x.classList.remove('active')); b.classList.add('active'); st.def = b.dataset.def; draw();
+  }));
+  document.querySelectorAll('#liveWepBtns button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#liveWepBtns button').forEach(x => x.classList.remove('active')); b.classList.add('active'); st.wep = b.dataset.wep; draw();
+  }));
+  draw();
+})();
+
+// ==================== LIVE SOUND & UTILITY RADII DIAGRAM ====================
+(() => {
+  const cv = document.getElementById('soundCanvas');
+  const ctx = cv.getContext('2d');
+  const cx = 210, cy = 165, sc = 5.6;
+  const rings = [
+    [26, '#fb7185', '26 m — Gunshot'],
+    [20, '#f59e0b', '20 m — Flashbang Pop'],
+    [16, '#a78bfa', '16 m — Smoke / Door Breach'],
+    [12, '#38bdf8', '12 m — Sprint / Vault'],
+    [8,  '#34d399', '8 m — Reload Click'],
+    [4.5,'#cbd5e1', '4.5 m — Smoke Cloud Radius'],
+  ];
+  rings.forEach(([r, col, lbl], i) => {
+    ctx.strokeStyle = col; ctx.lineWidth = i === 5 ? 2.2 : 1.5;
+    if (i === 5) ctx.setLineDash([4, 3]); else ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(cx, cy, r * sc, 0, Math.PI * 2); ctx.stroke();
+    // Legend on right
+    const ly = 54 + i * 40;
+    ctx.setLineDash([]);
+    ctx.fillStyle = col; ctx.fillRect(420, ly - 8, 14, 14);
+    ctx.fillStyle = '#e2e8f0'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'left';
+    ctx.fillText(lbl, 444, ly + 4);
+  });
+  ctx.fillStyle = '#38bdf8'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#94a3b8'; ctx.font = '11px monospace'; ctx.textAlign = 'left';
+  ctx.fillText('Buddy Heal: 2.4 m | Flash Blind: 14 m (±80°) / 5 m concuss', 420, 304);
+})();
+
+// ==================== RFC TAB INTERACTIVE LABS (M8, M1/M2, M6) ====================
+(() => {
+  // M8 Lab
+  const cv = document.getElementById('coverCanvas');
+  const ctx = cv.getContext('2d');
+  const SCALE = 72, OX = 140, OY = 220;
+  const toPx = (wx, wy) => [OX + wx * SCALE, OY - wy * SCALE];
+  const toW  = (px, py) => [(px - OX) / SCALE, (OY - py) / SCALE];
+  const state = { mode: 'low_crouch', shooter: { x: 0.2, y: 0.15 }, dragging: false, spreadDeg: 6.0 };
+
+  function segRectHit(x0, y0, x1, y1, rx0, ry0, rx1, ry1) {
+    let t0 = 0, t1 = 1, dx = x1 - x0, dy = y1 - y0;
+    for (const [p, q] of [[-dx, x0 - rx0], [dx, rx1 - x0], [-dy, y0 - ry0], [dy, ry1 - y0]]) {
+      if (Math.abs(p) < 1e-8) { if (q < 0) return null; }
+      else { const r = q / p; if (p < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; } }
+    }
+    return t0;
+  }
+  function rayCircleHit(x0, y0, ux, uy, cx, cy, r) {
+    const ox = x0 - cx, oy = y0 - cy, c = ox*ox + oy*oy - r*r;
+    if (c <= 0) return 0;
+    const b = ox*ux + oy*uy; if (b >= 0) return -1;
+    const d = b*b - c; return d < 0 ? -1 : -b - Math.sqrt(d);
+  }
+  function drawM8() {
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.strokeStyle = '#142034'; ctx.lineWidth = 1;
+    for (let wx = -2; wx <= 9; wx++) { const [px] = toPx(wx, 0); ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, cv.height); ctx.stroke(); }
+    for (let wy = -3; wy <= 3; wy++) { const [, py] = toPx(0, wy); ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(cv.width, py); ctx.stroke(); }
+
+    const isLow = state.mode === 'low_crouch' || state.mode === 'low_stand';
+    const isWall = state.mode === 'wall_lean';
+    let tx = 4.6, ty = 0.0, leanX = tx, leanY = ty, tuckX = tx, tuckY = ty, coverRect = null;
+
+    if (isLow) {
+      coverRect = [3.0, -0.5, 4.0, 0.5];
+      const [ccx, ccy] = toPx(3.5, 0);
+      ctx.save(); ctx.strokeStyle = 'rgba(251,191,36,0.45)'; ctx.setLineDash([5,5]); ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(ccx, ccy, 1.45 * SCALE, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+      const [x0, y1] = toPx(3.0, 0.5), [x1, y0] = toPx(4.0, -0.5);
+      ctx.fillStyle = '#92400e'; ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.roundRect(x0, y1, x1 - x0, y0 - y1, 8); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fef3c7'; ctx.font = 'bold 10.5px monospace'; ctx.textAlign = 'center';
+      ctx.fillText('LOW COVER', (x0+x1)/2, (y0+y1)/2 + 4);
+    } else if (isWall) {
+      coverRect = [2.6, -2.6, 4.1, 0.0];
+      tx = 4.82; ty = -0.22; leanX = tx; leanY = ty + 0.38; tuckX = tx; tuckY = ty - 0.35;
+      const [x0, y1] = toPx(2.6, 0.0), [x1, y0] = toPx(4.1, -2.6);
+      ctx.fillStyle = '#273449'; ctx.strokeStyle = '#64748b'; ctx.lineWidth = 2.4;
+      ctx.fillRect(x0, y1, x1 - x0, y0 - y1); ctx.strokeRect(x0, y1, x1 - x0, y0 - y1);
+      ctx.fillStyle = '#cbd5e1'; ctx.font = 'bold 10.5px monospace'; ctx.textAlign = 'center';
+      ctx.fillText('SOLID WALL', (x0+x1)/2, (y0+y1)/2);
+    }
+
+    const sx = state.shooter.x, sy = state.shooter.y;
+    let coverActive = false, wallBlocked = false, effR = 0.65, hcx = tx, hcy = ty, dmgM = 1.0, suppM = 1.35;
+    const distST = Math.hypot(sx - tx, sy - ty) || 1e-6;
+    const isFlank = (-1) * ((sx - tx) / distST) < 0.5;
+    if (isLow) {
+      if (Math.hypot(sx - 3.5, sy) >= 1.50 && segRectHit(sx, sy, tx, ty, ...coverRect) !== null) {
+        coverActive = true;
+        effR = state.mode === 'low_crouch' ? 0.36 : 0.46;
+        dmgM = state.mode === 'low_crouch' ? 0.55 : 0.70;
+        suppM = 0.65;
+      }
+    } else if (isWall) {
+      wallBlocked = segRectHit(sx, sy, leanX, leanY, ...coverRect) !== null;
+      if (!wallBlocked && segRectHit(sx, sy, tuckX, tuckY, ...coverRect) !== null) {
+        coverActive = true; effR = 0.40; hcx = leanX; hcy = leanY; suppM = 0.65;
+      }
+    }
+    if (isFlank && !coverActive) dmgM = 2.0;
+
+    const [tpx, tpy] = toPx(tx, ty), [hpx, hpy] = toPx(hcx, hcy);
+    ctx.save();
+    ctx.fillStyle = coverActive ? 'rgba(245,158,11,0.16)' : 'rgba(56,189,248,0.28)';
+    ctx.strokeStyle = coverActive ? '#f59e0b' : '#38bdf8';
+    ctx.lineWidth = coverActive ? 1.5 : 2.2;
+    if (coverActive) ctx.setLineDash([5, 4]);
+    ctx.beginPath(); ctx.arc(tpx, tpy, 0.65 * SCALE, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = coverActive ? 'rgba(56,189,248,0.68)' : 'rgba(251,113,133,0.40)';
+    ctx.strokeStyle = coverActive ? '#e0f2fe' : '#fb7185'; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.arc(hpx, hpy, effR * SCALE, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(hpx, hpy, 3.5, 0, Math.PI * 2); ctx.fill();
+
+    if (isWall) {
+      const [tkx, tky] = toPx(tuckX, tuckY);
+      ctx.fillStyle = coverActive ? '#34d399' : '#fb7185'; ctx.fillRect(tkx - 5, tky - 5, 10, 10);
+      ctx.fillStyle = coverActive ? '#a7f3d0' : '#fecdd3'; ctx.font = 'bold 10px monospace'; ctx.textAlign = 'left';
+      ctx.fillText(coverActive ? 'T (shielded)' : 'T (EXPOSED!)', tkx + 9, tky + 4);
+    }
+
+    const baseA = Math.atan2(hcy - sy, hcx - sx), spR = state.spreadDeg * Math.PI / 180, N = 15;
+    let hits = 0, blocked = 0;
+    for (let i = 0; i < N; i++) {
+      const ang = baseA + ((i / (N - 1)) * 2 - 1) * spR, ux = Math.cos(ang), uy = Math.sin(ang);
+      let ex = sx + ux * 12, ey = sy + uy * 12, col = 'rgba(148,163,184,0.28)', spk = null;
+      const tw = isWall ? segRectHit(sx, sy, ex, ey, ...coverRect) : null;
+      const tWall = tw !== null ? tw * 12 : null;
+      const tHit = rayCircleHit(sx, sy, ux, uy, hcx, hcy, effR);
+      const tFull = rayCircleHit(sx, sy, ux, uy, tx, ty, 0.65);
+      if (tWall !== null && (tHit < 0 || tWall < tHit)) {
+        ex = sx + ux * tWall; ey = sy + uy * tWall; col = 'rgba(245,158,11,0.75)'; spk = [ex, ey]; blocked++;
+      } else if (tHit >= 0) {
+        ex = sx + ux * tHit; ey = sy + uy * tHit; col = (isFlank && !coverActive) ? 'rgba(167,139,250,0.92)' : 'rgba(251,113,133,0.92)'; hits++;
+      } else if (isLow && coverActive && tFull >= 0) {
+        const tc = segRectHit(sx, sy, sx + ux * tFull, sy + uy * tFull, ...coverRect);
+        const ds = tc !== null ? tc * tFull : tFull;
+        ex = sx + ux * ds; ey = sy + uy * ds; col = 'rgba(251,191,36,0.95)'; spk = [ex, ey]; blocked++;
+      }
+      const [p0x, p0y] = toPx(sx, sy), [p1x, p1y] = toPx(ex, ey);
+      ctx.strokeStyle = col; ctx.lineWidth = i === 7 ? 2.2 : 1.25;
+      ctx.beginPath(); ctx.moveTo(p0x, p0y); ctx.lineTo(p1x, p1y); ctx.stroke();
+      if (spk) { const [kx, ky] = toPx(spk[0], spk[1]); ctx.fillStyle = '#fde047'; ctx.beginPath(); ctx.arc(kx, ky, 3.5, 0, Math.PI * 2); ctx.fill(); }
+    }
+    const [spx, spy] = toPx(sx, sy);
+    ctx.fillStyle = '#fb7185'; ctx.strokeStyle = '#ffe4e6'; ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.arc(spx, spy, 0.35 * SCALE, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ffe4e6'; ctx.font = 'bold 10px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('DRAG', spx, spy + 3.5);
+
+    document.getElementById('m8Readout').innerHTML = `
+      <div class="rline"><span class="rk">Hit Radius</span><span class="rv" style="color:var(--blue)">${effR.toFixed(2)} m (${Math.round(effR/0.65*100)}% width)</span></div>
+      <div class="rline"><span class="rk">Dmg / Suppression</span><span class="rv">${dmgM.toFixed(2)}× dmg · ${suppM.toFixed(2)}× supp</span></div>
+      <div class="rline"><span class="rk">15-Pellet Fan</span><span class="rv"><span style="color:var(--red)">${hits} hit (${Math.round(hits/N*100)}%)</span> · <span style="color:var(--amber)">${blocked} cover-blocked</span></span></div>
+    `;
+  }
+  function pW(e) { const r = cv.getBoundingClientRect(); return toW((e.clientX - r.left)*(cv.width/r.width), (e.clientY - r.top)*(cv.height/r.height)); }
+  cv.addEventListener('pointerdown', e => { state.dragging = true; const [x,y] = pW(e); state.shooter = { x: Math.max(-1.3, Math.min(7.9, x)), y: Math.max(-2.6, Math.min(2.6, y)) }; cv.setPointerCapture(e.pointerId); drawM8(); });
+  cv.addEventListener('pointermove', e => { if (!state.dragging) return; const [x,y] = pW(e); state.shooter = { x: Math.max(-1.3, Math.min(7.9, x)), y: Math.max(-2.6, Math.min(2.6, y)) }; drawM8(); });
+  cv.addEventListener('pointerup', () => { state.dragging = false; });
+  document.querySelectorAll('#m8ModeBtns button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#m8ModeBtns button').forEach(x => x.classList.remove('active')); b.classList.add('active');
+    state.mode = b.dataset.mode; state.shooter = state.mode === 'wall_lean' ? { x: 0.4, y: 0.55 } : { x: 0.2, y: 0.15 }; drawM8();
+  }));
+  document.getElementById('sSpread').addEventListener('input', e => {
+    state.spreadDeg = parseFloat(e.target.value); document.getElementById('vSpread').textContent = state.spreadDeg.toFixed(1) + '°'; drawM8();
+  });
+
+  // M1/M2 Lab
+  const scv = document.getElementById('spinCanvas'), sctx = scv.getContext('2d');
+  let moveDeg = 0, tb = 0, spinRate = 0, animA = 0;
+  function drawM12() {
+    sctx.clearRect(0, 0, scv.width, scv.height);
+    const cx = 145, cy = 145, align = Math.cos(moveDeg * Math.PI / 180);
+    const canSprint = align >= 0.5, spd = canSprint ? 7.2 : 4.5 * (align >= -0.2 ? 0.85 : 0.72);
+    const blur = Math.max(0, Math.min(1, (tb - 0.45) / 1.20)), vr = 26 * (1 - 0.65 * blur);
+    const dw = (r, a0, a1, f, s) => { sctx.fillStyle = f; sctx.strokeStyle = s; sctx.lineWidth = 1.4; sctx.beginPath(); sctx.moveTo(cx, cy); sctx.arc(cx, cy, r, animA + a0*Math.PI/180, animA + a1*Math.PI/180); sctx.closePath(); sctx.fill(); sctx.stroke(); };
+    dw(98, -60, 60, 'rgba(52,211,153,0.20)', '#34d399');
+    dw(56, 60, 102, 'rgba(245,158,11,0.25)', '#f59e0b');
+    dw(56, -102, -60, 'rgba(245,158,11,0.25)', '#f59e0b');
+    dw(47, 102, 258, 'rgba(251,113,133,0.25)', '#fb7185');
+    sctx.strokeStyle = '#38bdf8'; sctx.lineWidth = 2.5; sctx.beginPath(); sctx.moveTo(cx, cy); sctx.lineTo(cx + Math.cos(animA)*105, cy + Math.sin(animA)*105); sctx.stroke();
+    const mA = animA + moveDeg*Math.PI/180;
+    sctx.strokeStyle = canSprint ? '#34d399' : '#fbbf24'; sctx.lineWidth = 3.5; sctx.beginPath(); sctx.moveTo(cx, cy); sctx.lineTo(cx + Math.cos(mA)*(spd/7.2)*95, cy + Math.sin(mA)*(spd/7.2)*95); sctx.stroke();
+    sctx.fillStyle = '#38bdf8'; sctx.beginPath(); sctx.arc(cx, cy, 10, 0, Math.PI*2); sctx.fill();
+
+    // Right vision cone
+    const vx = 315, vy = 150, vs = 9.2;
+    sctx.fillStyle = 'rgba(251,113,133,0.10)'; sctx.strokeStyle = 'rgba(251,113,133,0.4)'; sctx.setLineDash([4,4]);
+    sctx.beginPath(); sctx.moveTo(vx, vy); sctx.arc(vx, vy, 26*vs, -50*Math.PI/180, 50*Math.PI/180); sctx.closePath(); sctx.fill(); sctx.stroke(); sctx.setLineDash([]);
+    sctx.fillStyle = blur > 0.01 ? 'rgba(245,158,11,0.3)' : 'rgba(56,189,248,0.3)'; sctx.strokeStyle = blur > 0.01 ? '#f59e0b' : '#38bdf8'; sctx.lineWidth = 2;
+    sctx.beginPath(); sctx.moveTo(vx, vy); sctx.arc(vx, vy, vr*vs, -50*Math.PI/180, 50*Math.PI/180); sctx.closePath(); sctx.fill(); sctx.stroke();
+    sctx.fillStyle = '#e2e8f0'; sctx.font = 'bold 11px monospace'; sctx.textAlign = 'center';
+    sctx.fillText(`Vision: ${vr.toFixed(1)} m / 26.0 m`, 445, 24);
+    document.getElementById('m12Readout').innerHTML = `
+      <div class="rline"><span class="rk">Speed</span><span class="rv" style="color:${canSprint ? 'var(--emerald)' : 'var(--amber)'}">${spd.toFixed(2)} m/s (${canSprint ? 'SPRINT ±15° cap' : 'WALK'})</span></div>
+      <div class="rline"><span class="rk">Vision Range</span><span class="rv">${vr.toFixed(1)} m (-${Math.round(blur*65)}% blur)</span></div>
+    `;
+  }
+  (function loop() { if (spinRate > 0) { animA = (animA + (spinRate*Math.PI/180)/60) % (Math.PI*2); drawM12(); } requestAnimationFrame(loop); })();
+  document.getElementById('sMoveAng').addEventListener('input', e => {
+    moveDeg = parseFloat(e.target.value);
+    const a = Math.abs(moveDeg);
+    document.getElementById('vMoveAng').textContent = `${moveDeg}° (${a <= 60 ? 'Forward' : (a <= 102 ? 'Strafe' : 'Backpedal')})`;
+    drawM12();
+  });
+  document.querySelectorAll('#m2Presets button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#m2Presets button').forEach(x => x.classList.remove('active')); b.classList.add('active');
+    tb = parseFloat(b.dataset.tb); spinRate = parseFloat(b.dataset.spin); if (!spinRate) animA = 0; drawM12();
+  }));
+
+  // M6 Ally Lab
+  const acv = document.getElementById('allyCanvas'), actx = acv.getContext('2d');
+  const AS = 60, AOX = 65, AOY = 145;
+  const atoPx = (x, y) => [AOX + x*AS, AOY - y*AS], atoW = (px, py) => [(px-AOX)/AS, (AOY-py)/AS];
+  const ast = { x: 2.0, y: 0.0, cr: 0, drag: false };
+  function drawM6() {
+    actx.clearRect(0, 0, acv.width, acv.height);
+    const [sx, sy] = atoPx(0, 0), [ax, ay] = atoPx(ast.x, ast.y), [ex, ey] = atoPx(7.8, 0);
+    actx.save(); actx.strokeStyle = 'rgba(52,211,153,0.45)'; actx.setLineDash([4,4]);
+    actx.beginPath(); actx.arc(sx, sy, 2.5*AS, -Math.PI/2, Math.PI/2); actx.stroke(); actx.restore();
+    const dAlly = Math.hypot(ast.x, ast.y);
+    const shootOver = ast.cr === 1 && dAlly <= 2.5;
+    const tHit = rayCircleHit(0, 0, 1, 0, ast.x, ast.y, 0.65);
+    const blocked = tHit >= 0 && tHit < 7.15 && !shootOver;
+    const [bx, by] = atoPx(blocked ? tHit : 7.15, 0);
+    actx.strokeStyle = blocked ? '#f59e0b' : '#34d399'; actx.lineWidth = 3;
+    actx.beginPath(); actx.moveTo(sx, sy); actx.lineTo(bx, by); actx.stroke();
+    if (blocked) { actx.fillStyle = '#fde047'; actx.beginPath(); actx.arc(bx, by, 5.5, 0, Math.PI*2); actx.fill(); }
+    actx.fillStyle = '#38bdf8'; actx.beginPath(); actx.arc(sx, sy, 0.42*AS, 0, Math.PI*2); actx.fill();
+    actx.fillStyle = ast.cr ? '#34d399' : '#0369a1'; actx.strokeStyle = '#e0f2fe'; actx.lineWidth = 2;
+    actx.beginPath(); actx.arc(ax, ay, (ast.cr ? 0.34 : 0.45)*AS, 0, Math.PI*2); actx.fill(); actx.stroke();
+    actx.fillStyle = '#fb7185'; actx.beginPath(); actx.arc(ex, ey, 0.42*AS, 0, Math.PI*2); actx.fill();
+    actx.fillStyle = '#fff'; actx.font = 'bold 9.5px monospace'; actx.textAlign = 'center';
+    actx.fillText(ast.cr ? 'CROUCH' : 'DRAG', ax, ay + 3.5);
+    document.getElementById('m6Readout').innerHTML = `
+      <div class="rline"><span class="rk">Result</span><span class="rv" style="color:${blocked ? 'var(--amber)' : 'var(--emerald)'}">${blocked ? 'BLOCKED AT ALLY (0 dmg)' : (tHit >= 0 && shootOver ? 'SHOOT-OVER CROUCHED ALLY!' : 'CLEAR SHOT → ENEMY HIT')}</span></div>
+      <div class="rline"><span class="rk">Ally Distance</span><span class="rv">${dAlly.toFixed(2)} m (shoot-over ≤ 2.50 m)</span></div>
+    `;
+  }
+  function apW(e) { const r = acv.getBoundingClientRect(); return atoW((e.clientX-r.left)*(acv.width/r.width), (e.clientY-r.top)*(acv.height/r.height)); }
+  acv.addEventListener('pointerdown', e => { ast.drag = true; const [x,y] = apW(e); ast.x = Math.max(0.9, Math.min(6.8, x)); ast.y = Math.max(-1.8, Math.min(1.8, y)); acv.setPointerCapture(e.pointerId); drawM6(); });
+  acv.addEventListener('pointermove', e => { if (!ast.drag) return; const [x,y] = apW(e); ast.x = Math.max(0.9, Math.min(6.8, x)); ast.y = Math.max(-1.8, Math.min(1.8, y)); drawM6(); });
+  acv.addEventListener('pointerup', () => { ast.drag = false; });
+  document.querySelectorAll('#m6StanceBtns button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#m6StanceBtns button').forEach(x => x.classList.remove('active')); b.classList.add('active'); ast.cr = parseInt(b.dataset.cr, 10); drawM6();
+  }));
+
+  window._redrawRfc = () => { drawM8(); drawM12(); drawM6(); };
+  window._redrawRfc();
+})();
+</script>
+</body>
+</html>

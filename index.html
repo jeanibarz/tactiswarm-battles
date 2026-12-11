@@ -5,1575 +5,35 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>TactiSwarm 2D — recorded AI battles</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1322'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='bold' font-size='14' fill='%2338bdf8'%3ETS%3C/text%3E%3C/svg%3E" />
-<style>
-  :root {
-    --bg-obsidian: #060a10;
-    --bg-panel: #0c121e;
-    --bg-card: #111a2b;
-    --bg-card-hover: #172338;
-    --border-dim: #1c2a42;
-    --border-bright: #2e4568;
-    --text-main: #e2e8f0;
-    --text-muted: #8ca0bc;
-    --text-dim: #5c718f;
-    --blue: #38bdf8;
-    --blue-deep: #0284c7;
-    --red: #fb7185;
-    --red-deep: #e11d48;
-    --amber: #f59e0b;
-    --emerald: #34d399;
-    --purple: #a78bfa;
-    --mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
-    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  }
-
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body {
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
-    background: var(--bg-obsidian);
-    color: var(--text-main);
-    font-family: var(--sans);
-    -webkit-font-smoothing: antialiased;
-    user-select: none;
-  }
-
-  .app-shell {
-    display: grid;
-    grid-template-rows: 56px 1fr;
-    grid-template-columns: 1fr 356px;
-    width: 100vw;
-    height: 100vh;
-  }
-
-  /* ================= TOP BROADCAST HUD ================= */
-  .topbar {
-    grid-column: 1 / -1;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 12px;
-    background: linear-gradient(180deg, #0f1726 0%, #0a101b 100%);
-    border-bottom: 1px solid var(--border-dim);
-    gap: 10px;
-    z-index: 20;
-  }
-
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 175px;
-    flex-shrink: 0;
-  }
-  .brand-mark {
-    width: 28px;
-    height: 28px;
-    border-radius: 6px;
-    background: linear-gradient(135deg, rgba(56,189,248,0.22), rgba(244,63,94,0.22));
-    border: 1px solid rgba(56,189,248,0.55);
-    display: grid;
-    place-items: center;
-    font-family: var(--mono);
-    font-weight: 800;
-    font-size: 13px;
-    color: var(--blue);
-    box-shadow: 0 0 14px rgba(56,189,248,0.22);
-  }
-  .brand-title {
-    font-weight: 800;
-    font-size: 14px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-  .brand-title span { color: var(--blue); }
-  .brand-sub {
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--text-muted);
-    letter-spacing: 0.05em;
-  }
-
-  /* Center HLTV Scoreboard */
-  .scoreboard {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    background: rgba(6, 10, 16, 0.72);
-    border: 1px solid var(--border-dim);
-    border-radius: 10px;
-    padding: 5px 14px;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.04);
-  }
-  .team-block {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-  }
-  .team-label {
-    font-family: var(--mono);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-  .team-label.blue { color: var(--blue); }
-  .team-label.red { color: var(--red); }
-  .team-score {
-    font-family: var(--mono);
-    font-size: 20px;
-    font-weight: 800;
-    min-width: 24px;
-    text-align: center;
-  }
-  .team-score.blue { color: #e0f2fe; text-shadow: 0 0 10px rgba(56,189,248,0.45); }
-  .team-score.red { color: #ffe4e6; text-shadow: 0 0 10px rgba(251,113,133,0.45); }
-  .alive-pips {
-    display: flex;
-    gap: 3px;
-    align-items: center;
-  }
-  .pip {
-    width: 7px;
-    height: 11px;
-    border-radius: 2px;
-    transition: opacity 0.2s, transform 0.2s;
-  }
-  .pip.blue { background: var(--blue); box-shadow: 0 0 6px rgba(56,189,248,0.5); }
-  .pip.red { background: var(--red); box-shadow: 0 0 6px rgba(251,113,133,0.5); }
-  .pip.dead { opacity: 0.16; box-shadow: none; transform: scaleY(0.65); }
-
-  .clock-block {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    min-width: 116px;
-    padding: 0 8px;
-    border-left: 1px solid var(--border-dim);
-    border-right: 1px solid var(--border-dim);
-  }
-  .clock-time {
-    font-family: var(--mono);
-    font-size: 16px;
-    font-weight: 800;
-    letter-spacing: 0.06em;
-    color: #f8fafc;
-  }
-  .clock-time.armed {
-    color: #ef4444;
-    text-shadow: 0 0 12px rgba(239,68,68,0.8);
-    animation: pulseText 0.6s infinite alternate;
-  }
-  .clock-sub {
-    font-family: var(--mono);
-    font-size: 9.5px;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-  }
-  @keyframes pulseText { from { opacity: 1; } to { opacity: 0.55; } }
-
-  /* Right HUD Controls */
-  .hud-controls {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: nowrap;
-  }
-  .seg-group {
-    display: inline-flex;
-    background: #070b12;
-    border: 1px solid var(--border-dim);
-    border-radius: 7px;
-    padding: 2px;
-    gap: 2px;
-  }
-  .seg-btn {
-    background: transparent;
-    border: none;
-    color: var(--text-muted);
-    font-family: var(--mono);
-    font-size: 10.5px;
-    font-weight: 600;
-    padding: 5px 7px;
-    border-radius: 5px;
-    cursor: pointer;
-    transition: all 0.15s;
-    white-space: nowrap;
-  }
-  .seg-btn:hover:not(:disabled) { color: var(--text-main); background: rgba(255,255,255,0.04); }
-  .seg-btn:disabled {
-    opacity: 0.38;
-    cursor: not-allowed;
-  }
-  .seg-btn.active {
-    background: rgba(56,189,248,0.18);
-    color: #e0f2fe;
-    box-shadow: inset 0 0 0 1px rgba(56,189,248,0.45);
-  }
-  .seg-btn.active.red-mode {
-    background: rgba(251,113,133,0.18);
-    color: #ffe4e6;
-    box-shadow: inset 0 0 0 1px rgba(251,113,133,0.45);
-  }
-
-  .vol-ctl {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: 8px;
-    font-family: var(--mono);
-    font-size: 10.5px;
-    font-weight: 700;
-    color: var(--text-muted);
-  }
-  .vol-ctl input {
-    flex: 1;
-    min-width: 0;
-    accent-color: #3fd28f;
-    cursor: pointer;
-  }
-  .vol-ctl output {
-    width: 4ch;
-    text-align: right;
-  }
-  .pill-btn {
-    background: #0d1524;
-    border: 1px solid var(--border-dim);
-    color: var(--text-muted);
-    font-family: var(--mono);
-    font-size: 10.5px;
-    font-weight: 700;
-    padding: 5px 8px;
-    border-radius: 7px;
-    cursor: pointer;
-    transition: all 0.15s;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    white-space: nowrap;
-  }
-  .pill-btn:hover { border-color: var(--border-bright); color: var(--text-main); }
-  .pill-btn.on {
-    color: #e9d5ff;
-    background: rgba(167,139,250,0.16);
-    border-color: rgba(167,139,250,0.55);
-  }
-  .pill-btn.shake-on {
-    color: #fde68a;
-    background: rgba(245,158,11,0.14);
-    border-color: rgba(245,158,11,0.48);
-  }
-  .pill-btn.sfx-on {
-    color: #a7f3d0;
-    background: rgba(52,211,153,0.14);
-    border-color: rgba(52,211,153,0.48);
-  }
-  .fps-badge {
-    font-family: var(--mono);
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--emerald);
-    background: rgba(52,211,153,0.08);
-    border: 1px solid rgba(52,211,153,0.28);
-    padding: 5px 8px;
-    border-radius: 6px;
-    min-width: 64px;
-    text-align: center;
-  }
-
-  /* ================= ARENA VIEWPORT ================= */
-  .viewport {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    background:
-      radial-gradient(circle at 50% 45%, #0c1524 0%, #060a10 72%);
-    overflow: hidden;
-    padding: 10px 14px;
-  }
-  .canvas-frame {
-    position: relative;
-    flex-shrink: 0;
-    border-radius: 10px;
-    border: 1px solid #1f3250;
-    box-shadow:
-      0 20px 60px rgba(0,0,0,0.7),
-      0 0 0 1px rgba(56,189,248,0.08),
-      inset 0 0 36px rgba(0,0,0,0.6);
-    overflow: hidden;
-    background: #070c14;
-  }
-
-  /* Bottom Replay Scrubber Bar (below .canvas-frame, 36px height) */
-  .replay-bar {
-    height: 36px;
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0 9px;
-    background: linear-gradient(180deg, #0e1625 0%, #090f1a 100%);
-    border: 1px solid var(--border-dim);
-    border-radius: 8px;
-    box-shadow: 0 6px 20px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.04);
-    font-family: var(--mono);
-    font-size: 10px;
-    overflow: hidden;
-  }
-  .replay-bar.replay-active {
-    border-color: rgba(245, 158, 11, 0.65);
-    box-shadow: 0 6px 22px rgba(0,0,0,0.5), 0 0 12px rgba(245, 158, 11, 0.14);
-  }
-  .replay-bar.human-locked {
-    border-color: rgba(56, 189, 248, 0.45);
-  }
-  .replay-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 3px 7px;
-    border-radius: 5px;
-    font-size: 9.5px;
-    font-weight: 800;
-    letter-spacing: 0.06em;
-    white-space: nowrap;
-    flex-shrink: 0;
-    background: rgba(52, 211, 153, 0.14);
-    border: 1px solid rgba(52, 211, 153, 0.45);
-    color: #a7f3d0;
-  }
-  .replay-badge::before {
-    content: "";
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--emerald);
-    box-shadow: 0 0 6px var(--emerald);
-  }
-  .replay-badge.replay {
-    background: rgba(245, 158, 11, 0.18);
-    border-color: rgba(245, 158, 11, 0.65);
-    color: #fde68a;
-  }
-  .replay-badge.replay::before {
-    background: var(--amber);
-    box-shadow: 0 0 6px var(--amber);
-  }
-  .replay-badge.human {
-    background: rgba(56, 189, 248, 0.16);
-    border-color: rgba(56, 189, 248, 0.55);
-    color: #bae6fd;
-  }
-  .replay-badge.human::before {
-    background: var(--blue);
-    box-shadow: 0 0 6px var(--blue);
-  }
-  .replay-btn {
-    background: #0a101b;
-    border: 1px solid var(--border-dim);
-    color: var(--text-main);
-    font-family: var(--mono);
-    font-size: 10px;
-    font-weight: 700;
-    padding: 3px 6px;
-    height: 24px;
-    border-radius: 5px;
-    cursor: pointer;
-    white-space: nowrap;
-    flex-shrink: 0;
-    transition: all 0.12s;
-  }
-  .replay-btn:hover:not(:disabled) {
-    background: #152238;
-    border-color: var(--border-bright);
-  }
-  .replay-btn:disabled {
-    opacity: 0.36;
-    cursor: not-allowed;
-  }
-  .replay-btn.active {
-    background: rgba(245, 158, 11, 0.20);
-    border-color: rgba(245, 158, 11, 0.72);
-    color: #fde68a;
-  }
-  .replay-btn.live-btn {
-    color: #a7f3d0;
-    border-color: rgba(52, 211, 153, 0.42);
-    background: rgba(16, 185, 129, 0.10);
-  }
-  .replay-btn.live-btn.pulse {
-    background: rgba(245, 158, 11, 0.22);
-    border-color: rgba(245, 158, 11, 0.8);
-    color: #fef08a;
-  }
-  .replay-track-wrap {
-    position: relative;
-    flex: 1;
-    min-width: 80px;
-    height: 24px;
-    display: flex;
-    align-items: center;
-  }
-  .replay-ticks {
-    position: absolute;
-    left: 6px;
-    right: 6px;
-    top: 3px;
-    bottom: 3px;
-    pointer-events: none;
-    z-index: 2;
-  }
-  .replay-tick {
-    position: absolute;
-    top: 0;
-    width: 2px;
-    height: 100%;
-    border-radius: 1px;
-    transform: translateX(-50%);
-    opacity: 0.92;
-  }
-  #replaySlider {
-    position: relative;
-    z-index: 3;
-    width: 100%;
-    margin: 0;
-    height: 18px;
-    background: transparent;
-    -webkit-appearance: none;
-    appearance: none;
-    cursor: pointer;
-  }
-  #replaySlider:disabled {
-    opacity: 0.35;
-    cursor: not-allowed;
-  }
-  #replaySlider::-webkit-slider-runnable-track {
-    height: 6px;
-    border-radius: 3px;
-    background: rgba(30, 45, 71, 0.92);
-    border: 1px solid rgba(56, 189, 248, 0.24);
-  }
-  #replaySlider::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 12px;
-    height: 16px;
-    border-radius: 3px;
-    background: #38bdf8;
-    border: 1px solid #e0f2fe;
-    margin-top: -6px;
-    box-shadow: 0 0 8px rgba(56, 189, 248, 0.6);
-  }
-  .replay-bar.replay-active #replaySlider::-webkit-slider-thumb {
-    background: #f59e0b;
-    border-color: #fef3c7;
-    box-shadow: 0 0 8px rgba(245, 158, 11, 0.7);
-  }
-  #replaySlider::-moz-range-track {
-    height: 6px;
-    border-radius: 3px;
-    background: rgba(30, 45, 71, 0.92);
-    border: 1px solid rgba(56, 189, 248, 0.24);
-  }
-  #replaySlider::-moz-range-thumb {
-    width: 12px;
-    height: 16px;
-    border-radius: 3px;
-    background: #38bdf8;
-    border: 1px solid #e0f2fe;
-  }
-  .replay-time {
-    font-family: var(--mono);
-    font-size: 10px;
-    font-weight: 700;
-    color: var(--text-muted);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-    flex-shrink: 0;
-    min-width: 92px;
-    text-align: right;
-  }
-  .canvas-frame.human-active {
-    border-color: rgba(56,189,248,0.85);
-    box-shadow:
-      0 20px 60px rgba(0,0,0,0.75),
-      0 0 28px rgba(56,189,248,0.22);
-    cursor: crosshair;
-  }
-  #arenaCanvas {
-    display: block;
-  }
-  #arenaCanvas3D {
-    display: none;
-    width: 100%;
-    height: 100%;
-  }
-  .canvas-frame.mode-25d #arenaCanvas3D {
-    display: block;
-  }
-  .canvas-frame.mode-25d #arenaCanvas {
-    position: absolute;
-    bottom: 12px;
-    left: 12px;
-    width: 210px !important;
-    height: 210px !important;
-    border: 1px solid rgba(56, 189, 248, 0.45);
-    border-radius: 8px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
-    cursor: pointer;
-    z-index: 12;
-    transition: border-color 0.15s, box-shadow 0.15s;
-  }
-  .canvas-frame.mode-25d #arenaCanvas:hover {
-    border-color: rgba(56, 189, 248, 0.9);
-    box-shadow: 0 8px 28px rgba(14, 165, 233, 0.35);
-  }
-  .pip-badge {
-    display: none;
-    position: absolute;
-    bottom: 18px;
-    left: 18px;
-    z-index: 13;
-    pointer-events: none;
-    font-family: var(--mono);
-    font-size: 9.5px;
-    font-weight: 800;
-    letter-spacing: 0.06em;
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: rgba(6, 10, 18, 0.86);
-    border: 1px solid rgba(56, 189, 248, 0.55);
-    color: #7dd3fc;
-    opacity: 0.68;
-    transition: opacity 0.15s, background 0.15s;
-  }
-  .canvas-frame.mode-25d .pip-badge {
-    display: block;
-  }
-  .canvas-frame.mode-25d #arenaCanvas:hover + .pip-badge {
-    opacity: 1;
-    background: rgba(14, 165, 233, 0.28);
-  }
-
-  /* Live Broadcast Event Ticker (Top-Right Overlay) */
-  .event-ticker {
-    position: absolute;
-    top: 12px;
-    right: 12px;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 6px;
-    pointer-events: none;
-    z-index: 8;
-  }
-  .ticker-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 10px;
-    border-radius: 6px;
-    background: rgba(7, 12, 22, 0.80);
-    border: 1px solid rgba(148, 163, 184, 0.36);
-    backdrop-filter: blur(6px);
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-    font-family: var(--mono);
-    font-size: 10.5px;
-    font-weight: 800;
-    letter-spacing: 0.06em;
-    color: #f1f5f9;
-    white-space: nowrap;
-    animation: tickerLife 3.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-  }
-  .ticker-pill .ticker-tag {
-    padding: 1px 5px;
-    border-radius: 3px;
-    font-size: 9.5px;
-    font-weight: 900;
-    letter-spacing: 0.08em;
-  }
-  .ticker-pill.breach { border-color: rgba(249, 115, 22, 0.65); color: #fed7aa; }
-  .ticker-pill.breach .ticker-tag { background: rgba(217, 119, 6, 0.35); color: #fdba74; }
-  .ticker-pill.dink { border-color: rgba(186, 230, 253, 0.72); color: #f8fafc; }
-  .ticker-pill.dink .ticker-tag { background: rgba(148, 163, 184, 0.32); color: #ffffff; }
-  .ticker-pill.flank { border-color: rgba(251, 191, 36, 0.72); color: #fef3c7; }
-  .ticker-pill.flank .ticker-tag { background: rgba(245, 158, 11, 0.34); color: #fde047; }
-  .ticker-pill.elim-blue { border-color: rgba(56, 189, 248, 0.65); color: #e0f2fe; }
-  .ticker-pill.elim-blue .ticker-tag { background: rgba(14, 165, 233, 0.32); color: #7dd3fc; }
-  .ticker-pill.elim-red { border-color: rgba(251, 113, 133, 0.65); color: #ffe4e6; }
-  .ticker-pill.elim-red .ticker-tag { background: rgba(225, 29, 72, 0.32); color: #fda4af; }
-  .ticker-pill.flash { border-color: rgba(248, 250, 252, 0.78); color: #ffffff; }
-  .ticker-pill.flash .ticker-tag { background: rgba(255, 255, 255, 0.22); color: #ffffff; }
-  .ticker-pill.heal { border-color: rgba(52, 211, 153, 0.65); color: #d1fae5; }
-  .ticker-pill.heal .ticker-tag { background: rgba(16, 185, 129, 0.30); color: #6ee7b7; }
-  .ticker-pill.shield { border-color: rgba(56, 189, 248, 0.78); color: #e0f2fe; }
-  .ticker-pill.shield .ticker-tag { background: rgba(14, 165, 233, 0.34); color: #fde047; }
-  @keyframes tickerLife {
-    0% { opacity: 0; transform: translateX(14px) scale(0.96); }
-    8% { opacity: 1; transform: translateX(0) scale(1); }
-    78% { opacity: 1; transform: translateX(0) scale(1); }
-    100% { opacity: 0; transform: translateY(-6px) scale(0.98); }
-  }
-
-  /* Subtle Non-Blocking Viewer Toast */
-  .viewer-toast {
-    position: absolute;
-    bottom: 14px;
-    right: 14px;
-    max-width: 340px;
-    background: rgba(12, 19, 34, 0.92);
-    border: 1px solid rgba(245, 158, 11, 0.62);
-    color: #fde68a;
-    padding: 7px 12px;
-    border-radius: 8px;
-    font-family: var(--mono);
-    font-size: 11px;
-    font-weight: 700;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
-    backdrop-filter: blur(6px);
-    opacity: 0;
-    transform: translateY(8px);
-    pointer-events: none;
-    transition: opacity 0.2s, transform 0.2s;
-    z-index: 15;
-  }
-  .viewer-toast.visible {
-    opacity: 1;
-    transform: translateY(0);
-  }
-
-  /* Floating Top-Left Arena Badges */
-  .sound-hint {
-    position: absolute;
-    left: 50%;
-    bottom: 18px;
-    transform: translateX(-50%);
-    z-index: 6;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 16px;
-    border-radius: 999px;
-    border: 1px solid #3fd28f;
-    background: rgba(10, 16, 27, 0.92);
-    color: #d9f7e8;
-    font-family: var(--mono);
-    font-size: 12px;
-    font-weight: 700;
-    cursor: pointer;
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-  }
-  .sound-hint::before {
-    content: "";
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: #3fd28f;
-  }
-  .sound-hint[hidden] {
-    display: none;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .sound-hint::before {
-      animation: soundHintPulse 1.4s ease-in-out infinite;
-    }
-    @keyframes soundHintPulse {
-      50% { opacity: 0.25; }
-    }
-  }
-  .arena-meta {
-    position: absolute;
-    top: 12px;
-    left: 12px;
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-    pointer-events: none;
-    z-index: 5;
-  }
-  .meta-chip {
-    font-family: var(--mono);
-    font-size: 10.5px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    padding: 4px 8px;
-    border-radius: 5px;
-    background: rgba(7, 11, 18, 0.82);
-    border: 1px solid rgba(46, 69, 104, 0.65);
-    color: var(--text-main);
-    backdrop-filter: blur(4px);
-  }
-  .meta-chip.accent { color: var(--amber); border-color: rgba(245,158,11,0.5); }
-  .meta-chip.live-dot::before {
-    content: "";
-    display: inline-block;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--emerald);
-    margin-right: 6px;
-    box-shadow: 0 0 6px var(--emerald);
-  }
-  .meta-chip.offline::before {
-    background: var(--red);
-    box-shadow: 0 0 6px var(--red);
-  }
-
-  /* Human Controls Bar */
-  .human-hud {
-    position: absolute;
-    bottom: 12px;
-    left: 50%;
-    transform: translateX(-50%);
-    background: rgba(8, 14, 24, 0.92);
-    border: 1px solid rgba(56,189,248,0.65);
-    border-radius: 9px;
-    padding: 6px 11px;
-    display: none;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    max-width: calc(100% - 20px);
-    gap: 8px;
-    font-family: var(--mono);
-    font-size: 10.5px;
-    color: #e0f2fe;
-    box-shadow: 0 8px 30px rgba(0,0,0,0.6), 0 0 18px rgba(56,189,248,0.22);
-    backdrop-filter: blur(6px);
-    pointer-events: none;
-    z-index: 6;
-    white-space: nowrap;
-  }
-  .human-hud.visible { display: flex; }
-  .kbd {
-    display: inline-block;
-    padding: 1px 5px;
-    border-radius: 4px;
-    background: rgba(56,189,248,0.18);
-    border: 1px solid rgba(56,189,248,0.5);
-    color: #7dd3fc;
-    font-weight: 700;
-    margin-right: 3px;
-  }
-  .kbd.active-stance {
-    background: rgba(52,211,153,0.28);
-    border-color: rgba(52,211,153,0.85);
-    color: #a7f3d0;
-  }
-  .human-armor-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 7px;
-    border-radius: 5px;
-    background: rgba(59,130,246,0.16);
-    border: 1px solid rgba(96,165,250,0.52);
-    color: #bfdbfe;
-    font-weight: 800;
-    letter-spacing: 0.04em;
-  }
-  .human-armor-pill.no-helm {
-    border-color: rgba(148,163,184,0.38);
-    color: #94a3b8;
-  }
-  .human-shield-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 7px;
-    border-radius: 5px;
-    background: rgba(14,165,233,0.20);
-    border: 1px solid rgba(56,189,248,0.72);
-    color: #bae6fd;
-    font-weight: 800;
-    letter-spacing: 0.04em;
-  }
-  .human-shield-pill.down {
-    background: rgba(15,23,42,0.55);
-    border-color: rgba(100,116,139,0.55);
-    color: #94a3b8;
-  }
-  .human-shield-pill.broken {
-    background: rgba(127,29,29,0.28);
-    border-color: rgba(248,113,113,0.55);
-    color: #fca5a5;
-  }
-  .human-ammo-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 2px 8px;
-    border-radius: 5px;
-    background: rgba(56,189,248,0.14);
-    border: 1px solid rgba(56,189,248,0.45);
-    color: #e0f2fe;
-    font-weight: 800;
-    letter-spacing: 0.04em;
-  }
-  .human-ammo-pill.low {
-    background: rgba(245,158,11,0.18);
-    border-color: rgba(245,158,11,0.65);
-    color: #fde68a;
-  }
-  .human-ammo-pill.reloading {
-    background: rgba(245,158,11,0.24);
-    border-color: rgba(251,191,36,0.85);
-    color: #fef08a;
-    animation: pulseText 0.45s infinite alternate;
-  }
-
-  /* Round End Broadcast Banner */
-  .round-banner {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%) scale(0.95);
-    padding: 16px 32px;
-    border-radius: 12px;
-    background: rgba(7, 11, 19, 0.92);
-    border: 2px solid var(--blue);
-    text-align: center;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.2s, transform 0.2s;
-    z-index: 10;
-    backdrop-filter: blur(8px);
-    box-shadow: 0 14px 45px rgba(0,0,0,0.8);
-  }
-  .round-banner.visible {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
-  }
-  .round-banner.red { border-color: var(--red); }
-  .round-banner.draw { border-color: var(--amber); }
-  .round-banner-title {
-    font-family: var(--mono);
-    font-size: 20px;
-    font-weight: 900;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-  }
-  .round-banner-sub {
-    margin-top: 4px;
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--text-muted);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-
-  /* Engine Error Toast */
-  .engine-banner {
-    position: absolute;
-    bottom: 14px;
-    left: 14px;
-    right: 14px;
-    background: rgba(127, 29, 29, 0.92);
-    border: 1px solid rgba(248, 113, 113, 0.7);
-    color: #fee2e2;
-    padding: 10px 14px;
-    border-radius: 8px;
-    font-family: var(--mono);
-    font-size: 12px;
-    display: none;
-    z-index: 12;
-  }
-  .engine-banner.visible { display: block; }
-
-  /* ================= RIGHT SIDEBAR ================= */
-  .sidebar {
-    background: var(--bg-panel);
-    border-left: 1px solid var(--border-dim);
-    display: flex;
-    flex-direction: column;
-    overflow-y: auto;
-    padding: 9px 10px;
-    gap: 8px;
-  }
-  .sidebar::-webkit-scrollbar { width: 6px; }
-  .sidebar::-webkit-scrollbar-track { background: transparent; }
-  .sidebar::-webkit-scrollbar-thumb { background: #1e2d47; border-radius: 3px; }
-
-  .section {
-    background: var(--bg-card);
-    border: 1px solid var(--border-dim);
-    border-radius: 9px;
-    padding: 8px 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .section-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-family: var(--mono);
-    font-size: 10.5px;
-    font-weight: 800;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-    color: var(--text-muted);
-  }
-
-  /* Compact Pre-Allocated Squad Roster */
-  .roster-head-right {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-  }
-  .follow-chip {
-    background: rgba(250, 204, 21, 0.16);
-    border: 1px solid rgba(250, 204, 21, 0.72);
-    color: #fef08a;
-    font-family: var(--mono);
-    font-size: 9px;
-    font-weight: 800;
-    letter-spacing: 0.04em;
-    padding: 1px 6px;
-    border-radius: 4px;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .follow-chip:hover {
-    background: rgba(250, 204, 21, 0.28);
-  }
-  #rosterSection.collapsed .roster-grid {
-    display: none;
-  }
-  .roster-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 5px;
-  }
-  .roster-col {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-  }
-  .roster-row {
-    height: 22px;
-    display: grid;
-    grid-template-columns: 16px 24px 1fr 28px;
-    align-items: center;
-    gap: 4px;
-    padding: 0 4px;
-    border-radius: 5px;
-    background: #080d16;
-    border: 1px solid rgba(28, 42, 66, 0.85);
-    cursor: pointer;
-    font-family: var(--mono);
-    font-size: 9.5px;
-    transition: border-color 0.12s, background 0.12s, opacity 0.12s;
-  }
-  .roster-row:hover {
-    background: #111c2f;
-    border-color: var(--border-bright);
-  }
-  .roster-row.team-blue { border-left: 2px solid var(--blue); }
-  .roster-row.team-red { border-left: 2px solid var(--red); }
-  .roster-row.followed {
-    border-color: #facc15;
-    background: rgba(250, 204, 21, 0.12);
-    box-shadow: inset 0 0 0 1px rgba(250, 204, 21, 0.35);
-  }
-  .roster-row.is-human {
-    border-color: rgba(56, 189, 248, 0.85);
-    background: rgba(56, 189, 248, 0.12);
-  }
-  .roster-row.kia {
-    opacity: 0.42;
-  }
-  .roster-role {
-    display: grid;
-    place-items: center;
-    width: 15px;
-    height: 15px;
-    border-radius: 3px;
-    font-size: 9px;
-    font-weight: 900;
-    color: #fff;
-  }
-  .roster-row.team-blue .roster-role { background: rgba(2, 132, 199, 0.72); }
-  .roster-row.team-red .roster-role { background: rgba(225, 29, 72, 0.72); }
-  .roster-weap {
-    font-size: 8.5px;
-    font-weight: 800;
-    color: var(--text-muted);
-    letter-spacing: 0.02em;
-    text-align: center;
-  }
-  .roster-bar-wrap {
-    position: relative;
-    height: 8px;
-    background: #04070d;
-    border-radius: 2px;
-    overflow: hidden;
-    border: 1px solid rgba(46, 69, 104, 0.45);
-  }
-  .roster-hp-fill {
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    width: 100%;
-    background: #34d399;
-  }
-  .roster-arm-fill {
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    height: 2px;
-    width: 0%;
-    background: #60a5fa;
-  }
-  .roster-shd-fill {
-    position: absolute;
-    left: 0;
-    top: 0;
-    height: 2px;
-    width: 0%;
-    background: #38bdf8;
-  }
-  .roster-status {
-    font-size: 8.5px;
-    font-weight: 800;
-    text-align: right;
-    color: var(--text-dim);
-    white-space: nowrap;
-  }
-  .roster-status.st-bld { color: #ffffff; }
-  .roster-status.st-rld { color: #fde047; }
-  .roster-status.st-shd { color: #7dd3fc; }
-  .roster-status.st-heal { color: #6ee7b7; }
-  .roster-status.st-kia { color: #f87171; }
-
-  /* Drop-In Hero Button */
-  .dropin-btn {
-    width: 100%;
-    padding: 9px 10px;
-    border-radius: 8px;
-    border: 1px solid rgba(56,189,248,0.55);
-    background: linear-gradient(135deg, rgba(14,165,233,0.22), rgba(56,189,248,0.08));
-    color: #e0f2fe;
-    font-family: var(--mono);
-    font-size: 12px;
-    font-weight: 800;
-    letter-spacing: 0.04em;
-    cursor: pointer;
-    transition: all 0.16s;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    box-shadow: 0 4px 16px rgba(14,165,233,0.14);
-  }
-  .dropin-btn:hover {
-    background: linear-gradient(135deg, rgba(14,165,233,0.34), rgba(56,189,248,0.14));
-    border-color: var(--blue);
-    transform: translateY(-1px);
-  }
-  .dropin-btn.active {
-    background: linear-gradient(135deg, rgba(16,185,129,0.28), rgba(56,189,248,0.22));
-    border-color: var(--emerald);
-    color: #ecfdf5;
-    box-shadow: 0 0 20px rgba(52,211,153,0.28);
-  }
-
-  /* Playback & Seed Row */
-  .btn-row {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
-  }
-  .ctrl-btn {
-    background: #0a101b;
-    border: 1px solid var(--border-dim);
-    color: var(--text-main);
-    font-family: var(--mono);
-    font-size: 11px;
-    font-weight: 700;
-    padding: 7px 6px;
-    border-radius: 6px;
-    cursor: pointer;
-    transition: all 0.14s;
-  }
-  .ctrl-btn:hover { background: #131f33; border-color: var(--border-bright); }
-  .ctrl-btn.active {
-    border-color: var(--amber);
-    color: #fde68a;
-    background: rgba(245,158,11,0.14);
-  }
-  .speed-wrap {
-    display: flex;
-    align-items: stretch;
-    gap: 5px;
-  }
-  .speed-row {
-    flex: 1;
-    display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    gap: 4px;
-  }
-  .speed-btn {
-    background: #080d16;
-    border: 1px solid var(--border-dim);
-    color: var(--text-muted);
-    font-family: var(--mono);
-    font-size: 10.5px;
-    font-weight: 700;
-    padding: 4px 0;
-    border-radius: 5px;
-    cursor: pointer;
-  }
-  .speed-btn:hover { color: var(--text-main); }
-  .speed-btn.active {
-    background: rgba(56,189,248,0.18);
-    border-color: rgba(56,189,248,0.55);
-    color: #e0f2fe;
-  }
-  .clutch-btn {
-    background: #080d16;
-    border: 1px solid var(--border-dim);
-    color: var(--text-muted);
-    font-family: var(--mono);
-    font-size: 10px;
-    font-weight: 700;
-    padding: 4px 7px;
-    border-radius: 5px;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: all 0.15s;
-  }
-  .clutch-btn:hover { color: var(--text-main); border-color: var(--border-bright); }
-  .clutch-btn.active {
-    background: rgba(167, 139, 250, 0.18);
-    border-color: rgba(167, 139, 250, 0.6);
-    color: #e9d5ff;
-  }
-  .clutch-btn.triggered {
-    background: rgba(245, 158, 11, 0.28);
-    border-color: rgba(251, 191, 36, 0.9);
-    color: #fef08a;
-    box-shadow: 0 0 12px rgba(245, 158, 11, 0.45);
-  }
-
-  /* Controller Selects */
-  .select-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-  }
-  .field label {
-    display: block;
-    font-family: var(--mono);
-    font-size: 10px;
-    font-weight: 700;
-    margin-bottom: 4px;
-    letter-spacing: 0.06em;
-  }
-  .field label.blue { color: var(--blue); }
-  .field label.red { color: var(--red); }
-  .field select {
-    width: 100%;
-    background: #080d16;
-    border: 1px solid var(--border-dim);
-    color: var(--text-main);
-    font-family: var(--mono);
-    font-size: 11px;
-    padding: 6px 7px;
-    border-radius: 6px;
-    outline: none;
-    cursor: pointer;
-  }
-  .field select:focus { border-color: var(--blue); }
-  .mini-icon-btn {
-    background: transparent;
-    border: 1px solid var(--border-dim);
-    color: var(--text-muted);
-    font-family: var(--mono);
-    font-size: 10px;
-    padding: 2px 6px;
-    border-radius: 4px;
-    cursor: pointer;
-  }
-  .mini-icon-btn:hover { color: var(--text-main); border-color: var(--border-bright); }
-
-  /* PoE Map-Modifier Cards */
-  .preset-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 6px;
-  }
-  .preset-card {
-    text-align: left;
-    background: #0a101c;
-    border: 1px solid var(--border-dim);
-    border-radius: 7px;
-    padding: 7px 8px;
-    cursor: pointer;
-    transition: all 0.14s;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
-  .preset-card:hover {
-    background: var(--bg-card-hover);
-    border-color: var(--border-bright);
-  }
-  .preset-card.active {
-    background: linear-gradient(145deg, rgba(245,158,11,0.18), rgba(56,189,248,0.10));
-    border-color: rgba(245,158,11,0.78);
-    box-shadow: 0 0 12px rgba(245,158,11,0.18);
-  }
-  .preset-name {
-    font-size: 11.5px;
-    font-weight: 700;
-    color: #f1f5f9;
-    line-height: 1.15;
-  }
-  .preset-proto {
-    font-family: var(--mono);
-    font-size: 9px;
-    color: var(--amber);
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-  }
-  .preset-desc {
-    font-size: 10px;
-    color: var(--text-muted);
-    line-height: 1.3;
-    background: #080d16;
-    border: 1px solid rgba(28,42,66,0.7);
-    border-radius: 6px;
-    padding: 6px 8px;
-  }
-
-  /* Telemetry Grid */
-  .telem-grid {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 5px;
-  }
-  .telem-tile {
-    background: #080d16;
-    border: 1px solid var(--border-dim);
-    border-radius: 6px;
-    padding: 5px 6px;
-  }
-  .telem-val {
-    font-family: var(--mono);
-    font-size: 14px;
-    font-weight: 800;
-    color: #f8fafc;
-  }
-  .telem-val.amber { color: var(--amber); }
-  .telem-val.cyan { color: var(--blue); }
-  .telem-val.green { color: var(--emerald); }
-  .telem-val.red { color: var(--red); }
-  .telem-lbl {
-    font-family: var(--mono);
-    font-size: 8.5px;
-    color: var(--text-dim);
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    margin-top: 2px;
-  }
-
-  /* Site Progress Bars */
-  .prog-row {
-    display: grid;
-    grid-template-columns: 54px 1fr 34px;
-    align-items: center;
-    gap: 7px;
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--text-muted);
-  }
-  .prog-track {
-    height: 6px;
-    border-radius: 3px;
-    background: #070b12;
-    border: 1px solid var(--border-dim);
-    overflow: hidden;
-  }
-  .prog-fill {
-    height: 100%;
-    width: 0%;
-    transition: width 0.08s linear;
-  }
-  .prog-fill.site { background: linear-gradient(90deg, #0ea5e9, #f59e0b); }
-  .prog-fill.defuse { background: linear-gradient(90deg, #34d399, #38bdf8); }
-
-  /* Killfeed */
-  .event-log {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    max-height: 76px;
-    overflow: hidden;
-  }
-  .log-line {
-    font-family: var(--mono);
-    font-size: 10px;
-    color: var(--text-muted);
-    background: #080d16;
-    border-left: 2px solid var(--border-bright);
-    padding: 3px 6px;
-    border-radius: 0 4px 4px 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .log-line.flank { border-left-color: var(--amber); color: #fde68a; }
-  .log-line.kill-blue { border-left-color: var(--red); color: #fecdd3; }
-  .log-line.kill-red { border-left-color: var(--blue); color: #bae6fd; }
-  .log-line.armed { border-left-color: #ef4444; color: #fca5a5; }
-  .log-line.dink { border-left-color: #e2e8f0; color: #f8fafc; }
-  .log-line.breach { border-left-color: #d97706; color: #fed7aa; }
-  .log-line.flash { border-left-color: #ffffff; color: #f8fafc; }
-  .log-line.heal { border-left-color: var(--emerald); color: #a7f3d0; }
-  .log-line.shield { border-left-color: var(--blue); color: #bae6fd; }
-
-  /* System-2 Tactical Coach Card */
-  .coach-team-seg {
-    display: inline-flex;
-    background: #070b12;
-    border: 1px solid var(--border-dim);
-    border-radius: 5px;
-    padding: 1px;
-    gap: 2px;
-  }
-  .coach-team-btn {
-    background: transparent;
-    border: none;
-    color: var(--text-dim);
-    font-family: var(--mono);
-    font-size: 9px;
-    font-weight: 800;
-    letter-spacing: 0.05em;
-    padding: 2px 6px;
-    border-radius: 4px;
-    cursor: pointer;
-    transition: all 0.12s;
-  }
-  .coach-team-btn:hover { color: var(--text-main); }
-  .coach-team-btn.active-blue {
-    background: rgba(56, 189, 248, 0.20);
-    color: #e0f2fe;
-    box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.55);
-  }
-  .coach-team-btn.active-red {
-    background: rgba(251, 113, 133, 0.20);
-    color: #ffe4e6;
-    box-shadow: inset 0 0 0 1px rgba(251, 113, 133, 0.55);
-  }
-  .coach-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .coach-chip {
-    background: #080d16;
-    border: 1px solid var(--border-dim);
-    color: var(--text-muted);
-    font-family: var(--mono);
-    font-size: 9px;
-    font-weight: 700;
-    padding: 3px 6px;
-    border-radius: 5px;
-    cursor: pointer;
-    transition: all 0.12s;
-    white-space: nowrap;
-  }
-  .coach-chip:hover {
-    background: #132036;
-    border-color: var(--border-bright);
-    color: var(--text-main);
-  }
-  .coach-chip.active {
-    background: rgba(167, 139, 250, 0.18);
-    border-color: rgba(167, 139, 250, 0.65);
-    color: #ede9fe;
-  }
-  .coach-input-row {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-  #coachInput {
-    flex: 1;
-    min-width: 0;
-    background: #080d16;
-    border: 1px solid var(--border-dim);
-    color: var(--text-main);
-    font-family: var(--mono);
-    font-size: 10px;
-    padding: 5px 7px;
-    border-radius: 5px;
-    outline: none;
-    user-select: text;
-  }
-  #coachInput:focus {
-    border-color: var(--blue);
-    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
-  }
-  #coachInput::placeholder { color: var(--text-dim); }
-  .coach-send-btn, .coach-reset-btn {
-    background: #0d1626;
-    border: 1px solid var(--border-dim);
-    color: var(--text-main);
-    font-family: var(--mono);
-    font-size: 10px;
-    font-weight: 800;
-    padding: 5px 8px;
-    border-radius: 5px;
-    cursor: pointer;
-    transition: all 0.12s;
-    flex-shrink: 0;
-  }
-  .coach-send-btn {
-    background: rgba(56, 189, 248, 0.14);
-    border-color: rgba(56, 189, 248, 0.45);
-    color: #bae6fd;
-  }
-  .coach-send-btn:hover {
-    background: rgba(56, 189, 248, 0.26);
-    border-color: var(--blue);
-  }
-  .coach-reset-btn {
-    padding: 5px 7px;
-    color: var(--text-muted);
-  }
-  .coach-reset-btn:hover {
-    border-color: rgba(251, 113, 133, 0.55);
-    color: #fecdd3;
-    background: rgba(225, 29, 72, 0.14);
-  }
-  .coach-active-row {
-    font-family: var(--mono);
-    font-size: 9.5px;
-    font-weight: 700;
-    color: var(--text-dim);
-    background: #080d16;
-    border: 1px solid rgba(28, 42, 66, 0.75);
-    border-left: 2px solid var(--border-bright);
-    border-radius: 5px;
-    padding: 3px 6px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .coach-active-row.has-directive.team-blue {
-    color: #bae6fd;
-    border-left-color: var(--blue);
-    background: rgba(14, 165, 233, 0.08);
-  }
-  .coach-active-row.has-directive.team-red {
-    color: #fecdd3;
-    border-left-color: var(--red);
-    background: rgba(225, 29, 72, 0.08);
-  }
-  .coach-axes {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
-  .coach-axis-row {
-    display: grid;
-    grid-template-columns: 64px 1fr 34px;
-    align-items: center;
-    gap: 6px;
-    font-family: var(--mono);
-    font-size: 9px;
-    color: var(--text-muted);
-  }
-  .coach-axis-lbl {
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    color: var(--text-muted);
-    white-space: nowrap;
-  }
-  .coach-axis-track {
-    position: relative;
-    height: 6px;
-    background: #070b12;
-    border: 1px solid var(--border-dim);
-    border-radius: 3px;
-    overflow: hidden;
-  }
-  .coach-axis-zero {
-    position: absolute;
-    left: 50%;
-    top: 0;
-    bottom: 0;
-    width: 1px;
-    background: rgba(148, 163, 184, 0.45);
-    z-index: 2;
-  }
-  .coach-axis-fill {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 50%;
-    width: 0%;
-    border-radius: 2px;
-    transition: left 0.12s linear, width 0.12s linear;
-  }
-  .coach-axis-fill.pos { background: linear-gradient(90deg, #0ea5e9, #34d399); }
-  .coach-axis-fill.neg { background: linear-gradient(90deg, #fb7185, #f59e0b); }
-  .coach-axis-val {
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-    font-weight: 700;
-    color: var(--text-dim);
-  }
-  .coach-complaint {
-    font-family: var(--mono);
-    font-size: 9px;
-    color: var(--text-dim);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    padding-top: 1px;
-  }
-</style>
+<link rel="stylesheet" href="./static/ui/viewer.css" />
 <meta name="description" content="Autoplaying 5v5 tactical battles between the best self-play reinforcement-learning checkpoints of TactiSwarm 2D, replayed in the real browser viewer.">
 <script src="./static/static_replay_shim.js"></script>
-
-<style id="replayShimStyle">
-  #dropInBtn, #refreshCkptBtn, #coachSection, .section:has(#presetGrid) { display: none !important; }
-  #replayShimBanner {
-    display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; padding: 8px 10px;
-    border-radius: 8px; background: rgba(10, 16, 28, 0.88); border: 1px solid #2b4266;
-    color: #cfe0ff; font: 12px/1.45 system-ui, sans-serif;
-  }
-  #replayShimBanner .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-  #replayShimBanner .title { font-weight: 600; letter-spacing: 0.02em; }
-  #replayShimBanner b.blue { color: #6fb2ff; }
-  #replayShimBanner b.red { color: #ff7a7a; }
-  #replayShimBanner button {
-    background: #1b2a44; color: #cfe0ff; border: 1px solid #36507a; border-radius: 5px;
-    padding: 2px 8px; cursor: pointer; font: inherit;
-  }
-  #replayShimBanner a { color: #9fc3ff; }
-</style>
 </head>
 <body>
 <div class="app-shell">
   <!-- TOP BROADCAST HUD -->
   <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark">TS</div>
-      <div>
-        <div class="brand-title">TactiSwarm <span>// JEPA</span></div>
-        <div class="brand-sub" id="brandSub">60 FPS TACTICAL ARENA</div>
+    <div class="topbar-left">
+      <div class="brand">
+        <div class="brand-mark">TS</div>
+        <div class="brand-title">TactiSwarm</div>
       </div>
+      <button type="button" class="match-breadcrumb" id="matchBreadcrumb" data-live-only title="Outpost · Classic 5v5 · Seed #42">
+        <span class="bc-map" id="bcMapName">Outpost</span>
+        <span class="bc-sep">·</span>
+        <span class="bc-preset" id="bcPresetName">Classic 5v5</span>
+      </button>
+      <div class="showcase-stepper" data-showcase-only aria-label="Recorded Battle Switcher">
+        <button type="button" class="step-btn" id="showcasePrevBtn" data-showcase-prev aria-label="Previous battle" title="Previous battle">◀</button>
+        <span class="step-idx" id="showcaseIdx">1/1</span>
+        <button type="button" class="step-btn" id="showcaseNextBtn" data-showcase-next aria-label="Next battle" title="Next battle">▶</button>
+      </div>
+      <button type="button" class="showcase-matchup-btn" id="showcaseMatchupBtn" data-showcase-only title="Battle info &amp; credits">
+        <span data-k="matchup">Recorded AI battle</span><span class="caret">▾</span>
+      </button>
+      <button type="button" class="dropin-top-pill" id="dropInTopPill" data-live-only title="Click or press [Esc] to exit Human Drop-In">
+        <span class="dropin-dot"></span><span>BLUE #1</span><span class="kbd">ESC</span><span>Exit</span>
+      </button>
     </div>
 
     <div class="scoreboard">
@@ -1594,307 +54,479 @@
     </div>
 
     <div class="hud-controls">
+      <!-- 1. View Mode [2D | 2.5D] -->
       <div class="seg-group" id="renderModeGroup" title="Switch 2D Radar / 2.5D Isometric Diorama [V]">
-        <button class="seg-btn active" data-render="2d" id="btnMode2D">2D Radar</button>
-        <button class="seg-btn" data-render="2.5d" id="btnMode25D">2.5D Diorama [V]</button>
+        <button type="button" class="seg-btn active" data-render="2d" id="btnMode2D">2D</button>
+        <button type="button" class="seg-btn" data-render="2.5d" id="btnMode25D">2.5D</button>
       </div>
-      <div class="seg-group" title="Fog-of-War Camera Mode">
-        <button class="seg-btn active" data-view="xray">X-Ray</button>
-        <button class="seg-btn" data-view="blue">Blue Honest</button>
-        <button class="seg-btn" data-view="red">Red Honest</button>
+
+      <!-- 2. Fog-of-War Popover [FOW ▾] -->
+      <div class="popover-wrap">
+        <button type="button" class="topbar-btn" id="fowBtn" title="Fog-of-War Perspective [1 / 2 / 3]">
+          <span id="fowLabel">X-Ray</span><span class="caret">▾</span>
+        </button>
+        <div class="popover-panel" id="fowPopover" role="menu" hidden>
+          <div class="popover-title"><span>Fog of War</span><span>Keys 1–3</span></div>
+          <button type="button" class="popover-item fow-opt active" data-view="xray" role="menuitemradio" aria-checked="true">
+            <span>X-Ray (All)</span><span class="item-key">1</span>
+          </button>
+          <button type="button" class="popover-item fow-opt blue-mode" data-view="blue" role="menuitemradio" aria-checked="false">
+            <span>Blue Honest</span><span class="item-key">2</span>
+          </button>
+          <button type="button" class="popover-item fow-opt red-mode" data-view="red" role="menuitemradio" aria-checked="false">
+            <span>Red Honest</span><span class="item-key">3</span>
+          </button>
+        </div>
       </div>
-      <button class="pill-btn" id="ghostToggle" title="Toggle JEPA Belief Ghosts & Memory Overlay">
-        JEPA Ghosts
+
+      <!-- 3. Visual Layers Popover [Layers ▾] -->
+      <div class="popover-wrap">
+        <button type="button" class="topbar-btn" id="layersBtn" title="Visual Overlays &amp; Live FPS">
+          <span>Layers</span><span class="count-badge" id="layersCount">3</span><span class="caret">▾</span>
+        </button>
+        <div class="popover-panel" id="layersPopover" hidden>
+          <div class="popover-title"><span>Visual Overlays</span></div>
+          <button type="button" class="popover-item" id="ghostToggle" title="Toggle JEPA Belief Ghosts &amp; Memory Overlay" aria-pressed="false">
+            <span>JEPA Ghosts</span><span class="item-state" data-state>OFF</span>
+          </button>
+          <button type="button" class="popover-item" id="ringsToggle" title="Toggle acoustic sound rings (gunfire &amp; footstep noise circles)" aria-pressed="false">
+            <span>Sound Rings</span><span class="item-state" data-state>OFF</span>
+          </button>
+          <button type="button" class="popover-item on" id="radioToggle" title="Toggle Tactical Radio Callout Bubbles [B]" aria-pressed="true">
+            <span>Radio Bubbles</span><span class="item-key">B</span>
+          </button>
+          <button type="button" class="popover-item shake-on" id="shakeToggle" title="Toggle Damped Micro-Shake" aria-pressed="true">
+            <span>Camera Shake</span><span class="item-state" data-state>ON</span>
+          </button>
+          <button type="button" class="popover-item on" id="pipToggle" title="Toggle 2D PiP Minimap in 2.5D mode" aria-pressed="true">
+            <span>2D PiP Minimap</span><span class="item-state" data-state>ON</span>
+          </button>
+          <div class="popover-sep"></div>
+          <div class="popover-fps-row">
+            <span>Frame Rate</span>
+            <span class="fps-badge" id="fpsBadge">60 FPS</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. Unified Audio Split Control [🔊▾] -->
+      <div class="popover-wrap">
+        <div class="audio-split">
+          <button type="button" class="sfx-on" id="sfxToggle" aria-label="Toggle Sound" aria-pressed="true" title="Toggle Procedural WebAudio Tactical SFX [M]">
+            <svg class="icon-sfx-on" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            <svg class="icon-sfx-off" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          </button>
+          <button type="button" id="audioMenuBtn" aria-label="Audio Volume Settings" title="Volume &amp; Audio Status">▾</button>
+        </div>
+        <div class="popover-panel" id="audioPopover" hidden>
+          <div class="popover-title"><span>Audio &amp; Volume</span><span>Key M</span></div>
+          <label class="vol-ctl" title="Volume of all sounds">
+            <span>Volume</span>
+            <input type="range" id="sfxVolume" min="0" max="100" step="1" value="100" aria-label="Volume of all sounds">
+            <output id="sfxVolumeVal" for="sfxVolume">100%</output>
+          </label>
+          <div class="audio-status-line" id="audioStatusLine">Click speaker to enable sound</div>
+        </div>
+      </div>
+
+      <!-- 5. Inspector Drawer Toggle [Panel] -->
+      <button type="button" class="topbar-btn active" id="panelToggleBtn" title="Toggle Inspector Panel [I]" aria-expanded="true">
+        <span id="panelToggleLabel">Panel</span><span class="coach-dot" id="panelCoachDot" hidden></span>
       </button>
-      <button class="pill-btn" id="ringsToggle" title="Toggle acoustic sound rings (gunfire & footstep noise circles)">Rings</button>
-      <button class="pill-btn on" id="radioToggle" title="Toggle Tactical Radio Callout Bubbles [B]">Radio [B]</button>
-      <button class="pill-btn shake-on" id="shakeToggle" title="Toggle Damped Micro-Shake">
-        Shake
-      </button>
-      <button class="pill-btn sfx-on" id="sfxToggle" title="Toggle Procedural WebAudio Tactical SFX">
-        SFX ON
-      </button>
-      <div class="fps-badge" id="fpsBadge">60 FPS</div>
+
+      <!-- 6. Quick Reference & Guide [?] -->
+      <button type="button" class="topbar-btn icon-only" id="helpBtn" aria-label="Keyboard Shortcuts and Guide" title="Shortcuts &amp; Mechanics Guide [?]">?</button>
     </div>
   </header>
 
   <!-- CENTER ARENA VIEWPORT -->
   <main class="viewport" id="viewport">
-    <div class="canvas-frame" id="canvasFrame">
+    <div class="arena-stage" id="arenaStage">
+      <div class="canvas-frame" id="canvasFrame">
       <canvas id="arenaCanvas3D"></canvas>
       <canvas id="arenaCanvas" title="Click minimap to return to 2D Radar [V]"></canvas>
       <div class="pip-badge" id="pipBadge">2D [V]</div>
+      <button type="button" class="pip-min-btn" id="pipMinBtn" aria-label="Minimize 2D Minimap" title="Minimize 2D Minimap">×</button>
+      <button type="button" class="pip-restore-btn" id="pipRestoreBtn" aria-label="Expand 2D Minimap" title="Expand 2D Minimap">2D ↗</button>
 
       <div class="arena-meta">
-        <span class="meta-chip live-dot" id="connChip">CONNECTING</span>
-        <span class="meta-chip accent" id="presetChip">CLASSIC 5V5</span>
-        <span class="meta-chip" id="seedChip">SEED #42</span>
-        <span class="meta-chip" id="ruleChip" style="display:none">PAPER WALLS</span>
+        <span class="meta-chip accent" id="ruleChip" style="display:none">PAPER WALLS</span>
       </div>
 
-      <button type="button" class="sound-hint" id="soundHint" hidden
-        title="Browsers keep sound off until you interact with the page">Sound is off: click anywhere to turn it on</button>
+      <button type="button" class="floating-follow-chip" id="floatingFollowChip" hidden title="Click to stop following [Esc]">FOLLOWING B1 ×</button>
 
       <div class="event-ticker" id="eventTicker"></div>
 
-      <div class="round-banner" id="roundBanner">
+      <div class="round-banner" id="roundBanner" aria-live="polite">
         <div class="round-banner-title" id="roundBannerTitle">BLUE VICTORY</div>
         <div class="round-banner-sub" id="roundBannerSub">SITE A DETONATED</div>
       </div>
 
       <div class="human-hud" id="humanHud">
-        <span class="human-ammo-pill" id="humanAmmoPill"><b id="humanWeapon">SHG</b> · <span id="humanAmmoText">AMMO <b id="humanAmmo">6/6</b></span></span>
-        <span class="human-armor-pill" id="humanArmorPill">ARM <b id="humanArmor">0</b> · <b id="humanHelmet">HLM</b></span>
-        <span class="human-shield-pill" id="humanShieldPill" style="display:none">SHD <b id="humanShield">0</b> · <b id="humanShieldState">UP</b></span>
-        <span><span class="kbd">WASD</span>Move</span>
-        <span><span class="kbd">SHIFT</span>Sprint</span>
-        <span><span class="kbd">SPACE</span>Vault</span>
-        <span><span class="kbd" id="humanCrouchKbd">C</span>Crouch</span>
-        <span><span class="kbd">F</span>Swap</span>
-        <span><span class="kbd">LMB</span>Fire</span>
-        <span><span class="kbd">R</span>Rld</span>
-        <span><span class="kbd">E</span><span id="humanUtilLabel">Smoke</span> (<b id="humanSmokes">1</b>)</span>
-        <span><span class="kbd">Q</span>Ping</span>
-        <span><span class="kbd">V</span>2.5D</span>
-        <span><span class="kbd">ESC</span>Exit</span>
+        <div class="human-hud-dock">
+          <span class="human-ammo-pill" id="humanAmmoPill"><b id="humanWeapon">SG</b> · <span id="humanAmmoText"><b id="humanAmmo">8/8</b></span></span>
+          <span class="human-armor-pill" id="humanArmorPill">A<b id="humanArmor">60</b> · <b id="humanHelmet">HLM</b></span>
+          <span class="human-shield-pill" id="humanShieldPill" style="display:none">SHD <b id="humanShield">80/80</b> · <b id="humanShieldState">UP</b></span>
+          <span class="human-util-pill"><b id="humanUtilLabel">Flash</b> ×<b id="humanSmokes">2</b></span>
+          <span class="human-stance-pill" id="humanCrouchKbd">WALK</span>
+          <button type="button" class="human-help-btn" id="humanHudHelpBtn" aria-label="Controls and Shortcuts" title="Controls &amp; Shortcuts [?]">?</button>
+        </div>
       </div>
 
       <div class="viewer-toast" id="viewerToast"></div>
       <div class="engine-banner" id="engineBanner"></div>
     </div>
+    </div>
 
-    <!-- Bottom Replay Scrubber Bar -->
+    <!-- Unified Bottom Transport Bar -->
     <div class="replay-bar" id="replayBar">
       <span class="replay-badge" id="replayModeBadge">LIVE</span>
-      <button class="replay-btn" id="replayPlayBtn" title="Play / Pause Replay">▶</button>
-      <button class="replay-btn" id="replayStepBackSec" title="Step Back 1s [Shift+[]">-1s</button>
-      <button class="replay-btn" id="replayStepBack" title="Step Back 1 Frame [[]">-1</button>
-      <button class="replay-btn" id="replayStepFwd" title="Step Forward 1 Frame []]">+1</button>
-      <button class="replay-btn" id="replayStepFwdSec" title="Step Forward 1s [Shift+]]">+1s</button>
+      <span class="conn-chip" id="connChip" title="Transport connection status">CONNECTING</span>
+      <button type="button" class="replay-btn" id="replayPlayBtn" aria-label="Play or Pause" title="Play / Pause [Space]">⏸</button>
+      <button type="button" class="replay-btn replay-step-btn" id="replayStepBackSec" title="Step Back 1s [Shift+[]">-1s</button>
+      <button type="button" class="replay-btn replay-step-btn" id="replayStepBack" title="Step Back 1 Frame [[]">-1</button>
+      <button type="button" class="replay-btn replay-step-btn" id="replayStepFwd" title="Step Forward 1 Frame []]">+1</button>
+      <button type="button" class="replay-btn replay-step-btn" id="replayStepFwdSec" title="Step Forward 1s [Shift+]]">+1s</button>
       <div class="replay-track-wrap">
         <div class="replay-ticks" id="replayTicks"></div>
         <input type="range" id="replaySlider" min="0" max="0" value="0" step="1" aria-label="Replay Timeline Scrubber" />
       </div>
-      <span class="replay-time" id="replayTime">t=0.0s / 0.0s</span>
-      <button class="replay-btn live-btn" id="replayLiveBtn" title="Jump to Live [L]">LIVE ⏭</button>
+      <span class="replay-time" id="replayTime">0.0/35.0s</span>
+      <button type="button" class="replay-btn live-btn" id="replayLiveBtn" title="Jump to Live [L]">LIVE ⏭</button>
+      <div class="popover-wrap popover-up">
+        <button type="button" class="replay-btn" id="speedBtn" title="Playback Speed &amp; Clutch Slow-Mo">
+          <span id="speedLabel">1×</span><span class="caret">▾</span>
+        </button>
+        <div class="popover-panel" id="speedPopover" hidden>
+          <div class="popover-title"><span>Simulation Speed</span></div>
+          <div class="speed-row" id="speedRow">
+            <button type="button" class="speed-btn" data-speed="0.25">0.25×</button>
+            <button type="button" class="speed-btn" data-speed="0.5">0.5×</button>
+            <button type="button" class="speed-btn active" data-speed="1">1×</button>
+            <button type="button" class="speed-btn" data-speed="1.5">1.5×</button>
+            <button type="button" class="speed-btn" data-speed="2">2×</button>
+          </div>
+          <div class="popover-sep"></div>
+          <button type="button" class="clutch-btn" id="clutchToggle" title="Spectator-only 650ms 0.35× slow-mo on clutch kills &amp; defuse/detonation">
+            Clutch 0.35× Slow-Mo
+          </button>
+        </div>
+      </div>
+      <button type="button" class="replay-btn" id="resetBtn" title="Reset Round">↺</button>
+      <button type="button" class="replay-btn" id="newSeedBtn" title="New Random Seed">🎲</button>
+    </div>
+
+    <!-- Mobile Quick-Action Bar (< 900px, >= 40px touch targets) -->
+    <div class="mobile-action-bar" id="mobileActionBar" role="toolbar" aria-label="Mobile Quick Actions">
+      <button type="button" class="mob-btn" id="mobileViewBtn" aria-label="Switch 2D and 2.5D View">2.5D</button>
+      <button type="button" class="mob-btn" id="mobileFowBtn" aria-label="Fog of War">FOW</button>
+      <button type="button" class="mob-btn" id="mobileLayersBtn" aria-label="Visual Layers">Layers <span class="count-badge" id="mobileLayersCount">3</span></button>
+      <button type="button" class="mob-btn sfx-on" id="mobileAudioBtn" aria-label="Toggle Sound">🔊</button>
+      <div class="mob-stepper" data-showcase-only>
+        <button type="button" id="mobilePrevBtn" data-showcase-prev aria-label="Previous battle">◀</button>
+        <span id="mobileShowcaseIdx">1/1</span>
+        <button type="button" id="mobileNextBtn" data-showcase-next aria-label="Next battle">▶</button>
+      </div>
+      <button type="button" class="mob-btn" id="mobileSheetBtn" aria-expanded="false" aria-label="Open Inspector Drawer">
+        <span>▴</span><span id="mobileSheetLabel">Match</span>
+      </button>
     </div>
   </main>
 
-  <!-- RIGHT TACTICAL CONTROL SIDEBAR -->
+  <div class="sheet-backdrop" id="sheetBackdrop" aria-hidden="true"></div>
+
+  <!-- COLLAPSIBLE 3-TAB INSPECTOR DRAWER / 60dvh MOBILE BOTTOM SHEET -->
   <aside class="sidebar">
-<div id="replayShimBanner" role="status">
-  <div class="row title">Recorded AI battle <span data-k="idx">…</span>
-    <button type="button" data-k="prev" title="Previous battle">◀</button>
-    <button type="button" data-k="next" title="Next battle">▶</button></div>
-  <div class="row"><b class="blue">Blue</b> <span data-k="blue">…</span></div>
-  <div class="row"><b class="red">Red</b> <span data-k="red">…</span></div>
-  <div class="row">Self-play RL checkpoints, replayed in the real viewer. Press V for the 2D radar.
-    <a href="https://www.jean-ibarz.com/" title="Back to the CV">by Jean Ibarz</a></div>
-  <div class="row credits"><span>Sounds from freesound.org, CC0 except the smoke grenade by
-    pfranzen (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).
-    <a href="static/sfx/CREDITS.md">All sound credits</a></span></div>
-</div>
-
-    <!-- 1-Click Human Drop-In -->
-    <div class="section">
-      <button class="dropin-btn" id="dropInBtn">
-        ▶ DROP IN: PLAY BLUE #1 (WASD + Mouse)
+    <div class="sheet-header">
+      <span style="font-family:var(--mono);font-size:10.5px;font-weight:800;letter-spacing:0.06em;color:var(--text-muted);">INSPECTOR</span>
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <button type="button" class="sheet-close-btn" id="sheetCloseBtn" aria-label="Close Inspector">×</button>
+    </div>
+    <div class="drawer-tabs" role="tablist" aria-label="Inspector Tabs">
+      <button type="button" class="drawer-tab active" id="tabMatch" role="tab" data-tab="match" aria-selected="true" aria-controls="paneMatch">Match</button>
+      <button type="button" class="drawer-tab" id="tabArena" role="tab" data-tab="arena" aria-selected="false" aria-controls="paneArena" data-live-only>Arena</button>
+      <button type="button" class="drawer-tab" id="tabLab" role="tab" data-tab="lab" aria-selected="false" aria-controls="paneLab">
+        <span id="tabLabLabel">Lab</span><span class="coach-dot" id="labCoachDot" hidden></span>
       </button>
-      <div class="btn-row">
-        <button class="ctrl-btn" id="pauseBtn">⏸ Pause</button>
-        <button class="ctrl-btn" id="resetBtn">↺ Reset</button>
-        <button class="ctrl-btn" id="newSeedBtn">🎲 New Seed</button>
-      </div>
-      <div class="speed-wrap">
-        <div class="speed-row" id="speedRow">
-          <button class="speed-btn" data-speed="0.25">0.25×</button>
-          <button class="speed-btn" data-speed="0.5">0.5×</button>
-          <button class="speed-btn active" data-speed="1">1×</button>
-          <button class="speed-btn" data-speed="1.5">1.5×</button>
-          <button class="speed-btn" data-speed="2">2×</button>
+    </div>
+
+    <div class="drawer-body">
+      <!-- TAB 1: MATCH (100% above fold at 1280x720) -->
+      <div class="drawer-pane active" id="paneMatch" role="tabpanel" data-pane="match" aria-labelledby="tabMatch">
+        <!-- Showcase Recorded Battle Info & Semantic CC BY 4.0 Credits -->
+        <div id="replayShimBanner" role="status" data-showcase-only>
+          <div class="shim-head">
+            <span>Recorded AI Battle <span data-k="idx">…</span></span>
+            <div class="shim-nav">
+              <button type="button" data-k="prev" aria-label="Previous battle" title="Previous battle">◀</button>
+              <button type="button" data-k="next" aria-label="Next battle" title="Next battle">▶</button>
+            </div>
+          </div>
+          <div class="shim-row"><b class="blue">BLUE</b> <span data-k="blue">…</span></div>
+          <div class="shim-row"><b class="red">RED</b> <span data-k="red">…</span></div>
+          <div class="shim-meta">
+            Self-play RL checkpoints, replayed in the real viewer. Press V for 2D radar.
+            <a href="https://www.jean-ibarz.com/" target="_blank" rel="noopener" title="Back to the CV">by Jean Ibarz</a>
+          </div>
+          <div class="shim-credits">
+            Sounds from freesound.org, CC0 except the smoke grenade by pfranzen
+            (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>).
+            <a href="static/sfx/CREDITS.md" target="_blank" rel="noopener">All sound credits</a>
+          </div>
         </div>
-        <button class="clutch-btn" id="clutchToggle" title="Spectator-only 650ms 0.35× slow-mo on clutch kills &amp; defuse/detonation">
-          Clutch 0.35×
+
+        <button type="button" class="dropin-btn" id="dropInBtn" data-live-only>
+          ▶ Play Blue #1 (WASD + Mouse)
         </button>
-      </div>
-      <label class="vol-ctl" title="Volume of all sounds">
-        <span>Volume</span>
-        <input type="range" id="sfxVolume" min="0" max="100" step="1" value="100" aria-label="Volume of all sounds">
-        <output id="sfxVolumeVal" for="sfxVolume">100%</output>
-      </label>
-    </div>
 
-    <!-- Compact Pre-Allocated Squad Roster & Click-to-Follow -->
-    <div class="section" id="rosterSection">
-      <div class="section-head">
-        <span>SQUAD ROSTER</span>
-        <div class="roster-head-right">
-          <button class="follow-chip" id="followChip" style="display:none" title="Click to stop following">FOLLOW: B1 ×</button>
-          <button class="mini-icon-btn" id="rosterToggleBtn" title="Collapse / Expand Squad Roster">▾</button>
+        <!-- Compact Pre-Allocated Squad Roster & Click-to-Follow -->
+        <div class="section" id="rosterSection">
+          <div class="section-head">
+            <span>SQUAD ROSTER</span>
+            <div class="roster-head-right">
+              <button type="button" class="follow-chip" id="followChip" style="display:none" title="Click to stop following">FOLLOW: B1 ×</button>
+              <button type="button" class="mini-icon-btn" id="rosterToggleBtn" title="Collapse / Expand Squad Roster">▾</button>
+            </div>
+          </div>
+          <div class="roster-grid" id="rosterBody">
+            <div class="roster-col" id="rosterBlueCol"></div>
+            <div class="roster-col" id="rosterRedCol"></div>
+          </div>
         </div>
-      </div>
-      <div class="roster-grid" id="rosterBody">
-        <div class="roster-col" id="rosterBlueCol"></div>
-        <div class="roster-col" id="rosterRedCol"></div>
-      </div>
-    </div>
 
-    <!-- Squad Controllers -->
-    <div class="section">
-      <div class="section-head">
-        <span>Squad Controllers</span>
-        <button class="mini-icon-btn" id="refreshCkptBtn" title="Rescan runs/ for .pt checkpoints">↻ Scan .pt</button>
-      </div>
-      <div class="select-grid">
-        <div class="field">
-          <label class="blue" for="blueSelect">BLUE (ATTACK)</label>
-          <select id="blueSelect"></select>
+        <!-- Objective Progress -->
+        <div class="section">
+          <div style="display:flex;flex-direction:column;gap:5px;">
+            <div class="prog-row">
+              <span>SITE A</span>
+              <div class="prog-track"><div class="prog-fill site" id="barSiteA"></div></div>
+              <span id="pctSiteA" style="text-align:right">0%</span>
+            </div>
+            <div class="prog-row">
+              <span>SITE B</span>
+              <div class="prog-track"><div class="prog-fill site" id="barSiteB"></div></div>
+              <span id="pctSiteB" style="text-align:right">0%</span>
+            </div>
+            <div class="prog-row">
+              <span>DEFUSE</span>
+              <div class="prog-track"><div class="prog-fill defuse" id="barDefuse"></div></div>
+              <span id="pctDefuse" style="text-align:right">0%</span>
+            </div>
+          </div>
         </div>
-        <div class="field">
-          <label class="red" for="redSelect">RED (DEFEND)</label>
-          <select id="redSelect"></select>
-        </div>
-      </div>
-    </div>
 
-    <!-- System-2 Tactical Coach -->
-    <div class="section" id="coachSection">
-      <div class="section-head">
-        <span>TACTICAL COACH · SYS-2</span>
-        <div class="coach-team-seg">
-          <button class="coach-team-btn active-blue" id="coachTeamBlue" data-team="0">BLUE</button>
-          <button class="coach-team-btn" id="coachTeamRed" data-team="1">RED</button>
-        </div>
-      </div>
-      <div class="coach-chips" id="coachChips">
-        <button class="coach-chip" data-directive="No team flash · Flank B">No team flash · Flank B</button>
-        <button class="coach-chip" data-directive="Shield breach A fast">Shield breach A fast</button>
-        <button class="coach-chip" data-directive="Hold tight crossfire">Hold tight crossfire</button>
-      </div>
-      <div class="coach-input-row">
-        <input id="coachInput" type="text" maxlength="96" placeholder="Directive (e.g. Flank B, no flash)..." autocomplete="off" />
-        <button class="coach-send-btn" id="coachSendBtn">Send</button>
-        <button class="coach-reset-btn" id="coachResetBtn" title="Clear directive">×</button>
-      </div>
-      <div class="coach-active-row" id="coachActiveText">NO DIRECTIVE (DEFAULT)</div>
-      <div class="coach-axes" id="coachAxes">
-        <div class="coach-axis-row">
-          <span class="coach-axis-lbl">AGGR</span>
-          <div class="coach-axis-track"><span class="coach-axis-zero"></span><div class="coach-axis-fill" id="coachBarAggr"></div></div>
-          <span class="coach-axis-val" id="coachValAggr">0.00</span>
-        </div>
-        <div class="coach-axis-row">
-          <span class="coach-axis-lbl">FLANK B</span>
-          <div class="coach-axis-track"><span class="coach-axis-zero"></span><div class="coach-axis-fill" id="coachBarFlankB"></div></div>
-          <span class="coach-axis-val" id="coachValFlankB">0.00</span>
-        </div>
-        <div class="coach-axis-row">
-          <span class="coach-axis-lbl">FLASH SAFE</span>
-          <div class="coach-axis-track"><span class="coach-axis-zero"></span><div class="coach-axis-fill" id="coachBarFlashSafe"></div></div>
-          <span class="coach-axis-val" id="coachValFlashSafe">0.00</span>
-        </div>
-        <div class="coach-axis-row">
-          <span class="coach-axis-lbl">COHESION</span>
-          <div class="coach-axis-track"><span class="coach-axis-zero"></span><div class="coach-axis-fill" id="coachBarCohesion"></div></div>
-          <span class="coach-axis-val" id="coachValCohesion">0.00</span>
-        </div>
-      </div>
-      <div class="coach-complaint" id="coachComplaintLine" title="Awaiting round telemetry...">Awaiting round telemetry...</div>
-    </div>
-
-    <!-- PoE Map-Modifier Cards -->
-    <div class="section">
-      <div class="section-head">
-        <span>PoE Map-Modifier Cards</span>
-        <span id="protoBadge" style="color:var(--amber)">CANONICAL</span>
-      </div>
-      <div class="preset-grid" id="presetGrid"></div>
-      <div class="preset-desc" id="presetDesc">
-        5v5 tactical site assault &amp; defense. 100° vision cones, 2× flank damage, smokes &amp; sound rings.
-      </div>
-    </div>
-
-    <!-- Live Anti-Collapse Telemetry -->
-    <div class="section">
-      <div class="section-head">
-        <span>Anti-Collapse Telemetry</span>
-        <span id="accBadge">ACC 0%</span>
-      </div>
-      <div class="telem-grid">
-        <div class="telem-tile">
-          <div class="telem-val cyan" id="tSmokes">0</div>
-          <div class="telem-lbl">Smokes</div>
-        </div>
-        <div class="telem-tile">
-          <div class="telem-val green" id="tSmokeBlocks">0</div>
-          <div class="telem-lbl">LOS Blocks</div>
-        </div>
-        <div class="telem-tile">
-          <div class="telem-val amber" id="tFlanks">0</div>
-          <div class="telem-lbl">2× Flanks</div>
-        </div>
-        <div class="telem-tile">
-          <div class="telem-val" id="tCrossfire">0</div>
-          <div class="telem-lbl">Crossfires</div>
-        </div>
-        <div class="telem-tile">
-          <div class="telem-val red" id="tSuppAssists">0</div>
-          <div class="telem-lbl">Supp Assists</div>
-        </div>
-        <div class="telem-tile">
-          <div class="telem-val cyan"><span id="tCoverBlocks">0</span><span style="color:var(--text-dim);font-size:11px">/</span><span id="tShieldBlocks">0</span></div>
-          <div class="telem-lbl">Cover / Shld</div>
-        </div>
-        <div class="telem-tile">
-          <div class="telem-val" id="tPings">0</div>
-          <div class="telem-lbl">Pings</div>
-        </div>
-        <div class="telem-tile">
-          <div class="telem-val" id="tKills">0-0</div>
-          <div class="telem-lbl">Kills B-R</div>
-        </div>
-        <div class="telem-tile">
-          <div class="telem-val amber" id="tDoors">0</div>
-          <div class="telem-lbl">Breaches</div>
-        </div>
-        <div class="telem-tile">
-          <div class="telem-val" id="tFlashes">0</div>
-          <div class="telem-lbl">Flashes</div>
-        </div>
-        <div class="telem-tile">
-          <div class="telem-val cyan" id="tDinks">0</div>
-          <div class="telem-lbl">Dinks</div>
-        </div>
-        <div class="telem-tile">
-          <div class="telem-val green" id="tHealed">0</div>
-          <div class="telem-lbl">HP Healed</div>
+        <!-- Live Event Feed -->
+        <div class="section event-log-section">
+          <div class="section-head"><span>LIVE EVENTS</span></div>
+          <div class="event-log" id="eventLog"></div>
         </div>
       </div>
 
-      <div style="display:flex;flex-direction:column;gap:5px;margin-top:2px;">
-        <div class="prog-row">
-          <span>SITE A</span>
-          <div class="prog-track"><div class="prog-fill site" id="barSiteA"></div></div>
-          <span id="pctSiteA" style="text-align:right">0%</span>
+      <!-- TAB 2: ARENA (Controllers, Maps, PoE Modifiers) -->
+      <div class="drawer-pane" id="paneArena" role="tabpanel" data-pane="arena" aria-labelledby="tabArena" hidden>
+        <div class="arena-seed-row">
+          <span>MATCH SEED</span>
+          <span id="arenaSeedBadge">SEED #42</span>
         </div>
-        <div class="prog-row">
-          <span>SITE B</span>
-          <div class="prog-track"><div class="prog-fill site" id="barSiteB"></div></div>
-          <span id="pctSiteB" style="text-align:right">0%</span>
+
+        <!-- Squad Controllers -->
+        <div class="section" data-live-only>
+          <div class="section-head">
+            <span>Squad Controllers</span>
+            <button type="button" class="mini-icon-btn" id="refreshCkptBtn" title="Rescan runs/ for .pt checkpoints">↻ Scan .pt</button>
+          </div>
+          <div class="select-grid">
+            <div class="field">
+              <label class="blue" for="blueSelect">BLUE (ATTACK)</label>
+              <select id="blueSelect"></select>
+            </div>
+            <div class="field">
+              <label class="red" for="redSelect">RED (DEFEND)</label>
+              <select id="redSelect"></select>
+            </div>
+          </div>
         </div>
-        <div class="prog-row">
-          <span>DEFUSE</span>
-          <div class="prog-track"><div class="prog-fill defuse" id="barDefuse"></div></div>
-          <span id="pctDefuse" style="text-align:right">0%</span>
+
+        <!-- Tactical Maps -->
+        <div class="section" id="mapSection" data-live-only>
+          <div class="section-head">
+            <span>Tactical Maps <span id="mapPoolBadge" style="color:var(--blue);font-weight:700">· 10 SMALL</span></span>
+            <button type="button" class="mini-icon-btn" id="randomMapBtn" title="Switch to a random tactical map">🎲 Random</button>
+          </div>
+          <div class="map-grid" id="mapGrid"></div>
+          <div class="map-desc" id="mapDesc">
+            Classic 3-lane compound with A-Long, B-Tunnel and dual central breach rooms.
+          </div>
+        </div>
+
+        <!-- PoE Map-Modifier Cards -->
+        <div class="section" data-live-only>
+          <div class="section-head">
+            <span>PoE Map-Modifier Cards</span>
+            <span id="protoBadge" style="color:var(--amber)">CANONICAL</span>
+          </div>
+          <div class="preset-grid" id="presetGrid"></div>
+          <div class="preset-desc" id="presetDesc">
+            5v5 tactical site assault &amp; defense. 100° vision cones, 2× flank damage, smokes &amp; sound rings.
+          </div>
         </div>
       </div>
 
-      <div class="event-log" id="eventLog"></div>
+      <!-- TAB 3: LAB (System-2 Coach + Anti-Collapse Telemetry) -->
+      <div class="drawer-pane" id="paneLab" role="tabpanel" data-pane="lab" aria-labelledby="tabLab" hidden>
+        <!-- System-2 Tactical Coach -->
+        <div class="section" id="coachSection" data-live-only>
+          <div class="section-head">
+            <span>TACTICAL COACH · SYS-2</span>
+            <div class="coach-team-seg">
+              <button type="button" class="coach-team-btn active-blue" id="coachTeamBlue" data-team="0">BLUE</button>
+              <button type="button" class="coach-team-btn" id="coachTeamRed" data-team="1">RED</button>
+            </div>
+          </div>
+          <div class="coach-chips" id="coachChips">
+            <button type="button" class="coach-chip" data-directive="No team flash · Flank B">No team flash · Flank B</button>
+            <button type="button" class="coach-chip" data-directive="Shield breach A fast">Shield breach A fast</button>
+            <button type="button" class="coach-chip" data-directive="Hold tight crossfire">Hold tight crossfire</button>
+          </div>
+          <div class="coach-input-row">
+            <input id="coachInput" type="text" maxlength="96" placeholder="Directive (e.g. Flank B, no flash)..." autocomplete="off" />
+            <button type="button" class="coach-send-btn" id="coachSendBtn">Send</button>
+            <button type="button" class="coach-reset-btn" id="coachResetBtn" title="Clear directive">×</button>
+          </div>
+          <div class="coach-active-row" id="coachActiveText">NO DIRECTIVE (DEFAULT)</div>
+          <div class="coach-axes" id="coachAxes">
+            <div class="coach-axis-row">
+              <span class="coach-axis-lbl">AGGR</span>
+              <div class="coach-axis-track"><span class="coach-axis-zero"></span><div class="coach-axis-fill" id="coachBarAggr"></div></div>
+              <span class="coach-axis-val" id="coachValAggr">0.00</span>
+            </div>
+            <div class="coach-axis-row">
+              <span class="coach-axis-lbl">FLANK B</span>
+              <div class="coach-axis-track"><span class="coach-axis-zero"></span><div class="coach-axis-fill" id="coachBarFlankB"></div></div>
+              <span class="coach-axis-val" id="coachValFlankB">0.00</span>
+            </div>
+            <div class="coach-axis-row">
+              <span class="coach-axis-lbl">FLASH SAFE</span>
+              <div class="coach-axis-track"><span class="coach-axis-zero"></span><div class="coach-axis-fill" id="coachBarFlashSafe"></div></div>
+              <span class="coach-axis-val" id="coachValFlashSafe">0.00</span>
+            </div>
+            <div class="coach-axis-row">
+              <span class="coach-axis-lbl">COHESION</span>
+              <div class="coach-axis-track"><span class="coach-axis-zero"></span><div class="coach-axis-fill" id="coachBarCohesion"></div></div>
+              <span class="coach-axis-val" id="coachValCohesion">0.00</span>
+            </div>
+          </div>
+          <div class="coach-complaint" id="coachComplaintLine" title="Awaiting round telemetry...">Awaiting round telemetry...</div>
+        </div>
+
+        <!-- Live Anti-Collapse Telemetry -->
+        <div class="section">
+          <div class="section-head">
+            <span>Anti-Collapse Telemetry</span>
+            <span id="accBadge">ACC 0%</span>
+          </div>
+          <div class="telem-grid">
+            <div class="telem-tile">
+              <div class="telem-val cyan" id="tSmokes">0</div>
+              <div class="telem-lbl">Smokes</div>
+            </div>
+            <div class="telem-tile">
+              <div class="telem-val green" id="tSmokeBlocks">0</div>
+              <div class="telem-lbl">LOS Blocks</div>
+            </div>
+            <div class="telem-tile">
+              <div class="telem-val amber" id="tFlanks">0</div>
+              <div class="telem-lbl">2× Flanks</div>
+            </div>
+            <div class="telem-tile">
+              <div class="telem-val" id="tCrossfire">0</div>
+              <div class="telem-lbl">Crossfires</div>
+            </div>
+            <div class="telem-tile">
+              <div class="telem-val red" id="tSuppAssists">0</div>
+              <div class="telem-lbl">Supp Assists</div>
+            </div>
+            <div class="telem-tile">
+              <div class="telem-val cyan"><span id="tCoverBlocks">0</span><span style="color:var(--text-dim);font-size:11px">/</span><span id="tShieldBlocks">0</span></div>
+              <div class="telem-lbl">Cover / Shld</div>
+            </div>
+            <div class="telem-tile">
+              <div class="telem-val" id="tPings">0</div>
+              <div class="telem-lbl">Pings</div>
+            </div>
+            <div class="telem-tile">
+              <div class="telem-val" id="tKills">0-0</div>
+              <div class="telem-lbl">Kills B-R</div>
+            </div>
+            <div class="telem-tile">
+              <div class="telem-val amber" id="tDoors">0</div>
+              <div class="telem-lbl">Breaches</div>
+            </div>
+            <div class="telem-tile">
+              <div class="telem-val" id="tFlashes">0</div>
+              <div class="telem-lbl">Flashes</div>
+            </div>
+            <div class="telem-tile">
+              <div class="telem-val cyan" id="tDinks">0</div>
+              <div class="telem-lbl">Dinks</div>
+            </div>
+            <div class="telem-tile">
+              <div class="telem-val green" id="tHealed">0</div>
+              <div class="telem-lbl">HP Healed</div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </aside>
 </div>
 
-<script>
+<!-- Native <dialog> Shortcuts & Quick Reference Modal -->
+<dialog class="help-dialog" id="helpDialog" aria-labelledby="helpDialogTitle">
+  <div class="dialog-card">
+    <div class="dialog-head">
+      <h2 id="helpDialogTitle">TactiSwarm · Shortcuts &amp; Quick Reference</h2>
+      <button type="button" class="dialog-close-btn" id="helpCloseBtn" aria-label="Close">×</button>
+    </div>
+    <div class="dialog-body">
+      <div class="dialog-col">
+        <h3>Spectator &amp; Global</h3>
+        <ul class="shortcut-list">
+          <li><span>2D Radar ↔ 2.5D Diorama</span><span class="kbd">V</span></li>
+          <li><span>Toggle Inspector Panel</span><span class="kbd">I</span></li>
+          <li><span>Mute / Enable Audio</span><span class="kbd">M</span></li>
+          <li><span>Fog-of-War (X-Ray / Blue / Red)</span><span><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span></span></li>
+          <li><span>Radio Callout Bubbles</span><span class="kbd">B</span></li>
+          <li><span>Play / Pause (Spectator)</span><span class="kbd">Space</span></li>
+          <li><span>Step ±1 Frame (±1s w/ Shift)</span><span><span class="kbd">[</span> <span class="kbd">]</span></span></li>
+          <li><span>Jump to Live / Reset Camera</span><span><span class="kbd">L</span> / <span class="kbd">Home</span></span></li>
+          <li><span>Quick Reference Modal</span><span class="kbd">?</span></li>
+        </ul>
+      </div>
+      <div class="dialog-col">
+        <h3>Human Drop-In (Blue #1)</h3>
+        <ul class="shortcut-list">
+          <li><span>Move 8-Way</span><span class="kbd">W A S D</span></li>
+          <li><span>Aim &amp; Fire</span><span class="kbd">Mouse + LMB</span></li>
+          <li><span>Sprint / Breach / Auto-Vault</span><span class="kbd">Shift</span></li>
+          <li><span>Vault Low Cover</span><span class="kbd">Space</span></li>
+          <li><span>Crouch Toggle</span><span class="kbd">C</span></li>
+          <li><span>Throw Utility (Flash / Smoke)</span><span class="kbd">E</span></li>
+          <li><span>Tactical Ping</span><span class="kbd">Q</span></li>
+          <li><span>Reload / Swap Weapon</span><span><span class="kbd">R</span> / <span class="kbd">F</span></span></li>
+          <li><span>Dismiss Overlay / Exit Play</span><span class="kbd">Esc</span></li>
+        </ul>
+      </div>
+    </div>
+    <div class="dialog-foot">
+      <span style="font-family:var(--mono);font-size:10px;color:var(--text-dim);">Right-drag pans 2.5D · Click operator to Follow</span>
+      <a class="dialog-guide-link" id="guideLink" href="./mechanics.html" target="_blank" rel="noopener">Open Full Mechanics Guide ↗</a>
+    </div>
+  </div>
+</dialog>
+
+<script type="module">
+import { initChrome } from "./static/ui/chrome.js";
 (() => {
   "use strict";
 
@@ -1917,6 +549,7 @@
   const RULE_COMMS_BLACKOUT = 1 << 2;
   const RULE_RICOCHET = 1 << 3;
   const RULE_FRIENDLY_FIRE = 1 << 4;
+  const RULE_TACTICAL_REALISM = 1 << 12;
 
   const ROLE_GLYPH = ["B", "S", "R"]; // Breacher, Smoker, Scout(Recon)
   const ROLE_LABEL = ["Breacher", "Smoker", "Scout"];
@@ -1927,6 +560,7 @@
 
   // ================= DOM REFERENCES =================
   const viewport = document.getElementById("viewport");
+  const arenaStage = document.getElementById("arenaStage") || viewport;
   const canvasFrame = document.getElementById("canvasFrame");
   const canvas = document.getElementById("arenaCanvas");
   const canvas3d = document.getElementById("arenaCanvas3D");
@@ -1951,11 +585,25 @@
     ringsToggle: document.getElementById("ringsToggle"),
     radioToggle: document.getElementById("radioToggle"),
     shakeToggle: document.getElementById("shakeToggle"),
+    pipToggle: document.getElementById("pipToggle"),
     sfxToggle: document.getElementById("sfxToggle"),
     sfxVolume: document.getElementById("sfxVolume"),
     sfxVolumeVal: document.getElementById("sfxVolumeVal"),
+    audioStatusLine: document.getElementById("audioStatusLine"),
+    matchBreadcrumb: document.getElementById("matchBreadcrumb"),
+    dropInTopPill: document.getElementById("dropInTopPill"),
+    pipMinBtn: document.getElementById("pipMinBtn"),
+    pipRestoreBtn: document.getElementById("pipRestoreBtn"),
+    floatingFollowChip: document.getElementById("floatingFollowChip"),
+    humanHudHelpBtn: document.getElementById("humanHudHelpBtn"),
+    speedBtn: document.getElementById("speedBtn"),
+    speedLabel: document.getElementById("speedLabel"),
+    arenaSeedBadge: document.getElementById("arenaSeedBadge"),
+    mobileViewBtn: document.getElementById("mobileViewBtn"),
+    mobileAudioBtn: document.getElementById("mobileAudioBtn"),
     fpsBadge: document.getElementById("fpsBadge"),
     connChip: document.getElementById("connChip"),
+    mapChip: document.getElementById("mapChip"),
     presetChip: document.getElementById("presetChip"),
     seedChip: document.getElementById("seedChip"),
     ruleChip: document.getElementById("ruleChip"),
@@ -1989,6 +637,10 @@
     blueSelect: document.getElementById("blueSelect"),
     redSelect: document.getElementById("redSelect"),
     refreshCkptBtn: document.getElementById("refreshCkptBtn"),
+    mapGrid: document.getElementById("mapGrid"),
+    mapDesc: document.getElementById("mapDesc"),
+    mapPoolBadge: document.getElementById("mapPoolBadge"),
+    randomMapBtn: document.getElementById("randomMapBtn"),
     presetGrid: document.getElementById("presetGrid"),
     presetDesc: document.getElementById("presetDesc"),
     protoBadge: document.getElementById("protoBadge"),
@@ -2088,8 +740,10 @@
   let showGhosts = overlayDefault("ghosts", viewDefaults.ghosts);
   let showSoundRings = overlayDefault("rings", viewDefaults.soundRings);
   let showRadio = true;
-  if (ui.ghostToggle) ui.ghostToggle.classList.toggle("on", showGhosts);
-  if (ui.ringsToggle) ui.ringsToggle.classList.toggle("on", showSoundRings);
+  let showPip = true;
+  let pipMinimized = false;
+  let humanToastShown = false;
+  let drawerOpenBeforeHuman = null;
   let sfxEnabled = true;
   let coachTeam = 0; // 0 = Blue, 1 = Red
   let lastCoachPayload = null;
@@ -2101,6 +755,8 @@
   let dioramaLoading = null;
   let dioramaUnavailable = false;
   let lastDioramaMapVersion = -1;
+  let lastDioramaW = 0;
+  let lastDioramaH = 0;
   let toastTimer = null;
 
   // Damped Micro-Shake state (ON by default unless prefers-reduced-motion)
@@ -2774,23 +1430,122 @@
 
   // Every gesture retries the unlock until audio actually runs: on iOS Safari a
   // pointerdown alone may not count, and Safari can later "interrupt" audio.
-  // unlock() is a no-op once the context is running.
+  // Skip #sfxToggle & KeyM so the dedicated audio toggle deterministically sees
+  // !SFX.isRunning() and unlocks without muting; ignore untrusted synthetic events
+  // so record_match_video.py's sfx.click() never initializes AudioContext.
   for (const type of ["pointerdown", "click", "touchend", "keydown"]) {
-    window.addEventListener(type, () => { if (!SFX.isRunning()) SFX.unlock(); }, { passive: true });
+    window.addEventListener(type, (e) => {
+      if (!e.isTrusted || testMode) return;
+      if (type === "keydown" && e.code === "KeyM") return;
+      if (e.target && typeof e.target.closest === "function" && (e.target.closest("#sfxToggle") || e.target.closest("#mobileAudioBtn"))) return;
+      if (sfxEnabled && !SFX.isRunning()) SFX.unlock();
+    }, { passive: true });
   }
 
-  // Browsers keep audio off until the first click or key press; tell visitors so
-  // they do not think the game is silent. Shown while SFX is on, the browser
-  // supports Web Audio, and audio is not running (also after an interruption).
-  const soundHint = document.getElementById("soundHint");
-  if (soundHint) {
-    soundHint.addEventListener("click", () => SFX.unlock());
-    const refreshSoundHint = () => {
-      soundHint.hidden = !sfxEnabled || !SFX.isSupported() || SFX.isRunning();
-    };
-    refreshSoundHint();
-    if (SFX.isSupported()) setInterval(refreshSoundHint, 500);
+  // Unified Audio Control status & 0px-delta suspended indicator on #sfxToggle.
+  function refreshAudioUI() {
+    const supported = SFX.isSupported();
+    const running = SFX.isRunning();
+    const suspended = sfxEnabled && supported && !running;
+    if (ui.sfxToggle) {
+      ui.sfxToggle.classList.toggle("sfx-on", sfxEnabled);
+      ui.sfxToggle.classList.toggle("sfx-suspended", suspended);
+      ui.sfxToggle.setAttribute("aria-pressed", String(sfxEnabled));
+      ui.sfxToggle.title = !sfxEnabled
+        ? "Sound muted — click or press [M] to unmute"
+        : suspended
+          ? "Sound waiting for gesture — click or press [M] to enable"
+          : "Sound on — click or press [M] to mute";
+    }
+      if (ui.audioStatusLine) {
+      ui.audioStatusLine.classList.toggle("suspended", suspended);
+      ui.audioStatusLine.classList.toggle("muted", !sfxEnabled);
+      ui.audioStatusLine.textContent = !sfxEnabled
+        ? "Sound muted"
+        : suspended
+          ? "Waiting for gesture — click speaker to enable"
+          : "Audio active";
+    }
+    if (ui.mobileAudioBtn) {
+      ui.mobileAudioBtn.classList.toggle("sfx-on", sfxEnabled);
+      ui.mobileAudioBtn.classList.toggle("sfx-suspended", suspended);
+      ui.mobileAudioBtn.textContent = sfxEnabled ? "🔊" : "🔇";
+      ui.mobileAudioBtn.setAttribute("aria-pressed", String(sfxEnabled));
+    }
   }
+  refreshAudioUI();
+  if (SFX.isSupported()) setInterval(refreshAudioUI, 500);
+
+  function handleAudioToggle({ isTrusted = false } = {}) {
+    // Trusted click / [M] outside ?test=1 while WebAudio is suspended unlocks
+    // audio cleanly without muting. Synthetic/non-trusted or ?test=1 clicks
+    // toggle mute directly without creating an AudioContext or fetching samples.
+    if (isTrusted && !testMode && sfxEnabled && SFX.isSupported() && !SFX.isRunning()) {
+      SFX.unlock();
+      refreshAudioUI();
+      setTimeout(refreshAudioUI, 80);
+      return;
+    }
+    sfxEnabled = !sfxEnabled;
+    if (sfxEnabled && isTrusted && !testMode) {
+      SFX.unlock();
+      setTimeout(refreshAudioUI, 80);
+    }
+    refreshAudioUI();
+  }
+
+  // ================= UI SHELL CONTROLLER (chrome.js) =================
+  let isBooted = false;
+  const chrome = initChrome({
+    onAction(action) {
+      if (action.type === "overlayChange" && action.open && humanState.active) {
+        keys.clear();
+        humanState.fireDown = false;
+        sendHumanInput({ fire: false }, true);
+      }
+      if (action.type === "drawerChange" && isBooted) {
+        resizeArena();
+      }
+    },
+  });
+
+  // Restore persisted UI-only prefs (`tactiswarm.ui.v1`), bypassed under ?test=1
+  const savedUiPrefs = chrome.getUiPrefs();
+  if (typeof savedUiPrefs.shakeEnabled === "boolean" && !prefersReducedMotion) {
+    shakeEnabled = savedUiPrefs.shakeEnabled;
+  }
+  if (typeof savedUiPrefs.clutchEnabled === "boolean") {
+    clutchSlowMoEnabled = savedUiPrefs.clutchEnabled;
+    if (ui.clutchToggle) ui.clutchToggle.classList.toggle("active", clutchSlowMoEnabled);
+  }
+  if (typeof savedUiPrefs.showPip === "boolean") {
+    showPip = savedUiPrefs.showPip;
+  }
+
+  function updateLayerButtonState(btn, on, cls = "on") {
+    if (!btn) return;
+    btn.classList.toggle(cls, on);
+    btn.setAttribute("aria-pressed", String(on));
+    const st = btn.querySelector("[data-state]");
+    if (st) st.textContent = on ? "ON" : "OFF";
+  }
+
+  function syncChrome() {
+    updateLayerButtonState(ui.ghostToggle, showGhosts, "on");
+    updateLayerButtonState(ui.ringsToggle, showSoundRings, "on");
+    updateLayerButtonState(ui.radioToggle, showRadio, "on");
+    updateLayerButtonState(ui.shakeToggle, shakeEnabled, "shake-on");
+    updateLayerButtonState(ui.pipToggle, showPip, "on");
+    canvasFrame.classList.toggle("pip-hidden", !showPip);
+    chrome.sync({
+      viewMode,
+      layers: { ghosts: showGhosts, rings: showSoundRings, radio: showRadio, shake: shakeEnabled, pip: showPip },
+      mapName: serverState?.map?.name || "Outpost",
+      presetName: serverState?.preset?.name || "Classic 5v5",
+      mapSeed: serverState?.map_seed,
+    });
+  }
+  syncChrome();
 
   // ================= MATH HELPERS =================
   function lerp(a, b, t) { return a + (b - a) * t; }
@@ -2857,11 +1612,17 @@
         ui.btnMode25D.title = "Switch to 2.5D Isometric Diorama [V]";
       }
     }
+    if (ui.mobileViewBtn) {
+      ui.mobileViewBtn.textContent = renderMode === "2.5d" ? "2.5D" : "2D";
+      ui.mobileViewBtn.classList.toggle("active", renderMode === "2.5d");
+    }
   }
 
   function fallbackFromWebGL(reasonMsg) {
     dioramaUnavailable = true;
     diorama = null;
+    lastDioramaW = 0;
+    lastDioramaH = 0;
     renderMode = "2d";
     window.__renderMode = "2d";
     canvasFrame.classList.remove("mode-25d");
@@ -2901,7 +1662,7 @@
     if (dioramaLoading) return dioramaLoading;
     dioramaLoading = (async () => {
       try {
-        const mod = await import("./static/diorama3d.js?v=6");
+        const mod = await import("./static/diorama3d.js?v=7");
         if (!mod || typeof mod.createDiorama3D !== "function") {
           throw new Error("createDiorama3D export missing");
         }
@@ -2933,17 +1694,18 @@
         return "2d";
       }
       // Size and show 3D canvas before instantiating WebGL so drawingBuffer is non-zero
-      const rect = viewport.getBoundingClientRect();
-      const padX = 28;
-      const padY = 20;
-      frameW3D = Math.max(320, Math.floor(rect.width - padX));
-      frameH3D = Math.max(260, Math.floor(rect.height - padY - 46));
-      canvasFrame.style.width = frameW3D + "px";
-      canvasFrame.style.height = frameH3D + "px";
-      if (ui.replayBar) ui.replayBar.style.width = frameW3D + "px";
-      canvas3d.style.display = "block";
-      canvas3d.width = Math.floor(frameW3D * dpr);
-      canvas3d.height = Math.floor(frameH3D * dpr);
+      if (!diorama) {
+        const rect = arenaStage.getBoundingClientRect();
+        frameW3D = Math.max(240, Math.floor(rect.width));
+        frameH3D = Math.max(200, Math.floor(rect.height));
+        canvasFrame.style.width = frameW3D + "px";
+        canvasFrame.style.height = frameH3D + "px";
+        canvas3d.style.display = "block";
+        canvas3d.width = Math.floor(frameW3D * dpr);
+        canvas3d.height = Math.floor(frameH3D * dpr);
+        lastDioramaW = 0;
+        lastDioramaH = 0;
+      }
 
       const inst = await ensureDiorama();
       if (!inst) {
@@ -2978,6 +1740,7 @@
 
   window.__renderMode = renderMode;
   window.__setRenderMode = (mode) => setRenderMode(mode);
+  window.__dioramaResizeCount = 0;
   window.__dioramaStats = () => {
     if (!diorama || typeof diorama.getStats !== "function") return null;
     try {
@@ -2992,42 +1755,49 @@
     replayCount: (replayState.active ? replayState.frozenBuf : liveReplayBuf).length,
     replayIdx: replayState.idx,
     followAgentId,
+    dioramaResizeCount: window.__dioramaResizeCount,
   });
 
   function resizeArena() {
-    const rect = viewport.getBoundingClientRect();
-    const padX = 28;
-    const padY = 20;
-    const availW = Math.max(320, Math.floor(rect.width - padX));
-    const availH = Math.max(260, Math.floor(rect.height - padY - 46));
-    const size = Math.max(260, Math.min(availW, availH));
+    const rect = arenaStage.getBoundingClientRect();
+    const availW = Math.max(240, Math.floor(rect.width));
+    const availH = Math.max(200, Math.floor(rect.height));
+    const size = Math.max(200, Math.min(availW, availH));
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvasPx = size;
 
     if (renderMode === "2.5d") {
+      const dimsChanged = lastDioramaW !== availW || lastDioramaH !== availH;
       frameW3D = availW;
       frameH3D = availH;
       canvasFrame.style.width = frameW3D + "px";
       canvasFrame.style.height = frameH3D + "px";
-      if (ui.replayBar) ui.replayBar.style.width = frameW3D + "px";
-      if (diorama && typeof diorama.resize === "function") {
+      if (diorama && typeof diorama.resize === "function" && dimsChanged) {
         try {
           diorama.resize(frameW3D, frameH3D);
+          lastDioramaW = frameW3D;
+          lastDioramaH = frameH3D;
+          window.__dioramaResizeCount += 1;
         } catch (_) {}
       }
-      const pipSize = 210;
+      const pipSize = Math.round(clamp(window.innerWidth * 0.14, 128, 180));
+      canvasFrame.style.setProperty("--pip-w", pipSize + "px");
       canvas.style.width = pipSize + "px";
       canvas.style.height = pipSize + "px";
-      canvas.width = Math.floor(pipSize * dpr);
-      canvas.height = Math.floor(pipSize * dpr);
+      canvas.width = Math.round(pipSize * dpr);
+      canvas.height = Math.round(pipSize * dpr);
+      const effectiveW = (window.innerWidth >= 900 && window.innerWidth < 1100 && chrome.isDrawerOpen())
+        ? frameW3D - 320
+        : frameW3D;
+      canvasFrame.classList.toggle("pip-auto-min", humanState.active && effectiveW < 880);
     } else {
       canvasFrame.style.width = size + "px";
       canvasFrame.style.height = size + "px";
-      if (ui.replayBar) ui.replayBar.style.width = size + "px";
       canvas.style.width = size + "px";
       canvas.style.height = size + "px";
       canvas.width = Math.floor(size * dpr);
       canvas.height = Math.floor(size * dpr);
+      canvasFrame.classList.remove("pip-auto-min");
     }
 
     mapCanvas.width = canvas.width;
@@ -3041,7 +1811,8 @@
   }
 
   const ro = new ResizeObserver(resizeArena);
-  ro.observe(viewport);
+  ro.observe(arenaStage);
+  window.addEventListener("resize", resizeArena, { passive: true });
 
   function bakeStaticMap() {
     if (!mapData || !mapData.tiles) return;
@@ -3053,13 +1824,14 @@
     const tiles = mapData.tiles;
 
     mapCtx.setTransform(1, 0, 0, 1, 0, 0);
-    // Obsidian concrete floor
-    mapCtx.fillStyle = "#090f1a";
+    // Per-map concrete floor base tint (subtle architectural identity)
+    const mapTheme = mapData.theme || {};
+    mapCtx.fillStyle = mapTheme.floor || "#090f1a";
     mapCtx.fillRect(0, 0, w, h);
 
     // Subtle tile micro-grid + 8x8 tactical sector lines
     mapCtx.lineWidth = Math.max(1, dpr * 0.5);
-    mapCtx.strokeStyle = "rgba(56, 189, 248, 0.032)";
+    mapCtx.strokeStyle = mapTheme.grid || "rgba(56, 189, 248, 0.032)";
     mapCtx.beginPath();
     for (let i = 1; i < MAP_W; i++) {
       const p = Math.round(i * tile) + 0.5;
@@ -3112,14 +1884,20 @@
     if (!isPiPMap) {
     const sa = mapData.site_a || [48, 16, 4.5];
     const sb = mapData.site_b || [48, 48, 4.5];
-    const calloutAnchors = [
-      { label: "A-SITE", x: clamp(sa[0], 9, MAP_W - 9), y: clamp(sa[1] + (sa[1] < 32 ? 6.0 : -6.0), 6, MAP_H - 6) },
-      { label: "B-WAREHOUSE", x: clamp(sb[0], 11, MAP_W - 11), y: clamp(sb[1] + (sb[1] > 32 ? -6.0 : 6.0), 6, MAP_H - 6) },
-      { label: "MID-COURT", x: 32, y: 32 },
-      { label: "A-LONG", x: clamp((10 + sa[0]) * 0.48, 12, MAP_W - 12), y: clamp(sa[1] * 0.72, 6, 22) },
-      { label: "B-TUNNEL", x: clamp((10 + sb[0]) * 0.48, 12, MAP_W - 12), y: clamp(sb[1] + (MAP_H - sb[1]) * 0.22, 42, MAP_H - 6) },
-      { label: "CONNECTOR", x: clamp((32 + (sa[0] + sb[0]) * 0.5) * 0.52, 20, MAP_W - 10), y: 32 },
-    ];
+    const calloutAnchors = (Array.isArray(mapData.callouts) && mapData.callouts.length > 0)
+      ? mapData.callouts.map((c) => ({
+          label: String(c.label || "").toUpperCase(),
+          x: clamp(Number(c.x) || 32, 6, MAP_W - 6),
+          y: clamp(Number(c.y) || 32, 6, MAP_H - 6),
+        }))
+      : [
+          { label: "A-SITE", x: clamp(sa[0], 9, MAP_W - 9), y: clamp(sa[1] + (sa[1] < 32 ? 6.0 : -6.0), 6, MAP_H - 6) },
+          { label: "B-WAREHOUSE", x: clamp(sb[0], 11, MAP_W - 11), y: clamp(sb[1] + (sb[1] > 32 ? -6.0 : 6.0), 6, MAP_H - 6) },
+          { label: "MID-COURT", x: 32, y: 32 },
+          { label: "A-LONG", x: clamp((10 + sa[0]) * 0.48, 12, MAP_W - 12), y: clamp(sa[1] * 0.72, 6, 22) },
+          { label: "B-TUNNEL", x: clamp((10 + sb[0]) * 0.48, 12, MAP_W - 12), y: clamp(sb[1] + (MAP_H - sb[1]) * 0.22, 42, MAP_H - 6) },
+          { label: "CONNECTOR", x: clamp((32 + (sa[0] + sb[0]) * 0.5) * 0.52, 20, MAP_W - 10), y: 32 },
+        ];
 
     const isOpenFloorTile = (gx, gy) => {
       if (gx < 1 || gx >= MAP_W - 1 || gy < 1 || gy >= MAP_H - 1) return false;
@@ -3952,6 +2730,23 @@
   function recordMapPayload(mp) {
     if (!mp || !mp.tiles) return;
     const mv = mp.map_version ?? 0;
+    const mid = mp.map_id ?? 0;
+    const mseed = mp.map_seed ?? 0;
+    const mreason = mp.reason ?? "";
+    if (latestLiveMap && mreason !== "init") {
+      // Drop stale out-of-order map broadcasts from earlier rapid clicks
+      if (mv < (latestLiveMap.map_version ?? 0)) return;
+      if (
+        !replayState.active &&
+        currentDisplayedMapVersion === mv &&
+        latestLiveMap.map_version === mv &&
+        (latestLiveMap.map_id ?? 0) === mid &&
+        (latestLiveMap.map_seed ?? 0) === mseed &&
+        (latestLiveMap.reason ?? "") === mreason
+      ) {
+        return;
+      }
+    }
     const tilesCopy = Array.isArray(mp.tiles) ? mp.tiles.slice() : Array.from(mp.tiles);
 
     if (mp.reason !== "door_breach") {
@@ -4081,7 +2876,6 @@
       ui.replayBar.classList.toggle("replay-active", !locked && replayState.active);
     }
     const btns = [
-      ui.replayPlayBtn,
       ui.replayStepBackSec,
       ui.replayStepBack,
       ui.replayStepFwd,
@@ -4092,17 +2886,44 @@
     for (let i = 0; i < btns.length; i++) {
       if (btns[i]) btns[i].disabled = locked;
     }
+    if (ui.replayPlayBtn) {
+      const noSource = replayState.active ? replayState.frozenBuf.length === 0 : serverState === null;
+      ui.replayPlayBtn.disabled = locked || noSource;
+    }
     if (ui.replayModeBadge) {
-      ui.replayModeBadge.classList.remove("replay", "human");
+      ui.replayModeBadge.classList.remove("replay", "human", "paused");
       if (locked) {
         ui.replayModeBadge.textContent = "LIVE · HUMAN";
         ui.replayModeBadge.classList.add("human");
       } else if (replayState.active) {
         ui.replayModeBadge.textContent = "REPLAY";
         ui.replayModeBadge.classList.add("replay");
+      } else if (serverState && serverState.paused) {
+        ui.replayModeBadge.textContent = "PAUSED";
+        ui.replayModeBadge.classList.add("paused");
       } else {
-        ui.replayModeBadge.textContent = "LIVE";
+        ui.replayModeBadge.textContent = document.documentElement.dataset.mode === "showcase" ? "REPLAY" : "LIVE";
       }
+    }
+  }
+
+  function togglePlayPause() {
+    if (humanState.active) return;
+    if (!replayState.active) {
+      if (serverState === null) return;
+      postControl({ paused: !serverState.paused });
+      return;
+    }
+    if (replayState.frozenBuf.length === 0) return;
+    if (replayState.idx >= replayState.frozenBuf.length - 1) {
+      replayState.idx = 0;
+      replayState.playing = true;
+      replayState.playAccum = 0;
+      applyReplayFrame();
+    } else {
+      replayState.playing = !replayState.playing;
+      replayState.playAccum = 0;
+      updateReplayBarUI();
     }
   }
 
@@ -4120,12 +2941,15 @@
     const curSec = (curTick / POLICY_HZ).toFixed(1);
     const endSec = (endTick / POLICY_HZ).toFixed(1);
     if (ui.replayTime) {
-      ui.replayTime.textContent = `t=${curSec}s / ${endSec}s`;
+      ui.replayTime.textContent = `${curSec}/${endSec}s`;
     }
     if (ui.replayPlayBtn) {
-      const isPlayingReplay = replayState.active && replayState.playing;
-      ui.replayPlayBtn.textContent = isPlayingReplay ? "⏸" : "▶";
-      ui.replayPlayBtn.classList.toggle("active", isPlayingReplay);
+      const isPlaying = replayState.active
+        ? replayState.playing
+        : Boolean(serverState && !serverState.paused);
+      ui.replayPlayBtn.textContent = isPlaying ? "⏸" : "▶";
+      ui.replayPlayBtn.classList.toggle("active", replayState.active && replayState.playing);
+      ui.replayPlayBtn.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
     }
     if (ui.replayLiveBtn) {
       ui.replayLiveBtn.classList.toggle("pulse", replayState.active);
@@ -4196,8 +3020,11 @@
     applyReplayFrame();
   }
 
-  function exitReplayMode() {
+  function exitReplayMode({ unpause = false } = {}) {
     if (!replayState.active) {
+      if (unpause && serverState && serverState.paused) {
+        postControl({ paused: false });
+      }
       updateReplayBarUI();
       return;
     }
@@ -4236,6 +3063,9 @@
     }
     refreshReplayTicks();
     updateReplayBarUI();
+    if (unpause && serverState && serverState.paused) {
+      postControl({ paused: false });
+    }
     pipForceRedraw = true;
   }
 
@@ -4272,14 +3102,17 @@
   }
 
   function updateFollowChip() {
-    if (!ui.followChip) return;
     if (followAgentId === null || humanState.active) {
-      ui.followChip.style.display = "none";
+      if (ui.followChip) ui.followChip.style.display = "none";
+      chrome.sync({ followLabel: "" });
       return;
     }
     const label = getAgentCallsign(followAgentId);
-    ui.followChip.textContent = `FOLLOW: ${label} ×`;
-    ui.followChip.style.display = "inline-block";
+    if (ui.followChip) {
+      ui.followChip.textContent = `FOLLOW: ${label} ×`;
+      ui.followChip.style.display = "inline-block";
+    }
+    chrome.sync({ followLabel: label });
   }
 
   function setFollowTarget(agentId, zoom = 1.45) {
@@ -4553,6 +3386,15 @@
     });
   }
 
+  const dioramaRenderMs = new Float32Array(600);
+  let dioramaRenderIdx = 0;
+  // Perf probe: CPU ms per diorama.render() over the last <=600 frames.
+  window.__dioramaPerf = () => {
+    const n = Math.min(dioramaRenderIdx, dioramaRenderMs.length);
+    const v = Array.from(dioramaRenderMs.subarray(0, n)).sort((a, b) => a - b);
+    const q = (f) => (n ? v[Math.min(n - 1, Math.floor(f * n))] : 0);
+    return { frames: n, median: q(0.5), p95: q(0.95), max: n ? v[n - 1] : 0 };
+  };
   let fpsFrames = 0;
   let fpsLastMs = performance.now();
   let lastRenderMs = performance.now();
@@ -4568,7 +3410,7 @@
     fpsFrames++;
     if (now - fpsLastMs >= 400) {
       const fps = Math.round((fpsFrames * 1000) / (now - fpsLastMs));
-      ui.fpsBadge.textContent = `${fps} FPS`;
+      if (ui.fpsBadge) ui.fpsBadge.textContent = `${fps} FPS`;
       fpsFrames = 0;
       fpsLastMs = now;
     }
@@ -4675,7 +3517,10 @@
           isReplay: replayState.active,
         };
         try {
+          const t0 = performance.now();
           diorama.render(interpFrame, renderState);
+          // Ring buffer of diorama.render() CPU ms, read by window.__dioramaPerf().
+          dioramaRenderMs[dioramaRenderIdx++ % dioramaRenderMs.length] = performance.now() - t0;
         } catch (_) {
           fallbackFromWebGL("WebGL render error — switched to 2D Radar");
         }
@@ -5658,12 +4503,13 @@
     else if (snd.kind === 3) rgb = "251, 191, 36"; // 3 = reload click (amber-gold)
     else if (snd.kind === 4) rgb = "217, 119, 6"; // 4 = door breach (warm oak-amber)
     else if (snd.kind === 5) rgb = "248, 250, 252"; // 5 = flashbang pop (blinding white)
+    else if (snd.kind === 6) rgb = "167, 139, 250"; // 6 = radio callout (soft comms violet)
 
     c.save();
-    if (snd.kind === 3) {
+    if (snd.kind === 3 || snd.kind === 6) {
       c.setLineDash([4 * dpr, 3 * dpr]);
     }
-    c.strokeStyle = `rgba(${rgb}, ${(life * (snd.kind === 5 ? 0.92 : 0.78)).toFixed(3)})`;
+    c.strokeStyle = `rgba(${rgb}, ${(life * (snd.kind === 5 ? 0.92 : snd.kind === 6 ? 0.58 : 0.78)).toFixed(3)})`;
     c.lineWidth = Math.max(1.5, dpr * (snd.kind === 1 || snd.kind === 4 || snd.kind === 5 ? 2.2 : 1.5));
     c.beginPath();
     c.arc(cx, cy, curR, 0, Math.PI * 2);
@@ -5763,16 +4609,18 @@
     c.lineTo(x1, y1);
     c.stroke();
 
-    // Bright impact tip flare on first half of tracer lifetime
+    // Bright impact tip flare on first half of tracer lifetime (muted for ally_block kind=8)
     if (p < 0.5 && (tr.hit_kind || 0) > 0) {
-      const tipAlpha = (1 - p * 2) * 0.92;
-      c.fillStyle = tr.hit_kind === 7
+      const tipAlpha = (1 - p * 2) * (tr.hit_kind === 8 ? 0.42 : 0.92);
+      c.fillStyle = tr.hit_kind === 8
+        ? `rgba(148, 163, 184, ${tipAlpha.toFixed(3)})`
+        : tr.hit_kind === 7
         ? `rgba(125, 211, 252, ${tipAlpha.toFixed(3)})`
         : tr.hit_kind === 3 || tr.hit_kind === 4
           ? `rgba(254, 202, 202, ${tipAlpha.toFixed(3)})`
           : `rgba(254, 249, 195, ${tipAlpha.toFixed(3)})`;
       c.beginPath();
-      c.arc(x1, y1, Math.max(2.0, tile * (tr.hit_kind === 7 ? 0.24 : w === 2 ? 0.20 : 0.15)), 0, Math.PI * 2);
+      c.arc(x1, y1, Math.max(2.0, tile * (tr.hit_kind === 8 ? 0.12 : tr.hit_kind === 7 ? 0.24 : w === 2 ? 0.20 : 0.15)), 0, Math.PI * 2);
       c.fill();
     }
     c.restore();
@@ -6798,11 +5646,14 @@
     if (rf & RULE_COMMS_BLACKOUT) ruleTags.push("BLACKOUT");
     if (rf & RULE_RICOCHET) ruleTags.push("RICOCHET");
     if (rf & RULE_FRIENDLY_FIRE) ruleTags.push("FRIENDLY FIRE");
-    if (ruleTags.length > 0) {
-      ui.ruleChip.style.display = "inline-block";
-      ui.ruleChip.textContent = ruleTags.join(" · ");
-    } else {
-      ui.ruleChip.style.display = "none";
+    if (rf & RULE_TACTICAL_REALISM) ruleTags.push("REALISM");
+    if (ui.ruleChip) {
+      if (ruleTags.length > 0) {
+        ui.ruleChip.style.display = "inline-block";
+        ui.ruleChip.textContent = ruleTags.join(" · ");
+      } else {
+        ui.ruleChip.style.display = "none";
+      }
     }
 
     // Human smoke/flash charges, armor/helmet, crouch, & live weapon/ammo HUD display
@@ -6814,7 +5665,7 @@
       const ammo = hAg.ammo ?? 0;
       const maxAmmo = Math.max(1, hAg.max_ammo ?? 24);
       const rld = hAg.reload_prog ?? 0;
-      ui.humanWeapon.textContent = WEAPON_TAG[w] || "CARBINE";
+      ui.humanWeapon.textContent = WEAPON_SHORT[w] || "AR";
       if (rld > 0.005) {
         ui.humanAmmoPill.classList.add("reloading");
         ui.humanAmmoPill.classList.remove("low");
@@ -6822,7 +5673,7 @@
       } else {
         ui.humanAmmoPill.classList.remove("reloading");
         ui.humanAmmoPill.classList.toggle("low", ammo <= Math.ceil(maxAmmo * 0.25));
-        ui.humanAmmoText.innerHTML = `AMMO <b>${ammo}/${maxAmmo}</b>`;
+        ui.humanAmmoText.innerHTML = `<b>${ammo}/${maxAmmo}</b>`;
       }
       const armVal = Math.round(hAg.armor ?? 0);
       const hasHelm = Boolean(hAg.has_helmet);
@@ -6844,7 +5695,10 @@
         }
       }
       const isCrch = Boolean(hAg.crouched) || humanState.crouch;
-      ui.humanCrouchKbd.classList.toggle("active-stance", isCrch);
+      if (ui.humanCrouchKbd) {
+        ui.humanCrouchKbd.classList.toggle("active-stance", isCrch);
+        ui.humanCrouchKbd.textContent = isCrch ? "CROUCH" : "WALK";
+      }
     }
 
     // Round End Banner
@@ -6933,6 +5787,11 @@
     const dir = c
       ? String((coachTeam === 0 ? c.blue_directive : c.red_directive) || "").trim()
       : "";
+    const hasAnyCoach = Boolean(
+      (c && c.blue_directive && String(c.blue_directive).trim()) ||
+      (c && c.red_directive && String(c.red_directive).trim())
+    );
+    chrome.sync({ coachActive: hasAnyCoach });
     const axes = c
       ? ((coachTeam === 0 ? c.blue_tactic_axes : c.red_tactic_axes) || {})
       : {};
@@ -6988,12 +5847,29 @@
     serverState = st;
     if (!st) return;
 
-    ui.seedChip.textContent = `SEED #${st.map_seed}`;
-    if (st.preset) {
-      ui.presetChip.textContent = st.preset.name.toUpperCase();
-      ui.presetDesc.textContent = st.preset.desc;
-      ui.protoBadge.textContent = (st.preset.protocol || "").toUpperCase();
+    if (ui.seedChip) ui.seedChip.textContent = `SEED #${st.map_seed}`;
+    if (ui.arenaSeedBadge) ui.arenaSeedBadge.textContent = `SEED #${st.map_seed}`;
+    if (st.map && st.map.name) {
+      const mName = String(st.map.name).toUpperCase();
+      const mDir = st.map.orientation ? ` · ${String(st.map.orientation)}` : "";
+      if (ui.mapChip) {
+        ui.mapChip.textContent = `${mName}${mDir}`;
+        ui.mapChip.style.borderColor = (st.map.theme && st.map.theme.accent) ? String(st.map.theme.accent) : "";
+      }
+      if (ui.mapDesc) {
+        const insp = st.map.inspiration ? `[${st.map.inspiration}] ` : "";
+        ui.mapDesc.textContent = `${insp}${st.map.desc || ""}`;
+      }
+    } else if (ui.mapChip) {
+      ui.mapChip.textContent = "OUTPOST";
+      ui.mapChip.style.borderColor = "";
     }
+    if (st.preset) {
+      if (ui.presetChip) ui.presetChip.textContent = st.preset.name.toUpperCase();
+      if (ui.presetDesc) ui.presetDesc.textContent = st.preset.desc;
+      if (ui.protoBadge) ui.protoBadge.textContent = (st.preset.protocol || "").toUpperCase();
+    }
+    syncChrome();
 
     // Engine error banner if backend engine not ready
     if (st.engine_error) {
@@ -7003,31 +5879,60 @@
       ui.engineBanner.classList.remove("visible");
     }
 
-    // Human drop-in state
+    // Human drop-in state (Focus Mode: auto-collapse drawer, hide #replayBar, PiP-offset vitals)
     const wasHuman = humanState.active;
     humanState.active = st.human_seat >= 0;
     if (humanState.active) {
       if (replayState.active) exitReplayMode();
       if (followAgentId !== null) setFollowTarget(null);
     }
+    if (!wasHuman && humanState.active) {
+      drawerOpenBeforeHuman = chrome.isDrawerOpen();
+      document.documentElement.classList.add("human-mode");
+      chrome.setDrawerOpen(false);
+      if (!humanToastShown) {
+        humanToastShown = true;
+        showToast("WASD Move · LMB Fire · Shift Sprint · C Crouch · Space Vault · E Util · Q Ping · R Reload · F Swap · ? Help", 4000);
+      }
+      resizeArena();
+    } else if (wasHuman && !humanState.active) {
+      document.documentElement.classList.remove("human-mode");
+      canvasFrame.classList.remove("pip-auto-min");
+      if (drawerOpenBeforeHuman !== null) {
+        chrome.setDrawerOpen(drawerOpenBeforeHuman);
+        drawerOpenBeforeHuman = null;
+      }
+      resizeArena();
+    }
     if (wasHuman !== humanState.active || humanState.active) {
       syncReplayControlsDisabled();
       updateFollowChip();
     }
-    ui.dropInBtn.classList.toggle("active", humanState.active);
-    ui.dropInBtn.textContent = humanState.active
-      ? "● PLAYING BLUE #1 — CLICK OR PRESS ESC TO EXIT"
-      : "▶ DROP IN: PLAY BLUE #1 (WASD + Mouse)";
+    if (ui.dropInBtn) {
+      ui.dropInBtn.classList.toggle("active", humanState.active);
+      ui.dropInBtn.textContent = humanState.active
+        ? "● Playing Blue #1 — Click or ESC to Exit"
+        : "▶ Play Blue #1 (WASD + Mouse)";
+    }
     canvasFrame.classList.toggle("human-active", humanState.active);
-    ui.humanHud.classList.toggle("visible", humanState.active);
+    if (ui.humanHud) ui.humanHud.classList.toggle("visible", humanState.active);
 
-    // Pause & Speed buttons
-    ui.pauseBtn.classList.toggle("active", !!st.paused);
-    ui.pauseBtn.textContent = st.paused ? "▶ Resume" : "⏸ Pause";
-    ui.speedRow.querySelectorAll(".speed-btn").forEach((btn) => {
-      const sp = parseFloat(btn.dataset.speed);
-      btn.classList.toggle("active", Math.abs(sp - st.speed) < 0.01);
-    });
+    // Unified Transport Play/Pause & Speed indicators
+    if (ui.pauseBtn) {
+      ui.pauseBtn.classList.toggle("active", !!st.paused);
+      ui.pauseBtn.textContent = st.paused ? "▶ Resume" : "⏸ Pause";
+    }
+    if (ui.speedRow) {
+      ui.speedRow.querySelectorAll(".speed-btn").forEach((btn) => {
+        const sp = parseFloat(btn.dataset.speed);
+        btn.classList.toggle("active", Math.abs(sp - st.speed) < 0.01);
+      });
+    }
+    if (ui.speedLabel) {
+      const spNum = Number(st.speed) || 1;
+      ui.speedLabel.textContent = `${spNum}×`;
+    }
+    updateReplayBarUI();
     tickMs = 1000 / Math.max(1, POLICY_HZ * (st.speed || 1));
 
     // Populate Controller Dropdowns (scripted bots + discovered .pt checkpoints)
@@ -7043,6 +5948,40 @@
     };
     ui.blueSelect.innerHTML = buildOptions(st.blue_ctrl);
     ui.redSelect.innerHTML = buildOptions(st.red_ctrl);
+
+    // Populate Tactical Map Selector Cards (DOM-safe, zero innerHTML injection)
+    if (st.maps && ui.mapGrid) {
+      if (ui.mapPoolBadge) {
+        ui.mapPoolBadge.textContent = `· ${st.maps.length} SMALL`;
+      }
+      const activeMapId = st.map_id ?? 0;
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < st.maps.length; i++) {
+        const m = st.maps[i];
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "map-card" + (m.map_id === activeMapId ? " active" : "");
+        btn.dataset.map = String(m.map_id);
+        btn.title = `${m.inspiration || ""}${m.inspiration && m.desc ? ": " : ""}${m.desc || ""}`;
+        const top = document.createElement("div");
+        top.className = "map-card-top";
+        const nameEl = document.createElement("span");
+        nameEl.className = "map-card-name";
+        nameEl.textContent = String(m.name || "");
+        const dirEl = document.createElement("span");
+        dirEl.className = "map-card-dir";
+        dirEl.textContent = String(m.orientation || "");
+        top.appendChild(nameEl);
+        top.appendChild(dirEl);
+        const subEl = document.createElement("div");
+        subEl.className = "map-card-sub";
+        subEl.textContent = String(m.inspiration || m.spotlight || "");
+        btn.appendChild(top);
+        btn.appendChild(subEl);
+        frag.appendChild(btn);
+      }
+      ui.mapGrid.replaceChildren(frag);
+    }
 
     // Populate PoE Map-Modifier Cards
     if (st.presets) {
@@ -7085,7 +6024,7 @@
 
   function toggleRadio() {
     showRadio = !showRadio;
-    if (ui.radioToggle) ui.radioToggle.classList.toggle("on", showRadio);
+    syncChrome();
     pipForceRedraw = true;
   }
   async function postControl(body) {
@@ -7130,7 +6069,9 @@
   }
 
   function setConnStatus(label, ok) {
+    if (!ui.connChip) return;
     ui.connChip.textContent = label;
+    ui.connChip.title = label;
     ui.connChip.classList.toggle("offline", !ok);
   }
 
@@ -7141,6 +6082,7 @@
     sse.addEventListener("open", () => setConnStatus("LIVE · SSE", true));
     sse.addEventListener("map", (e) => handleIncomingMessage(JSON.parse(e.data)));
     sse.addEventListener("frame", (e) => handleIncomingMessage(JSON.parse(e.data)));
+    sse.addEventListener("state", (e) => handleIncomingMessage(JSON.parse(e.data)));
     sse.addEventListener("coach", (e) => handleIncomingMessage(JSON.parse(e.data)));
     sse.onerror = () => setConnStatus("RECONNECTING", false);
   }
@@ -7232,9 +6174,66 @@
     }
   }
 
+  function setViewMode(nextMode) {
+    viewMode = nextMode;
+    document.querySelectorAll(".fow-opt[data-view]").forEach((b) => {
+      const isMatch = b.dataset.view === viewMode;
+      b.classList.toggle("active", isMatch);
+      b.setAttribute("aria-checked", String(isMatch));
+    });
+    // Clear opposing-team follow lock when switching into honest-view Fog of War
+    if (followAgentId !== null && viewMode !== "xray") {
+      const f = getDisplayFrame();
+      const followed = f && f.agents ? f.agents.find((a) => a.id === followAgentId) : null;
+      if (followed && ((viewMode === "blue" && followed.team !== 0) || (viewMode === "red" && followed.team !== 1))) {
+        setFollowTarget(null);
+      }
+    }
+    syncChrome();
+    const df = getDisplayFrame();
+    if (df) updateSquadRoster(df);
+    pipForceRedraw = true;
+  }
+
   window.addEventListener("keydown", (e) => {
-    if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+    if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) {
+      if (e.code === "Escape") {
+        e.preventDefault();
+        try { document.activeElement.blur(); } catch (_) {}
+      }
+      return;
+    }
     if (document.activeElement && document.activeElement.isContentEditable) return;
+
+    // Global [?] toggles the native <dialog> Quick Reference & Shortcuts Modal
+    if (e.key === "?" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      chrome.openHelp();
+      return;
+    }
+    // Single ordered Escape cascade: (1) input blur above -> (2) chrome top layer -> (3) exit Human -> (4) clear Follow
+    if (e.code === "Escape" && !e.repeat) {
+      if (chrome.dismissTopLayer()) {
+        e.preventDefault();
+        return;
+      }
+      if (humanState.active) {
+        e.preventDefault();
+        keys.clear();
+        humanState.fireDown = false;
+        humanState.crouch = false;
+        if (ui.humanCrouchKbd) ui.humanCrouchKbd.classList.remove("active-stance");
+        postControl({ human_seat: -1 });
+        return;
+      }
+      if (followAgentId !== null) {
+        e.preventDefault();
+        setFollowTarget(null);
+      }
+      return;
+    }
+    // Suppress game/global shortcuts while <dialog> modal is open
+    if (chrome.hasOpenOverlay() && document.getElementById("helpDialog")?.open) return;
 
     // Global [V] instant 2D Radar <-> 2.5D Diorama toggle (active in spectator & human drop-in)
     if (e.code === "KeyV" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -7248,6 +6247,18 @@
       toggleRadio();
       return;
     }
+    // Global [I] Toggle Inspector Panel (Cinema Mode)
+    if (e.code === "KeyI" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      chrome.toggleDrawer();
+      return;
+    }
+    // Global [M] Mute / Unlock Audio
+    if (e.code === "KeyM" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      handleAudioToggle({ isTrusted: e.isTrusted });
+      return;
+    }
     // Global [Home] resets 2.5D camera framing and unlocks follow
     if (e.code === "Home" && !e.repeat) {
       if (followAgentId !== null) setFollowTarget(null);
@@ -7258,13 +6269,21 @@
       return;
     }
 
-    // Spectator-only Replay Scrubbing & Follow Unlock shortcuts (when !humanState.active)
+    // Spectator-only shortcuts (when !humanState.active)
     if (!humanState.active) {
-      if (e.code === "Escape" && !e.repeat) {
-        if (followAgentId !== null) {
-          e.preventDefault();
-          setFollowTarget(null);
-        }
+      if (e.code === "Digit1" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setViewMode("xray");
+        return;
+      }
+      if (e.code === "Digit2" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setViewMode("blue");
+        return;
+      }
+      if (e.code === "Digit3" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setViewMode("red");
         return;
       }
       if ((e.code === "BracketLeft" || e.code === "ArrowLeft") && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -7277,22 +6296,24 @@
         stepReplay(e.shiftKey ? 20 : 1);
         return;
       }
+      if (e.code === "Space" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (chrome.hasOpenOverlay()) return;
+        const ae = document.activeElement;
+        if (ae && ae.matches && ae.matches('button, a, [role="button"], [role="tab"], [role="switch"], [role="menuitem"], input, select, textarea')) {
+          return;
+        }
+        e.preventDefault();
+        togglePlayPause();
+        return;
+      }
       if (e.code === "KeyL" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        exitReplayMode();
+        exitReplayMode({ unpause: true });
         return;
       }
       return;
     }
-    if (e.code === "Escape") {
-      e.preventDefault();
-      keys.clear();
-      humanState.fireDown = false;
-      humanState.crouch = false;
-      ui.humanCrouchKbd.classList.remove("active-stance");
-      postControl({ human_seat: -1 });
-      return;
-    }
+    if (chrome.hasOpenOverlay()) return;
     if (["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "ShiftLeft", "ShiftRight"].includes(e.code)) {
       e.preventDefault();
       if (!keys.has(e.code)) {
@@ -7365,6 +6386,7 @@
   });
 
   canvas.addEventListener("mousedown", (e) => {
+    if (chrome.hasOpenOverlay()) return;
     if (renderMode === "2.5d") {
       // Clicking the 2D PiP minimap switches smoothly back to 2D Radar!
       if (e.button === 0) {
@@ -7400,6 +6422,7 @@
   });
 
   canvas3d.addEventListener("wheel", (e) => {
+    if (chrome.hasOpenOverlay()) return;
     if (renderMode !== "2.5d" || !diorama) return;
     e.preventDefault();
     try {
@@ -7409,6 +6432,7 @@
   }, { passive: false });
 
   canvas3d.addEventListener("mousedown", (e) => {
+    if (chrome.hasOpenOverlay()) return;
     if (renderMode !== "2.5d" || !diorama) return;
     if (e.button === 2 || e.button === 1) {
       e.preventDefault();
@@ -7489,38 +6513,25 @@
     });
   });
 
-  document.querySelectorAll(".seg-btn[data-view]").forEach((btn) => {
+  document.querySelectorAll(".fow-opt[data-view]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      viewMode = btn.dataset.view;
-      document.querySelectorAll(".seg-btn[data-view]").forEach((b) => {
-        b.classList.remove("active", "red-mode");
-      });
-      btn.classList.add("active");
-      if (viewMode === "red") btn.classList.add("red-mode");
-      // Clear opposing-team follow lock when switching into honest-view Fog of War
-      if (followAgentId !== null && viewMode !== "xray") {
-        const f = getDisplayFrame();
-        const followed = f && f.agents ? f.agents.find((a) => a.id === followAgentId) : null;
-        if (followed && ((viewMode === "blue" && followed.team !== 0) || (viewMode === "red" && followed.team !== 1))) {
-          setFollowAgent(null);
-        }
-      }
-      const df = getDisplayFrame();
-      if (df) updateSquadRoster(df);
-      pipForceRedraw = true;
+      setViewMode(btn.dataset.view);
+      chrome.closeAllPopovers(false);
     });
   });
 
-  ui.ghostToggle.addEventListener("click", () => {
-    showGhosts = !showGhosts;
-    ui.ghostToggle.classList.toggle("on", showGhosts);
-    pipForceRedraw = true;
-  });
+  if (ui.ghostToggle) {
+    ui.ghostToggle.addEventListener("click", () => {
+      showGhosts = !showGhosts;
+      syncChrome();
+      pipForceRedraw = true;
+    });
+  }
 
   if (ui.ringsToggle) {
     ui.ringsToggle.addEventListener("click", () => {
       showSoundRings = !showSoundRings;
-      ui.ringsToggle.classList.toggle("on", showSoundRings);
+      syncChrome();
       pipForceRedraw = true;
     });
   }
@@ -7528,6 +6539,81 @@
   if (ui.radioToggle) {
     ui.radioToggle.addEventListener("click", () => {
       toggleRadio();
+    });
+  }
+
+  if (ui.pipToggle) {
+    ui.pipToggle.addEventListener("click", () => {
+      showPip = !showPip;
+      chrome.saveUiPrefs({ showPip });
+      syncChrome();
+      pipForceRedraw = true;
+    });
+  }
+  if (ui.mobileViewBtn) {
+    ui.mobileViewBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) ui.mobileViewBtn.blur();
+      setRenderMode(renderMode === "2.5d" ? "2d" : "2.5d");
+    });
+  }
+  if (ui.mobileAudioBtn) {
+    ui.mobileAudioBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) ui.mobileAudioBtn.blur();
+      handleAudioToggle({ isTrusted: e.isTrusted });
+    });
+  }
+  window.addEventListener("tactiswarm:showcase-battle", () => {
+    if (replayState.active) exitReplayMode();
+  });
+
+  if (ui.matchBreadcrumb) {
+    ui.matchBreadcrumb.addEventListener("click", (e) => {
+      if (e.detail > 0) ui.matchBreadcrumb.blur();
+      chrome.setDrawerOpen(true);
+      chrome.setTab("arena");
+    });
+  }
+  if (ui.dropInTopPill) {
+    ui.dropInTopPill.addEventListener("click", (e) => {
+      if (e.detail > 0) ui.dropInTopPill.blur();
+      keys.clear();
+      humanState.fireDown = false;
+      humanState.crouch = false;
+      if (ui.humanCrouchKbd) {
+        ui.humanCrouchKbd.classList.remove("active-stance");
+        ui.humanCrouchKbd.textContent = "WALK";
+      }
+      postControl({ human_seat: -1 });
+    });
+  }
+  if (ui.humanHudHelpBtn) {
+    ui.humanHudHelpBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (e.detail > 0) ui.humanHudHelpBtn.blur();
+      chrome.openHelp(ui.humanHudHelpBtn);
+    });
+  }
+  if (ui.pipMinBtn) {
+    ui.pipMinBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (e.detail > 0) ui.pipMinBtn.blur();
+      pipMinimized = true;
+      canvasFrame.classList.add("pip-minimized");
+    });
+  }
+  if (ui.pipRestoreBtn) {
+    ui.pipRestoreBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (e.detail > 0) ui.pipRestoreBtn.blur();
+      pipMinimized = false;
+      canvasFrame.classList.remove("pip-minimized", "pip-auto-min");
+      pipForceRedraw = true;
+    });
+  }
+  if (ui.floatingFollowChip) {
+    ui.floatingFollowChip.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setFollowTarget(null);
     });
   }
 
@@ -7586,6 +6672,7 @@
         postCoachDirective(coachTeam, val, val === "");
       } else if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         try { ui.coachInput.blur(); } catch (_) {}
       }
     });
@@ -7594,7 +6681,8 @@
   if (ui.shakeToggle) {
     ui.shakeToggle.addEventListener("click", () => {
       shakeEnabled = !shakeEnabled;
-      ui.shakeToggle.classList.toggle("shake-on", shakeEnabled);
+      chrome.saveUiPrefs({ shakeEnabled });
+      syncChrome();
       if (!shakeEnabled) {
         shakeState.amp = 0;
         shakeState.x3d = 0;
@@ -7608,6 +6696,7 @@
   if (ui.clutchToggle) {
     ui.clutchToggle.addEventListener("click", () => {
       clutchSlowMoEnabled = !clutchSlowMoEnabled;
+      chrome.saveUiPrefs({ clutchEnabled: clutchSlowMoEnabled });
       ui.clutchToggle.classList.toggle("active", clutchSlowMoEnabled);
       if (!clutchSlowMoEnabled) {
         cancelClutchSlowMo(true);
@@ -7626,12 +6715,12 @@
       showVolume();
     });
   }
-  ui.sfxToggle.addEventListener("click", () => {
-    sfxEnabled = !sfxEnabled;
-    ui.sfxToggle.classList.toggle("sfx-on", sfxEnabled);
-    ui.sfxToggle.textContent = sfxEnabled ? "SFX ON" : "SFX OFF";
-    if (sfxEnabled) SFX.unlock();
-  });
+  if (ui.sfxToggle) {
+    ui.sfxToggle.addEventListener("click", (e) => {
+      if (e.detail > 0) ui.sfxToggle.blur();
+      handleAudioToggle({ isTrusted: e.isTrusted });
+    });
+  }
 
   ui.dropInBtn.addEventListener("click", () => {
     const nextSeat = humanState.active ? -1 : 0;
@@ -7650,41 +6739,24 @@
     postControl({ human_seat: nextSeat });
   });
 
-  // Replay Bar & Squad Roster Event Handlers
+  // Unified Transport Bar & Squad Roster Event Handlers
   if (ui.replayPlayBtn) {
-    ui.replayPlayBtn.addEventListener("click", () => {
-      if (humanState.active) return;
-      if (!replayState.active) {
-        if (liveReplayBuf.length === 0) return;
-        enterReplayMode(0);
-        replayState.playing = true;
-        replayState.playAccum = 0;
-        updateReplayBarUI();
-      } else {
-        if (replayState.idx >= replayState.frozenBuf.length - 1) {
-          replayState.idx = 0;
-          replayState.playing = true;
-          replayState.playAccum = 0;
-          applyReplayFrame();
-        } else {
-          replayState.playing = !replayState.playing;
-          replayState.playAccum = 0;
-          updateReplayBarUI();
-        }
-      }
+    ui.replayPlayBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) ui.replayPlayBtn.blur();
+      togglePlayPause();
     });
   }
   if (ui.replayStepBackSec) {
-    ui.replayStepBackSec.addEventListener("click", () => stepReplay(-20));
+    ui.replayStepBackSec.addEventListener("click", (e) => { if (e.detail > 0) ui.replayStepBackSec.blur(); stepReplay(-20); });
   }
   if (ui.replayStepBack) {
-    ui.replayStepBack.addEventListener("click", () => stepReplay(-1));
+    ui.replayStepBack.addEventListener("click", (e) => { if (e.detail > 0) ui.replayStepBack.blur(); stepReplay(-1); });
   }
   if (ui.replayStepFwd) {
-    ui.replayStepFwd.addEventListener("click", () => stepReplay(1));
+    ui.replayStepFwd.addEventListener("click", (e) => { if (e.detail > 0) ui.replayStepFwd.blur(); stepReplay(1); });
   }
   if (ui.replayStepFwdSec) {
-    ui.replayStepFwdSec.addEventListener("click", () => stepReplay(20));
+    ui.replayStepFwdSec.addEventListener("click", (e) => { if (e.detail > 0) ui.replayStepFwdSec.blur(); stepReplay(20); });
   }
   if (ui.replaySlider) {
     ui.replaySlider.addEventListener("input", () => {
@@ -7704,9 +6776,10 @@
     });
   }
   if (ui.replayLiveBtn) {
-    ui.replayLiveBtn.addEventListener("click", () => {
+    ui.replayLiveBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) ui.replayLiveBtn.blur();
       if (humanState.active) return;
-      exitReplayMode();
+      exitReplayMode({ unpause: true });
     });
   }
   if (ui.rosterToggleBtn && ui.rosterSection) {
@@ -7719,25 +6792,55 @@
     ui.followChip.addEventListener("click", () => setFollowTarget(null));
   }
 
-  ui.pauseBtn.addEventListener("click", () => {
-    postControl({ paused: !(serverState && serverState.paused) });
-  });
+  if (ui.pauseBtn) {
+    ui.pauseBtn.addEventListener("click", () => {
+      postControl({ paused: !(serverState && serverState.paused) });
+    });
+  }
 
-  ui.resetBtn.addEventListener("click", () => {
-    postControl({ reset: true });
-  });
+  if (ui.resetBtn) {
+    ui.resetBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) ui.resetBtn.blur();
+      if (replayState.active) exitReplayMode();
+      postControl({ reset: true });
+    });
+  }
 
-  ui.newSeedBtn.addEventListener("click", () => {
-    const nextSeed = Math.floor(1 + Math.random() * 99999);
-    postControl({ map_seed: nextSeed });
-  });
+  if (ui.newSeedBtn) {
+    ui.newSeedBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) ui.newSeedBtn.blur();
+      if (replayState.active) exitReplayMode();
+      const nextSeed = Math.floor(1 + Math.random() * 99999);
+      postControl({ map_seed: nextSeed });
+    });
+  }
 
-  ui.speedRow.addEventListener("click", (e) => {
-    const btn = e.target.closest(".speed-btn");
-    if (!btn) return;
-    cancelClutchSlowMo(false);
-    postControl({ speed: parseFloat(btn.dataset.speed) });
-  });
+  if (ui.mapGrid) {
+    ui.mapGrid.addEventListener("click", (e) => {
+      const card = e.target.closest(".map-card");
+      if (!card) return;
+      if (replayState.active) exitReplayMode();
+      const mid = parseInt(card.dataset.map, 10);
+      postControl({ map_id: mid });
+    });
+  }
+
+  if (ui.randomMapBtn) {
+    ui.randomMapBtn.addEventListener("click", () => {
+      if (replayState.active) exitReplayMode();
+      postControl({ map_id: -1 });
+    });
+  }
+
+  if (ui.speedRow) {
+    ui.speedRow.addEventListener("click", (e) => {
+      const btn = e.target.closest(".speed-btn");
+      if (!btn) return;
+      cancelClutchSlowMo(false);
+      postControl({ speed: parseFloat(btn.dataset.speed) });
+      chrome.closeAllPopovers(false);
+    });
+  }
 
   ui.blueSelect.addEventListener("change", () => {
     postControl({ blue_ctrl: ui.blueSelect.value });
@@ -7755,12 +6858,14 @@
   ui.presetGrid.addEventListener("click", (e) => {
     const card = e.target.closest(".preset-card");
     if (!card) return;
+    if (replayState.active) exitReplayMode();
     const pid = parseInt(card.dataset.preset, 10);
     postControl({ preset_id: pid });
   });
 
   // ================= BOOTSTRAP =================
   async function boot() {
+    isBooted = true;
     initPreallocatedPools();
     updateReplayBarUI();
     resizeArena();
