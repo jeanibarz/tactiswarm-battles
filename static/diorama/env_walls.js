@@ -9,8 +9,8 @@
  * corners). Nothing here runs per frame.
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE } from './common.js?v=7';
-import { TILE_WALL, TILE_DOOR, WALL_H, valueNoiseCanvas, speckleCanvas } from './env_bake.js?v=7';
+import { PALETTE } from './common.js?v=8';
+import { TILE_WALL, TILE_DOOR, WALL_H, valueNoiseCanvas, speckleCanvas } from './env_bake.js?v=8';
 
 const CHAMFER = 0.09;
 const PARAPET = 0.24; // parapet width on roofed blocks

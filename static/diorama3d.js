@@ -11,11 +11,11 @@
  *   (cos(aim), 0, sin(aim)) matching sim aim=0 (+X) and aim=+pi/2 (+Y / +Z).
  */
 import * as THREE from './vendor/three.module.min.js';
-import { OVERLAY_LAYER, WORLD_LAYER, pickQuality } from './diorama/common.js?v=7';
-import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=7';
-import { createVfx } from './diorama/vfx.js?v=7';
-import { createEnvironment } from './diorama/environment.js?v=7';
-import { createOperators } from './diorama/operators.js?v=7';
+import { OVERLAY_LAYER, WORLD_LAYER, pickQuality } from './diorama/common.js?v=8';
+import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=8';
+import { createVfx } from './diorama/vfx.js?v=8';
+import { createEnvironment } from './diorama/environment.js?v=8';
+import { createOperators } from './diorama/operators.js?v=8';
 
 // ================= TILE & RULE CONSTANTS =================
 const MAP_DEFAULT_W = 64;

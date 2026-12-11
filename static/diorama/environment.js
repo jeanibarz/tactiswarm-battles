@@ -16,17 +16,17 @@
  * clearStaticMapMeshes(), syncDoors() on breaches and update() / updateSite() per frame.
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, SUN_DIR, HDR, setOverlay, makeRng } from './common.js?v=7';
+import { PALETTE, SUN_DIR, HDR, setOverlay, makeRng } from './common.js?v=8';
 import {
   TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR, THIN_H, LOW_H, WALL_H,
   buildTileField, makeSunSampler, shadowTintFor, bakeFloor, createFloorDetailMaps,
   valueNoiseCanvas, cssHex,
-} from './env_bake.js?v=7';
+} from './env_bake.js?v=8';
 import {
   GeoBuilder, buildWallGeometry, doorIsHorizontal,
   createBoardConcreteTexture, createPlainConcreteTexture, createPlywoodTexture, createDoorLeafTexture,
   createThinCoverGeometry, createJerseyGeometry, createCrateStackGeometry,
-} from './env_walls.js?v=7';
+} from './env_walls.js?v=8';
 
 const POLICY_HZ = 20;
 const FRAME_W = 1.6; // flat engraved rim around the map

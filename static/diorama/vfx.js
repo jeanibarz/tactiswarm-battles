@@ -18,7 +18,7 @@
  * Coordinates: sim (x, y) -> three (x, height, y).
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, SUN_DIR, HDR, setOverlay } from './common.js?v=7';
+import { PALETTE, SUN_DIR, HDR, setOverlay } from './common.js?v=8';
 
 // ---- Particle kinds (per-instance float, branched on in the shader).
 const K_GLOW = 0; // camera-facing soft disc

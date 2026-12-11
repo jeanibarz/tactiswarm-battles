@@ -19,7 +19,7 @@
  * (cos aim, 0, sin aim) in world, matching sim aim.
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, HDR, setOverlay } from './common.js?v=7';
+import { PALETTE, HDR, setOverlay } from './common.js?v=8';
 
 const TAU = Math.PI * 2;
 const HUD_TOP_PX = 9 + 13 * 0.5; // uOffset.y + uSize.y / 2: top of the bars above the anchor, css px

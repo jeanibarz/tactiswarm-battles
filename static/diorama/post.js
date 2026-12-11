@@ -24,7 +24,7 @@
  * the canvas as before.
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, SUN_DIR } from './common.js?v=7';
+import { PALETTE, SUN_DIR } from './common.js?v=8';
 
 // ---- Tuning (linear scene units). Lit architecture sits below ~0.8.
 const BLOOM_THRESHOLD = 1.0; // linear value where bloom starts
