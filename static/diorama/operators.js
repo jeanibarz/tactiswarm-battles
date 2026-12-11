@@ -141,7 +141,8 @@ function bake(list) {
 // Upper body (origin = hip joint). team 0/1, role 0 Breacher / 1 Smoker / 2 Scout.
 function buildTorsoGeometry(team, role, helmet, backShield) {
   const L = [];
-  const isBlue = team === 0;
+  // team 1 = Blue (Counter-Terrorist / Defend), team 0 = Red (Terrorist / Attack)
+  const isBlue = team === 1;
   const teamHex = isBlue ? PALETTE.teamBlue : PALETTE.teamRed;
   const teamEdge = isBlue ? PALETTE.teamBlueEdge : PALETTE.teamRedEdge;
   const teamDeep = isBlue ? PALETTE.teamBlueDeep : PALETTE.teamRedDeep;
@@ -225,7 +226,7 @@ function buildLegGeometry() {
 // Weapons: grip at origin, barrel along +X. 0 SG (short, fat, pump), 1 AR (mid, mag + optic), 2 DMR (long, big scope).
 function buildWeaponGeometry(w, team) {
   const L = [];
-  const glint = team === 0 ? PALETTE.teamBlueEdge : PALETTE.teamRedEdge;
+  const glint = team === 1 ? PALETTE.teamBlueEdge : PALETTE.teamRedEdge;
   if (w === 0) {
     part(L, new THREE.BoxGeometry(0.3, 0.13, 0.12), COL.gunDark, 0, 0.06, 0.03, 0);
     part(L, new THREE.CylinderGeometry(0.044, 0.044, 0.44, 10), COL.gun, 0, 0.44, 0.055, 0, 0, 0, -Math.PI / 2);
@@ -534,8 +535,9 @@ export function createOperators(o) {
   const MAX_RAYS = o.maxRays;
   const castShadows = Boolean(renderer.shadowMap && renderer.shadowMap.enabled);
 
-  const teamCol = [new THREE.Color(PALETTE.teamBlue), new THREE.Color(PALETTE.teamRed)];
-  const teamEdgeCol = [new THREE.Color(PALETTE.teamBlueEdge), new THREE.Color(PALETTE.teamRedEdge)];
+  // team index 0 = Red (Terrorist / Attack), team index 1 = Blue (Counter-Terrorist / Defend)
+  const teamCol = [new THREE.Color(PALETTE.teamRed), new THREE.Color(PALETTE.teamBlue)];
+  const teamEdgeCol = [new THREE.Color(PALETTE.teamRedEdge), new THREE.Color(PALETTE.teamBlueEdge)];
   const goldCol = new THREE.Color(0xfde047);
   const whiteCol = new THREE.Color(0xffffff);
   const fireCol = new THREE.Color(PALETTE.fireCore);
@@ -580,7 +582,7 @@ export function createOperators(o) {
   })));
 
   // Corpse materials (desaturated, no rim) shared per team
-  const matDead = [0, 1].map((t) => trackMat(makeRigMaterial(t === 0 ? PALETTE.teamBlue : PALETTE.teamRed, 0, true)));
+  const matDead = [0, 1].map((t) => trackMat(makeRigMaterial(t === 1 ? PALETTE.teamBlue : PALETTE.teamRed, 0, true)));
 
   // See-through silhouettes (drawn only where something nearer hides the operator)
   const matSil = [0, 1].map((t) => trackMat(new THREE.ShaderMaterial({
@@ -849,7 +851,7 @@ export function createOperators(o) {
     slot.legL.material = matDead[t];
     slot.legR.material = matDead[t];
     slot.stainU.uTeam.value.copy(teamCol[t]);
-    slot.stainU.uDashed.value = t;
+    slot.stainU.uDashed.value = 1 - t;
     poseCorpse(slot);
   }
 
@@ -1216,7 +1218,7 @@ export function createOperators(o) {
         rig.sil.material = matSil[team];
         rig.shieldVisor.material = matShieldVisor[team];
         rig.decalU.uTeam.value.copy(teamCol[team]).multiplyScalar(1.1);
-        rig.decalU.uDashed.value = team;
+        rig.decalU.uDashed.value = 1 - team;
         rig.hudU.uTeam.value.copy(teamCol[team]);
       }
 
@@ -1415,7 +1417,7 @@ export function createOperators(o) {
       rig.root.visible = true;
 
       // ---- vision cone
-      const showCone = viewMode === 'xray' || (viewMode === 'blue' && ag.team === 0) || (viewMode === 'red' && ag.team === 1);
+      const showCone = viewMode === 'xray' || (viewMode === 'blue' && ag.team === 1) || (viewMode === 'red' && ag.team === 0);
       if (showCone && coneUsed < MAX_CONES) {
         updateCone(conePool[coneUsed++], ag, c.fovDeg, c.visRange, viewMode === 'xray');
       }

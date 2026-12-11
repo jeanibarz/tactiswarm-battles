@@ -727,7 +727,7 @@ export function createDiorama3D(canvas, opts = {}) {
       rigByIdSlot[i] = null;
     }
     curObsCount = 0;
-    curHonestTeam = viewMode === 'blue' ? 0 : viewMode === 'red' ? 1 : -1;
+    curHonestTeam = viewMode === 'blue' ? 1 : viewMode === 'red' ? 0 : -1;
     curFovDeg = fovDeg;
     curVisRange = visRange;
 

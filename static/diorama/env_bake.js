@@ -675,8 +675,9 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
       }
     }
   };
-  drawSpawn(TILE_SPAWN_BLUE, PALETTE.teamBlue);
-  drawSpawn(TILE_SPAWN_RED, PALETTE.teamRed);
+  // Engine tile 5 = Attacker (Terrorist/Red) spawn; tile 6 = Defender (Counter-Terrorist/Blue) spawn.
+  drawSpawn(TILE_SPAWN_BLUE, PALETTE.teamRed);
+  drawSpawn(TILE_SPAWN_RED, PALETTE.teamBlue);
 
   // 6c. Callout stencils (white road paint).
   const fontPx = Math.round(tp * 1.05);

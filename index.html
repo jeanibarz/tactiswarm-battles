@@ -32,7 +32,7 @@
         <span data-k="matchup">Recorded AI battle</span><span class="caret">▾</span>
       </button>
       <button type="button" class="dropin-top-pill" id="dropInTopPill" data-live-only title="Click or press [Esc] to exit Human Drop-In">
-        <span class="dropin-dot"></span><span>BLUE #1</span><span class="kbd">ESC</span><span>Exit</span>
+        <span class="dropin-dot"></span><span>RED #1</span><span class="kbd">ESC</span><span>Exit</span>
       </button>
     </div>
 
@@ -262,8 +262,8 @@
               <button type="button" data-k="next" aria-label="Next battle" title="Next battle">▶</button>
             </div>
           </div>
-          <div class="shim-row"><b class="blue">BLUE</b> <span data-k="blue">…</span></div>
-          <div class="shim-row"><b class="red">RED</b> <span data-k="red">…</span></div>
+          <div class="shim-row"><b class="blue">BLUE (CT)</b> <span data-k="blue">…</span></div>
+          <div class="shim-row"><b class="red">RED (T)</b> <span data-k="red">…</span></div>
           <div class="shim-meta">
             Self-play RL checkpoints, replayed in the real viewer. Press V for 2D radar.
             <a href="https://www.jean-ibarz.com/" target="_blank" rel="noopener" title="Back to the CV">by Jean Ibarz</a>
@@ -276,7 +276,7 @@
         </div>
 
         <button type="button" class="dropin-btn" id="dropInBtn" data-live-only>
-          ▶ Play Blue #1 (WASD + Mouse)
+          ▶ Play Red #1 (T · WASD + Mouse)
         </button>
 
         <!-- Compact Pre-Allocated Squad Roster & Click-to-Follow -->
@@ -337,11 +337,11 @@
           </div>
           <div class="select-grid">
             <div class="field">
-              <label class="blue" for="blueSelect">BLUE (ATTACK)</label>
+              <label class="blue" for="blueSelect">BLUE (CT · DEFEND)</label>
               <select id="blueSelect"></select>
             </div>
             <div class="field">
-              <label class="red" for="redSelect">RED (DEFEND)</label>
+              <label class="red" for="redSelect">RED (T · ATTACK)</label>
               <select id="redSelect"></select>
             </div>
           </div>
@@ -379,8 +379,8 @@
           <div class="section-head">
             <span>TACTICAL COACH · SYS-2</span>
             <div class="coach-team-seg">
-              <button type="button" class="coach-team-btn active-blue" id="coachTeamBlue" data-team="0">BLUE</button>
-              <button type="button" class="coach-team-btn" id="coachTeamRed" data-team="1">RED</button>
+              <button type="button" class="coach-team-btn active-blue" id="coachTeamBlue" data-team="1">BLUE</button>
+              <button type="button" class="coach-team-btn" id="coachTeamRed" data-team="0">RED</button>
             </div>
           </div>
           <div class="coach-chips" id="coachChips">
@@ -504,7 +504,7 @@
         </ul>
       </div>
       <div class="dialog-col">
-        <h3>Human Drop-In (Blue #1)</h3>
+        <h3>Human Drop-In (Red #1 · T)</h3>
         <ul class="shortcut-list">
           <li><span>Move 8-Way</span><span class="kbd">W A S D</span></li>
           <li><span>Aim &amp; Fire</span><span class="kbd">Mouse + LMB</span></li>
@@ -745,7 +745,7 @@ import { initChrome } from "./static/ui/chrome.js";
   let humanToastShown = false;
   let drawerOpenBeforeHuman = null;
   let sfxEnabled = true;
-  let coachTeam = 0; // 0 = Blue, 1 = Red
+  let coachTeam = 1; // 1 = Blue (CT / Defend), 0 = Red (T / Attack)
   let lastCoachPayload = null;
   let lastCoachRenderKey = "";
 
@@ -1221,7 +1221,7 @@ import { initChrome } from "./static/ui/chrome.js";
       const a = ensure();
       if (!a) return;
       const t = a.currentTime;
-      const notes = winner === 0 ? [523.25, 659.25, 783.99] : winner === 1 ? [392.0, 349.23, 293.66] : [440, 440];
+      const notes = winner === 1 ? [523.25, 659.25, 783.99] : winner === 0 ? [392.0, 349.23, 293.66] : [440, 440];
       notes.forEach((freq, idx) => {
         const osc = a.createOscillator();
         osc.type = "triangle";
@@ -1868,10 +1868,10 @@ import { initChrome } from "./static/ui/chrome.js";
         const px = x * tile;
         const py = y * tile;
         if (t === TILE_SPAWN_BLUE) {
-          mapCtx.fillStyle = "rgba(14, 165, 233, 0.11)";
+          mapCtx.fillStyle = "rgba(244, 63, 94, 0.11)";
           mapCtx.fillRect(px, py, tile + 0.5, tile + 0.5);
         } else if (t === TILE_SPAWN_RED) {
-          mapCtx.fillStyle = "rgba(244, 63, 94, 0.11)";
+          mapCtx.fillStyle = "rgba(14, 165, 233, 0.11)";
           mapCtx.fillRect(px, py, tile + 0.5, tile + 0.5);
         } else if (t === TILE_SITE_A || t === TILE_SITE_B) {
           mapCtx.fillStyle = "rgba(245, 158, 11, 0.09)";
@@ -2431,7 +2431,7 @@ import { initChrome } from "./static/ui/chrome.js";
           dur: 2000,
         });
         if (brassCasings.length > 160) brassCasings.shift();
-        SFX.playShot(w, ev.team === 0);
+        SFX.playShot(w, ev.team === 1);
       } else if (ev.kind === "reload") {
         SFX.playReload();
       } else if (ev.kind === "tracer") {
@@ -2543,7 +2543,7 @@ import { initChrome } from "./static/ui/chrome.js";
         } else {
           floatingTexts.push({
             x: ev.x, y: ev.y - 0.72, text: `-${Math.round(ev.amount)}`,
-            color: ev.team === 0 ? "#7dd3fc" : "#fda4af",
+            color: ev.team === 1 ? "#7dd3fc" : "#fda4af",
             scale: 0.92, born: now, dur: 620,
           });
         }
@@ -2555,13 +2555,13 @@ import { initChrome } from "./static/ui/chrome.js";
         });
         floatingTexts.push({
           x: ev.x, y: ev.y - 1.3, text: "ELIMINATED",
-          color: ev.team === 0 ? "#38bdf8" : "#fb7185",
+          color: ev.team === 1 ? "#38bdf8" : "#fb7185",
           scale: 1.05, born: now, dur: 1100,
         });
-        const side = ev.team === 0 ? "BLUE" : "RED";
+        const side = ev.team === 1 ? "BLUE" : "RED";
         const role = ROLE_LABEL[ev.role] || "Op";
-        pushLog(`✕ ${side} ${role} eliminated`, ev.team === 0 ? "kill-blue" : "kill-red");
-        pushTicker("ELIM", `${side} ${role.toUpperCase()}`, ev.team === 0 ? "elim-red" : "elim-blue");
+        pushLog(`✕ ${side} ${role} eliminated`, ev.team === 1 ? "kill-blue" : "kill-red");
+        pushTicker("ELIM", `${side} ${role.toUpperCase()}`, ev.team === 1 ? "elim-red" : "elim-blue");
 
         // Optional spectator-only clutch slow-mo on 1vX or final survivor kill
         if (clutchSlowMoEnabled && !humanState.active) {
@@ -2569,7 +2569,7 @@ import { initChrome } from "./static/ui/chrome.js";
           let aliveRed = 0;
           for (let k = 0; k < curAgents.length; k++) {
             if (curAgents[k].alive) {
-              if (curAgents[k].team === 0) aliveBlue++;
+              if (curAgents[k].team === 1) aliveBlue++;
               else aliveRed++;
             }
           }
@@ -2587,8 +2587,9 @@ import { initChrome } from "./static/ui/chrome.js";
         pushLog(`◉ ${sName} ARMED — FUSE ACTIVE!`, "armed");
       } else if (ev.kind === "round_end") {
         SFX.playRoundStinger(ev.winner);
-        const wText = ev.winner === 0 ? "BLUE WINS" : ev.winner === 1 ? "RED WINS" : "DRAW";
-        pushLog(`★ ${wText} (${(ev.win_reason_label || "").replace(/_/g, " ")})`, "armed");
+        const wText = ev.winner === 1 ? "BLUE WINS" : ev.winner === 0 ? "RED WINS" : "DRAW";
+        const rText = ev.win_reason === 1 ? "red eliminated" : ev.win_reason === 2 ? "blue eliminated" : (ev.win_reason_label || "").replace(/_/g, " ");
+        pushLog(`★ ${wText} (${rText})`, "armed");
         if (ev.win_reason === 3 || ev.win_reason === 4) {
           triggerClutchSlowMo();
         }
@@ -2659,7 +2660,7 @@ import { initChrome } from "./static/ui/chrome.js";
       container.textContent = "";
       for (let i = 0; i < MAX_ROSTER_PER_TEAM; i++) {
         const row = document.createElement("div");
-        row.className = `roster-row ${team === 0 ? "team-blue" : "team-red"}`;
+        row.className = `roster-row ${team === 1 ? "team-blue" : "team-red"}`;
         row.style.display = "none";
 
         const roleEl = document.createElement("span");
@@ -2714,8 +2715,8 @@ import { initChrome } from "./static/ui/chrome.js";
         targetArr.push(slot);
       }
     };
-    buildTeamCol(ui.rosterBlueCol, 0, rosterBlueSlots);
-    buildTeamCol(ui.rosterRedCol, 1, rosterRedSlots);
+    buildTeamCol(ui.rosterBlueCol, 1, rosterBlueSlots);
+    buildTeamCol(ui.rosterRedCol, 0, rosterRedSlots);
   }
 
   // ================= CLIENT REPLAY RING BUFFER & SCRUB ENGINE =================
@@ -2819,7 +2820,7 @@ import { initChrome } from "./static/ui/chrome.js";
       const ev = evs[i];
       let col = null;
       if (ev.kind === "kill") {
-        col = ev.team === 1 ? "#38bdf8" : "#fb7185";
+        col = ev.team === 0 ? "#38bdf8" : "#fb7185";
       } else if (ev.kind === "armed") {
         col = "#f59e0b";
       } else if (ev.kind === "round_end") {
@@ -3090,7 +3091,7 @@ import { initChrome } from "./static/ui/chrome.js";
     let rIdx = 0;
     for (let i = 0; i < f.agents.length; i++) {
       const ag = f.agents[i];
-      if (ag.team === 0) {
+      if (ag.team === 1) {
         bIdx++;
         if (ag.id === agentId) return `B${bIdx}`;
       } else {
@@ -3148,12 +3149,12 @@ import { initChrome } from "./static/ui/chrome.js";
     const allAgents = frame.agents;
     for (let i = 0; i < allAgents.length; i++) {
       const ag = allAgents[i];
-      if (ag.team === 0) blues.push(ag);
+      if (ag.team === 1) blues.push(ag);
       else reds.push(ag);
     }
-    const humanId = (humanState.active && frame.human_seat >= 0 && frame.human_seat < blues.length)
-      ? blues[frame.human_seat].id : -1;
-    const effectiveHonest = humanState.active ? "blue" : viewMode;
+    const humanId = (humanState.active && frame.human_seat >= 0 && frame.human_seat < reds.length)
+      ? reds[frame.human_seat].id : -1;
+    const effectiveHonest = humanState.active ? "red" : viewMode;
     const honestObservers = effectiveHonest === "blue" ? blues : effectiveHonest === "red" ? reds : null;
     const fovDeg = frame.fov_deg || 100;
     const visRange = frame.vision_range || 26;
@@ -3179,8 +3180,8 @@ import { initChrome } from "./static/ui/chrome.js";
 
         const alive = Boolean(ag.alive);
         const isOwnTeam = !honestObservers
-          || (effectiveHonest === "blue" && ag.team === 0)
-          || (effectiveHonest === "red" && ag.team === 1);
+          || (effectiveHonest === "blue" && ag.team === 1)
+          || (effectiveHonest === "red" && ag.team === 0);
         const hiddenByFog = Boolean(
           honestObservers
           && !isOwnTeam
@@ -3293,9 +3294,9 @@ import { initChrome } from "./static/ui/chrome.js";
     const fovDeg = f.fov_deg || 100;
     const visRange = f.vision_range || 26;
     const honestObservers = viewMode === "blue"
-      ? agents.filter((a) => a.team === 0)
+      ? agents.filter((a) => a.team === 1)
       : viewMode === "red"
-        ? agents.filter((a) => a.team === 1)
+        ? agents.filter((a) => a.team === 0)
         : null;
 
     let best = null;
@@ -3304,7 +3305,7 @@ import { initChrome } from "./static/ui/chrome.js";
       const ag = agents[i];
       if (!ag.alive) continue;
       if (honestObservers) {
-        const own = (viewMode === "blue" && ag.team === 0) || (viewMode === "red" && ag.team === 1);
+        const own = (viewMode === "blue" && ag.team === 1) || (viewMode === "red" && ag.team === 0);
         if (!own && !isPointVisibleToSquad(ag.x, ag.y, honestObservers, fovDeg, visRange)) continue;
       }
       const d = Math.hypot(ag.x - wx, ag.y - wy);
@@ -3318,8 +3319,8 @@ import { initChrome } from "./static/ui/chrome.js";
 
   function shouldRenderGhost(gh, agents) {
     if (!gh) return false;
-    if (viewMode === "blue" && gh.observer_team === 1) return false;
-    if (viewMode === "red" && gh.observer_team === 0) return false;
+    if (viewMode === "blue" && gh.observer_team === 0) return false;
+    if (viewMode === "red" && gh.observer_team === 1) return false;
     if (viewMode === "xray") {
       // In X-Ray, skip MEM ghosts with overlap_body or within 2.2m of an alive same-team operator
       if (gh.source !== "jepa") {
@@ -3469,11 +3470,11 @@ import { initChrome } from "./static/ui/chrome.js";
         agents = buildInterpolatedAgents(alpha);
       }
     }
-    const blueAgents = agents.filter((a) => a.team === 0);
-    const redAgents = agents.filter((a) => a.team === 1);
-    const blueIds = blueAgents.map((a) => a.id);
-    const humanAgentId = (!replayState.active && displayFrame && displayFrame.human_seat >= 0 && displayFrame.human_seat < blueIds.length)
-      ? blueIds[displayFrame.human_seat] : -1;
+    const blueAgents = agents.filter((a) => a.team === 1);
+    const redAgents = agents.filter((a) => a.team === 0);
+    const redIds = redAgents.map((a) => a.id);
+    const humanAgentId = (!replayState.active && displayFrame && displayFrame.human_seat >= 0 && displayFrame.human_seat < redIds.length)
+      ? redIds[displayFrame.human_seat] : -1;
     const humanAgentIdx = (!replayState.active && humanState.active && humanAgentId >= 0)
       ? agents.findIndex((a) => a.id === humanAgentId) : -1;
 
@@ -3570,7 +3571,7 @@ import { initChrome } from "./static/ui/chrome.js";
     const honestObservers = viewMode === "blue" ? blueAgents : viewMode === "red" ? redAgents : null;
     const isVisibleInView = (x, y, team) => {
       if (!honestObservers) return true;
-      if ((viewMode === "blue" && team === 0) || (viewMode === "red" && team === 1)) return true;
+      if ((viewMode === "blue" && team === 1) || (viewMode === "red" && team === 0)) return true;
       return isPointVisibleToSquad(x, y, honestObservers, fovDeg, visRange);
     };
 
@@ -3871,7 +3872,7 @@ import { initChrome } from "./static/ui/chrome.js";
       }
     }
 
-    // 8. Tactical Operators (Blue Attack vs Red Defend) with Weapon Silhouettes, Spread Wedge & Reload Arc
+    // 8. Tactical Operators (Red Attack vs Blue Defend) with Weapon Silhouettes, Spread Wedge & Reload Arc
     for (let i = 0; i < agents.length; i++) {
       const ag = agents[i];
       if (!ag.alive) continue;
@@ -3909,7 +3910,7 @@ import { initChrome } from "./static/ui/chrome.js";
       if (tr && tr.length >= 2) {
         const p0 = tr[0];
         const grad = ctx.createLinearGradient(p0.x * tile, p0.y * tile, bx, by);
-        const col = b.team === 0 ? "56,189,248" : "251,113,133";
+        const col = b.team === 1 ? "56,189,248" : "251,113,133";
         grad.addColorStop(0, `rgba(${col}, 0)`);
         grad.addColorStop(1, "rgba(254, 240, 138, 0.95)");
         ctx.strokeStyle = grad;
@@ -4073,8 +4074,8 @@ import { initChrome } from "./static/ui/chrome.js";
     const pings = displayFrame.pings || [];
     for (let i = 0; i < pings.length; i++) {
       const pg = pings[i];
-      if (viewMode === "blue" && pg.team !== 0) continue;
-      if (viewMode === "red" && pg.team !== 1) continue;
+      if (viewMode === "blue" && pg.team !== 1) continue;
+      if (viewMode === "red" && pg.team !== 0) continue;
       drawPing(ctx, pg, tile, now);
     }
 
@@ -4089,11 +4090,13 @@ import { initChrome } from "./static/ui/chrome.js";
 
     // 13b. Tactical Radio Callout Bubbles (Strict Team-Encrypted Honest-View Filter)
     if (showRadio && !isPiP && Array.isArray(displayFrame.radio_callouts) && displayFrame.radio_callouts.length > 0) {
-      const radioAllowedTeam = ((!replayState.active && humanState.active) || viewMode === "blue")
+      const radioAllowedTeam = (!replayState.active && humanState.active)
         ? 0
-        : viewMode === "red"
+        : viewMode === "blue"
           ? 1
-          : -1;
+          : viewMode === "red"
+            ? 0
+            : -1;
       drawRadioCallouts2D(ctx, displayFrame.radio_callouts, agentById, tile, w, h, radioAllowedTeam);
     }
 
@@ -4197,7 +4200,7 @@ import { initChrome } from "./static/ui/chrome.js";
     const oy = ag.y * tile;
     const rays = ag.rays;
     c.save();
-    c.fillStyle = ag.team === 0 ? "rgba(56, 189, 248, 0.08)" : "rgba(251, 113, 133, 0.08)";
+    c.fillStyle = ag.team === 1 ? "rgba(56, 189, 248, 0.08)" : "rgba(251, 113, 133, 0.08)";
     c.beginPath();
     c.moveTo(ox, oy);
     for (let r = 0; r < rays.length; r++) {
@@ -4213,7 +4216,7 @@ import { initChrome } from "./static/ui/chrome.js";
     const cy = y * tile;
     const s = Math.max(2.6 * dpr, tile * 0.75);
     c.save();
-    c.strokeStyle = team === 0 ? "rgba(56, 189, 248, 0.55)" : "rgba(251, 113, 133, 0.55)";
+    c.strokeStyle = team === 1 ? "rgba(56, 189, 248, 0.55)" : "rgba(251, 113, 133, 0.55)";
     c.lineWidth = Math.max(1.2, dpr * 1.25);
     c.lineCap = "round";
     c.beginPath();
@@ -4245,7 +4248,7 @@ import { initChrome } from "./static/ui/chrome.js";
     const cy = gh.y * tile;
     const conf = clamp(gh.conf || 0.5, 0.15, 1.0);
     const sz = Math.max(3.6 * dpr, tile * 0.95);
-    const rgb = gh.team === 0 ? "56, 189, 248" : "251, 113, 133";
+    const rgb = gh.team === 1 ? "56, 189, 248" : "251, 113, 133";
     c.save();
     c.translate(cx, cy);
     c.rotate(Math.PI / 4);
@@ -4260,7 +4263,7 @@ import { initChrome } from "./static/ui/chrome.js";
   function drawOperatorPiP(c, ag, rad, isGold, tile) {
     const cx = ag.x * tile;
     const cy = ag.y * tile;
-    const fillCol = ag.team === 0 ? "#38bdf8" : "#fb7185";
+    const fillCol = ag.team === 1 ? "#38bdf8" : "#fb7185";
     const aim = ag.aim || 0;
 
     c.save();
@@ -4385,7 +4388,7 @@ import { initChrome } from "./static/ui/chrome.js";
     const oy = ag.y * tile;
     const rays = ag.rays;
     const grad = c.createRadialGradient(ox, oy, tile * 0.5, ox, oy, visRange * tile);
-    const col = ag.team === 0 ? "56, 189, 248" : "251, 113, 133";
+    const col = ag.team === 1 ? "56, 189, 248" : "251, 113, 133";
     const peak = isXray ? 0.11 : 0.18;
     grad.addColorStop(0, `rgba(${col}, ${peak})`);
     grad.addColorStop(0.65, `rgba(${col}, ${peak * 0.42})`);
@@ -4527,7 +4530,7 @@ import { initChrome } from "./static/ui/chrome.js";
   function drawPing(c, pg, tile, now) {
     const cx = pg.x * tile;
     const cy = pg.y * tile;
-    const col = pg.team === 0 ? "#38bdf8" : "#fb7185";
+    const col = pg.team === 1 ? "#38bdf8" : "#fb7185";
     const pulse = (now * 0.0025) % 1;
     const sz = tile * 0.65;
 
@@ -4673,7 +4676,7 @@ import { initChrome } from "./static/ui/chrome.js";
     const cx = dm.x * tile;
     const cy = dm.y * tile;
     const rad = Math.max(4.5, tile * 0.58);
-    const isBlue = dm.team === 0;
+    const isBlue = dm.team === 1;
     const rgb = isBlue ? "56, 189, 248" : "251, 113, 133";
 
     c.save();
@@ -4898,7 +4901,7 @@ import { initChrome } from "./static/ui/chrome.js";
     const stanceScale = isVaulting ? 1.22 : isCrouched ? 0.90 : 1.0;
     const baseRad = Math.max(4.5, tile * 0.58);
     const rad = baseRad * stanceScale;
-    const isBlue = ag.team === 0;
+    const isBlue = ag.team === 1;
     const fillCol = isBlue ? "#0284c7" : "#e11d48";
     const rimCol = isBlue ? "#7dd3fc" : "#fda4af";
     const weapon = ag.weapon ?? ag.role ?? 1;
@@ -5360,7 +5363,7 @@ import { initChrome } from "./static/ui/chrome.js";
     const cx = gh.x * tile;
     const cy = gh.y * tile;
     const conf = clamp(gh.conf || 0.5, 0.1, 1.0);
-    const isBlueTarget = gh.team === 0;
+    const isBlueTarget = gh.team === 1;
     const rgb = isBlueTarget ? "56, 189, 248" : "251, 113, 133";
     const rad = Math.max(6, tile * 0.86);
 
@@ -5499,7 +5502,7 @@ import { initChrome } from "./static/ui/chrome.js";
       if (alpha <= 0.005) continue;
 
       const emergent = Boolean(co.emergent);
-      const isBlue = co.team === 0;
+      const isBlue = co.team === 1;
       const borderCol = emergent ? "#a78bfa" : (isBlue ? "#38bdf8" : "#fb7185");
       const category = co.category || (emergent ? "emergent" : "move");
       const accentCol = RADIO_CAT_COLORS[category] || (emergent ? "#a78bfa" : (isBlue ? "#38bdf8" : "#fb7185"));
@@ -5582,17 +5585,21 @@ import { initChrome } from "./static/ui/chrome.js";
     c.restore();
   }
 
-  // ================= HUD & TELEMETRY SYNC =================
+  function formatWinReason(winReason, rawLabel) {
+    if (winReason === 1) return "red eliminated";
+    if (winReason === 2) return "blue eliminated";
+    return String(rawLabel || "").replace(/_/g, " ").trim();
+  }
   function updateHudFromFrame(f) {
     if (!f) return;
 
     const sb = f.scoreboard || {};
-    ui.blueScore.textContent = sb.blue_rounds ?? 0;
-    ui.redScore.textContent = sb.red_rounds ?? 0;
+    ui.blueScore.textContent = sb.red_rounds ?? 0;
+    ui.redScore.textContent = sb.blue_rounds ?? 0;
 
-    // Alive pips (pre-allocated spans, zero innerHTML per tick)
-    const blues = (f.agents || []).filter((a) => a.team === 0);
-    const reds = (f.agents || []).filter((a) => a.team === 1);
+    // Alive pips (pre-allocated spans, zero innerHTML per tick): team 1 = Blue (CT), team 0 = Red (T)
+    const blues = (f.agents || []).filter((a) => a.team === 1);
+    const reds = (f.agents || []).filter((a) => a.team === 0);
     let blueMask = `${blues.length}:`;
     for (let i = 0; i < blues.length; i++) blueMask += blues[i].alive ? "1" : "0";
     if (blueMask !== lastBluePipMask) {
@@ -5657,8 +5664,8 @@ import { initChrome } from "./static/ui/chrome.js";
     }
 
     // Human smoke/flash charges, armor/helmet, crouch, & live weapon/ammo HUD display
-    if (f.human_seat >= 0 && blues[f.human_seat]) {
-      const hAg = blues[f.human_seat];
+    if (f.human_seat >= 0 && reds[f.human_seat]) {
+      const hAg = reds[f.human_seat];
       ui.humanSmokes.textContent = hAg.smokes ?? 0;
       ui.humanUtilLabel.textContent = (hAg.role === 0) ? "Flash" : "Smoke";
       const w = hAg.weapon ?? hAg.role ?? 1;
@@ -5705,19 +5712,19 @@ import { initChrome } from "./static/ui/chrome.js";
     if (f.done) {
       ui.roundBanner.classList.add("visible");
       ui.roundBanner.classList.remove("red", "draw");
-      if (f.winner === 0) {
-        ui.roundBannerTitle.textContent = "BLUE SQUAD VICTORY";
+      if (f.winner === 1) {
+        ui.roundBannerTitle.textContent = "BLUE (CT) VICTORY";
         ui.roundBannerTitle.style.color = "#38bdf8";
-      } else if (f.winner === 1) {
+      } else if (f.winner === 0) {
         ui.roundBanner.classList.add("red");
-        ui.roundBannerTitle.textContent = "RED SQUAD VICTORY";
+        ui.roundBannerTitle.textContent = "RED (T) VICTORY";
         ui.roundBannerTitle.style.color = "#fb7185";
       } else {
         ui.roundBanner.classList.add("draw");
         ui.roundBannerTitle.textContent = "ROUND DRAW / DOUBLE LOSS";
         ui.roundBannerTitle.style.color = "#f59e0b";
       }
-      ui.roundBannerSub.textContent = (f.win_reason_label || "ROUND COMPLETE").replace(/_/g, " ");
+      ui.roundBannerSub.textContent = formatWinReason(f.win_reason, f.win_reason_label) || "ROUND COMPLETE";
     } else {
       ui.roundBanner.classList.remove("visible");
     }
@@ -5732,7 +5739,7 @@ import { initChrome } from "./static/ui/chrome.js";
     ui.tCoverBlocks.textContent = st.cover_blocks ?? 0;
     if (ui.tShieldBlocks) ui.tShieldBlocks.textContent = st.shield_blocks ?? 0;
     ui.tPings.textContent = st.pings_sent ?? 0;
-    ui.tKills.textContent = `${st.kills_blue ?? 0}-${st.kills_red ?? 0}`;
+    ui.tKills.textContent = `${st.kills_red ?? 0}-${st.kills_blue ?? 0}`;
     ui.tDoors.textContent = st.doors_breached ?? 0;
     ui.tFlashes.textContent = st.flashes_thrown ?? 0;
     ui.tDinks.textContent = st.helmet_dinks ?? 0;
@@ -5778,10 +5785,10 @@ import { initChrome } from "./static/ui/chrome.js";
     }
     const c = lastCoachPayload;
     if (ui.coachTeamBlue) {
-      ui.coachTeamBlue.classList.toggle("active-blue", coachTeam === 0);
+      ui.coachTeamBlue.classList.toggle("active-blue", coachTeam === 1);
     }
     if (ui.coachTeamRed) {
-      ui.coachTeamRed.classList.toggle("active-red", coachTeam === 1);
+      ui.coachTeamRed.classList.toggle("active-red", coachTeam === 0);
     }
 
     const dir = c
@@ -5811,8 +5818,8 @@ import { initChrome } from "./static/ui/chrome.js";
         ui.coachActiveText.textContent = `ACTIVE: ${dir}`;
         ui.coachActiveText.title = `ACTIVE: ${dir}`;
         ui.coachActiveText.classList.add("has-directive");
-        ui.coachActiveText.classList.toggle("team-blue", coachTeam === 0);
-        ui.coachActiveText.classList.toggle("team-red", coachTeam === 1);
+        ui.coachActiveText.classList.toggle("team-blue", coachTeam === 1);
+        ui.coachActiveText.classList.toggle("team-red", coachTeam === 0);
       } else {
         ui.coachActiveText.textContent = "NO DIRECTIVE (DEFAULT)";
         ui.coachActiveText.title = "NO DIRECTIVE (DEFAULT)";
@@ -5911,8 +5918,8 @@ import { initChrome } from "./static/ui/chrome.js";
     if (ui.dropInBtn) {
       ui.dropInBtn.classList.toggle("active", humanState.active);
       ui.dropInBtn.textContent = humanState.active
-        ? "● Playing Blue #1 — Click or ESC to Exit"
-        : "▶ Play Blue #1 (WASD + Mouse)";
+        ? "● Playing Red #1 — Click or ESC to Exit"
+        : "▶ Play Red #1 (T · WASD + Mouse)";
     }
     canvasFrame.classList.toggle("human-active", humanState.active);
     if (ui.humanHud) ui.humanHud.classList.toggle("visible", humanState.active);
@@ -5946,8 +5953,8 @@ import { initChrome } from "./static/ui/chrome.js";
       return `<optgroup label="Scripted Bots">${bots}</optgroup>` +
         (ckpts ? `<optgroup label="Trained Checkpoints (.pt)">${ckpts}</optgroup>` : "");
     };
-    ui.blueSelect.innerHTML = buildOptions(st.blue_ctrl);
-    ui.redSelect.innerHTML = buildOptions(st.red_ctrl);
+    ui.blueSelect.innerHTML = buildOptions(st.red_ctrl);
+    ui.redSelect.innerHTML = buildOptions(st.blue_ctrl);
 
     // Populate Tactical Map Selector Cards (DOM-safe, zero innerHTML injection)
     if (st.maps && ui.mapGrid) {
@@ -6185,7 +6192,7 @@ import { initChrome } from "./static/ui/chrome.js";
     if (followAgentId !== null && viewMode !== "xray") {
       const f = getDisplayFrame();
       const followed = f && f.agents ? f.agents.find((a) => a.id === followAgentId) : null;
-      if (followed && ((viewMode === "blue" && followed.team !== 0) || (viewMode === "red" && followed.team !== 1))) {
+      if (followed && ((viewMode === "blue" && followed.team !== 1) || (viewMode === "red" && followed.team !== 0))) {
         setFollowTarget(null);
       }
     }
@@ -6620,14 +6627,14 @@ import { initChrome } from "./static/ui/chrome.js";
   // System-2 Tactical Coach handlers
   if (ui.coachTeamBlue) {
     ui.coachTeamBlue.addEventListener("click", () => {
-      coachTeam = 0;
+      coachTeam = 1;
       lastCoachRenderKey = "";
       updateCoachUI(lastCoachPayload);
     });
   }
   if (ui.coachTeamRed) {
     ui.coachTeamRed.addEventListener("click", () => {
-      coachTeam = 1;
+      coachTeam = 0;
       lastCoachRenderKey = "";
       updateCoachUI(lastCoachPayload);
     });
@@ -6843,11 +6850,11 @@ import { initChrome } from "./static/ui/chrome.js";
   }
 
   ui.blueSelect.addEventListener("change", () => {
-    postControl({ blue_ctrl: ui.blueSelect.value });
+    postControl({ red_ctrl: ui.blueSelect.value });
   });
 
   ui.redSelect.addEventListener("change", () => {
-    postControl({ red_ctrl: ui.redSelect.value });
+    postControl({ blue_ctrl: ui.redSelect.value });
   });
 
   ui.refreshCkptBtn.addEventListener("click", async () => {

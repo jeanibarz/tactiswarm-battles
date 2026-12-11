@@ -1023,7 +1023,7 @@ export function createVfx(deps) {
 
     // Head colour keeps the hit-kind semantics; the tail carries the shooter's team.
     const head = hitKind === 8 ? C.powder : hitKind === 7 ? C.shield : hitKind === 6 ? C.silver : hitKind === 4 ? C.crimson : weapon === 0 ? C.fireEdge : C.fireCore;
-    const tail = team === 1 ? C.red : C.blue;
+    const tail = team === 1 ? C.blue : C.red;
     const headLen = weapon === 2 ? 3.4 : weapon === 0 ? 1.5 : 2.4;
     const tailLen = weapon === 2 ? 15 : weapon === 0 ? 5 : 9;
     const width = weapon === 2 ? 0.085 : weapon === 0 ? 0.055 : 0.07;
@@ -1275,7 +1275,7 @@ export function createVfx(deps) {
     const py = 4;
     const pw = W - 12;
     const ph = 30;
-    const teamCol = hexCss(team === 0 ? PALETTE.teamBlue : PALETTE.teamRed);
+    const teamCol = hexCss(team === 1 ? PALETTE.teamBlue : PALETTE.teamRed);
 
     // Dark-glass pill + downward caret. Violet means "radio"; the left bar says whose.
     traceRoundedRect(g, px, py, pw, ph, 6);
@@ -1377,7 +1377,7 @@ export function createVfx(deps) {
     const ez = Number(ev.y) || 0;
     if (type === 'ping') {
       if (honestTeam >= 0 && ev.team !== honestTeam) return;
-      ring(ex, 0.07, ez, ev.team === 1 ? C.red : C.blue, 1.4, 0.8, 0.4, 3.2, 0.55, 0.05, 0);
+      ring(ex, 0.07, ez, ev.team === 1 ? C.blue : C.red, 1.4, 0.8, 0.4, 3.2, 0.55, 0.05, 0);
     } else if (type === 'sound') {
       const kind = ev.sound_kind ?? ev.hit_kind ?? 0;
       _col.setHex(SOUND_HEX[kind] ?? SOUND_HEX[0]);
@@ -1405,7 +1405,7 @@ export function createVfx(deps) {
     const step = tick - prevTick;
     const smallStep = step >= 0 && step <= 3;
     const viewMode = ctx.viewMode;
-    honestTeam = viewMode === 'blue' ? 0 : viewMode === 'red' ? 1 : -1;
+    honestTeam = viewMode === 'blue' ? 1 : viewMode === 'red' ? 0 : -1;
     const agents = ctx.agents;
     const nAgents = ctx.nAgents;
     curTick = tick;
@@ -1507,7 +1507,7 @@ export function createVfx(deps) {
       const blind = ag.blind_ticks || 0;
       if (ctx.newTick && smallStep && step > 0) {
         if (prevAlive[id] === 1 && alive === 0 && isVisibleInView(ag.x, ag.y, ag.team)) {
-          ring(ag.x, 0.1, ag.y, ag.team === 0 ? C.blue : C.red, 1.5, 0.9, 0.35, 2.3, 0.45, 0.07, 0);
+          ring(ag.x, 0.1, ag.y, ag.team === 1 ? C.blue : C.red, 1.5, 0.9, 0.35, 2.3, 0.45, 0.07, 0);
           dust(ag.x, 0.3, ag.y, 0, 0, 2, C.concreteDust, 0.42, 0.4, 0.25, 0.9, 0.9, 0.05);
         }
         if (prevBlind[id] === 0 && blind > 0 && alive && isVisibleInView(ag.x, ag.y, ag.team)) {
@@ -1631,8 +1631,8 @@ export function createVfx(deps) {
     if (ctx.showGhosts) {
       for (let i = 0; i < ghosts.length && ghostUsed < MAX_GHOSTS; i++) {
         const gh = ghosts[i];
-        if (viewMode === 'blue' && gh.observer_team === 1) continue;
-        if (viewMode === 'red' && gh.observer_team === 0) continue;
+        if (viewMode === 'blue' && gh.observer_team === 0) continue;
+        if (viewMode === 'red' && gh.observer_team === 1) continue;
         const isJepa = gh.source === 'jepa';
         let suppress = false;
         if (viewMode === 'xray') {
@@ -1665,7 +1665,7 @@ export function createVfx(deps) {
 
         const slot = ghostPool[ghostUsed++];
         const conf = clamp(gh.conf || 0.5, 0.1, 1.0);
-        const isBlueTarget = gh.team === 0;
+        const isBlueTarget = gh.team === 1;
         slot.root.visible = true;
         slot.root.position.set(gh.x, 0, gh.y);
         if (isJepa) {
@@ -1731,7 +1731,7 @@ export function createVfx(deps) {
     let radioUsed = 0;
     const radioCallouts = frame.radio_callouts;
     if (ctx.showRadio && Array.isArray(radioCallouts) && radioCallouts.length > 0) {
-      const allowed = (ctx.humanActive || viewMode === 'blue') ? 0 : (viewMode === 'red' ? 1 : -1);
+      const allowed = ctx.humanActive ? 0 : (viewMode === 'blue' ? 1 : (viewMode === 'red' ? 0 : -1));
       for (let i = 0; i < radioCallouts.length && radioUsed < MAX_RADIO_BUBBLES; i++) {
         const c = radioCallouts[i];
         if (!c || !(c.ttl > 0)) continue;
@@ -1789,12 +1789,12 @@ export function createVfx(deps) {
     const pings = frame.pings || [];
     for (let i = 0; i < pings.length && fRingUsed < MAX_FRAME_RINGS; i++) {
       const pg = pings[i];
-      if (viewMode === 'blue' && pg.team !== 0) continue;
-      if (viewMode === 'red' && pg.team !== 1) continue;
+      if (viewMode === 'blue' && pg.team !== 1) continue;
+      if (viewMode === 'red' && pg.team !== 0) continue;
       const slot = frameRingPool[fRingUsed++];
       const pulse = (ctx.nowSec * 2.5) % 1;
       const curR = 0.65 + pulse * 2.3;
-      slot.mat.color.setHex(pg.team === 0 ? PALETTE.teamBlue : PALETTE.teamRed);
+      slot.mat.color.setHex(pg.team === 1 ? PALETTE.teamBlue : PALETTE.teamRed);
       slot.mat.opacity = (1 - pulse) * 0.9;
       slot.mesh.position.set(pg.x, 0.075, pg.y);
       slot.mesh.scale.set(curR, 1, curR);
