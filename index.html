@@ -499,6 +499,7 @@
           <li><span>Radio Callout Bubbles</span><span class="kbd">B</span></li>
           <li><span>Play / Pause (Spectator)</span><span class="kbd">Space</span></li>
           <li><span>Step ±1 Frame (±1s w/ Shift)</span><span><span class="kbd">[</span> <span class="kbd">]</span></span></li>
+          <li><span>Jump Prev / Next Event Marker</span><span><span class="kbd">Alt</span>+<span class="kbd">←</span> <span class="kbd">→</span></span></li>
           <li><span>Jump to Live / Reset Camera</span><span><span class="kbd">L</span> / <span class="kbd">Home</span></span></li>
           <li><span>Quick Reference Modal</span><span class="kbd">?</span></li>
         </ul>
@@ -712,6 +713,7 @@ import { initChrome } from "./static/ui/chrome.js";
   ).toLowerCase();
   const wantInitial25D = initialViewParam === "2.5d" || initialViewParam === "3d";
   const testMode = urlParams.get("test") === "1" || urlParams.get("test") === "true";
+  const muteMode = urlParams.get("mute") === "1" || urlParams.get("mute") === "true";
 
   // ================= CLIENT STATE =================
   let serverState = null;
@@ -744,7 +746,7 @@ import { initChrome } from "./static/ui/chrome.js";
   let pipMinimized = false;
   let humanToastShown = false;
   let drawerOpenBeforeHuman = null;
-  let sfxEnabled = true;
+  let sfxEnabled = !muteMode;
   let coachTeam = 1; // 1 = Blue (CT / Defend), 0 = Red (T / Attack)
   let lastCoachPayload = null;
   let lastCoachRenderKey = "";
@@ -785,12 +787,18 @@ import { initChrome } from "./static/ui/chrome.js";
   // Client Replay Ring Buffer & Freeze Protection (max 700 frames)
   const MAX_REPLAY_FRAMES = 700;
   let liveReplayBuf = [];          // { frame, mapVersion, events }
-  let liveReplayMarkers = [];      // { idx, color }
+  let liveReplayMarkers = [];      // { idx, tick, color, label }
   const mapTilesByVersion = new Map(); // Map<number, number[]>
   let latestLiveMap = null;
   let currentDisplayedMapVersion = -1;
   let lastLiveTick = -1;
   let replayTickDirtyCounter = 0;
+  // Showcase pre-hydration: the static replay shim announces each battle's full
+  // recorded timeline so visitors can scrub ahead before playback reaches it.
+  let showcasePrehydrated = false;
+  let showcaseTimelineBase = -1;   // shim mapVersionBase generation of the hydrated battle
+  let liveDisplayIdx = 0;          // playback position inside the pre-hydrated buffer
+  const showcaseTickToIdx = new Map(); // Map<frameTick, bufferIdx>
   const replayState = {
     active: false,
     idx: 0,
@@ -872,10 +880,58 @@ import { initChrome } from "./static/ui/chrome.js";
     } catch (_) { /* storage unavailable: keep full volume */ }
     let master = null;
 
+    function hasUrlFlag(key) {
+      try {
+        const v = new URLSearchParams(window.location.search).get(key);
+        return v === "1" || v === "true";
+      } catch (_) {
+        return false;
+      }
+    }
+    const forceAudioParam = hasUrlFlag("sfx");
+    function detectAutomatedMute() {
+      if (forceAudioParam) return false;
+      if (hasUrlFlag("mute")) return true;
+      try {
+        if (window.__TACTISWARM_MUTE_AUDIO === true) return true;
+        const ua = (typeof navigator !== "undefined" && navigator.userAgent) || "";
+        const wd = typeof navigator !== "undefined" && navigator.webdriver === true;
+        return wd || /\bHeadlessChrome\b/i.test(ua);
+      } catch (_) {
+        return false;
+      }
+    }
+    let outputMuted = detectAutomatedMute();
+
+    function effectiveGain() {
+      return outputMuted ? 0 : volume * volume;
+    }
+
+    function setOutputMuted(flag) {
+      outputMuted = forceAudioParam ? false : Boolean(flag);
+      if (master && ac) {
+        master.gain.cancelScheduledValues(ac.currentTime);
+        master.gain.setValueAtTime(effectiveGain(), ac.currentTime);
+      }
+      if (!outputMuted && ac) {
+        loadSamples(ac);
+        if (!noiseBuf) {
+          const len = Math.floor(ac.sampleRate * 0.45);
+          noiseBuf = ac.createBuffer(1, len, ac.sampleRate);
+          const ch = noiseBuf.getChannelData(0);
+          for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+        }
+      }
+    }
+
+    function isOutputMuted() {
+      return outputMuted;
+    }
+
     function setVolume(v) {
       volume = Math.min(1, Math.max(0, Number(v) || 0));
       try { localStorage.setItem(VOLUME_KEY, String(volume)); } catch (_) { /* not persisted */ }
-      if (master && ac) master.gain.setTargetAtTime(volume * volume, ac.currentTime, 0.02);
+      if (master && ac) master.gain.setTargetAtTime(effectiveGain(), ac.currentTime, 0.02);
     }
 
     function getVolume() {
@@ -884,25 +940,33 @@ import { initChrome } from "./static/ui/chrome.js";
 
     function ensure() {
       if (!sfxEnabled) return null;
+      if (!forceAudioParam && ((typeof testMode !== "undefined" && testMode) || hasUrlFlag("test") || hasUrlFlag("mute"))) {
+        return null;
+      }
       if (!ac) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return null;
         ac = new AudioCtx();
         master = ac.createGain();
-        master.gain.value = volume * volume;
+        master.gain.value = effectiveGain();
         master.connect(ac.destination);
-        loadSamples(ac);
+        if (!outputMuted) loadSamples(ac);
       }
       // "suspended" before the first gesture; Safari also uses "interrupted" (calls, other apps).
       if (ac.state !== "running" && ac.state !== "closed") {
         ac.resume().catch(() => {});
       }
-      if (!noiseBuf && ac) {
+      if (!outputMuted && !noiseBuf && ac) {
         const len = Math.floor(ac.sampleRate * 0.45);
         noiseBuf = ac.createBuffer(1, len, ac.sampleRate);
         const ch = noiseBuf.getChannelData(0);
         for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
       }
+      return ac;
+    }
+
+    function ready() {
+      if (!sfxEnabled || outputMuted || !ac || ac.state === "closed") return null;
       return ac;
     }
 
@@ -971,7 +1035,7 @@ import { initChrome } from "./static/ui/chrome.js";
     // Returns true when the recording handled the sound (played, or dropped
     // because MAX_VOICES copies are already ringing); false means "use the synth".
     function playSample(name, opts = {}) {
-      const a = ensure();
+      const a = ready();
       const buf = a && samples.get(name);
       if (!buf) return false;
       const voices = activeVoices.get(name) || 0;
@@ -996,13 +1060,14 @@ import { initChrome } from "./static/ui/chrome.js";
     }
 
     function playShot(weapon, isBlue) {
+      if (!ready()) return;
       const w = (weapon === 0 || weapon === 2) ? weapon : 1;
       const nowMs = performance.now();
       const minGap = w === 0 ? 75 : w === 2 ? 70 : 48;
       if (nowMs - lastShotMs[w] < minGap) return;
       lastShotMs[w] = nowMs;
       if (playSample(["shotgun", "carbine", "dmr"][w], { pan: isBlue ? -0.15 : 0.15 })) return;
-      const a = ensure();
+      const a = ready();
       if (!a || !noiseBuf) return;
       const t = a.currentTime;
 
@@ -1100,11 +1165,12 @@ import { initChrome } from "./static/ui/chrome.js";
     }
 
     function playReload() {
+      if (!ready()) return;
       const nowMs = performance.now();
       if (nowMs - lastReloadMs < 130) return;
       lastReloadMs = nowMs;
       if (playSample("reload")) return;
-      const a = ensure();
+      const a = ready();
       if (!a) return;
       const t = a.currentTime;
       // Metallic mag release click + latch snap
@@ -1125,11 +1191,12 @@ import { initChrome } from "./static/ui/chrome.js";
     }
 
     function playRicochet() {
+      if (!ready()) return;
       const nowMs = performance.now();
       if (nowMs - lastRicochetMs < 80) return;
       lastRicochetMs = nowMs;
       if (playSample("ricochet")) return;
-      const a = ensure();
+      const a = ready();
       if (!a) return;
       const t = a.currentTime;
       // Sharp concrete ricochet ping
@@ -1147,7 +1214,7 @@ import { initChrome } from "./static/ui/chrome.js";
 
     function playFlankHit() {
       if (playSample("bullet_impact")) return;
-      const a = ensure();
+      const a = ready();
       if (!a) return;
       const t = a.currentTime;
       const osc = a.createOscillator();
@@ -1164,7 +1231,7 @@ import { initChrome } from "./static/ui/chrome.js";
 
     function playSmoke() {
       if (playSample("smoke_grenade")) return;
-      const a = ensure();
+      const a = ready();
       if (!a || !noiseBuf) return;
       const t = a.currentTime;
       const src = a.createBufferSource();
@@ -1185,7 +1252,7 @@ import { initChrome } from "./static/ui/chrome.js";
 
     function playPing() {
       if (playSample("ping")) return;
-      const a = ensure();
+      const a = ready();
       if (!a) return;
       const t = a.currentTime;
       const osc = a.createOscillator();
@@ -1202,7 +1269,7 @@ import { initChrome } from "./static/ui/chrome.js";
 
     function playBombBeep(urgent, delay = 0) {
       if (playSample("bomb_beep", { rate: urgent ? 1.12 : 1, jitter: urgent ? 0 : 0.03, delay })) return;
-      const a = ensure();
+      const a = ready();
       if (!a) return;
       const t = a.currentTime + delay;
       const osc = a.createOscillator();
@@ -1218,7 +1285,7 @@ import { initChrome } from "./static/ui/chrome.js";
 
     function playRoundStinger(winner) {
       if (playSample("round_stinger", { jitter: 0 })) return;
-      const a = ensure();
+      const a = ready();
       if (!a) return;
       const t = a.currentTime;
       const notes = winner === 1 ? [523.25, 659.25, 783.99] : winner === 0 ? [392.0, 349.23, 293.66] : [440, 440];
@@ -1270,11 +1337,12 @@ import { initChrome } from "./static/ui/chrome.js";
     }
 
     function playDink() {
+      if (!ready()) return;
       const nowMs = performance.now();
       if (nowMs - lastDinkMs < 75) return;
       lastDinkMs = nowMs;
       if (playSample("helmet_dink")) return;
-      const a = ensure();
+      const a = ready();
       if (!a) return;
       const t = a.currentTime;
       // Crisp metallic helmet clang (inharmonic steel partials + sharp transient)
@@ -1295,11 +1363,12 @@ import { initChrome } from "./static/ui/chrome.js";
     }
 
     function playDoorBreach() {
+      if (!ready()) return;
       const nowMs = performance.now();
       if (nowMs - lastBreachMs < 90) return;
       lastBreachMs = nowMs;
       if (playSample("door_breach")) return;
-      const a = ensure();
+      const a = ready();
       if (!a || !noiseBuf) return;
       const t = a.currentTime;
       // Deep hollow wooden thud
@@ -1330,11 +1399,12 @@ import { initChrome } from "./static/ui/chrome.js";
     }
 
     function playFlashPop() {
+      if (!ready()) return;
       const nowMs = performance.now();
       if (nowMs - lastFlashMs < 110) return;
       lastFlashMs = nowMs;
       if (playSample("flashbang")) return;
-      const a = ensure();
+      const a = ready();
       if (!a || !noiseBuf) return;
       const t = a.currentTime;
       // Sharp concussive flashbang snap
@@ -1362,11 +1432,12 @@ import { initChrome } from "./static/ui/chrome.js";
     }
 
     function playHeal() {
+      if (!ready()) return;
       const nowMs = performance.now();
       if (nowMs - lastHealMs < 450) return;
       lastHealMs = nowMs;
       if (playSample("heal")) return;
-      const a = ensure();
+      const a = ready();
       if (!a) return;
       const t = a.currentTime;
       // Soft warm rising emerald medical chime
@@ -1386,11 +1457,12 @@ import { initChrome } from "./static/ui/chrome.js";
     }
 
     function playShieldClang() {
+      if (!ready()) return;
       const nowMs = performance.now();
       if (nowMs - lastShieldClangMs < 75) return;
       lastShieldClangMs = nowMs;
       if (playSample("shield_clang")) return;
-      const a = ensure();
+      const a = ready();
       if (!a) return;
       const t = a.currentTime;
       // Heavy metallic ballistic shield deflection clang (resonant steel-polycarbonate partials)
@@ -1422,11 +1494,17 @@ import { initChrome } from "./static/ui/chrome.js";
     }
 
     return {
-      unlock, isRunning, isSupported, setVolume, getVolume, playShot, playReload, playRicochet, playFlankHit,
+      unlock, isRunning, isSupported, setVolume, getVolume, setOutputMuted, isOutputMuted,
+      playShot, playReload, playRicochet, playFlankHit,
       playSmoke, playPing, playBombBeep, playRoundStinger, maybeFuseBeep,
       playDink, playShieldClang, playDoorBreach, playFlashPop, playHeal,
     };
   })();
+  window.__viewerAudioDebug = () => ({
+    isRunning: SFX.isRunning(),
+    isOutputMuted: SFX.isOutputMuted(),
+    sfxEnabled,
+  });
 
   // Every gesture retries the unlock until audio actually runs: on iOS Safari a
   // pointerdown alone may not count, and Safari can later "interrupt" audio.
@@ -1435,7 +1513,7 @@ import { initChrome } from "./static/ui/chrome.js";
   // so record_match_video.py's sfx.click() never initializes AudioContext.
   for (const type of ["pointerdown", "click", "touchend", "keydown"]) {
     window.addEventListener(type, (e) => {
-      if (!e.isTrusted || testMode) return;
+      if (!e.isTrusted || testMode || muteMode) return;
       if (type === "keydown" && e.code === "KeyM") return;
       if (e.target && typeof e.target.closest === "function" && (e.target.closest("#sfxToggle") || e.target.closest("#mobileAudioBtn"))) return;
       if (sfxEnabled && !SFX.isRunning()) SFX.unlock();
@@ -1446,7 +1524,7 @@ import { initChrome } from "./static/ui/chrome.js";
   function refreshAudioUI() {
     const supported = SFX.isSupported();
     const running = SFX.isRunning();
-    const suspended = sfxEnabled && supported && !running;
+    const suspended = sfxEnabled && !muteMode && supported && !running;
     if (ui.sfxToggle) {
       ui.sfxToggle.classList.toggle("sfx-on", sfxEnabled);
       ui.sfxToggle.classList.toggle("sfx-suspended", suspended);
@@ -1477,17 +1555,19 @@ import { initChrome } from "./static/ui/chrome.js";
   if (SFX.isSupported()) setInterval(refreshAudioUI, 500);
 
   function handleAudioToggle({ isTrusted = false } = {}) {
-    // Trusted click / [M] outside ?test=1 while WebAudio is suspended unlocks
-    // audio cleanly without muting. Synthetic/non-trusted or ?test=1 clicks
+    // Trusted click / [M] outside ?test=1 / ?mute=1 while WebAudio is suspended unlocks
+    // audio cleanly without muting. Synthetic/non-trusted or ?test=1 / ?mute=1 clicks
     // toggle mute directly without creating an AudioContext or fetching samples.
     if (isTrusted && !testMode && sfxEnabled && SFX.isSupported() && !SFX.isRunning()) {
-      SFX.unlock();
-      refreshAudioUI();
-      setTimeout(refreshAudioUI, 80);
-      return;
+      if (!muteMode) {
+        SFX.unlock();
+        refreshAudioUI();
+        setTimeout(refreshAudioUI, 80);
+        return;
+      }
     }
     sfxEnabled = !sfxEnabled;
-    if (sfxEnabled && isTrusted && !testMode) {
+    if (sfxEnabled && isTrusted && !testMode && !muteMode) {
       SFX.unlock();
       setTimeout(refreshAudioUI, 80);
     }
@@ -1754,6 +1834,9 @@ import { initChrome } from "./static/ui/chrome.js";
     replayActive: replayState.active,
     replayCount: (replayState.active ? replayState.frozenBuf : liveReplayBuf).length,
     replayIdx: replayState.idx,
+    replayLiveIdx: liveDisplayIdx,
+    showcasePrehydrated,
+    replayMarkerCount: (replayState.active ? replayState.frozenMarkers : liveReplayMarkers).length,
     followAgentId,
     dioramaResizeCount: window.__dioramaResizeCount,
   });
@@ -2170,9 +2253,15 @@ import { initChrome } from "./static/ui/chrome.js";
   function pushLog(text, cls) {
     logLines.unshift({ text, cls });
     if (logLines.length > 6) logLines.pop();
-    ui.eventLog.innerHTML = logLines
-      .map((l) => `<div class="log-line ${l.cls || ""}">${l.text}</div>`)
-      .join("");
+    // DOM-safe: event text (incl. server-supplied labels) renders as inert text.
+    const frag = document.createDocumentFragment();
+    for (const l of logLines) {
+      const line = document.createElement("div");
+      line.className = l.cls ? `log-line ${l.cls}` : "log-line";
+      line.textContent = l.text;
+      frag.appendChild(line);
+    }
+    ui.eventLog.replaceChildren(frag);
   }
 
   // Live Broadcast Event Ticker (top-right, max 3 glassmorphic pills, 3.2s fade)
@@ -2649,6 +2738,18 @@ import { initChrome } from "./static/ui/chrome.js";
         const tk = document.createElement("span");
         tk.className = "replay-tick";
         tk.style.display = "none";
+        tk.setAttribute("role", "button");
+        tk.setAttribute("tabindex", "-1");
+        tk.addEventListener("click", (e) => {
+          // Blur like every other transport control: a focused [role="button"]
+          // span would make the global Space play/pause handler bail out.
+          if (e.detail > 0) tk.blur();
+          if (humanState.active) return;
+          // Resolve the target at click time: marker idx values shift as the
+          // live ring buffer evicts, and pool slots are re-bound periodically.
+          const v = parseInt(tk.dataset.seekIdx ?? "", 10);
+          if (Number.isFinite(v)) enterReplayMode(v);
+        });
         ui.replayTicks.appendChild(tk);
         replayTickEls.push(tk);
       }
@@ -2720,6 +2821,59 @@ import { initChrome } from "./static/ui/chrome.js";
   }
 
   // ================= CLIENT REPLAY RING BUFFER & SCRUB ENGINE =================
+  // ==== REPLAY EVENT MARKER HELPERS (pure; extracted & executed by tests/test_viewer.py) ====
+  function fmtEventTime(tick) {
+    const s = Math.max(0, Number(tick) || 0) / POLICY_HZ;
+    return `T+${s < 10 ? "0" : ""}${s.toFixed(1)}s`;
+  }
+
+  // Returns { color, label } for timeline-worthy events, else null.
+  // Team colors follow the scoreboard mapping: team 1 = BLUE (#38bdf8), team 0 = RED (#fb7185).
+  function buildEventMarkerMeta(ev, tick) {
+    let color = null;
+    let what = null;
+    if (ev.kind === "kill") {
+      color = ev.team === 1 ? "#38bdf8" : "#fb7185";
+      const side = ev.team === 1 ? "BLUE" : "RED";
+      what = `${side} ${ROLE_LABEL[ev.role] || "Op"} eliminated`;
+    } else if (ev.kind === "armed") {
+      color = "#f59e0b";
+      what = `${ev.site === 1 ? "Site A" : "Site B"} armed`;
+    } else if (ev.kind === "round_end") {
+      if (ev.win_reason === 3) color = "#f59e0b";
+      else if (ev.win_reason === 4) color = "#34d399";
+      if (color) {
+        const wText = ev.winner === 1 ? "Blue wins" : ev.winner === 0 ? "Red wins" : "Draw";
+        const fallback = ev.win_reason === 3 ? "site detonated" : "spike defused";
+        const rText = String(ev.win_reason_label || fallback).replace(/_/g, " ");
+        what = `${wText} (${rText})`;
+      }
+    } else if (ev.kind === "door_breach") {
+      color = "#f97316";
+      what = "Door breached";
+    } else if (ev.kind === "flash_pop") {
+      color = "#f8fafc";
+      what = "Flashbang detonated";
+    }
+    if (!color) return null;
+    return { color, label: `${fmtEventTime(tick)} · ${what}` };
+  }
+
+  // Strictly-previous / strictly-next marker relative to curIdx (markers sorted by idx).
+  function findAdjacentMarker(markers, curIdx, dir) {
+    if (dir < 0) {
+      for (let i = markers.length - 1; i >= 0; i--) {
+        if (markers[i].idx < curIdx) return markers[i];
+      }
+    } else {
+      for (let i = 0; i < markers.length; i++) {
+        if (markers[i].idx > curIdx) return markers[i];
+      }
+    }
+    return null;
+  }
+  // ==== END REPLAY EVENT MARKER HELPERS ====
+
   function getDisplayFrame() {
     if (replayState.active && replayState.frozenBuf.length > 0) {
       const idx = clamp(replayState.idx, 0, replayState.frozenBuf.length - 1);
@@ -2750,9 +2904,10 @@ import { initChrome } from "./static/ui/chrome.js";
     }
     const tilesCopy = Array.isArray(mp.tiles) ? mp.tiles.slice() : Array.from(mp.tiles);
 
-    if (mp.reason !== "door_breach") {
+    if (mp.reason !== "door_breach" && !showcasePrehydrated) {
       // Fresh round or seed/preset change: reset live ring buffer & map cache
-      // (frozen replay snapshot stays untouched!)
+      // (frozen replay snapshot stays untouched!). Pre-hydrated showcase
+      // timelines are owned by prehydrateShowcaseTimeline, never reset here.
       liveReplayBuf = [];
       liveReplayMarkers = [];
       mapTilesByVersion.clear();
@@ -2788,6 +2943,17 @@ import { initChrome } from "./static/ui/chrome.js";
   function recordLiveFrame(msg) {
     if (!msg) return;
     const tick = msg.tick ?? 0;
+    if (showcasePrehydrated) {
+      // The full battle is already in liveReplayBuf: playback frames only move
+      // the live position pointer instead of appending duplicates.
+      const idx = showcaseTickToIdx.get(tick);
+      if (idx !== undefined) {
+        liveDisplayIdx = idx;
+        lastLiveTick = tick;
+        if (!replayState.active) updateReplayBarUI();
+      }
+      return;
+    }
     if (tick <= 1 && lastLiveTick > 5) {
       // Round auto-reset without map tile change
       liveReplayBuf = [];
@@ -2817,22 +2983,9 @@ import { initChrome } from "./static/ui/chrome.js";
 
     let addedMarker = false;
     for (let i = 0; i < evs.length; i++) {
-      const ev = evs[i];
-      let col = null;
-      if (ev.kind === "kill") {
-        col = ev.team === 0 ? "#38bdf8" : "#fb7185";
-      } else if (ev.kind === "armed") {
-        col = "#f59e0b";
-      } else if (ev.kind === "round_end") {
-        if (ev.win_reason === 3) col = "#f59e0b";
-        else if (ev.win_reason === 4) col = "#34d399";
-      } else if (ev.kind === "door_breach") {
-        col = "#f97316";
-      } else if (ev.kind === "flash_pop") {
-        col = "#f8fafc";
-      }
-      if (col) {
-        liveReplayMarkers.push({ idx, color: col });
+      const meta = buildEventMarkerMeta(evs[i], tick);
+      if (meta) {
+        liveReplayMarkers.push({ idx, tick, color: meta.color, label: meta.label });
         if (liveReplayMarkers.length > MAX_REPLAY_TICKS) {
           liveReplayMarkers.shift();
         }
@@ -2864,8 +3017,13 @@ import { initChrome } from "./static/ui/chrome.js";
         el.style.display = "block";
         el.style.left = pct.toFixed(2) + "%";
         el.style.background = m.color;
+        el.title = m.label || "";
+        el.setAttribute("aria-label", m.label || "Replay event");
+        el.dataset.seekIdx = String(m.idx);
       } else {
         el.style.display = "none";
+        el.title = "";
+        delete el.dataset.seekIdx;
       }
     }
   }
@@ -2932,7 +3090,9 @@ import { initChrome } from "./static/ui/chrome.js";
     syncReplayControlsDisabled();
     const buf = replayState.active ? replayState.frozenBuf : liveReplayBuf;
     const maxIdx = Math.max(0, buf.length - 1);
-    const curIdx = replayState.active ? clamp(replayState.idx, 0, maxIdx) : maxIdx;
+    const curIdx = replayState.active
+      ? clamp(replayState.idx, 0, maxIdx)
+      : showcasePrehydrated ? clamp(liveDisplayIdx, 0, maxIdx) : maxIdx;
     if (ui.replaySlider) {
       ui.replaySlider.max = String(maxIdx);
       ui.replaySlider.value = String(curIdx);
@@ -3073,14 +3233,83 @@ import { initChrome } from "./static/ui/chrome.js";
   function stepReplay(delta) {
     if (humanState.active) return;
     if (!replayState.active) {
-      if (delta >= 0 || liveReplayBuf.length === 0) return;
-      enterReplayMode(liveReplayBuf.length - 1 + delta);
+      if (liveReplayBuf.length === 0) return;
+      // Pre-hydrated showcase timelines hold the whole round, so stepping
+      // forward from the live playhead is meaningful there.
+      if (delta >= 0 && !showcasePrehydrated) return;
+      const liveIdx = showcasePrehydrated ? liveDisplayIdx : liveReplayBuf.length - 1;
+      enterReplayMode(liveIdx + delta);
     } else {
       replayState.playing = false;
       replayState.playAccum = 0;
       replayState.idx = clamp(replayState.idx + delta, 0, Math.max(0, replayState.frozenBuf.length - 1));
       applyReplayFrame();
     }
+  }
+
+  // Alt+ArrowLeft / Alt+ArrowRight: jump to the previous/next recorded event marker.
+  function jumpToEventMarker(dir) {
+    if (humanState.active) return;
+    const markers = replayState.active ? replayState.frozenMarkers : liveReplayMarkers;
+    if (markers.length === 0) return;
+    const cur = replayState.active
+      ? replayState.idx
+      : showcasePrehydrated ? liveDisplayIdx : Math.max(0, liveReplayBuf.length - 1);
+    const target = findAdjacentMarker(markers, cur, dir);
+    if (target) enterReplayMode(target.idx);
+  }
+
+  // ================= SHOWCASE FULL-TIMELINE PRE-HYDRATION =================
+  // static_replay_shim.js announces each loaded battle's complete recorded
+  // timeline on `tactiswarm:showcase-battle`. We hydrate the live ring buffer
+  // (frames, event markers, every map version) upfront so the replay bar spans
+  // the whole round immediately and visitors can scrub ahead of playback.
+  function prehydrateShowcaseTimeline(detail) {
+    if (!detail || !Array.isArray(detail.steps) || detail.steps.length === 0) return;
+    const base = Number(detail.mapVersionBase) || 0;
+    if (showcasePrehydrated && base === showcaseTimelineBase) return; // duplicate announce
+    const origInit = Number(detail.origInitMapVersion) || 0;
+    const remap = (mv) => base + Math.max(0, (Number(mv) || 0) - origInit);
+    liveReplayBuf = [];
+    liveReplayMarkers = [];
+    mapTilesByVersion.clear();
+    showcaseTickToIdx.clear();
+    lastLiveTick = -1;
+    const im = detail.initMap;
+    if (im && im.tiles) {
+      const imTiles = Array.isArray(im.tiles) ? im.tiles.slice() : Array.from(im.tiles);
+      mapTilesByVersion.set(im.map_version ?? base, imTiles);
+    }
+    for (let i = 0; i < detail.steps.length; i++) {
+      const step = detail.steps[i];
+      if (step.map && step.map.tiles) {
+        const smTiles = Array.isArray(step.map.tiles) ? step.map.tiles.slice() : Array.from(step.map.tiles);
+        mapTilesByVersion.set(remap(step.map.map_version), smTiles);
+      }
+      const frame = step.frame;
+      if (!frame) continue;
+      const idx = liveReplayBuf.length;
+      const evs = frame.events || [];
+      const tick = frame.tick ?? idx;
+      liveReplayBuf.push({ frame, mapVersion: remap(frame.map_version), events: evs });
+      // First index wins: exported battles append end-of-round hold frames that
+      // all repeat the final tick, and the playhead must map that tick to the
+      // real round-end frame (where the winning kill/detonation marker sits),
+      // not to the last quiet hold frame.
+      if (!showcaseTickToIdx.has(tick)) showcaseTickToIdx.set(tick, idx);
+      for (let k = 0; k < evs.length; k++) {
+        const meta = buildEventMarkerMeta(evs[k], tick);
+        if (meta) {
+          liveReplayMarkers.push({ idx, tick, color: meta.color, label: meta.label });
+          if (liveReplayMarkers.length > MAX_REPLAY_TICKS) liveReplayMarkers.shift();
+        }
+      }
+    }
+    showcasePrehydrated = true;
+    showcaseTimelineBase = base;
+    liveDisplayIdx = 0;
+    refreshReplayTicks();
+    updateReplayBarUI();
   }
 
   // ================= SQUAD ROSTER & CLICK-TO-FOLLOW =================
@@ -4507,9 +4736,10 @@ import { initChrome } from "./static/ui/chrome.js";
     else if (snd.kind === 4) rgb = "217, 119, 6"; // 4 = door breach (warm oak-amber)
     else if (snd.kind === 5) rgb = "248, 250, 252"; // 5 = flashbang pop (blinding white)
     else if (snd.kind === 6) rgb = "167, 139, 250"; // 6 = radio callout (soft comms violet)
+    else if (snd.kind === 7) rgb = "16, 185, 129"; // 7 = objective channeling keypad pulse (emerald)
 
     c.save();
-    if (snd.kind === 3 || snd.kind === 6) {
+    if (snd.kind === 3 || snd.kind === 6 || snd.kind === 7) {
       c.setLineDash([4 * dpr, 3 * dpr]);
     }
     c.strokeStyle = `rgba(${rgb}, ${(life * (snd.kind === 5 ? 0.92 : snd.kind === 6 ? 0.58 : 0.78)).toFixed(3)})`;
@@ -4845,17 +5075,24 @@ import { initChrome } from "./static/ui/chrome.js";
     c.lineWidth = Math.max(0.9, dpr * 0.85);
     c.fillRect(-len * 0.5, -wid * 0.5, len, wid);
     c.strokeRect(-len * 0.5, -wid * 0.5, len, wid);
-    // Blue tactical flashbang band
-    c.fillStyle = "#38bdf8";
+    // Tactical band: emerald for B3 smoke canister, sky-blue for flashbang
+    const isSmokeCan = fl.kind === "smoke";
+    c.fillStyle = isSmokeCan ? "#10b981" : "#38bdf8";
     c.fillRect(-len * 0.16, -wid * 0.5, len * 0.32, wid);
 
-    // Crackling fuse spark at top end
+    // Trailing puff (smoke canister) or crackling fuse spark (flashbang) at top end
     const spPulse = 0.65 + 0.35 * Math.sin(now * 0.06);
     const fx = len * 0.58;
     const sparkGrad = c.createRadialGradient(fx, 0, 0, fx, 0, len * 0.72);
-    sparkGrad.addColorStop(0, `rgba(255, 255, 255, ${spPulse.toFixed(2)})`);
-    sparkGrad.addColorStop(0.5, `rgba(254, 240, 138, ${(0.8 * spPulse).toFixed(2)})`);
-    sparkGrad.addColorStop(1, "rgba(251, 146, 60, 0)");
+    if (isSmokeCan) {
+      sparkGrad.addColorStop(0, `rgba(226, 232, 240, ${(0.85 * spPulse).toFixed(2)})`);
+      sparkGrad.addColorStop(0.55, `rgba(16, 185, 129, ${(0.55 * spPulse).toFixed(2)})`);
+      sparkGrad.addColorStop(1, "rgba(148, 163, 184, 0)");
+    } else {
+      sparkGrad.addColorStop(0, `rgba(255, 255, 255, ${spPulse.toFixed(2)})`);
+      sparkGrad.addColorStop(0.5, `rgba(254, 240, 138, ${(0.8 * spPulse).toFixed(2)})`);
+      sparkGrad.addColorStop(1, "rgba(251, 146, 60, 0)");
+    }
     c.fillStyle = sparkGrad;
     c.beginPath();
     c.arc(fx, 0, len * 0.72, 0, Math.PI * 2);
@@ -5676,11 +5913,15 @@ import { initChrome } from "./static/ui/chrome.js";
       if (rld > 0.005) {
         ui.humanAmmoPill.classList.add("reloading");
         ui.humanAmmoPill.classList.remove("low");
-        ui.humanAmmoText.innerHTML = `RLD <b>${Math.round(rld * 100)}%</b>`;
+        const rldBold = document.createElement("b");
+        rldBold.textContent = `${Math.round(rld * 100)}%`;
+        ui.humanAmmoText.replaceChildren("RLD ", rldBold);
       } else {
         ui.humanAmmoPill.classList.remove("reloading");
         ui.humanAmmoPill.classList.toggle("low", ammo <= Math.ceil(maxAmmo * 0.25));
-        ui.humanAmmoText.innerHTML = `<b>${ammo}/${maxAmmo}</b>`;
+        const ammoBold = document.createElement("b");
+        ammoBold.textContent = `${ammo}/${maxAmmo}`;
+        ui.humanAmmoText.replaceChildren(ammoBold);
       }
       const armVal = Math.round(hAg.armor ?? 0);
       const hasHelm = Boolean(hAg.has_helmet);
@@ -5853,6 +6094,7 @@ import { initChrome } from "./static/ui/chrome.js";
   function applyStateUI(st) {
     serverState = st;
     if (!st) return;
+    if (st.mute_audio) SFX.setOutputMuted(true);
 
     if (ui.seedChip) ui.seedChip.textContent = `SEED #${st.map_seed}`;
     if (ui.arenaSeedBadge) ui.arenaSeedBadge.textContent = `SEED #${st.map_seed}`;
@@ -5942,19 +6184,41 @@ import { initChrome } from "./static/ui/chrome.js";
     updateReplayBarUI();
     tickMs = 1000 / Math.max(1, POLICY_HZ * (st.speed || 1));
 
-    // Populate Controller Dropdowns (scripted bots + discovered .pt checkpoints)
-    const buildOptions = (selected) => {
-      const bots = (st.scripted_bots || ["tactical", "rush", "hold"])
-        .map((b) => `<option value="${b}" ${selected === b ? "selected" : ""}>Bot: ${b}</option>`)
-        .join("");
-      const ckpts = (st.checkpoints || [])
-        .map((c) => `<option value="${c.id}" ${selected === c.id ? "selected" : ""}>JEPA: ${c.name} (${c.size_mb}MB)</option>`)
-        .join("");
-      return `<optgroup label="Scripted Bots">${bots}</optgroup>` +
-        (ckpts ? `<optgroup label="Trained Checkpoints (.pt)">${ckpts}</optgroup>` : "");
+    // Populate Controller Dropdowns (scripted bots + discovered .pt checkpoints).
+    // DOM-safe: checkpoint ids/names from runs/**/*.pt render as inert text.
+    const buildOptions = (selectEl, selected) => {
+      const frag = document.createDocumentFragment();
+      const botGroup = document.createElement("optgroup");
+      botGroup.label = "Scripted Bots";
+      for (const b of st.scripted_bots || ["tactical", "rush", "hold"]) {
+        const opt = document.createElement("option");
+        opt.value = String(b);
+        opt.textContent = `Bot: ${b}`;
+        if (selected === b) opt.selected = true;
+        botGroup.appendChild(opt);
+      }
+      frag.appendChild(botGroup);
+      const ckpts = st.checkpoints || [];
+      if (ckpts.length) {
+        const ckptGroup = document.createElement("optgroup");
+        ckptGroup.label = "Trained Checkpoints (.pt)";
+        for (const c of ckpts) {
+          const opt = document.createElement("option");
+          opt.value = String(c.id);
+          opt.textContent = `JEPA: ${c.name} (${c.size_mb}MB)`;
+          if (selected === c.id) opt.selected = true;
+          ckptGroup.appendChild(opt);
+        }
+        frag.appendChild(ckptGroup);
+      }
+      selectEl.replaceChildren(frag);
     };
-    ui.blueSelect.innerHTML = buildOptions(st.red_ctrl);
-    ui.redSelect.innerHTML = buildOptions(st.blue_ctrl);
+    // Issue #69: the cross-pairing below is intentional, not a swap. Server
+    // blue_ctrl drives core team 0, which the viewer renders as RED (T·Attack);
+    // red_ctrl drives core team 1, rendered as BLUE (CT·Defend). The change
+    // handlers post with the same cross-pairing — keep both sides in sync.
+    buildOptions(ui.blueSelect, st.red_ctrl);
+    buildOptions(ui.redSelect, st.blue_ctrl);
 
     // Populate Tactical Map Selector Cards (DOM-safe, zero innerHTML injection)
     if (st.maps && ui.mapGrid) {
@@ -5990,16 +6254,24 @@ import { initChrome } from "./static/ui/chrome.js";
       ui.mapGrid.replaceChildren(frag);
     }
 
-    // Populate PoE Map-Modifier Cards
+    // Populate PoE Map-Modifier Cards (DOM-safe, zero innerHTML injection)
     if (st.presets) {
-      ui.presetGrid.innerHTML = st.presets
-        .map((p) => `
-          <button class="preset-card ${p.preset_id === st.preset_id ? "active" : ""}" data-preset="${p.preset_id}">
-            <div class="preset-name">${p.name}</div>
-            <div class="preset-proto">${p.protocol}</div>
-          </button>
-        `)
-        .join("");
+      const presetFrag = document.createDocumentFragment();
+      for (const p of st.presets) {
+        const btn = document.createElement("button");
+        btn.className = "preset-card" + (p.preset_id === st.preset_id ? " active" : "");
+        btn.dataset.preset = String(p.preset_id);
+        const nameEl = document.createElement("div");
+        nameEl.className = "preset-name";
+        nameEl.textContent = String(p.name ?? "");
+        const protoEl = document.createElement("div");
+        protoEl.className = "preset-proto";
+        protoEl.textContent = String(p.protocol ?? "");
+        btn.appendChild(nameEl);
+        btn.appendChild(protoEl);
+        presetFrag.appendChild(btn);
+      }
+      ui.presetGrid.replaceChildren(presetFrag);
     }
 
     // Sync System-2 Tactical Coach state
@@ -6293,6 +6565,11 @@ import { initChrome } from "./static/ui/chrome.js";
         setViewMode("red");
         return;
       }
+      if ((e.code === "ArrowLeft" || e.code === "ArrowRight") && e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault(); // Alt+Left is browser Back
+        jumpToEventMarker(e.code === "ArrowLeft" ? -1 : 1);
+        return;
+      }
       if ((e.code === "BracketLeft" || e.code === "ArrowLeft") && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         stepReplay(e.shiftKey ? -20 : -1);
@@ -6569,8 +6846,9 @@ import { initChrome } from "./static/ui/chrome.js";
       handleAudioToggle({ isTrusted: e.isTrusted });
     });
   }
-  window.addEventListener("tactiswarm:showcase-battle", () => {
+  window.addEventListener("tactiswarm:showcase-battle", (e) => {
     if (replayState.active) exitReplayMode();
+    prehydrateShowcaseTimeline(e ? e.detail : null);
   });
 
   if (ui.matchBreadcrumb) {
@@ -6736,7 +7014,7 @@ import { initChrome } from "./static/ui/chrome.js";
       exitReplayMode();
       setFollowTarget(null);
       cancelClutchSlowMo(true);
-      SFX.unlock();
+      if (!testMode && !muteMode) SFX.unlock();
     } else {
       keys.clear();
       humanState.fireDown = false;
@@ -6849,6 +7127,8 @@ import { initChrome } from "./static/ui/chrome.js";
     });
   }
 
+  // Issue #69: intentional cross-pairing (server blue_ctrl = core team 0 =
+  // displayed RED); must mirror the buildOptions pairing in applyStateUI.
   ui.blueSelect.addEventListener("change", () => {
     postControl({ red_ctrl: ui.blueSelect.value });
   });

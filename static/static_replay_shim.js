@@ -96,7 +96,17 @@
     }
     window.dispatchEvent(
       new CustomEvent("tactiswarm:showcase-battle", {
-        detail: { pos: player.pos, total: player.order.length, meta: m },
+        detail: {
+          pos: player.pos,
+          total: player.order.length,
+          meta: m,
+          // Full recorded timeline so the viewer can pre-hydrate its replay
+          // buffer and let visitors scrub ahead of real-time playback.
+          steps: player.battle.steps,
+          initMap: currentInitMap(),
+          mapVersionBase: player.shimMapVersionBase,
+          origInitMapVersion: player.origInitMapVersion,
+        },
       })
     );
   }
@@ -215,6 +225,9 @@
         player.paused = false;
         player.pauseAt = NaN;
         player.shimMapVersionBase += 100;
+        // Re-announce the battle: the restart bumps the map-version generation,
+        // so the viewer's pre-hydrated timeline must be rebuilt against it.
+        updateBanner();
         emit("map", { ...currentInitMap(), reason: "init" });
         if (!player.timer) startTimer();
       }

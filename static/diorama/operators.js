@@ -1233,6 +1233,7 @@ export function createOperators(o) {
         m.x = ag.x; m.y = ag.y; m.vx = 0; m.vz = 0; m.speed = 0;
         m.torsoYaw = aim; m.legYaw = aim; m.turnRate = 0; m.phase = 0;
         m.crouchK = ag.crouched ? 1 : 0;
+        m.leanK = clamp(ag.lean || 0, -1, 1);
         m.vaultP = 0; m.reloadK = 0; m.shieldK = shieldUp ? 1 : 0; m.blindK = 0;
         m.hpLag = clamp((ag.hp || 0) / Math.max(1, ag.max_hp || 100), 0, 1);
         m.armorLag = (ag.max_armor || 0) > 0 ? clamp((ag.armor || 0) / ag.max_armor, 0, 1) : 0;
@@ -1267,9 +1268,26 @@ export function createOperators(o) {
       m.legYaw = approachAngle(m.legYaw, legTarget, kMed);
       m.phase += m.speed * dt * (TAU / 1.3) * m.strideSign;
 
-      // Pose blends
-      const crouch = Boolean(ag.crouched) && !ag.vaulting;
+      // Pose blends (including B10 channeling kneel when calm & shield-down inside an active site)
+      let inSiteChan = false;
+      if (!ag.vaulting && !shieldUp && ag.last_act !== 1 && ag.last_act !== 2 && m.speed <= 2.05) {
+        const sa = frame.site_a;
+        const sb = frame.site_b;
+        const inA = sa && Math.hypot(ag.x - sa[0], ag.y - sa[1]) <= (sa[2] || 3.5);
+        const inB = sb && Math.hypot(ag.x - sb[0], ag.y - sb[1]) <= (sb[2] || 3.5);
+        const armedSite = frame.armed_site === 1 ? 1 : frame.armed_site === 2 ? 2 : frame.site_a_armed ? 1 : frame.site_b_armed ? 2 : 0;
+        if (armedSite === 0 && team === 0 && ((inA && (frame.site_a_prog || 0) > 0) || (inB && (frame.site_b_prog || 0) > 0))) {
+          inSiteChan = true;
+        } else if (armedSite === 1 && team === 1 && inA && (frame.defuse_prog || 0) > 0) {
+          inSiteChan = true;
+        } else if (armedSite === 2 && team === 1 && inB && (frame.defuse_prog || 0) > 0) {
+          inSiteChan = true;
+        }
+      }
+      const crouch = (Boolean(ag.crouched) || inSiteChan) && !ag.vaulting;
       m.crouchK += ((crouch ? 1 : 0) - m.crouchK) * kMed;
+      const leanTarget = (!ag.vaulting && !shieldUp) ? clamp(ag.lean || 0, -1, 1) : 0;
+      m.leanK += (leanTarget - m.leanK) * kFast;
       if (ag.vaulting) m.vaultP = Math.min(1, m.vaultP + dt * 3.2);
       else m.vaultP = Math.max(0, m.vaultP - dt * 4.5);
       const reloadProg = clamp(ag.reload_frac ?? ag.reload_prog ?? 0, 0, 1);
@@ -1303,9 +1321,9 @@ export function createOperators(o) {
       const sy = Math.sin(m.torsoYaw);
       const fwd = m.speed > 0.01 ? (m.vx * cy + m.vz * sy) / Math.max(m.speed, 1e-3) : 0;
       let pitch = 0.16 * sf * fwd + 0.2 * m.crouchK + 0.35 * vs; // + = lean forward
-      let roll = clamp(m.turnRate * 0.045, -0.16, 0.16) + m.blindK * Math.sin(tNow * 5.2 + aid) * 0.16;
+      let roll = clamp(m.turnRate * 0.045, -0.16, 0.16) + m.blindK * Math.sin(tNow * 5.2 + aid) * 0.16 + m.leanK * 0.2094;
       let px = 0;
-      let pz = 0;
+      let pz = m.leanK * 0.35;
       const kick = m.recoilT < 0.6 ? m.recoilAmp * Math.exp(-m.recoilT * 16) : 0;
       pitch -= kick * 0.16;
       px -= kick * 0.05;

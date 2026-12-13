@@ -985,7 +985,8 @@ html.human-mode .dropin-top-pill {
   top: 3px;
   bottom: 3px;
   pointer-events: none;
-  z-index: 2;
+  /* Above #replaySlider (z-index 3) so the per-marker hitboxes receive clicks. */
+  z-index: 4;
 }
 .replay-tick {
   position: absolute;
@@ -995,6 +996,17 @@ html.human-mode .dropin-top-pill {
   border-radius: 1px;
   transform: translateX(-50%);
   opacity: 0.92;
+  /* Clickable event marker: visible 2px pip + 3px invisible hit padding each side. */
+  pointer-events: auto;
+  cursor: pointer;
+  box-sizing: content-box;
+  border-left: 3px solid transparent;
+  border-right: 3px solid transparent;
+  background-clip: padding-box;
+}
+.replay-tick:hover {
+  opacity: 1;
+  filter: brightness(1.25) drop-shadow(0 0 3px rgba(248, 250, 252, 0.45));
 }
 #replaySlider {
   position: relative;

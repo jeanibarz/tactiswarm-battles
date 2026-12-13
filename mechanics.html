@@ -227,7 +227,7 @@
             <ul>
               <li><strong>1. Flank (<code>2.0×</code>):</strong> Outside target's front <code>120°</code> cone (<code>dot &lt; 0.5</code>); bypasses Shield &amp; Armor.</li>
               <li><strong>2. Shield (<code>±48°</code>):</strong> Absorbs <code>65%</code> frontal dmg into <code>80 HP</code> shield (mutually exclusive with cover).</li>
-              <li><strong>3. Low Cover:</strong> Shot crosses <code>LOW_COVER</code> ≤<code>1.45 m</code> from target &amp; ≥<code>1.50 m</code> from shooter → <code>0.50×</code> stand / <code>0.35×</code> crouch / <code>0.65×</code> DMR.</li>
+              <li><strong>3. Low Cover:</strong> Shot crosses <code>LOW_COVER</code> ≤<code>1.45 m</code> from target &amp; ≥<code>1.50 m</code> from shooter → <code>0.50×</code> stand / <code>0.35×</code> crouch / <code>0.65×</code> DMR (under bit 12: shrunk <code>0.46 m</code>/<code>0.36 m</code> hitbox + <code>0.70×</code>/<code>0.55×</code>/<code>0.75×</code> dmg).</li>
               <li><strong>4. Helmet (<code>0.50×</code> once):</strong> Non-shotgun hits with post-shield dmg ≥<code>38.0</code> shatter helmet at half damage.</li>
               <li><strong>5. Armor:</strong> <code>0.70×</code> frontal HP passthrough with <code>0.45</code> combined cover×armor floor.</li>
             </ul>
@@ -298,7 +298,7 @@
 
     <section class="block" id="rfc-m8">
       <div class="sec-head">
-        <h2>M8 Interactive Lab — Reduced Cover Hitboxes &amp; Automatic Wall-Corner Leaning <span class="pill rfc">UPCOMING · RFC #31 / ISSUE #32</span></h2>
+        <h2>M8 Interactive Lab — Reduced Cover Hitboxes &amp; Automatic Wall-Corner Leaning <span class="pill live">LIVE · BIT 12 (SLICE R4)</span></h2>
         <span class="pill">TS_RULE_TACTICAL_REALISM (bit 12)</span>
       </div>
       <div class="callout purple" style="margin-bottom:14px;">
@@ -365,15 +365,15 @@
 
     <section class="block">
       <div class="sec-head">
-        <h2>Next-Wave Tactical Depth (B1–B10) &amp; AI Regularization (A1–A4) <span class="pill amber">ROADMAP</span></h2>
+        <h2>Next-Wave Tactical Depth (B1–B10) &amp; AI Regularization (A1–A4) <span class="pill live">R0–R5 LIVE</span></h2>
       </div>
       <div class="role-grid">
-        <div class="card"><h3>B1 · First-Shot Focus</h3><p>Holding steady (<code>speed ≤ 0.5 m/s</code>, calm <code>≥ 8 t</code>) grants <code>0.55×</code> first-shot spread — rewarding real angle-holding.</p></div>
-        <div class="card"><h3>B2 · Bullet Tagging</h3><p>Non-shield flesh hits slow movement <code>-35%</code> for <code>8 t</code> &amp; cancel sprint. Breacher shields absorb tagging (<code>0%</code> slow).</p></div>
-        <div class="card"><h3>B3 / B4 · Bouncing Smoke &amp; Fog</h3><p><code>12 m/s</code>, 1-bounce smoke canisters (<code>0.5 s</code> billowing bloom; crouched = <code>4.5 m</code> short drop) + <code>2.5 m</code> inside-smoke fog cap &amp; muzzle reveal.</p></div>
-        <div class="card"><h3>B5 / B7 · Protected &amp; Fake Defuse</h3><p>Hands-off plant/defuse pauses when firing/sprinting (<code>50%</code> checkpoint) + <code>14 m</code> keypad audio ring enabling CS-style fake-defuse mindgames.</p></div>
-        <div class="card"><h3>B8 · Suppressed Tunnel-Vision</h3><p>Heavy suppression (<code>≥ 0.50</code>) clamps turn rate to <code>±15°/t</code>, unlocking Smoker-pin + Scout-flank squad combos.</p></div>
-        <div class="card"><h3>A1–A4 · AI Realism Stack</h3><p>Prior-Anchored Masked KL (replaces uniform entropy spam), event-gated CAPS smoothness (keeps 50 ms flick reflexes), clean BC bots, and <code>τ = 0.65</code> playback.</p></div>
+        <div class="card"><h3>B1 · First-Shot Focus <span class="pill live">LIVE</span></h3><p>Holding steady (<code>speed ≤ 0.5 m/s</code>, <code>turn_bloom &lt; 0.05</code>, calm <code>≥ 8 t</code>) grants <code>0.55×</code> first-shot spread — rewarding real angle-holding.</p></div>
+        <div class="card"><h3>B2 · Bullet Tagging <span class="pill live">LIVE</span></h3><p>Non-shield flesh hits slow movement to <code>0.65×</code> (<code>-35%</code>) for <code>8 t</code> &amp; cancel sprint. Breacher shields absorb tagging (<code>0%</code> slow).</p></div>
+        <div class="card"><h3>B3 / B4 · Bouncing Smoke &amp; Fog <span class="pill live">LIVE · R5</span></h3><p><code>12.0 m/s</code>, 1-bounce smoke canisters (<code>14 t</code> fuse; crouched = <code>6.4 m/s</code> / <code>4.5 m</code> drop) blooming <code>1.0 m</code> → <code>4.5 m</code> over <code>10 t</code> (<code>0.5 s</code>) + <code>2.5 m</code> inside-smoke fog cap &amp; <code>4 t</code> muzzle reveal.</p></div>
+        <div class="card"><h3>B5 / B7 · Protected &amp; Fake Defuse <span class="pill live">LIVE</span></h3><p>Hands-off plant/defuse (<code>speed ≤ 2.0 m/s</code>, not firing/sprinting; <code>50%</code> halfway checkpoint) + <code>14.0 m</code> keypad audio ring (<code>kind = 7</code> every <code>15 t</code>).</p></div>
+        <div class="card"><h3>B8 · Suppressed Tunnel-Vision <span class="pill live">LIVE</span></h3><p>Heavy suppression (<code>≥ 0.50</code>) clamps turn rate to <code>±15°/t</code>, unlocking Smoker-pin + Scout-flank squad combos.</p></div>
+        <div class="card"><h3>A1–A4 · AI Realism Stack <span class="pill live">LIVE</span></h3><p>Prior-Anchored Masked KL (replaces uniform entropy spam), event-gated CAPS smoothness (keeps 50 ms flick reflexes), clean BC bots, and <code>τ = 0.65</code> playback.</p></div>
       </div>
     </section>
 

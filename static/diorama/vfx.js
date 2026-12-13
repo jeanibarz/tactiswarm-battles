@@ -1123,8 +1123,10 @@ export function createVfx(deps) {
   const flashBandGeom = tg(new THREE.CylinderGeometry(0.118, 0.118, 0.1, 8));
   const flashSparkGeom = tg(new THREE.SphereGeometry(0.08, 6, 6));
   const flashCanMat = tm(new THREE.MeshStandardMaterial({ color: 0xd7dbe0, roughness: 0.3, metalness: 0.7 }));
-  const flashBandMat = tm(new THREE.MeshStandardMaterial({ color: 0x23262b, roughness: 0.6, metalness: 0.3 }));
+  const flashBandMat = tm(new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.5, metalness: 0.3 }));
+  const smokeBandMat = tm(new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.5, metalness: 0.3 }));
   const flashSparkMat = tm(new THREE.MeshBasicMaterial({ color: new THREE.Color(PALETTE.fireCore).multiplyScalar(HDR.spark) }));
+  const smokeSparkMat = tm(new THREE.MeshBasicMaterial({ color: new THREE.Color(0x10b981).multiplyScalar(HDR.teamGlow) }));
   const flashCanPool = [];
   for (let i = 0; i < MAX_FLASH_CANISTERS; i++) {
     const group = new THREE.Group();
@@ -1135,7 +1137,7 @@ export function createVfx(deps) {
     spark.position.y = 0.21;
     group.add(body, band, spark);
     scene.add(group);
-    flashCanPool.push({ group, spark });
+    flashCanPool.push({ group, band, spark });
   }
 
   // ---------- Heal tethers ----------
@@ -1331,8 +1333,8 @@ export function createVfx(deps) {
   }
   const topSoundIdx = new Int32Array(MAX_SOUND_RINGS);
   const topSoundTtl = new Float32Array(MAX_SOUND_RINGS);
-  // Sound kinds: 0 footstep (neutral), 1 gunfire (warm), 2/5 sharp metallic (white), 3 objective, 4 door/wood, 6 radio callout (violet).
-  const SOUND_HEX = [PALETTE.wallTrim, PALETTE.fireEdge, 0xe5e9ee, PALETTE.objective, PALETTE.coverWood, 0xf8fafc, 0xa78bfa];
+  // Sound kinds: 0 footstep (neutral), 1 gunfire (warm), 2/5 sharp metallic (white), 3 objective, 4 door/wood, 6 radio callout (violet), 7 site_channel (emerald).
+  const SOUND_HEX = [PALETTE.wallTrim, PALETTE.fireEdge, 0xe5e9ee, PALETTE.objective, PALETTE.coverWood, 0xf8fafc, 0xa78bfa, 0x10b981];
 
   // ---------- Frame-driven state ----------
   const _rgb = [0, 0, 0];
@@ -1477,24 +1479,31 @@ export function createVfx(deps) {
       }
     }
 
-    // ---- Flashbangs: canisters in flight, burst on the frame that reports the pop ----
+    // ---- Flashbang & B3 Smoke canisters in flight, burst on the frame that reports the pop ----
     const flashes = frame.flashes || [];
     let flUsed = 0;
     for (let i = 0; i < flashes.length; i++) {
       const fl = flashes[i];
       if (!isVisibleInView(fl.x, fl.y, fl.team)) continue;
+      const isSmokeCan = fl.kind === 'smoke';
       if (fl.popped) {
-        if (ctx.newTick) flashBurst(fl.x, fl.y);
+        if (ctx.newTick && !isSmokeCan) flashBurst(fl.x, fl.y);
         continue;
       }
       if (flUsed >= MAX_FLASH_CANISTERS) continue;
       const slot = flashCanPool[flUsed++];
       const phase = ctx.nowSec * 12 + (fl.id ?? i) * 2.1;
+      const canH = 0.22 + Math.abs(Math.sin(phase * 0.65)) * (isSmokeCan ? 0.52 : 0.65);
       slot.group.visible = true;
-      slot.group.position.set(fl.x, 0.22 + Math.abs(Math.sin(phase * 0.65)) * 0.65, fl.y);
+      slot.group.position.set(fl.x, canH, fl.y);
       slot.group.rotation.set(phase, phase * 0.7, phase * 0.5);
       const sp = 0.75 + 0.45 * Math.sin(ctx.nowSec * 45);
       slot.spark.scale.set(sp, sp, sp);
+      slot.spark.material = isSmokeCan ? smokeSparkMat : flashSparkMat;
+      slot.band.material = isSmokeCan ? smokeBandMat : flashBandMat;
+      if (isSmokeCan && ctx.newTick) {
+        dust(fl.x, canH, fl.y, 0, 0.35, 1, C.concreteDust, 0.35, 0.28, 0.18, 0.65, 0.7, 0.03);
+      }
     }
     for (let i = flUsed; i < MAX_FLASH_CANISTERS; i++) flashCanPool[i].group.visible = false;
 
