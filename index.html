@@ -868,6 +868,9 @@ import { initChrome } from "./static/ui/chrome.js";
     let lastBreachMs = 0;
     let lastFlashMs = 0;
     let lastHealMs = 0;
+    let lastBodyFallMs = 0;
+    let lastHitMs = 0;
+    const lastSurfaceMs = { wall_impact: 0, wood_impact: 0 };
     let lastBeepTick = -1;
 
     // Master volume: every sound (recordings and synth) goes through one gain node.
@@ -986,13 +989,16 @@ import { initChrome } from "./static/ui/chrome.js";
     // ---- Recorded one-shots (viewer/sfx/*.mp3, see viewer/sfx/CREDITS.md) ----
     // Each play* function below tries its recording first and falls back to its
     // procedural synth while the files are still loading or if one fails to load.
-    // Voices sit about 3 dB above the effects so callouts cut through gunfire
-    // (the reload take carries a soldier's voice).
+    // No sound carries a voice: one spoken line repeated by ten operators reads as a
+    // stuck record, so weapon handling is mechanical only. Surface impacts sit well
+    // under the shots that cause them; the detonation is the loudest sound in a round.
     const SAMPLE_GAIN = {
-      shotgun: 0.5, carbine: 0.42, dmr: 0.5, reload: 0.63, ricochet: 0.4,
-      bullet_impact: 0.45, helmet_dink: 0.45, shield_clang: 0.45, door_breach: 0.55,
+      shotgun: 0.5, carbine: 0.42, dmr: 0.5, reload: 0.45, ricochet: 0.4,
+      shotgun_shell: 0.4, shotgun_pump: 0.45,
+      bullet_impact: 0.45, wall_impact: 0.26, wood_impact: 0.28, body_fall: 0.5,
+      helmet_dink: 0.45, shield_clang: 0.45, door_breach: 0.55,
       flashbang: 0.55, smoke_grenade: 0.4, ping: 0.4, bomb_beep: 0.35, heal: 0.4,
-      round_stinger: 0.45,
+      explosion: 0.7, defuse: 0.45, round_stinger: 0.45,
     };
     const MAX_VOICES = 6;  // per sound, so a firefight cannot pile up dozens of tails
     const samples = new Map();
@@ -1000,22 +1006,35 @@ import { initChrome } from "./static/ui/chrome.js";
     let samplesRequested = false;
     let sampleBus = null;
 
+    // A recording that fails to load is asked for again after 1 s, 3 s and 9 s. Without
+    // this, one failed request left that sound on its synth fallback until the page was
+    // reloaded. Seen in headless Chrome against a freshly started server: the browser
+    // cancelled all the requests started by a click during the slow first page load.
+    const SAMPLE_RETRY_MS = [1000, 3000, 9000];
+
+    function loadSample(a, name, attempt) {
+      const base = window.TACTISWARM_SFX_BASE || "static/sfx/";
+      fetch(base + name + ".mp3")
+        .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); })
+        .then((buf) => new Promise((res, rej) => {
+          // Callback form for old Safari; newer browsers also return a promise that
+          // rejects on bad data, so catch it to keep the console clean.
+          const p = a.decodeAudioData(buf, res, rej);
+          if (p && typeof p.catch === "function") p.catch(rej);
+        }))
+        .then((decoded) => samples.set(name, decoded))
+        .catch(() => {
+          // Until a retry succeeds, this sound keeps its procedural fallback.
+          if (attempt < SAMPLE_RETRY_MS.length) {
+            setTimeout(() => loadSample(a, name, attempt + 1), SAMPLE_RETRY_MS[attempt]);
+          }
+        });
+    }
+
     function loadSamples(a) {
       if (samplesRequested || typeof fetch !== "function") return;
       samplesRequested = true;
-      const base = window.TACTISWARM_SFX_BASE || "static/sfx/";
-      for (const name of Object.keys(SAMPLE_GAIN)) {
-        fetch(base + name + ".mp3")
-          .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); })
-          .then((buf) => new Promise((res, rej) => {
-            // Callback form for old Safari; newer browsers also return a promise that
-            // rejects on bad data, so catch it to keep the console clean.
-            const p = a.decodeAudioData(buf, res, rej);
-            if (p && typeof p.catch === "function") p.catch(rej);
-          }))
-          .then((decoded) => samples.set(name, decoded))
-          .catch(() => {});  // this sound keeps its procedural fallback
-      }
+      for (const name of Object.keys(SAMPLE_GAIN)) loadSample(a, name, 0);
     }
 
     function sampleOut(a) {
@@ -1030,6 +1049,16 @@ import { initChrome } from "./static/ui/chrome.js";
         sampleBus.connect(master);
       }
       return sampleBus;
+    }
+
+    // Stereo position of a map x coordinate: the camera never rotates, so the left
+    // of the map is the left of the screen. Kept under full width (0.6) so a fight
+    // at the map edge is still heard in both ears. No x: centred.
+    const PAN_WIDTH = 0.6;
+    function panForX(x) {
+      if (!Number.isFinite(x)) return 0;
+      const half = (typeof MAP_W === "number" ? MAP_W : 64) / 2;
+      return Math.max(-1, Math.min(1, (x - half) / half)) * PAN_WIDTH;
     }
 
     // Returns true when the recording handled the sound (played, or dropped
@@ -1047,9 +1076,10 @@ import { initChrome } from "./static/ui/chrome.js";
       const g = a.createGain();
       g.gain.value = (SAMPLE_GAIN[name] ?? 0.4) * (opts.gain ?? 1);
       let node = src.connect(g);
-      if (opts.pan && a.createStereoPanner) {
+      const panValue = opts.pan ?? panForX(opts.x);
+      if (panValue && a.createStereoPanner) {
         const pan = a.createStereoPanner();
-        pan.pan.value = opts.pan;
+        pan.pan.value = panValue;
         node = node.connect(pan);
       }
       node.connect(sampleOut(a));
@@ -1059,14 +1089,16 @@ import { initChrome } from "./static/ui/chrome.js";
       return true;
     }
 
-    function playShot(weapon, isBlue) {
+    function playShot(weapon, isBlue, x) {
       if (!ready()) return;
       const w = (weapon === 0 || weapon === 2) ? weapon : 1;
       const nowMs = performance.now();
       const minGap = w === 0 ? 75 : w === 2 ? 70 : 48;
       if (nowMs - lastShotMs[w] < minGap) return;
       lastShotMs[w] = nowMs;
-      if (playSample(["shotgun", "carbine", "dmr"][w], { pan: isBlue ? -0.15 : 0.15 })) return;
+      // Panned by where the shooter stands; without a position, slightly by team.
+      const pan = Number.isFinite(x) ? panForX(x) : (isBlue ? -0.15 : 0.15);
+      if (playSample(["shotgun", "carbine", "dmr"][w], { pan })) return;
       const a = ready();
       if (!a || !noiseBuf) return;
       const t = a.currentTime;
@@ -1164,12 +1196,14 @@ import { initChrome } from "./static/ui/chrome.js";
       }
     }
 
-    function playReload() {
-      if (!ready()) return;
+    // The carbine and the DMR swap a box magazine. Weapon 0, the Breacher's pump
+    // shotgun, is loaded shell by shell instead: see trackShotgunReloads.
+    function playReload(weapon, x) {
+      if (weapon === 0 || !ready()) return;
       const nowMs = performance.now();
       if (nowMs - lastReloadMs < 130) return;
       lastReloadMs = nowMs;
-      if (playSample("reload")) return;
+      if (playSample("reload", { x })) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime;
@@ -1190,12 +1224,12 @@ import { initChrome } from "./static/ui/chrome.js";
       }
     }
 
-    function playRicochet() {
+    function playRicochet(x) {
       if (!ready()) return;
       const nowMs = performance.now();
       if (nowMs - lastRicochetMs < 80) return;
       lastRicochetMs = nowMs;
-      if (playSample("ricochet")) return;
+      if (playSample("ricochet", { x })) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime;
@@ -1212,8 +1246,8 @@ import { initChrome } from "./static/ui/chrome.js";
       osc.stop(t + 0.17);
     }
 
-    function playFlankHit() {
-      if (playSample("bullet_impact")) return;
+    function playFlankHit(x) {
+      if (playSample("bullet_impact", { x })) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime;
@@ -1229,8 +1263,8 @@ import { initChrome } from "./static/ui/chrome.js";
       osc.stop(t + 0.15);
     }
 
-    function playSmoke() {
-      if (playSample("smoke_grenade")) return;
+    function playSmoke(x) {
+      if (playSample("smoke_grenade", { x })) return;
       const a = ready();
       if (!a || !noiseBuf) return;
       const t = a.currentTime;
@@ -1267,14 +1301,17 @@ import { initChrome } from "./static/ui/chrome.js";
       osc.stop(t + 0.26);
     }
 
-    function playBombBeep(urgent, delay = 0) {
-      if (playSample("bomb_beep", { rate: urgent ? 1.12 : 1, jitter: urgent ? 0 : 0.03, delay })) return;
+    // `pitch` (optional) plays the beep at an exact pitch ratio: the armed and
+    // defused cues are short runs of the charge's own beep, rising or falling.
+    function playBombBeep(urgent, delay = 0, pitch = 0) {
+      const rate = pitch || (urgent ? 1.12 : 1);
+      if (playSample("bomb_beep", { rate, jitter: urgent || pitch ? 0 : 0.03, delay })) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime + delay;
       const osc = a.createOscillator();
       osc.type = "square";
-      osc.frequency.setValueAtTime(urgent ? 1760 : 1380, t);
+      osc.frequency.setValueAtTime(pitch ? 1380 * pitch : urgent ? 1760 : 1380, t);
       const g = a.createGain();
       g.gain.setValueAtTime(0.032, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
@@ -1283,11 +1320,11 @@ import { initChrome } from "./static/ui/chrome.js";
       osc.stop(t + 0.07);
     }
 
-    function playRoundStinger(winner) {
-      if (playSample("round_stinger", { jitter: 0 })) return;
+    function playRoundStinger(winner, delay = 0) {
+      if (playSample("round_stinger", { jitter: 0, delay })) return;
       const a = ready();
       if (!a) return;
-      const t = a.currentTime;
+      const t = a.currentTime + delay;
       const notes = winner === 1 ? [523.25, 659.25, 783.99] : winner === 0 ? [392.0, 349.23, 293.66] : [440, 440];
       notes.forEach((freq, idx) => {
         const osc = a.createOscillator();
@@ -1336,12 +1373,12 @@ import { initChrome } from "./static/ui/chrome.js";
       }
     }
 
-    function playDink() {
+    function playDink(x) {
       if (!ready()) return;
       const nowMs = performance.now();
       if (nowMs - lastDinkMs < 75) return;
       lastDinkMs = nowMs;
-      if (playSample("helmet_dink")) return;
+      if (playSample("helmet_dink", { x })) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime;
@@ -1362,12 +1399,12 @@ import { initChrome } from "./static/ui/chrome.js";
       }
     }
 
-    function playDoorBreach() {
+    function playDoorBreach(x) {
       if (!ready()) return;
       const nowMs = performance.now();
       if (nowMs - lastBreachMs < 90) return;
       lastBreachMs = nowMs;
-      if (playSample("door_breach")) return;
+      if (playSample("door_breach", { x })) return;
       const a = ready();
       if (!a || !noiseBuf) return;
       const t = a.currentTime;
@@ -1398,12 +1435,12 @@ import { initChrome } from "./static/ui/chrome.js";
       src.stop(t + 0.25);
     }
 
-    function playFlashPop() {
+    function playFlashPop(x) {
       if (!ready()) return;
       const nowMs = performance.now();
       if (nowMs - lastFlashMs < 110) return;
       lastFlashMs = nowMs;
-      if (playSample("flashbang")) return;
+      if (playSample("flashbang", { x })) return;
       const a = ready();
       if (!a || !noiseBuf) return;
       const t = a.currentTime;
@@ -1431,12 +1468,12 @@ import { initChrome } from "./static/ui/chrome.js";
       ring.stop(t + 0.38);
     }
 
-    function playHeal() {
+    function playHeal(x) {
       if (!ready()) return;
       const nowMs = performance.now();
       if (nowMs - lastHealMs < 450) return;
       lastHealMs = nowMs;
-      if (playSample("heal")) return;
+      if (playSample("heal", { x })) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime;
@@ -1456,12 +1493,12 @@ import { initChrome } from "./static/ui/chrome.js";
       }
     }
 
-    function playShieldClang() {
+    function playShieldClang(x) {
       if (!ready()) return;
       const nowMs = performance.now();
       if (nowMs - lastShieldClangMs < 75) return;
       lastShieldClangMs = nowMs;
-      if (playSample("shield_clang")) return;
+      if (playSample("shield_clang", { x })) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime;
@@ -1493,11 +1530,192 @@ import { initChrome } from "./static/ui/chrome.js";
       thump.stop(t + 0.095);
     }
 
+    // Short filtered-noise burst: the shared synth fallback for impacts and thuds.
+    function noiseBurst(a, t, { type = "bandpass", freq, endFreq, q = 1, gain, dur }) {
+      if (!noiseBuf) return;
+      const src = a.createBufferSource();
+      src.buffer = noiseBuf;
+      const f = a.createBiquadFilter();
+      f.type = type;
+      f.frequency.setValueAtTime(freq, t);
+      if (endFreq) f.frequency.exponentialRampToValueAtTime(endFreq, t + dur);
+      f.Q.value = q;
+      const g = a.createGain();
+      g.gain.setValueAtTime(gain, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      src.connect(f).connect(g).connect(master);
+      src.start(t);
+      src.stop(t + dur + 0.01);
+    }
+
+    // ---- Pump shotgun reload, shell by shell ----
+    function playShotgunShell(x) {
+      if (playSample("shotgun_shell", { x, jitter: 0.06 })) return;
+      const a = ready();
+      if (!a) return;
+      noiseBurst(a, a.currentTime, { freq: 2600, endFreq: 1400, q: 2.2, gain: 0.05, dur: 0.045 });
+    }
+
+    function playShotgunRack(x) {
+      if (playSample("shotgun_pump", { x })) return;
+      const a = ready();
+      if (!a) return;
+      // Two clacks: pump back, pump forward.
+      noiseBurst(a, a.currentTime, { freq: 1700, q: 1.4, gain: 0.07, dur: 0.06 });
+      noiseBurst(a, a.currentTime + 0.17, { freq: 2300, q: 1.4, gain: 0.07, dur: 0.06 });
+    }
+
+    // A tube-fed shotgun is loaded one shell at a time, so its reload is heard as one
+    // insert per missing shell, spread evenly over the reload, then the pump racked
+    // when it completes: the cue that the gun is ready. (Strictly, a shooter topping
+    // up with a round already chambered would not rack. Racking only after an
+    // empty-gun reload was tried: the bots top up early, so the rack was never heard.)
+    // Driven by each frame's reload progress instead of timers, so it follows the
+    // playback speed and stops if the operator is killed or picks up another weapon.
+    const shotgunReloads = new Map();  // agent id -> { shells, done, prog }
+    let shotgunReloadTick = null;      // tick of the last frame seen
+    function trackShotgunReloads(frame) {
+      if (!frame) return;
+      // A new round (the tick restarts) or a jump in time (entering or leaving a
+      // replay): the reloads being followed are no longer the ones on screen.
+      const tick = frame.tick || 0;
+      if (shotgunReloadTick !== null && (tick < shotgunReloadTick || tick - shotgunReloadTick > 20)) {
+        shotgunReloads.clear();
+      }
+      shotgunReloadTick = tick;
+      const agents = frame.agents || [];
+      for (let i = 0; i < agents.length; i++) {
+        const ag = agents[i];
+        const isShotgun = (ag.weapon ?? ag.role) === 0;
+        const prog = ag.alive && isShotgun ? (ag.reload_prog || 0) : 0;
+        let run = shotgunReloads.get(ag.id);
+        if (prog > 0) {
+          if (!run) {
+            // Ammo is only refilled when the reload ends, so this is the count to load.
+            const missing = (ag.max_ammo || 0) - (ag.ammo || 0);
+            run = { shells: Math.max(1, Math.min(16, missing)), done: 0, prog: 0 };
+            shotgunReloads.set(ag.id, run);
+          }
+          run.prog = prog;
+          // Shell k of n goes in at progress k / (n + 1): the last slot is left for the rack.
+          const due = Math.min(run.shells, Math.floor(prog * (run.shells + 1) + 1e-6));
+          if (due > run.done) {
+            run.done = due;  // at fast playback several can fall due in one frame: one sound
+            playShotgunShell(ag.x);
+          }
+        } else if (run) {
+          shotgunReloads.delete(ag.id);
+          // The sim refills the magazine and then lets the operator act in the same
+          // tick, so a shot fired as the reload completes leaves the gun one shell
+          // short of full on the first frame that shows the reload over.
+          const ammo = ag.ammo || 0, full = ag.max_ammo || 1;
+          const firedAtOnce = ammo === full - 1 && run.prog >= 0.9;
+          if (ag.alive && isShotgun && (ammo >= full || firedAtOnce)) playShotgunRack(ag.x);
+        }
+      }
+    }
+
+    // A round stopped by a surface: "wall_impact" (concrete) or "wood_impact" (thin
+    // cover). A shotgun blast lands five pellets in one tick, so each surface is
+    // limited to one impact per 70 ms.
+    function playSurfaceHit(surface, x) {
+      const name = surface === "wood" ? "wood_impact" : "wall_impact";
+      if (!ready()) return;
+      const nowMs = performance.now();
+      if (nowMs - lastSurfaceMs[name] < 70) return;
+      lastSurfaceMs[name] = nowMs;
+      if (playSample(name, { x, jitter: 0.09 })) return;
+      const a = ready();
+      if (!a) return;
+      if (name === "wood_impact") {
+        noiseBurst(a, a.currentTime, { freq: 900, endFreq: 420, q: 1.6, gain: 0.05, dur: 0.07 });
+      } else {
+        noiseBurst(a, a.currentTime, { type: "highpass", freq: 2200, q: 0.7, gain: 0.04, dur: 0.045 });
+      }
+    }
+
+    // A round landing on an operator from the front: the body-hit recording, quieter
+    // and pitched up so the 2x flank hit (full level, natural pitch) stays the heavy one.
+    function playHit(x) {
+      if (!ready()) return;
+      const nowMs = performance.now();
+      if (nowMs - lastHitMs < 90) return;
+      lastHitMs = nowMs;
+      if (playSample("bullet_impact", { x, gain: 0.55, rate: 1.18, jitter: 0.07 })) return;
+      const a = ready();
+      if (!a) return;
+      noiseBurst(a, a.currentTime, { type: "lowpass", freq: 700, endFreq: 260, gain: 0.05, dur: 0.06 });
+    }
+
+    // An operator going down: a body dropping to the ground.
+    function playBodyFall(x) {
+      if (!ready()) return;
+      const nowMs = performance.now();
+      if (nowMs - lastBodyFallMs < 120) return;
+      lastBodyFallMs = nowMs;
+      if (playSample("body_fall", { x, jitter: 0.07 })) return;
+      const a = ready();
+      if (!a) return;
+      const t = a.currentTime;
+      const osc = a.createOscillator();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(96, t);
+      osc.frequency.exponentialRampToValueAtTime(38, t + 0.16);
+      const g = a.createGain();
+      g.gain.setValueAtTime(0.13, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+      osc.connect(g).connect(master);
+      osc.start(t);
+      osc.stop(t + 0.21);
+      noiseBurst(a, t, { type: "lowpass", freq: 520, endFreq: 160, gain: 0.07, dur: 0.14 });
+    }
+
+    // The planted charge going off (round won by detonation).
+    function playExplosion() {
+      if (playSample("explosion", { jitter: 0.02 })) return;
+      const a = ready();
+      if (!a) return;
+      const t = a.currentTime;
+      const osc = a.createOscillator();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(110, t);
+      osc.frequency.exponentialRampToValueAtTime(26, t + 0.42);
+      const g = a.createGain();
+      g.gain.setValueAtTime(0.22, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+      osc.connect(g).connect(master);
+      osc.start(t);
+      osc.stop(t + 0.52);
+      noiseBurst(a, t, { type: "lowpass", freq: 1800, endFreq: 140, gain: 0.2, dur: 0.42 });
+    }
+
+    // The charge made safe (round won by defusal): a wire is cut, then the timer's
+    // beep dies away in three falling steps.
+    function playDefuse() {
+      const a = ready();
+      if (!a) return;
+      if (!playSample("defuse", { jitter: 0 })) {
+        noiseBurst(a, a.currentTime, { type: "highpass", freq: 3200, q: 0.7, gain: 0.06, dur: 0.035 });
+      }
+      playBombBeep(false, 0.2, 0.84);
+      playBombBeep(false, 0.34, 0.67);
+      playBombBeep(false, 0.48, 0.5);
+    }
+
+    // Site armed: three quick rising beeps, so arming is told apart from a single fuse tick.
+    function playArmed() {
+      playBombBeep(true, 0, 1);
+      playBombBeep(true, 0.11, 1.12);
+      playBombBeep(true, 0.22, 1.26);
+    }
+
     return {
       unlock, isRunning, isSupported, setVolume, getVolume, setOutputMuted, isOutputMuted,
-      playShot, playReload, playRicochet, playFlankHit,
-      playSmoke, playPing, playBombBeep, playRoundStinger, maybeFuseBeep,
+      playShot, playReload, playShotgunShell, playShotgunRack, trackShotgunReloads,
+      playRicochet, playFlankHit, playHit, playSurfaceHit, playBodyFall,
+      playSmoke, playPing, playBombBeep, playArmed, playRoundStinger, maybeFuseBeep,
       playDink, playShieldClang, playDoorBreach, playFlashPop, playHeal,
+      playExplosion, playDefuse,
     };
   })();
   window.__viewerAudioDebug = () => ({
@@ -2413,6 +2631,7 @@ import { initChrome } from "./static/ui/chrome.js";
     }
 
     SFX.maybeFuseBeep(frame);
+    SFX.trackShotgunReloads(frame);
 
     // Ingest supersonic hitscan tracers directly from snapshot (130 ms streak lifetime)
     const frameTracers = frame.tracers || [];
@@ -2453,7 +2672,7 @@ import { initChrome } from "./static/ui/chrome.js";
         x, y: y - 1.1, text: "DINK!", color: "#f8fafc",
         scale: 1.32, born: now, dur: 900,
       });
-      SFX.playDink();
+      SFX.playDink(x);
       pushLog("✦ HELMET DINK! (Armor deflected headshot)", "dink");
       pushTicker("DINK!", "HELMET DEFLECT", "dink");
     };
@@ -2471,7 +2690,7 @@ import { initChrome } from "./static/ui/chrome.js";
         x, y: y - 1.05, text: "BLOCK!", color: "#7dd3fc",
         scale: 1.24, born: now, dur: 820,
       });
-      SFX.playShieldClang();
+      SFX.playShieldClang(x);
       if (now - lastShieldLogMs > 700) {
         lastShieldLogMs = now;
         pushLog("⛨ SHIELD BLOCK! (Ballistic deflection)", "shield");
@@ -2520,9 +2739,9 @@ import { initChrome } from "./static/ui/chrome.js";
           dur: 2000,
         });
         if (brassCasings.length > 160) brassCasings.shift();
-        SFX.playShot(w, ev.team === 1);
+        SFX.playShot(w, ev.team === 1, ev.x);
       } else if (ev.kind === "reload") {
-        SFX.playReload();
+        SFX.playReload(ev.weapon, ev.x);
       } else if (ev.kind === "tracer") {
         const hk = ev.hit_kind || 0;
         const tdx = ev.x1 - ev.x0;
@@ -2542,7 +2761,8 @@ import { initChrome } from "./static/ui/chrome.js";
             kind: hk, born: now,
           });
           if (scorchDecals.length > 180) scorchDecals.shift();
-          if (hk === 5) SFX.playRicochet();
+          if (hk === 5) SFX.playRicochet(ev.x1);
+          else SFX.playSurfaceHit("wall", ev.x1);
         } else if (hk === 2) {
           // Thin cover: warm wood splinter sparks + subtle cover chip
           spawnSparkBurst(
@@ -2552,6 +2772,7 @@ import { initChrome } from "./static/ui/chrome.js";
           );
           scorchDecals.push({ x: ev.x1, y: ev.y1, r: 0.20, kind: 2, born: now });
           if (scorchDecals.length > 180) scorchDecals.shift();
+          SFX.playSurfaceHit("wood", ev.x1);
         } else if (hk === 3 || hk === 4) {
           // Flesh / 2x Flank: crisp crimson impact ring + crimson hit sparks
           const isFlank = hk === 4;
@@ -2570,8 +2791,10 @@ import { initChrome } from "./static/ui/chrome.js";
               x: ev.x1, y: ev.y1 - 1.05, text: "2× FLANK!", color: "#fbbf24",
               scale: 1.4, born: now, dur: 980,
             });
-            SFX.playFlankHit();
+            SFX.playFlankHit(ev.x1);
             pushTicker("2× FLANK", "REAR CRIT", "flank");
+          } else if (!isFlank) {
+            SFX.playHit(ev.x1);
           }
         } else if (hk === 6) {
           // Metallic helmet DINK!
@@ -2597,7 +2820,7 @@ import { initChrome } from "./static/ui/chrome.js";
           x: ev.x, y: ev.y - 0.85, text: "BREACH!", color: "#fdba74",
           scale: 1.08, born: now, dur: 760,
         });
-        SFX.playDoorBreach();
+        SFX.playDoorBreach(ev.x);
         pushLog("▣ DOOR BREACHED!", "breach");
         pushTicker("BREACH", "DOOR SHATTERED", "breach");
       } else if (ev.kind === "flash_pop") {
@@ -2609,11 +2832,11 @@ import { initChrome } from "./static/ui/chrome.js";
           ["#ffffff", "#f8fafc", "#e0f2fe", "#fef9c3"],
           0.26, 260, "spark",
         );
-        SFX.playFlashPop();
+        SFX.playFlashPop(ev.x);
         pushLog("☀ FLASHBANG POP!", "flash");
         pushTicker("FLASH", "CONCUSSION POP", "flash");
       } else if (ev.kind === "heal") {
-        SFX.playHeal();
+        SFX.playHeal(ev.x);
         pushLog("✚ BUDDY FIELD-HEAL ACTIVE", "heal");
         pushTicker("HEAL", "FIELD MEDIC", "heal");
       } else if (ev.kind === "dmg") {
@@ -2625,7 +2848,7 @@ import { initChrome } from "./static/ui/chrome.js";
               x: ev.x, y: ev.y - 1.05, text: "2× FLANK!", color: "#fbbf24",
               scale: 1.4, born: now, dur: 980,
             });
-            SFX.playFlankHit();
+            SFX.playFlankHit(ev.x);
             pushTicker("2× FLANK", `-${Math.round(ev.amount)} HP`, "flank");
           }
           pushLog(`⚡ 2× FLANK HIT (-${Math.round(ev.amount)} HP)`, "flank");
@@ -2638,6 +2861,7 @@ import { initChrome } from "./static/ui/chrome.js";
         }
       } else if (ev.kind === "kill") {
         addShake(0.30);
+        SFX.playBodyFall(ev.x);
         deadMarkers.set(ev.id, {
           x: ev.x, y: ev.y, aim: ev.aim ?? 0,
           team: ev.team, role: ev.role ?? 1, weapon: ev.weapon ?? ev.role ?? 1,
@@ -2667,15 +2891,18 @@ import { initChrome } from "./static/ui/chrome.js";
           }
         }
       } else if (ev.kind === "smoke") {
-        SFX.playSmoke();
+        SFX.playSmoke(ev.x);
       } else if (ev.kind === "ping") {
         SFX.playPing();
       } else if (ev.kind === "armed") {
         const sName = ev.site === 1 ? "SITE A" : "SITE B";
-        SFX.playBombBeep(true);
+        SFX.playArmed();
         pushLog(`◉ ${sName} ARMED — FUSE ACTIVE!`, "armed");
       } else if (ev.kind === "round_end") {
-        SFX.playRoundStinger(ev.winner);
+        // Reason 3 = charge detonated, 4 = defused: that sound first, then the sting.
+        if (ev.win_reason === 3) SFX.playExplosion();
+        else if (ev.win_reason === 4) SFX.playDefuse();
+        SFX.playRoundStinger(ev.winner, ev.win_reason === 3 ? 1.1 : ev.win_reason === 4 ? 0.9 : 0);
         const wText = ev.winner === 1 ? "BLUE WINS" : ev.winner === 0 ? "RED WINS" : "DRAW";
         const rText = ev.win_reason === 1 ? "red eliminated" : ev.win_reason === 2 ? "blue eliminated" : (ev.win_reason_label || "").replace(/_/g, " ");
         pushLog(`★ ${wText} (${rText})`, "armed");
