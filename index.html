@@ -512,6 +512,7 @@
           <li><span>Sprint / Breach / Auto-Vault</span><span class="kbd">Shift</span></li>
           <li><span>Vault Low Cover</span><span class="kbd">Space</span></li>
           <li><span>Crouch Toggle</span><span class="kbd">C</span></li>
+          <li><span>Prone Toggle</span><span class="kbd">Z</span></li>
           <li><span>Throw Utility (Flash / Smoke)</span><span class="kbd">E</span></li>
           <li><span>Tactical Ping</span><span class="kbd">Q</span></li>
           <li><span>Reload / Swap Weapon</span><span><span class="kbd">R</span> / <span class="kbd">F</span></span></li>
@@ -551,6 +552,8 @@ import { initChrome } from "./static/ui/chrome.js";
   const RULE_RICOCHET = 1 << 3;
   const RULE_FRIENDLY_FIRE = 1 << 4;
   const RULE_TACTICAL_REALISM = 1 << 12;
+  const RULE_LEGACY_DEFUSE = 1 << 17;
+  const LEGACY_FUSE_TICKS = 240;
 
   const ROLE_GLYPH = ["B", "S", "R"]; // Breacher, Smoker, Scout(Recon)
   const ROLE_LABEL = ["Breacher", "Smoker", "Scout"];
@@ -848,8 +851,19 @@ import { initChrome } from "./static/ui/chrome.js";
     hasMouse: false,
     fireDown: false,
     crouch: false,
+    prone: false,
     lastSendMs: 0,
   };
+
+  // Human posture toggles: crouch and prone are exclusive; the pill shows what was asked for.
+  function setHumanPosture(crouch, prone) {
+    humanState.crouch = Boolean(crouch) && !prone;
+    humanState.prone = Boolean(prone);
+    if (ui.humanCrouchKbd) {
+      ui.humanCrouchKbd.classList.toggle("active-stance", humanState.crouch || humanState.prone);
+      ui.humanCrouchKbd.textContent = humanState.prone ? "PRONE" : (humanState.crouch ? "CROUCH" : "WALK");
+    }
+  }
 
   // Transport handles
   let ws = null;
@@ -861,6 +875,7 @@ import { initChrome } from "./static/ui/chrome.js";
     let ac = null;
     let noiseBuf = null;
     const lastShotMs = [0, 0, 0];
+    const lastOwnShotMs = [0, 0, 0];
     let lastReloadMs = 0;
     let lastRicochetMs = 0;
     let lastDinkMs = 0;
@@ -870,6 +885,9 @@ import { initChrome } from "./static/ui/chrome.js";
     let lastHealMs = 0;
     let lastBodyFallMs = 0;
     let lastHitMs = 0;
+    let lastHitConfirmMs = 0;
+    let lastDryClickMs = 0;
+    let lastHeartbeatMs = 0;
     const lastSurfaceMs = { wall_impact: 0, wood_impact: 0 };
     let lastBeepTick = -1;
 
@@ -882,6 +900,11 @@ import { initChrome } from "./static/ui/chrome.js";
       if (Number.isFinite(saved)) volume = Math.min(1, Math.max(0, saved));
     } catch (_) { /* storage unavailable: keep full volume */ }
     let master = null;
+    let worldFilter = null;   // lowpass on world mix; wide open (20 kHz) unless flash-blinded
+    let flashRingOsc = null;
+    let flashRingGain = null;
+    let flashBlindActive = false;
+    let listener = null;      // active Human Drop-In listener { x, y, aim, id, team, tiles, mapW, mapH } | null
 
     function hasUrlFlag(key) {
       try {
@@ -915,6 +938,13 @@ import { initChrome } from "./static/ui/chrome.js";
       if (master && ac) {
         master.gain.cancelScheduledValues(ac.currentTime);
         master.gain.setValueAtTime(effectiveGain(), ac.currentTime);
+      }
+      if (outputMuted) {
+        stopFlashRing();
+        roomToneActive = false;
+        if (roomToneLevel && ac && ac.state !== "closed") {
+          roomToneLevel.gain.setTargetAtTime(0, ac.currentTime, 0.05);
+        }
       }
       if (!outputMuted && ac) {
         loadSamples(ac);
@@ -953,6 +983,11 @@ import { initChrome } from "./static/ui/chrome.js";
         master = ac.createGain();
         master.gain.value = effectiveGain();
         master.connect(ac.destination);
+        worldFilter = ac.createBiquadFilter();
+        worldFilter.type = "lowpass";
+        worldFilter.frequency.value = 20000;
+        worldFilter.Q.value = 0.7;
+        worldFilter.connect(master);
         if (!outputMuted) loadSamples(ac);
       }
       // "suspended" before the first gesture; Safari also uses "interrupted" (calls, other apps).
@@ -993,12 +1028,22 @@ import { initChrome } from "./static/ui/chrome.js";
     // stuck record, so weapon handling is mechanical only. Surface impacts sit well
     // under the shots that cause them; the detonation is the loudest sound in a round.
     const SAMPLE_GAIN = {
-      shotgun: 0.5, carbine: 0.42, dmr: 0.5, reload: 0.45, ricochet: 0.4,
+      shotgun: 0.5, shotgun_2: 0.5, shotgun_3: 0.5,
+      carbine: 0.42, carbine_2: 0.42, carbine_3: 0.42,
+      dmr: 0.5, dmr_2: 0.5, dmr_3: 0.5,
+      reload: 0.45, ricochet: 0.4,
       shotgun_shell: 0.4, shotgun_pump: 0.45,
       bullet_impact: 0.45, wall_impact: 0.26, wood_impact: 0.28, body_fall: 0.5,
       helmet_dink: 0.45, shield_clang: 0.45, door_breach: 0.55,
-      flashbang: 0.55, smoke_grenade: 0.4, ping: 0.4, bomb_beep: 0.35, heal: 0.4,
-      explosion: 0.7, defuse: 0.45, round_stinger: 0.45,
+      flashbang: 0.55, smoke_grenade: 0.4, grenade_pin: 0.36, grenade_bounce: 0.32,
+      ping: 0.4, bomb_beep: 0.35, heal: 0.4,
+      explosion: 0.7, defuse: 0.45,
+      round_win: 0.45, round_loss: 0.45, round_draw: 0.42, round_start: 0.4,
+      room_tone: 0.09,
+      footstep_concrete_1: 0.15, footstep_concrete_2: 0.15,
+      footstep_concrete_3: 0.15, footstep_concrete_4: 0.15,
+      footstep_gravel_1: 0.16, footstep_gravel_2: 0.16,
+      footstep_gravel_3: 0.16, footstep_gravel_4: 0.16,
     };
     const MAX_VOICES = 6;  // per sound, so a firefight cannot pile up dozens of tails
     const samples = new Map();
@@ -1006,13 +1051,18 @@ import { initChrome } from "./static/ui/chrome.js";
     let samplesRequested = false;
     let sampleBus = null;
 
-    // A recording that fails to load is asked for again after 1 s, 3 s and 9 s. Without
-    // this, one failed request left that sound on its synth fallback until the page was
-    // reloaded. Seen in headless Chrome against a freshly started server: the browser
-    // cancelled all the requests started by a click during the slow first page load.
-    const SAMPLE_RETRY_MS = [1000, 3000, 9000];
+    // A recording that fails to load is retried quickly (150 ms) then backed off (1 s, 3 s,
+    // 9 s). Without retry, a single aborted fetch leaves that sound on its synth fallback for
+    // the session. In Chromium, when a webRequest extension activates (including Chrome's
+    // built-in component extension nmmhkkegccagdldgiimedpiccmgmieda ~4-6 s after a fresh
+    // profile starts without --disable-component-extensions-with-background-pages), Chromium
+    // swaps the renderer's URLLoaderFactory for WebRequestProxyingURLLoaderFactory and aborts
+    // in-flight fetches with net::ERR_ABORTED before they reach the server; the swap settles
+    // in ~30 ms, so the 150 ms retry recovers immediately.
+    const SAMPLE_RETRY_MS = [150, 1000, 3000, 9000];
 
     function loadSample(a, name, attempt) {
+      if (a.state === "closed") return;
       const base = window.TACTISWARM_SFX_BASE || "static/sfx/";
       fetch(base + name + ".mp3")
         .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); })
@@ -1022,7 +1072,12 @@ import { initChrome } from "./static/ui/chrome.js";
           const p = a.decodeAudioData(buf, res, rej);
           if (p && typeof p.catch === "function") p.catch(rej);
         }))
-        .then((decoded) => samples.set(name, decoded))
+        .then((decoded) => {
+          samples.set(name, decoded);
+          if (name === "room_tone" && roomToneActive && !roomToneUsingSample) {
+            ensureRoomToneSource();
+          }
+        })
         .catch(() => {
           // Until a retry succeeds, this sound keeps its procedural fallback.
           if (attempt < SAMPLE_RETRY_MS.length) {
@@ -1046,7 +1101,7 @@ import { initChrome } from "./static/ui/chrome.js";
         sampleBus.ratio.value = 4;
         sampleBus.attack.value = 0.003;
         sampleBus.release.value = 0.18;
-        sampleBus.connect(master);
+        sampleBus.connect(worldFilter || master);
       }
       return sampleBus;
     }
@@ -1061,6 +1116,162 @@ import { initChrome } from "./static/ui/chrome.js";
       return Math.max(-1, Math.min(1, (x - half) / half)) * PAN_WIDTH;
     }
 
+    function resolveY(yOrPos) {
+      if (typeof yOrPos === "number" && Number.isFinite(yOrPos)) return yOrPos;
+      if (yOrPos && typeof yOrPos === "object" && Number.isFinite(yOrPos.y)) return yOrPos.y;
+      return undefined;
+    }
+
+    function resolvePos(xOrPos, yOrPos) {
+      if (xOrPos && typeof xOrPos === "object") {
+        const x = Number.isFinite(xOrPos.x) ? xOrPos.x : undefined;
+        const y = Number.isFinite(xOrPos.y) ? xOrPos.y : undefined;
+        return { x, y };
+      }
+      return {
+        x: Number.isFinite(xOrPos) ? xOrPos : undefined,
+        y: resolveY(yOrPos),
+      };
+    }
+
+    // Solid obstacles that muffle sound in Human Drop-In mode (matches sim tile_blocks_vision:
+    // concrete wall=1, thin cover=2, closed door=8; waist-high low cover=7 is transparent).
+    function tileOcclusionWeight(t) {
+      if (t === 1) return 1.0;
+      if (t === 8) return 0.7;
+      if (t === 2) return 0.5;
+      return 0;
+    }
+
+    // Grid DDA ray from listener (x0, y0) to sound source (x1, y1).
+    // Stops 0.35 m short of the source so wall/cover impacts on the visible face of
+    // a wall are not falsely muffled by the tile they struck.
+    function measureOcclusion(x0, y0, x1, y1, tiles, mapW, mapH) {
+      if (!tiles || !tiles.length) return 0;
+      const dx = x1 - x0;
+      const dy = y1 - y0;
+      const dist = Math.hypot(dx, dy);
+      if (!(dist > 0.5)) return 0;
+
+      const maxT = dist - 0.35;
+      const ux = dx / dist;
+      const uy = dy / dist;
+
+      let mx = Math.floor(x0);
+      let my = Math.floor(y0);
+      const stepX = ux > 1e-8 ? 1 : ux < -1e-8 ? -1 : 0;
+      const stepY = uy > 1e-8 ? 1 : uy < -1e-8 ? -1 : 0;
+      const deltaX = stepX !== 0 ? Math.abs(1 / ux) : Infinity;
+      const deltaY = stepY !== 0 ? Math.abs(1 / uy) : Infinity;
+      let sideX = stepX > 0 ? (mx + 1 - x0) * deltaX : stepX < 0 ? (x0 - mx) * deltaX : Infinity;
+      let sideY = stepY > 0 ? (my + 1 - y0) * deltaY : stepY < 0 ? (y0 - my) * deltaY : Infinity;
+
+      let occlusion = 0;
+      const maxSteps = mapW + mapH + 4;
+      for (let s = 0; s < maxSteps; s++) {
+        let t;
+        if (sideX < sideY) {
+          t = sideX;
+          sideX += deltaX;
+          mx += stepX;
+        } else {
+          t = sideY;
+          sideY += deltaY;
+          my += stepY;
+        }
+        if (t >= maxT) break;
+        if (mx < 0 || mx >= mapW || my < 0 || my >= mapH) {
+          occlusion += 1.0;
+        } else {
+          occlusion += tileOcclusionWeight(tiles[my * mapW + mx]);
+        }
+        if (occlusion >= 3.0) return 3.0;
+      }
+      return occlusion;
+    }
+
+    // Drop-In listener spatialization:
+    // - Distance attenuation: full volume within distRef (4 m), smooth falloff with distance.
+    // - Panning: screen-aligned relative X offset (since 2D & 2.5D cameras never rotate)
+    //   using true horizontal azimuth with a 6 m near-field ramp, capped at ±0.85.
+    // - Wall occlusion: low-pass filter + attenuation when walls/doors/cover block LOS.
+    const DROPIN_PAN_MAX = 0.85;
+    const DROPIN_PAN_NEAR = 6;
+    function computeSpatial(x, y, opts = {}) {
+      if (!listener) {
+        if (opts.spatialOnly) {
+          return { active: false, gain: 1, pan: 0, occluded: false, cutoffHz: 20000, dist: 0, occlusion: 0 };
+        }
+        return {
+          active: false,
+          gain: 1,
+          pan: opts.pan ?? panForX(x),
+          occluded: false,
+          cutoffHz: 20000,
+          dist: 0,
+          occlusion: 0,
+        };
+      }
+      if (!Number.isFinite(x)) {
+        return { active: false, gain: 1, pan: opts.pan ?? 0, occluded: false, cutoffHz: 20000, dist: 0, occlusion: 0 };
+      }
+      const sy = Number.isFinite(y) ? y : listener.y;
+      const dx = x - listener.x;
+      const dy = sy - listener.y;
+      const dist = Math.hypot(dx, dy);
+      const refDist = opts.distRef ?? 4;
+      const halfDist = opts.distHalf ?? 12;
+      const minGain = opts.minGain ?? 0.06;
+      const distGain = dist <= refDist
+        ? 1
+        : Math.max(minGain, 1 / (1 + Math.pow((dist - refDist) / halfDist, 1.35)));
+      const pan = dist < 0.25
+        ? 0
+        : Math.max(-1, Math.min(1, dx / Math.max(dist, DROPIN_PAN_NEAR))) * DROPIN_PAN_MAX;
+      const occlusion = measureOcclusion(
+        listener.x, listener.y, x, sy, listener.tiles, listener.mapW, listener.mapH
+      );
+      const occluded = occlusion > 0;
+      const cutoffHz = occluded ? Math.round(420 + 2380 * Math.exp(-1.5 * occlusion)) : 20000;
+      const occGain = occluded ? Math.max(0.45, Math.exp(-0.38 * occlusion)) : 1;
+      return {
+        active: true,
+        gain: distGain * occGain,
+        pan,
+        occluded,
+        cutoffHz,
+        dist,
+        occlusion,
+      };
+    }
+
+    function worldSynthDest(a, x, y, opts = {}) {
+      const sp = computeSpatial(x, y, opts);
+      let dst = worldFilter || master;
+      if (!sp.active) return dst;
+      if (sp.pan && a.createStereoPanner) {
+        const pan = a.createStereoPanner();
+        pan.pan.value = sp.pan;
+        pan.connect(dst);
+        dst = pan;
+      }
+      if (sp.gain < 0.999) {
+        const g = a.createGain();
+        g.gain.value = sp.gain;
+        g.connect(dst);
+        dst = g;
+      }
+      if (sp.occluded) {
+        const lp = a.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.value = sp.cutoffHz;
+        lp.Q.value = 0.7;
+        lp.connect(dst);
+        dst = lp;
+      }
+      return dst;
+    }
+
     // Returns true when the recording handled the sound (played, or dropped
     // because MAX_VOICES copies are already ringing); false means "use the synth".
     function playSample(name, opts = {}) {
@@ -1069,17 +1280,32 @@ import { initChrome } from "./static/ui/chrome.js";
       if (!buf) return false;
       const voices = activeVoices.get(name) || 0;
       if (voices >= MAX_VOICES) return true;
+      const sp = computeSpatial(opts.x, opts.y, opts);
       const src = a.createBufferSource();
       src.buffer = buf;
       const jitter = opts.jitter ?? 0.04;  // small pitch spread so repeats do not sound cloned
       src.playbackRate.value = (opts.rate || 1) * (1 + (Math.random() * 2 - 1) * jitter);
       const g = a.createGain();
-      g.gain.value = (SAMPLE_GAIN[name] ?? 0.4) * (opts.gain ?? 1);
+      g.gain.value = (SAMPLE_GAIN[name] ?? 0.4) * (opts.gain ?? 1) * sp.gain;
       let node = src.connect(g);
-      const panValue = opts.pan ?? panForX(opts.x);
-      if (panValue && a.createStereoPanner) {
+      const hasDistLp = Number.isFinite(opts.lowpassHz) && opts.lowpassHz > 0;
+      const lpCutoff = sp.occluded && hasDistLp
+        ? Math.min(sp.cutoffHz, opts.lowpassHz)
+        : sp.occluded
+          ? sp.cutoffHz
+          : hasDistLp
+            ? opts.lowpassHz
+            : 0;
+      if (lpCutoff > 0 && a.createBiquadFilter) {
+        const lp = a.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.value = lpCutoff;
+        lp.Q.value = opts.lowpassQ ?? 0.7;
+        node = node.connect(lp);
+      }
+      if (sp.pan && a.createStereoPanner) {
         const pan = a.createStereoPanner();
-        pan.pan.value = panValue;
+        pan.pan.value = sp.pan;
         node = node.connect(pan);
       }
       node.connect(sampleOut(a));
@@ -1089,19 +1315,181 @@ import { initChrome } from "./static/ui/chrome.js";
       return true;
     }
 
-    function playShot(weapon, isBlue, x) {
+    // ---- Rotating weapon takes & distant-shot processing (#94.5) ----
+    const WEAPON_TAKES = [
+      ["shotgun", "shotgun_2", "shotgun_3"],
+      ["carbine", "carbine_2", "carbine_3"],
+      ["dmr", "dmr_2", "dmr_3"],
+    ];
+    const lastWeaponTake = ["", "", ""];
+    const weaponBag = [[], [], []];
+
+    function pickWeaponSample(w) {
+      const takes = WEAPON_TAKES[w] || WEAPON_TAKES[1];
+      const loaded = takes.filter((n) => samples.has(n));
+      if (loaded.length === 0) return null;
+      if (loaded.length === 1) {
+        lastWeaponTake[w] = loaded[0];
+        return loaded[0];
+      }
+      let bag = weaponBag[w].filter((n) => samples.has(n));
+      if (bag.length === 0) {
+        bag = loaded.slice();
+        for (let i = bag.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          const tmp = bag[i];
+          bag[i] = bag[j];
+          bag[j] = tmp;
+        }
+        if (bag[bag.length - 1] === lastWeaponTake[w]) {
+          const tmp = bag[bag.length - 1];
+          bag[bag.length - 1] = bag[0];
+          bag[0] = tmp;
+        }
+      }
+      const chosen = bag.pop();
+      weaponBag[w] = bag;
+      lastWeaponTake[w] = chosen;
+      return chosen;
+    }
+
+    const DISTANT_SHOT_NEAR = 14;       // tiles/m: full close-range shot within 14 m
+    const DISTANT_SHOT_FAR = 42;        // tiles/m: max distant muffling and lag at >= 42 m
+    const DISTANT_LP_NEAR_HZ = 5200;    // gentle low-pass roll-off just past near radius
+    const DISTANT_LP_FAR_HZ = 1100;     // duller low-pass ceiling for far shots
+    const DISTANT_MAX_DELAY_S = 0.085;  // slight propagation lag (~85 ms at max distance)
+    const DISTANT_MIN_GAIN = 0.62;      // distant shots stay audible in spectator mix (~-4 dB)
+
+    let explicitActionFocus = null;  // { x, y } from followed operator / setActionFocus
+    let actionFocus = null;          // { x, y } tracked smoothly from active engagement
+    let focusTick = null;
+
+    function setActionFocus(x, y) {
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        explicitActionFocus = { x, y };
+      } else {
+        explicitActionFocus = null;
+      }
+    }
+
+    function getActionFocus() {
+      return listener || explicitActionFocus || actionFocus;
+    }
+
+    function updateActionFocus(frame, overridePos) {
+      if (overridePos && Number.isFinite(overridePos.x) && Number.isFinite(overridePos.y)) {
+        explicitActionFocus = { x: overridePos.x, y: overridePos.y };
+        return;
+      }
+      if (overridePos === null) {
+        explicitActionFocus = null;
+      }
+      if (!frame) return;
+      const tick = frame.tick || 0;
+      const reset = focusTick === null || tick < focusTick || tick - focusTick > 20;
+      focusTick = tick;
+      const agents = frame.agents || [];
+      const blues = [];
+      const reds = [];
+      for (let i = 0; i < agents.length; i++) {
+        const ag = agents[i];
+        if (!ag || ag.alive === false || !Number.isFinite(ag.x) || !Number.isFinite(ag.y)) continue;
+        if (ag.team === 1) blues.push(ag);
+        else reds.push(ag);
+      }
+      let tx = null;
+      let ty = null;
+      if (blues.length && reds.length) {
+        let bestD2 = Infinity;
+        for (let i = 0; i < blues.length; i++) {
+          for (let j = 0; j < reds.length; j++) {
+            const dx = blues[i].x - reds[j].x;
+            const dy = blues[i].y - reds[j].y;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < bestD2) {
+              bestD2 = d2;
+              tx = (blues[i].x + reds[j].x) * 0.5;
+              ty = (blues[i].y + reds[j].y) * 0.5;
+            }
+          }
+        }
+      } else if (blues.length || reds.length) {
+        const all = blues.length ? blues : reds;
+        let sx = 0;
+        let sy = 0;
+        for (let i = 0; i < all.length; i++) { sx += all[i].x; sy += all[i].y; }
+        tx = sx / all.length;
+        ty = sy / all.length;
+      } else if (frame.armed_site === 1 && Array.isArray(frame.site_a)) {
+        tx = frame.site_a[0]; ty = frame.site_a[1];
+      } else if (frame.armed_site === 2 && Array.isArray(frame.site_b)) {
+        tx = frame.site_b[0]; ty = frame.site_b[1];
+      }
+      if (tx === null || ty === null) return;
+      if (!actionFocus || reset) {
+        actionFocus = { x: tx, y: ty };
+      } else {
+        const alpha = 0.18;
+        actionFocus = {
+          x: actionFocus.x + (tx - actionFocus.x) * alpha,
+          y: actionFocus.y + (ty - actionFocus.y) * alpha,
+        };
+      }
+    }
+
+    function distantShotParams(x, y) {
+      const ref = getActionFocus();
+      if (!ref || !Number.isFinite(x) || !Number.isFinite(y)) {
+        return { distant: false, far: 0, delay: 0, gain: 1, lowpassHz: 0 };
+      }
+      const dist = Math.hypot(x - ref.x, y - ref.y);
+      if (dist <= DISTANT_SHOT_NEAR) {
+        return { distant: false, far: 0, delay: 0, gain: 1, lowpassHz: 0 };
+      }
+      const far = Math.min(1, (dist - DISTANT_SHOT_NEAR) / (DISTANT_SHOT_FAR - DISTANT_SHOT_NEAR));
+      const lowpassHz = Math.round(DISTANT_LP_NEAR_HZ * Math.pow(DISTANT_LP_FAR_HZ / DISTANT_LP_NEAR_HZ, far));
+      const delay = +(far * DISTANT_MAX_DELAY_S).toFixed(4);
+      const gain = +(1 - (1 - DISTANT_MIN_GAIN) * far).toFixed(3);
+      return { distant: true, far, delay, gain, lowpassHz };
+    }
+
+    function playShot(weapon, isBlue, x, yOrPos) {
       if (!ready()) return;
+      const y = resolveY(yOrPos);
       const w = (weapon === 0 || weapon === 2) ? weapon : 1;
       const nowMs = performance.now();
       const minGap = w === 0 ? 75 : w === 2 ? 70 : 48;
-      if (nowMs - lastShotMs[w] < minGap) return;
-      lastShotMs[w] = nowMs;
+      const sp = computeSpatial(x, y);
+      const isOwnShot = sp.active && sp.dist < 1.5;
+      const shotTimes = isOwnShot ? lastOwnShotMs : lastShotMs;
+      if (nowMs - shotTimes[w] < minGap) return;
+      shotTimes[w] = nowMs;
+      const d = distantShotParams(x, y);
+      duckRoomTone(d.distant ? ROOM_TONE_DUCK_SHOT_FAR : ROOM_TONE_DUCK_SHOT, ROOM_TONE_HOLD_SHOT_MS);
       // Panned by where the shooter stands; without a position, slightly by team.
-      const pan = Number.isFinite(x) ? panForX(x) : (isBlue ? -0.15 : 0.15);
-      if (playSample(["shotgun", "carbine", "dmr"][w], { pan })) return;
+      const fallbackPan = Number.isFinite(x) ? undefined : (isBlue ? -0.15 : 0.15);
+      const take = pickWeaponSample(w);
+      const sampleOpts = { x, y, pan: fallbackPan, jitter: 0.025, delay: d.delay };
+      if (!sp.active) sampleOpts.gain = d.gain;
+      if (d.lowpassHz > 0) sampleOpts.lowpassHz = d.lowpassHz;
+      if (take && playSample(take, sampleOpts)) return;
       const a = ready();
       if (!a || !noiseBuf) return;
-      const t = a.currentTime;
+      const t = a.currentTime + d.delay;
+      let dst = worldSynthDest(a, x, y, { pan: fallbackPan });
+      if (d.distant && a.createBiquadFilter) {
+        const distLp = a.createBiquadFilter();
+        distLp.type = "lowpass";
+        distLp.frequency.value = d.lowpassHz;
+        if (!sp.active) {
+          const distG = a.createGain();
+          distG.gain.value = d.gain;
+          distLp.connect(distG).connect(dst);
+        } else {
+          distLp.connect(dst);
+        }
+        dst = distLp;
+      }
 
       if (w === 0) {
         // SHOTGUN: Deep booming blast + wide shell-burst transient
@@ -1114,7 +1502,7 @@ import { initChrome } from "./static/ui/chrome.js";
         const g = a.createGain();
         g.gain.setValueAtTime(0.14, t);
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-        src.connect(lp).connect(g).connect(master);
+        src.connect(lp).connect(g).connect(dst);
         src.start(t);
         src.stop(t + 0.17);
 
@@ -1125,7 +1513,7 @@ import { initChrome } from "./static/ui/chrome.js";
         const og = a.createGain();
         og.gain.setValueAtTime(0.145, t);
         og.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
-        osc.connect(og).connect(master);
+        osc.connect(og).connect(dst);
         osc.start(t);
         osc.stop(t + 0.16);
       } else if (w === 2) {
@@ -1139,7 +1527,7 @@ import { initChrome } from "./static/ui/chrome.js";
         const g = a.createGain();
         g.gain.setValueAtTime(0.11, t);
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
-        src.connect(hp).connect(g).connect(master);
+        src.connect(hp).connect(g).connect(dst);
         src.start(t);
         src.stop(t + 0.06);
 
@@ -1154,7 +1542,7 @@ import { initChrome } from "./static/ui/chrome.js";
         const wg = a.createGain();
         wg.gain.setValueAtTime(0.055, t);
         wg.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
-        whip.connect(wbp).connect(wg).connect(master);
+        whip.connect(wbp).connect(wg).connect(dst);
         whip.start(t);
         whip.stop(t + 0.095);
 
@@ -1165,7 +1553,7 @@ import { initChrome } from "./static/ui/chrome.js";
         const pg = a.createGain();
         pg.gain.setValueAtTime(0.085, t);
         pg.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
-        punch.connect(pg).connect(master);
+        punch.connect(pg).connect(dst);
         punch.start(t);
         punch.stop(t + 0.085);
       } else {
@@ -1179,7 +1567,7 @@ import { initChrome } from "./static/ui/chrome.js";
         const g = a.createGain();
         g.gain.setValueAtTime(0.085, t);
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.052);
-        src.connect(bp).connect(g).connect(master);
+        src.connect(bp).connect(g).connect(dst);
         src.start(t);
         src.stop(t + 0.058);
 
@@ -1190,7 +1578,7 @@ import { initChrome } from "./static/ui/chrome.js";
         const og = a.createGain();
         og.gain.setValueAtTime(0.068, t);
         og.gain.exponentialRampToValueAtTime(0.001, t + 0.052);
-        osc.connect(og).connect(master);
+        osc.connect(og).connect(dst);
         osc.start(t);
         osc.stop(t + 0.056);
       }
@@ -1198,15 +1586,17 @@ import { initChrome } from "./static/ui/chrome.js";
 
     // The carbine and the DMR swap a box magazine. Weapon 0, the Breacher's pump
     // shotgun, is loaded shell by shell instead: see trackShotgunReloads.
-    function playReload(weapon, x) {
+    function playReload(weapon, x, yOrPos) {
       if (weapon === 0 || !ready()) return;
+      const y = resolveY(yOrPos);
       const nowMs = performance.now();
       if (nowMs - lastReloadMs < 130) return;
       lastReloadMs = nowMs;
-      if (playSample("reload", { x })) return;
+      if (playSample("reload", { x, y })) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime;
+      const dst = worldSynthDest(a, x, y);
       // Metallic mag release click + latch snap
       const freqs = [1850, 2780];
       const offsets = [0, 0.068];
@@ -1218,21 +1608,23 @@ import { initChrome } from "./static/ui/chrome.js";
         const g = a.createGain();
         g.gain.setValueAtTime(0.055, t + offsets[i]);
         g.gain.exponentialRampToValueAtTime(0.001, t + offsets[i] + 0.032);
-        osc.connect(g).connect(master);
+        osc.connect(g).connect(dst);
         osc.start(t + offsets[i]);
         osc.stop(t + offsets[i] + 0.036);
       }
     }
 
-    function playRicochet(x) {
+    function playRicochet(x, yOrPos) {
       if (!ready()) return;
+      const y = resolveY(yOrPos);
       const nowMs = performance.now();
       if (nowMs - lastRicochetMs < 80) return;
       lastRicochetMs = nowMs;
-      if (playSample("ricochet", { x })) return;
+      if (playSample("ricochet", { x, y })) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime;
+      const dst = worldSynthDest(a, x, y);
       // Sharp concrete ricochet ping
       const osc = a.createOscillator();
       osc.type = "sine";
@@ -1241,16 +1633,18 @@ import { initChrome } from "./static/ui/chrome.js";
       const g = a.createGain();
       g.gain.setValueAtTime(0.055, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
-      osc.connect(g).connect(master);
+      osc.connect(g).connect(dst);
       osc.start(t);
       osc.stop(t + 0.17);
     }
 
-    function playFlankHit(x) {
-      if (playSample("bullet_impact", { x })) return;
+    function playFlankHit(x, yOrPos) {
+      const y = resolveY(yOrPos);
+      if (playSample("bullet_impact", { x, y })) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime;
+      const dst = worldSynthDest(a, x, y);
       const osc = a.createOscillator();
       osc.type = "sine";
       osc.frequency.setValueAtTime(860, t);
@@ -1258,16 +1652,18 @@ import { initChrome } from "./static/ui/chrome.js";
       const g = a.createGain();
       g.gain.setValueAtTime(0.08, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
-      osc.connect(g).connect(master);
+      osc.connect(g).connect(dst);
       osc.start(t);
       osc.stop(t + 0.15);
     }
 
-    function playSmoke(x) {
-      if (playSample("smoke_grenade", { x })) return;
+    function playSmoke(x, yOrPos) {
+      const y = resolveY(yOrPos);
+      if (playSample("smoke_grenade", { x, y })) return;
       const a = ready();
       if (!a || !noiseBuf) return;
       const t = a.currentTime;
+      const dst = worldSynthDest(a, x, y);
       const src = a.createBufferSource();
       src.buffer = noiseBuf;
       const bp = a.createBiquadFilter();
@@ -1279,7 +1675,7 @@ import { initChrome } from "./static/ui/chrome.js";
       g.gain.setValueAtTime(0.001, t);
       g.gain.linearRampToValueAtTime(0.07, t + 0.05);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
-      src.connect(bp).connect(g).connect(master);
+      src.connect(bp).connect(g).connect(dst);
       src.start(t);
       src.stop(t + 0.44);
     }
@@ -1296,36 +1692,47 @@ import { initChrome } from "./static/ui/chrome.js";
       const g = a.createGain();
       g.gain.setValueAtTime(0.06, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
-      osc.connect(g).connect(master);
+      osc.connect(g).connect(worldFilter || master);
       osc.start(t);
       osc.stop(t + 0.26);
     }
 
     // `pitch` (optional) plays the beep at an exact pitch ratio: the armed and
     // defused cues are short runs of the charge's own beep, rising or falling.
-    function playBombBeep(urgent, delay = 0, pitch = 0) {
+    function playBombBeep(urgent, delay = 0, pitch = 0, pos = null) {
       const rate = pitch || (urgent ? 1.12 : 1);
-      if (playSample("bomb_beep", { rate, jitter: urgent || pitch ? 0 : 0.03, delay })) return;
+      const p = pos ? resolvePos(pos) : { x: undefined, y: undefined };
+      const sOpts = { rate, jitter: urgent || pitch ? 0 : 0.03, delay, x: p.x, y: p.y, spatialOnly: true };
+      if (playSample("bomb_beep", sOpts)) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime + delay;
+      const dst = worldSynthDest(a, p.x, p.y, { spatialOnly: true });
       const osc = a.createOscillator();
       osc.type = "square";
       osc.frequency.setValueAtTime(pitch ? 1380 * pitch : urgent ? 1760 : 1380, t);
       const g = a.createGain();
       g.gain.setValueAtTime(0.032, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
-      osc.connect(g).connect(master);
+      osc.connect(g).connect(dst);
       osc.start(t);
       osc.stop(t + 0.07);
     }
 
-    function playRoundStinger(winner, delay = 0) {
-      if (playSample("round_stinger", { jitter: 0, delay })) return;
+    function playRoundStinger(winner, delay = 0, perspectiveTeam = 1) {
+      const outcome = (winner !== 0 && winner !== 1)
+        ? "draw"
+        : (winner === perspectiveTeam ? "win" : "loss");
+      const sampleName = outcome === "win" ? "round_win" : outcome === "loss" ? "round_loss" : "round_draw";
+      if (playSample(sampleName, { jitter: 0, delay })) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime + delay;
-      const notes = winner === 1 ? [523.25, 659.25, 783.99] : winner === 0 ? [392.0, 349.23, 293.66] : [440, 440];
+      const notes = outcome === "win"
+        ? [523.25, 659.25, 783.99]
+        : outcome === "loss"
+          ? [392.0, 349.23, 293.66]
+          : [440, 440];
       notes.forEach((freq, idx) => {
         const osc = a.createOscillator();
         osc.type = "triangle";
@@ -1339,6 +1746,39 @@ import { initChrome } from "./static/ui/chrome.js";
       });
     }
 
+    let lastRoundStartMs = 0;
+    function playRoundStart() {
+      if (!ready()) return false;
+      const nowMs = performance.now();
+      if (nowMs - lastRoundStartMs < 500) return false;
+      lastRoundStartMs = nowMs;
+      if (playSample("round_start", { jitter: 0 })) return true;
+      const a = ready();
+      if (!a) return false;
+      const t = a.currentTime;
+      const notes = [587.33, 880.0];
+      for (let i = 0; i < notes.length; i++) {
+        const osc = a.createOscillator();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(notes[i], t + i * 0.08);
+        const g = a.createGain();
+        g.gain.setValueAtTime(0.055, t + i * 0.08);
+        g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.08 + 0.16);
+        osc.connect(g).connect(master);
+        osc.start(t + i * 0.08);
+        osc.stop(t + i * 0.08 + 0.18);
+      }
+      return true;
+    }
+
+    function sitePosForFrame(frame, siteNum) {
+      const s = siteNum === 1 ? frame && frame.site_a : siteNum === 2 ? frame && frame.site_b : null;
+      if (Array.isArray(s) && Number.isFinite(s[0]) && Number.isFinite(s[1])) {
+        return { x: s[0], y: s[1] };
+      }
+      return null;
+    }
+
     // While a site is being armed, key presses at uneven gaps: someone typing the timer.
     // Tracked per site: the sim never lowers a site's progress, so a half-armed
     // site A must not mask arming that starts from zero on site B.
@@ -1346,19 +1786,32 @@ import { initChrome } from "./static/ui/chrome.js";
     let nextKeyMs = 0;
     function maybePlantKeys(frame) {
       const prog = [frame.site_a_prog || 0, frame.site_b_prog || 0];
-      const rising = prog[0] > lastPlantProg[0] + 1e-4 || prog[1] > lastPlantProg[1] + 1e-4;
+      const risingA = prog[0] > lastPlantProg[0] + 1e-4;
+      const risingB = prog[1] > lastPlantProg[1] + 1e-4;
+      const rising = risingA || risingB;
       lastPlantProg[0] = prog[0];
       lastPlantProg[1] = prog[1];
       if (!rising || frame.armed_site) return;
       const nowMs = performance.now();
       if (nowMs < nextKeyMs) return;
+      const pos = sitePosForFrame(frame, risingA ? 1 : 2);
       const presses = 1 + Math.floor(Math.random() * 3);
       let delay = 0;
       for (let i = 0; i < presses; i++) {
-        playBombBeep(false, delay);
+        playBombBeep(false, delay, 0, pos);
         delay += 0.07 + Math.random() * 0.16;
       }
       nextKeyMs = nowMs + delay * 1000 + 120 + Math.random() * 380;
+    }
+
+    const LEGACY_FUSE_TICKS = 240;
+    function resolveFuseTotalTicks(frame) {
+      if (frame && Number.isFinite(frame.plant_fuse_ticks) && frame.plant_fuse_ticks > 0) {
+        return frame.plant_fuse_ticks;
+      }
+      // Frames without plant_fuse_ticks were recorded before the 22s/9s rule (#115)
+      // and ran on the legacy 240-tick fuse; live & new recorded frames always emit it.
+      return LEGACY_FUSE_TICKS;
     }
 
     function maybeFuseBeep(frame) {
@@ -1366,22 +1819,27 @@ import { initChrome } from "./static/ui/chrome.js";
       maybePlantKeys(frame);
       if (!frame.armed_site) return;
       const rem = frame.fuse_remaining || 0;
-      const cadence = rem <= 60 ? 5 : rem <= 120 ? 10 : 18;
+      const total = resolveFuseTotalTicks(frame);
+      const frac = total > 0 ? rem / total : 0;
+      const urgent = frac <= 0.25;
+      const cadence = urgent ? 5 : frac <= 0.5 ? 10 : 18;
       if (frame.tick !== lastBeepTick && frame.tick % cadence === 0) {
         lastBeepTick = frame.tick;
-        playBombBeep(rem <= 60);
+        playBombBeep(urgent, 0, 0, sitePosForFrame(frame, frame.armed_site));
       }
     }
 
-    function playDink(x) {
+    function playDink(x, yOrPos) {
       if (!ready()) return;
+      const y = resolveY(yOrPos);
       const nowMs = performance.now();
       if (nowMs - lastDinkMs < 75) return;
       lastDinkMs = nowMs;
-      if (playSample("helmet_dink", { x })) return;
+      if (playSample("helmet_dink", { x, y })) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime;
+      const dst = worldSynthDest(a, x, y);
       // Crisp metallic helmet clang (inharmonic steel partials + sharp transient)
       const partials = [2680, 4120, 5650];
       const gains = [0.095, 0.062, 0.032];
@@ -1393,21 +1851,24 @@ import { initChrome } from "./static/ui/chrome.js";
         const g = a.createGain();
         g.gain.setValueAtTime(gains[i], t);
         g.gain.exponentialRampToValueAtTime(0.0008, t + 0.17);
-        osc.connect(g).connect(master);
+        osc.connect(g).connect(dst);
         osc.start(t);
         osc.stop(t + 0.18);
       }
     }
 
-    function playDoorBreach(x) {
+    function playDoorBreach(x, yOrPos) {
       if (!ready()) return;
+      const y = resolveY(yOrPos);
       const nowMs = performance.now();
       if (nowMs - lastBreachMs < 90) return;
       lastBreachMs = nowMs;
-      if (playSample("door_breach", { x })) return;
+      duckRoomTone(ROOM_TONE_DUCK_HEAVY, ROOM_TONE_HOLD_HEAVY_MS);
+      if (playSample("door_breach", { x, y })) return;
       const a = ready();
       if (!a || !noiseBuf) return;
       const t = a.currentTime;
+      const dst = worldSynthDest(a, x, y);
       // Deep hollow wooden thud
       const osc = a.createOscillator();
       osc.type = "triangle";
@@ -1416,7 +1877,7 @@ import { initChrome } from "./static/ui/chrome.js";
       const og = a.createGain();
       og.gain.setValueAtTime(0.16, t);
       og.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
-      osc.connect(og).connect(master);
+      osc.connect(og).connect(dst);
       osc.start(t);
       osc.stop(t + 0.21);
       // Wood splinter crackle burst
@@ -1430,20 +1891,23 @@ import { initChrome } from "./static/ui/chrome.js";
       const ng = a.createGain();
       ng.gain.setValueAtTime(0.13, t);
       ng.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
-      src.connect(bp).connect(ng).connect(master);
+      src.connect(bp).connect(ng).connect(dst);
       src.start(t);
       src.stop(t + 0.25);
     }
 
-    function playFlashPop(x) {
+    function playFlashPop(x, yOrPos) {
       if (!ready()) return;
+      const y = resolveY(yOrPos);
       const nowMs = performance.now();
       if (nowMs - lastFlashMs < 110) return;
       lastFlashMs = nowMs;
-      if (playSample("flashbang", { x })) return;
+      duckRoomTone(ROOM_TONE_DUCK_HEAVY, ROOM_TONE_HOLD_HEAVY_MS);
+      if (playSample("flashbang", { x, y })) return;
       const a = ready();
       if (!a || !noiseBuf) return;
       const t = a.currentTime;
+      const dst = worldSynthDest(a, x, y);
       // Sharp concussive flashbang snap
       const src = a.createBufferSource();
       src.buffer = noiseBuf;
@@ -1453,7 +1917,7 @@ import { initChrome } from "./static/ui/chrome.js";
       const ng = a.createGain();
       ng.gain.setValueAtTime(0.15, t);
       ng.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
-      src.connect(hp).connect(ng).connect(master);
+      src.connect(hp).connect(ng).connect(dst);
       src.start(t);
       src.stop(t + 0.15);
       // Subtle brief high tactical ring
@@ -1463,20 +1927,22 @@ import { initChrome } from "./static/ui/chrome.js";
       const rg = a.createGain();
       rg.gain.setValueAtTime(0.022, t);
       rg.gain.exponentialRampToValueAtTime(0.0005, t + 0.36);
-      ring.connect(rg).connect(master);
+      ring.connect(rg).connect(dst);
       ring.start(t);
       ring.stop(t + 0.38);
     }
 
-    function playHeal(x) {
+    function playHeal(x, yOrPos) {
       if (!ready()) return;
+      const y = resolveY(yOrPos);
       const nowMs = performance.now();
       if (nowMs - lastHealMs < 450) return;
       lastHealMs = nowMs;
-      if (playSample("heal", { x })) return;
+      if (playSample("heal", { x, y })) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime;
+      const dst = worldSynthDest(a, x, y);
       // Soft warm rising emerald medical chime
       const notes = [587.33, 880.0];
       for (let i = 0; i < notes.length; i++) {
@@ -1487,21 +1953,23 @@ import { initChrome } from "./static/ui/chrome.js";
         g.gain.setValueAtTime(0.001, t + i * 0.085);
         g.gain.linearRampToValueAtTime(0.042, t + i * 0.085 + 0.02);
         g.gain.exponentialRampToValueAtTime(0.0008, t + i * 0.085 + 0.22);
-        osc.connect(g).connect(master);
+        osc.connect(g).connect(dst);
         osc.start(t + i * 0.085);
         osc.stop(t + i * 0.085 + 0.24);
       }
     }
 
-    function playShieldClang(x) {
+    function playShieldClang(x, yOrPos) {
       if (!ready()) return;
+      const y = resolveY(yOrPos);
       const nowMs = performance.now();
       if (nowMs - lastShieldClangMs < 75) return;
       lastShieldClangMs = nowMs;
-      if (playSample("shield_clang", { x })) return;
+      if (playSample("shield_clang", { x, y })) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime;
+      const dst = worldSynthDest(a, x, y);
       // Heavy metallic ballistic shield deflection clang (resonant steel-polycarbonate partials)
       const partials = [1420, 2240, 3520];
       const gains = [0.095, 0.068, 0.036];
@@ -1513,7 +1981,7 @@ import { initChrome } from "./static/ui/chrome.js";
         const g = a.createGain();
         g.gain.setValueAtTime(gains[i], t);
         g.gain.exponentialRampToValueAtTime(0.0008, t + 0.21);
-        osc.connect(g).connect(master);
+        osc.connect(g).connect(dst);
         osc.start(t);
         osc.stop(t + 0.22);
       }
@@ -1525,13 +1993,13 @@ import { initChrome } from "./static/ui/chrome.js";
       const tg = a.createGain();
       tg.gain.setValueAtTime(0.08, t);
       tg.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
-      thump.connect(tg).connect(master);
+      thump.connect(tg).connect(dst);
       thump.start(t);
       thump.stop(t + 0.095);
     }
 
     // Short filtered-noise burst: the shared synth fallback for impacts and thuds.
-    function noiseBurst(a, t, { type = "bandpass", freq, endFreq, q = 1, gain, dur }) {
+    function noiseBurst(a, t, { type = "bandpass", freq, endFreq, q = 1, gain, dur, dst = null }) {
       if (!noiseBuf) return;
       const src = a.createBufferSource();
       src.buffer = noiseBuf;
@@ -1543,36 +2011,37 @@ import { initChrome } from "./static/ui/chrome.js";
       const g = a.createGain();
       g.gain.setValueAtTime(gain, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-      src.connect(f).connect(g).connect(master);
+      src.connect(f).connect(g).connect(dst || worldFilter || master);
       src.start(t);
       src.stop(t + dur + 0.01);
     }
 
     // ---- Pump shotgun reload, shell by shell ----
-    function playShotgunShell(x) {
-      if (playSample("shotgun_shell", { x, jitter: 0.06 })) return;
+    function playShotgunShell(x, yOrPos) {
+      const y = resolveY(yOrPos);
+      if (playSample("shotgun_shell", { x, y, jitter: 0.06 })) return;
       const a = ready();
       if (!a) return;
-      noiseBurst(a, a.currentTime, { freq: 2600, endFreq: 1400, q: 2.2, gain: 0.05, dur: 0.045 });
+      noiseBurst(a, a.currentTime, { freq: 2600, endFreq: 1400, q: 2.2, gain: 0.05, dur: 0.045, dst: worldSynthDest(a, x, y) });
     }
 
-    function playShotgunRack(x) {
-      if (playSample("shotgun_pump", { x })) return;
+    function playShotgunRack(x, yOrPos) {
+      const y = resolveY(yOrPos);
+      if (playSample("shotgun_pump", { x, y })) return;
       const a = ready();
       if (!a) return;
+      const dst = worldSynthDest(a, x, y);
       // Two clacks: pump back, pump forward.
-      noiseBurst(a, a.currentTime, { freq: 1700, q: 1.4, gain: 0.07, dur: 0.06 });
-      noiseBurst(a, a.currentTime + 0.17, { freq: 2300, q: 1.4, gain: 0.07, dur: 0.06 });
+      noiseBurst(a, a.currentTime, { freq: 1700, q: 1.4, gain: 0.07, dur: 0.06, dst });
+      noiseBurst(a, a.currentTime + 0.17, { freq: 2300, q: 1.4, gain: 0.07, dur: 0.06, dst });
     }
 
-    // A tube-fed shotgun is loaded one shell at a time, so its reload is heard as one
-    // insert per missing shell, spread evenly over the reload, then the pump racked
-    // when it completes: the cue that the gun is ready. (Strictly, a shooter topping
-    // up with a round already chambered would not rack. Racking only after an
-    // empty-gun reload was tried: the bots top up early, so the rack was never heard.)
-    // Driven by each frame's reload progress instead of timers, so it follows the
-    // playback speed and stops if the operator is killed or picks up another weapon.
-    const shotgunReloads = new Map();  // agent id -> { shells, done, prog }
+    // A tube-fed shotgun is loaded one shell at a time: play one shell-insert sound
+    // each time ammo rises while reloading, and rack the pump only after a reload
+    // that started with an empty gun (empty chamber). Driven by each frame's state
+    // instead of timers, so it follows playback speed and stops if the operator is
+    // killed, interrupts to fire, or picks up another weapon.
+    const shotgunReloads = new Map();  // agent id -> { ammo, startedEmpty, prog }
     let shotgunReloadTick = null;      // tick of the last frame seen
     function trackShotgunReloads(frame) {
       if (!frame) return;
@@ -1588,29 +2057,46 @@ import { initChrome } from "./static/ui/chrome.js";
         const ag = agents[i];
         const isShotgun = (ag.weapon ?? ag.role) === 0;
         const prog = ag.alive && isShotgun ? (ag.reload_prog || 0) : 0;
+        const ammo = ag.ammo || 0;
+        const full = ag.max_ammo || 1;
         let run = shotgunReloads.get(ag.id);
+        // Back-to-back reload (e.g. fired the single chambered shell on the exact tick
+        // an empty reload completed, or interrupted a 1-shell top-up by firing to empty,
+        // starting a fresh empty reload in the same tick; ammo never drops mid-reload).
+        if (prog > 0 && run && (prog < run.prog - 0.05 || ammo < run.ammo)) {
+          if (run.startedEmpty && run.prog >= 0.85 && run.ammo >= 1) {
+            playShotgunRack(ag.x, ag.y);
+          }
+          run = null;
+        }
         if (prog > 0) {
           if (!run) {
-            // Ammo is only refilled when the reload ends, so this is the count to load.
-            const missing = (ag.max_ammo || 0) - (ag.ammo || 0);
-            run = { shells: Math.max(1, Math.min(16, missing)), done: 0, prog: 0 };
+            run = { ammo, startedEmpty: ammo === 0, prog };
             shotgunReloads.set(ag.id, run);
-          }
-          run.prog = prog;
-          // Shell k of n goes in at progress k / (n + 1): the last slot is left for the rack.
-          const due = Math.min(run.shells, Math.floor(prog * (run.shells + 1) + 1e-6));
-          if (due > run.done) {
-            run.done = due;  // at fast playback several can fall due in one frame: one sound
-            playShotgunShell(ag.x);
+          } else {
+            if (ammo > run.ammo) {
+              // At fast playback more than one shell can load between frames: one sound.
+              playShotgunShell(ag.x, ag.y);
+            }
+            run.ammo = ammo;
+            run.prog = prog;
           }
         } else if (run) {
           shotgunReloads.delete(ag.id);
-          // The sim refills the magazine and then lets the operator act in the same
-          // tick, so a shot fired as the reload completes leaves the gun one shell
-          // short of full on the first frame that shows the reload over.
-          const ammo = ag.ammo || 0, full = ag.max_ammo || 1;
-          const firedAtOnce = ammo === full - 1 && run.prog >= 0.9;
-          if (ag.alive && isShotgun && (ammo >= full || firedAtOnce)) playShotgunRack(ag.x);
+          if (ag.alive && isShotgun) {
+            if (!run.startedEmpty) {
+              // Top-up reload (no rack): the final shell finishes on the tick reload_cd hits 0.
+              // If the operator fires on that same tick, ammo stays at full - 1 at high progress.
+              const loadedLast = ammo > run.ammo && run.prog >= 0.85;
+              const firedAfterLast = ammo === full - 1 && run.ammo === full - 1 && run.prog >= 0.85;
+              if (loadedLast || firedAfterLast) playShotgunShell(ag.x, ag.y);
+            } else {
+              // Empty-start reload: shells load before the 8-tick rack; rack only if the
+              // reload finished (full mag or interrupted empty reload completing its rack).
+              const completed = run.prog >= 0.85 && (ammo >= full || (run.ammo >= 1 && ammo >= 1 && ammo >= run.ammo - 1));
+              if (completed) playShotgunRack(ag.x, ag.y);
+            }
+          }
         }
       }
     }
@@ -1618,45 +2104,50 @@ import { initChrome } from "./static/ui/chrome.js";
     // A round stopped by a surface: "wall_impact" (concrete) or "wood_impact" (thin
     // cover). A shotgun blast lands five pellets in one tick, so each surface is
     // limited to one impact per 70 ms.
-    function playSurfaceHit(surface, x) {
+    function playSurfaceHit(surface, x, yOrPos) {
       const name = surface === "wood" ? "wood_impact" : "wall_impact";
       if (!ready()) return;
+      const y = resolveY(yOrPos);
       const nowMs = performance.now();
       if (nowMs - lastSurfaceMs[name] < 70) return;
       lastSurfaceMs[name] = nowMs;
-      if (playSample(name, { x, jitter: 0.09 })) return;
+      if (playSample(name, { x, y, jitter: 0.09 })) return;
       const a = ready();
       if (!a) return;
+      const dst = worldSynthDest(a, x, y);
       if (name === "wood_impact") {
-        noiseBurst(a, a.currentTime, { freq: 900, endFreq: 420, q: 1.6, gain: 0.05, dur: 0.07 });
+        noiseBurst(a, a.currentTime, { freq: 900, endFreq: 420, q: 1.6, gain: 0.05, dur: 0.07, dst });
       } else {
-        noiseBurst(a, a.currentTime, { type: "highpass", freq: 2200, q: 0.7, gain: 0.04, dur: 0.045 });
+        noiseBurst(a, a.currentTime, { type: "highpass", freq: 2200, q: 0.7, gain: 0.04, dur: 0.045, dst });
       }
     }
 
     // A round landing on an operator from the front: the body-hit recording, quieter
     // and pitched up so the 2x flank hit (full level, natural pitch) stays the heavy one.
-    function playHit(x) {
+    function playHit(x, yOrPos) {
       if (!ready()) return;
+      const y = resolveY(yOrPos);
       const nowMs = performance.now();
       if (nowMs - lastHitMs < 90) return;
       lastHitMs = nowMs;
-      if (playSample("bullet_impact", { x, gain: 0.55, rate: 1.18, jitter: 0.07 })) return;
+      if (playSample("bullet_impact", { x, y, gain: 0.55, rate: 1.18, jitter: 0.07 })) return;
       const a = ready();
       if (!a) return;
-      noiseBurst(a, a.currentTime, { type: "lowpass", freq: 700, endFreq: 260, gain: 0.05, dur: 0.06 });
+      noiseBurst(a, a.currentTime, { type: "lowpass", freq: 700, endFreq: 260, gain: 0.05, dur: 0.06, dst: worldSynthDest(a, x, y) });
     }
 
     // An operator going down: a body dropping to the ground.
-    function playBodyFall(x) {
+    function playBodyFall(x, yOrPos) {
       if (!ready()) return;
+      const y = resolveY(yOrPos);
       const nowMs = performance.now();
       if (nowMs - lastBodyFallMs < 120) return;
       lastBodyFallMs = nowMs;
-      if (playSample("body_fall", { x, jitter: 0.07 })) return;
+      if (playSample("body_fall", { x, y, jitter: 0.07 })) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime;
+      const dst = worldSynthDest(a, x, y);
       const osc = a.createOscillator();
       osc.type = "sine";
       osc.frequency.setValueAtTime(96, t);
@@ -1664,18 +2155,22 @@ import { initChrome } from "./static/ui/chrome.js";
       const g = a.createGain();
       g.gain.setValueAtTime(0.13, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
-      osc.connect(g).connect(master);
+      osc.connect(g).connect(dst);
       osc.start(t);
       osc.stop(t + 0.21);
-      noiseBurst(a, t, { type: "lowpass", freq: 520, endFreq: 160, gain: 0.07, dur: 0.14 });
+      noiseBurst(a, t, { type: "lowpass", freq: 520, endFreq: 160, gain: 0.07, dur: 0.14, dst });
     }
 
     // The planted charge going off (round won by detonation).
-    function playExplosion() {
-      if (playSample("explosion", { jitter: 0.02 })) return;
+    function playExplosion(pos = null) {
+      duckRoomTone(ROOM_TONE_DUCK_HEAVY, ROOM_TONE_HOLD_HEAVY_MS);
+      const p = pos ? resolvePos(pos) : { x: undefined, y: undefined };
+      const expOpts = { jitter: 0.02, x: p.x, y: p.y, spatialOnly: true, distRef: 14, distHalf: 34, minGain: 0.35 };
+      if (playSample("explosion", expOpts)) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime;
+      const dst = worldSynthDest(a, p.x, p.y, expOpts);
       const osc = a.createOscillator();
       osc.type = "sine";
       osc.frequency.setValueAtTime(110, t);
@@ -1683,37 +2178,956 @@ import { initChrome } from "./static/ui/chrome.js";
       const g = a.createGain();
       g.gain.setValueAtTime(0.22, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
-      osc.connect(g).connect(master);
+      osc.connect(g).connect(dst);
       osc.start(t);
       osc.stop(t + 0.52);
-      noiseBurst(a, t, { type: "lowpass", freq: 1800, endFreq: 140, gain: 0.2, dur: 0.42 });
+      noiseBurst(a, t, { type: "lowpass", freq: 1800, endFreq: 140, gain: 0.2, dur: 0.42, dst });
     }
 
     // The charge made safe (round won by defusal): a wire is cut, then the timer's
     // beep dies away in three falling steps.
-    function playDefuse() {
+    function playDefuse(pos = null) {
       const a = ready();
       if (!a) return;
-      if (!playSample("defuse", { jitter: 0 })) {
-        noiseBurst(a, a.currentTime, { type: "highpass", freq: 3200, q: 0.7, gain: 0.06, dur: 0.035 });
+      const p = pos ? resolvePos(pos) : { x: undefined, y: undefined };
+      if (!playSample("defuse", { jitter: 0, x: p.x, y: p.y, spatialOnly: true })) {
+        const dst = worldSynthDest(a, p.x, p.y, { spatialOnly: true });
+        noiseBurst(a, a.currentTime, { type: "highpass", freq: 3200, q: 0.7, gain: 0.06, dur: 0.035, dst });
       }
-      playBombBeep(false, 0.2, 0.84);
-      playBombBeep(false, 0.34, 0.67);
-      playBombBeep(false, 0.48, 0.5);
+      playBombBeep(false, 0.2, 0.84, pos);
+      playBombBeep(false, 0.34, 0.67, pos);
+      playBombBeep(false, 0.48, 0.5, pos);
     }
 
     // Site armed: three quick rising beeps, so arming is told apart from a single fuse tick.
-    function playArmed() {
-      playBombBeep(true, 0, 1);
-      playBombBeep(true, 0.11, 1.12);
-      playBombBeep(true, 0.22, 1.26);
+    function playArmed(pos = null) {
+      playBombBeep(true, 0, 1, pos);
+      playBombBeep(true, 0.11, 1.12, pos);
+      playBombBeep(true, 0.22, 1.26, pos);
+    }
+
+    // ---- Human Drop-In spatial listener & player-only procedural cues ----
+    // Player-only cues connect directly to `master` (bypassing `worldFilter`) so
+    // they stay centered, unoccluded, and audible over flashbang muffling.
+    function stopFlashRing() {
+      if (flashRingGain) {
+        if (ac) {
+          flashRingGain.gain.cancelScheduledValues(ac.currentTime);
+          flashRingGain.gain.setValueAtTime(0, ac.currentTime);
+        }
+        try { if (typeof flashRingGain.disconnect === "function") flashRingGain.disconnect(); } catch (_) {}
+      }
+      if (flashRingOsc) {
+        try { flashRingOsc.stop(); } catch (_) {}
+        try { if (typeof flashRingOsc.disconnect === "function") flashRingOsc.disconnect(); } catch (_) {}
+      }
+      flashRingOsc = null;
+      flashRingGain = null;
+    }
+
+    function setFlashBlind(blindTicks) {
+      const ticks = listener ? Math.max(0, Number(blindTicks) || 0) : 0;
+      if (ticks > 0) {
+        const a = ready();
+        if (!a) {
+          stopFlashRing();
+          return;
+        }
+        const intensity = Math.min(1, Math.max(0.15, ticks / 40));
+        const cutoff = Math.round(380 + (1 - intensity) * 1800);
+        if (worldFilter) {
+          worldFilter.frequency.setTargetAtTime(cutoff, a.currentTime, 0.03);
+        }
+        if (!flashRingOsc) {
+          flashRingOsc = a.createOscillator();
+          flashRingOsc.type = "sine";
+          flashRingOsc.frequency.setValueAtTime(3950, a.currentTime);
+          flashRingGain = a.createGain();
+          flashRingGain.gain.setValueAtTime(0.0001, a.currentTime);
+          flashRingOsc.connect(flashRingGain).connect(master);
+          flashRingOsc.start(a.currentTime);
+        }
+        flashRingGain.gain.setTargetAtTime(0.055 * intensity, a.currentTime, 0.04);
+        flashBlindActive = true;
+      } else {
+        stopFlashRing();
+        if (worldFilter && ac && flashBlindActive) {
+          worldFilter.frequency.cancelScheduledValues(ac.currentTime);
+          worldFilter.frequency.setTargetAtTime(20000, ac.currentTime, 0.08);
+        }
+        flashBlindActive = false;
+      }
+    }
+
+    function clearDropIn() {
+      listener = null;
+      setFlashBlind(0);
+      lastHeartbeatMs = 0;
+    }
+
+    function setListener(next) {
+      if (!next || !Number.isFinite(next.x) || !Number.isFinite(next.y) || next.alive === false) {
+        clearDropIn();
+        return;
+      }
+      listener = {
+        x: next.x,
+        y: next.y,
+        aim: Number.isFinite(next.aim) ? next.aim : 0,
+        id: next.id ?? -1,
+        team: next.team ?? 0,
+        tiles: next.tiles || null,
+        mapW: next.mapW || (typeof MAP_W === "number" ? MAP_W : 64),
+        mapH: next.mapH || (typeof MAP_H === "number" ? MAP_H : 64),
+      };
+    }
+
+    function getListener() {
+      return listener;
+    }
+
+    function getDropInAudioState() {
+      return {
+        listenerActive: Boolean(listener),
+        flashBlindActive,
+        flashRingActive: Boolean(flashRingOsc),
+        worldFilterHz: worldFilter ? worldFilter.frequency.value : 20000,
+      };
+    }
+
+    // Crisp tactical hitmarker tick heard only when the Drop-In player's own shot hits an enemy.
+    function playHitConfirm(isCrit = false) {
+      if (!listener) return false;
+      const a = ready();
+      if (!a) return false;
+      const nowMs = performance.now();
+      if (nowMs - lastHitConfirmMs < 65) return false;
+      lastHitConfirmMs = nowMs;
+      const t = a.currentTime;
+      const osc = a.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(isCrit ? 1950 : 1650, t);
+      osc.frequency.exponentialRampToValueAtTime(1120, t + 0.032);
+      const g = a.createGain();
+      g.gain.setValueAtTime(0.11, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.036);
+      osc.connect(g).connect(master);
+      osc.start(t);
+      osc.stop(t + 0.04);
+      noiseBurst(a, t, { type: "bandpass", freq: 2800, endFreq: 1600, q: 2.5, gain: 0.085, dur: 0.022, dst: master });
+      if (isCrit) {
+        const pip = a.createOscillator();
+        pip.type = "triangle";
+        pip.frequency.setValueAtTime(2350, t + 0.03);
+        pip.frequency.exponentialRampToValueAtTime(1620, t + 0.066);
+        const pg = a.createGain();
+        pg.gain.setValueAtTime(0.095, t + 0.03);
+        pg.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+        pip.connect(pg).connect(master);
+        pip.start(t + 0.03);
+        pip.stop(t + 0.075);
+      }
+      return true;
+    }
+
+    // Metallic striker click when the Drop-In player tries to fire on an empty magazine.
+    function playDryClick() {
+      if (!listener) return false;
+      const a = ready();
+      if (!a) return false;
+      const nowMs = performance.now();
+      if (nowMs - lastDryClickMs < 240) return false;
+      lastDryClickMs = nowMs;
+      const t = a.currentTime;
+      const osc = a.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(1850, t);
+      osc.frequency.exponentialRampToValueAtTime(620, t + 0.018);
+      const g = a.createGain();
+      g.gain.setValueAtTime(0.08, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.022);
+      osc.connect(g).connect(master);
+      osc.start(t);
+      osc.stop(t + 0.025);
+      noiseBurst(a, t, { type: "bandpass", freq: 3200, endFreq: 1900, q: 3.2, gain: 0.1, dur: 0.018, dst: master });
+      return true;
+    }
+
+    // Low-health double-thump heartbeat heard only by the controlled Drop-In operator.
+    const HEARTBEAT_HP_RATIO = 0.35;
+    function playHeartbeat(severity = 0.5) {
+      if (!listener) return false;
+      const a = ready();
+      if (!a) return false;
+      const s = Math.min(1, Math.max(0, Number(severity) || 0));
+      const g1 = 0.11 + s * 0.09;
+      const g2 = g1 * 0.72;
+      const t = a.currentTime;
+      const beats = [
+        { delay: 0, f0: 74, f1: 42, dur: 0.11, peak: g1 },
+        { delay: 0.16, f0: 88, f1: 48, dur: 0.09, peak: g2 },
+      ];
+      for (let i = 0; i < beats.length; i++) {
+        const b = beats[i];
+        const osc = a.createOscillator();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(b.f0, t + b.delay);
+        osc.frequency.exponentialRampToValueAtTime(b.f1, t + b.delay + b.dur);
+        const g = a.createGain();
+        g.gain.setValueAtTime(0.001, t + b.delay);
+        g.gain.linearRampToValueAtTime(b.peak, t + b.delay + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.001, t + b.delay + b.dur + 0.02);
+        osc.connect(g).connect(master);
+        osc.start(t + b.delay);
+        osc.stop(t + b.delay + b.dur + 0.03);
+      }
+      return true;
+    }
+
+    function maybeHeartbeat(hp, maxHp, alive) {
+      if (!listener || !alive) {
+        lastHeartbeatMs = 0;
+        return false;
+      }
+      const ratio = (Number(hp) || 0) / Math.max(1, Number(maxHp) || 100);
+      if (!(ratio > 0 && ratio <= HEARTBEAT_HP_RATIO)) return false;
+      const severity = Math.min(1, Math.max(0, (HEARTBEAT_HP_RATIO - ratio) / 0.30));
+      const intervalMs = 920 - severity * 360;
+      const nowMs = performance.now();
+      if (lastHeartbeatMs !== 0 && nowMs - lastHeartbeatMs < intervalMs) return false;
+      lastHeartbeatMs = nowMs;
+      return playHeartbeat(severity);
+    }
+
+    function updateDropIn(frame, map = null, opts = {}) {
+      if (!frame) {
+        clearDropIn();
+        return null;
+      }
+      const seat = typeof frame.human_seat === "number" ? frame.human_seat : -1;
+      if (seat < 0) {
+        clearDropIn();
+        return null;
+      }
+      const agents = frame.agents || [];
+      const reds = [];
+      for (let i = 0; i < agents.length; i++) {
+        if (agents[i].team === 0) reds.push(agents[i]);
+      }
+      const hAg = reds[seat];
+      if (!hAg || !hAg.alive) {
+        clearDropIn();
+        return null;
+      }
+
+      setListener({
+        x: hAg.x,
+        y: hAg.y,
+        aim: hAg.aim,
+        id: hAg.id,
+        team: hAg.team,
+        alive: true,
+        tiles: (map && map.tiles) || (frame && frame.tiles) || null,
+        mapW: (map && (map.w || map.width)) || (typeof MAP_W === "number" ? MAP_W : 64),
+        mapH: (map && (map.h || map.height)) || (typeof MAP_H === "number" ? MAP_H : 64),
+      });
+
+      setFlashBlind(frame.done ? 0 : (hAg.blind_ticks || 0));
+      if (!frame.done) maybeHeartbeat(hAg.hp, hAg.max_hp, hAg.alive);
+
+      const events = frame.events || [];
+      const sameTeamShots = [];
+      const killedIds = new Set();
+      let firedThisTick = false;
+      for (let i = 0; i < events.length; i++) {
+        const ev = events[i];
+        if (ev.kind === "shot" && ev.team === hAg.team) {
+          sameTeamShots.push(ev);
+          if (ev.id === hAg.id) firedThisTick = true;
+        } else if (ev.kind === "kill" && ev.id !== undefined) {
+          killedIds.add(ev.id);
+        }
+      }
+
+      // Dry click: player attempted to fire on an empty magazine (and no shot fired this tick).
+      const attemptedFire = Boolean(opts.fireDown) || hAg.last_act === 2;
+      if (attemptedFire && !firedThisTick && (hAg.ammo ?? 0) <= 0) {
+        playDryClick();
+      }
+
+      // Hit confirmation: player's own shot landed on an enemy (flesh=3, flank=4, helmet dink=6).
+      const closestSameTeamShot = (x0, y0, weapon) => {
+        let bestShot = null;
+        let bestScore = Infinity;
+        for (let s = 0; s < sameTeamShots.length; s++) {
+          const sh = sameTeamShots[s];
+          const d = Math.hypot(x0 - sh.x, y0 - sh.y);
+          const weaponPenalty = (weapon !== undefined && sh.weapon !== undefined && weapon !== sh.weapon) ? 10 : 0;
+          if (d + weaponPenalty < bestScore) {
+            bestScore = d + weaponPenalty;
+            bestShot = sh;
+          }
+        }
+        return { shot: bestShot, score: bestScore };
+      };
+
+      const playerRicochetPts = [];
+      if (firedThisTick) {
+        for (let i = 0; i < events.length; i++) {
+          const ev = events[i];
+          if (ev.kind === "tracer" && ev.team === hAg.team && ev.hit_kind === 5) {
+            const match = closestSameTeamShot(ev.x0, ev.y0, ev.weapon);
+            if (match.shot && match.shot.id === hAg.id && match.score <= 2.2) {
+              playerRicochetPts.push({ x: ev.x1, y: ev.y1 });
+            }
+          }
+        }
+      }
+
+      const isPlayersTracer = (tr) => {
+        if (tr.owner !== undefined && tr.owner !== null) return tr.owner === hAg.id;
+        if (sameTeamShots.length > 0) {
+          if (!firedThisTick) return false;
+          for (let r = 0; r < playerRicochetPts.length; r++) {
+            if (Math.hypot(tr.x0 - playerRicochetPts[r].x, tr.y0 - playerRicochetPts[r].y) <= 0.6) {
+              return true;
+            }
+          }
+          const match = closestSameTeamShot(tr.x0, tr.y0, tr.weapon);
+          return Boolean(match.shot && match.shot.id === hAg.id && match.score <= 2.2);
+        }
+        // Fallback when synthetic frames emit tracers without paired shot events.
+        const dHuman = Math.hypot(tr.x0 - hAg.x, tr.y0 - hAg.y);
+        if (dHuman > 1.6) return false;
+        for (let k = 0; k < reds.length; k++) {
+          const ally = reds[k];
+          if (!ally.alive || ally.id === hAg.id) continue;
+          if (Math.hypot(tr.x0 - ally.x, tr.y0 - ally.y) + 0.05 < dHuman) return false;
+        }
+        return true;
+      };
+
+      const isEnemyVictimAt = (x1, y1) => {
+        let nearest = null;
+        let bestD = 1.6;
+        for (let k = 0; k < agents.length; k++) {
+          const ag = agents[k];
+          if (ag.id === hAg.id) continue;
+          if (!ag.alive && !killedIds.has(ag.id)) continue;
+          const d = Math.hypot(ag.x - x1, ag.y - y1);
+          if (d < bestD) {
+            bestD = d;
+            nearest = ag;
+          }
+        }
+        return !nearest || nearest.team !== hAg.team;
+      };
+
+      let hitEnemy = false;
+      let hitCrit = false;
+      for (let i = 0; i < events.length; i++) {
+        const ev = events[i];
+        if (ev.kind !== "tracer" || ev.team !== hAg.team) continue;
+        const hk = ev.hit_kind || 0;
+        if (hk !== 3 && hk !== 4 && hk !== 6) continue;
+        if (!isPlayersTracer(ev)) continue;
+        if (!isEnemyVictimAt(ev.x1, ev.y1)) continue;
+        hitEnemy = true;
+        if (hk === 4 || hk === 6) hitCrit = true;
+      }
+      if (hitEnemy) playHitConfirm(hitCrit);
+      return hAg;
+    }
+
+    // ---- Sprinting footsteps (rotating takes per surface, per-operator rate limit) ----
+    // Surfaces map to map geometry/tiles:
+    // - "concrete": enclosed interior rooms (same wall/door flood-fill as diorama env_bake.js),
+    //   door thresholds, bomb sites (A/B), and spawn pads.
+    // - "gravel": open outdoor lanes and courtyards.
+    const FOOTSTEP_TAKES = {
+      concrete: [
+        "footstep_concrete_1", "footstep_concrete_2",
+        "footstep_concrete_3", "footstep_concrete_4",
+      ],
+      gravel: [
+        "footstep_gravel_1", "footstep_gravel_2",
+        "footstep_gravel_3", "footstep_gravel_4",
+      ],
+    };
+    const T_WALL = 1;
+    const T_SITE_A = 3;
+    const T_SITE_B = 4;
+    const T_SPAWN_B = 5;
+    const T_SPAWN_R = 6;
+    const T_DOOR = 8;
+    const FOOTSTEP_OP_MIN_MS = 260;
+    const FOOTSTEP_ANON_MIN_MS = 80;
+
+    const lastFootstepTake = { concrete: "", gravel: "" };
+    const footstepBag = { concrete: [], gravel: [] };
+    const lastFootstepByOp = new Map();
+    const prevSprintSlots = new Map();  // sound slot id -> { ttl, x, y }
+    let footstepTick = null;
+    let cachedTilesRef = null;
+    let cachedMapVersion = null;
+    let cachedMapId = null;
+    let cachedMapSeed = null;
+    let cachedIndoor = null;
+    let cachedW = 64;
+    let cachedH = 64;
+
+    function computeIndoorMask(tiles, w, h) {
+      const n = w * h;
+      const indoor = new Uint8Array(n);
+      if (!tiles || tiles.length < n) return indoor;
+      const label = new Int32Array(n).fill(-1);
+      const sizes = [];
+      const stack = [];
+      for (let s = 0; s < n; s++) {
+        const ts = tiles[s] || 0;
+        if (label[s] !== -1 || ts === T_WALL || ts === T_DOOR) continue;
+        const id = sizes.length;
+        let count = 0;
+        label[s] = id;
+        stack.push(s);
+        while (stack.length) {
+          const c = stack.pop();
+          count++;
+          const cx = c % w;
+          const cy = (c / w) | 0;
+          if (cx + 1 < w) {
+            const ni = c + 1;
+            if (label[ni] === -1 && tiles[ni] !== T_WALL && tiles[ni] !== T_DOOR) { label[ni] = id; stack.push(ni); }
+          }
+          if (cx > 0) {
+            const ni = c - 1;
+            if (label[ni] === -1 && tiles[ni] !== T_WALL && tiles[ni] !== T_DOOR) { label[ni] = id; stack.push(ni); }
+          }
+          if (cy + 1 < h) {
+            const ni = c + w;
+            if (label[ni] === -1 && tiles[ni] !== T_WALL && tiles[ni] !== T_DOOR) { label[ni] = id; stack.push(ni); }
+          }
+          if (cy > 0) {
+            const ni = c - w;
+            if (label[ni] === -1 && tiles[ni] !== T_WALL && tiles[ni] !== T_DOOR) { label[ni] = id; stack.push(ni); }
+          }
+        }
+        sizes.push(count);
+      }
+      if (sizes.length <= 1) return indoor;
+      let outside = 0;
+      for (let i = 1; i < sizes.length; i++) if (sizes[i] > sizes[outside]) outside = i;
+      for (let i = 0; i < n; i++) indoor[i] = label[i] >= 0 && label[i] !== outside ? 1 : 0;
+      return indoor;
+    }
+
+    function getIndoorMask(map) {
+      const tiles = map && map.tiles;
+      if (!tiles || !tiles.length) return null;
+      const w = map.w ?? map.width ?? (typeof MAP_W === "number" ? MAP_W : 64);
+      const h = map.h ?? map.height ?? (typeof MAP_H === "number" ? MAP_H : 64);
+      const mv = map.map_version ?? null;
+      const mid = map.map_id ?? null;
+      const mseed = map.map_seed ?? null;
+      if (tiles === cachedTilesRef && w === cachedW && h === cachedH && mv === cachedMapVersion
+          && mid === cachedMapId && mseed === cachedMapSeed && cachedIndoor) {
+        return cachedIndoor;
+      }
+      // Breaching one or more doors opens enclosed rooms to the outside; preserve the room's indoor floor.
+      if (map.reason === "door_breach" && cachedIndoor && w === cachedW && h === cachedH
+          && mid === cachedMapId && mseed === cachedMapSeed
+          && (mv === null || cachedMapVersion === null || mv > cachedMapVersion)) {
+        cachedTilesRef = tiles;
+        cachedMapVersion = mv;
+        return cachedIndoor;
+      }
+      cachedTilesRef = tiles;
+      cachedMapVersion = mv;
+      cachedMapId = mid;
+      cachedMapSeed = mseed;
+      cachedW = w;
+      cachedH = h;
+      cachedIndoor = computeIndoorMask(tiles, w, h);
+      return cachedIndoor;
+    }
+
+    function surfaceAt(x, y, map) {
+      if (!map || !map.tiles || !map.tiles.length || !Number.isFinite(x) || !Number.isFinite(y)) {
+        return "concrete";
+      }
+      // Always warm the indoor mask before site/spawn/door early returns so a later door breach
+      // still has the pre-breach room geometry cached.
+      const indoor = getIndoorMask(map);
+      const w = map.w ?? map.width ?? (typeof MAP_W === "number" ? MAP_W : 64);
+      const h = map.h ?? map.height ?? (typeof MAP_H === "number" ? MAP_H : 64);
+      const tx = Math.max(0, Math.min(w - 1, Math.floor(x)));
+      const ty = Math.max(0, Math.min(h - 1, Math.floor(y)));
+      const idx = ty * w + tx;
+      const t = map.tiles[idx] || 0;
+      if (t === T_SITE_A || t === T_SITE_B || t === T_SPAWN_B || t === T_SPAWN_R || t === T_DOOR) {
+        return "concrete";
+      }
+      if (indoor && indoor[idx] === 1) return "concrete";
+      return "gravel";
+    }
+
+    function pickFootstepSample(surface) {
+      const surf = surface === "gravel" ? "gravel" : "concrete";
+      const takes = FOOTSTEP_TAKES[surf];
+      const loaded = takes.filter((n) => samples.has(n));
+      if (loaded.length === 0) return null;
+      if (loaded.length === 1) {
+        lastFootstepTake[surf] = loaded[0];
+        return loaded[0];
+      }
+      let bag = footstepBag[surf].filter((n) => samples.has(n));
+      if (bag.length === 0) {
+        bag = loaded.slice();
+        for (let i = bag.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          const tmp = bag[i];
+          bag[i] = bag[j];
+          bag[j] = tmp;
+        }
+        if (bag[bag.length - 1] === lastFootstepTake[surf]) {
+          const tmp = bag[bag.length - 1];
+          bag[bag.length - 1] = bag[0];
+          bag[0] = tmp;
+        }
+      }
+      const chosen = bag.pop();
+      footstepBag[surf] = bag;
+      lastFootstepTake[surf] = chosen;
+      return chosen;
+    }
+
+    function playFootstep(surface, x, opId, yOrPos) {
+      if (!ready()) return false;
+      const y = resolveY(yOrPos);
+      const surf = surface === "gravel" ? "gravel" : "concrete";
+      const nowMs = performance.now();
+      const hasOp = opId !== undefined && opId !== null;
+      const key = hasOp ? opId : "_anon";
+      const minGap = hasOp ? FOOTSTEP_OP_MIN_MS : FOOTSTEP_ANON_MIN_MS;
+      const prevMs = lastFootstepByOp.get(key);
+      if (prevMs !== undefined && nowMs - prevMs < minGap) return false;
+      lastFootstepByOp.set(key, nowMs);
+      const name = pickFootstepSample(surf);
+      if (name && playSample(name, { x, y, jitter: 0.06 })) return true;
+      const a = ready();
+      if (!a) return false;
+      const dst = worldSynthDest(a, x, y);
+      if (surf === "gravel") {
+        noiseBurst(a, a.currentTime, { type: "bandpass", freq: 2600, endFreq: 1400, q: 0.9, gain: 0.032, dur: 0.065, dst });
+      } else {
+        noiseBurst(a, a.currentTime, { type: "bandpass", freq: 950, endFreq: 380, q: 1.5, gain: 0.035, dur: 0.045, dst });
+      }
+      return true;
+    }
+
+    function resolveSprintOperator(s, agents) {
+      if (s.owner !== undefined && s.owner !== null) return s.owner;
+      if (Array.isArray(agents) && agents.length > 0 && Number.isFinite(s.x) && Number.isFinite(s.y)) {
+        let bestId = null;
+        let bestD2 = 4.0;
+        for (let i = 0; i < agents.length; i++) {
+          const ag = agents[i];
+          if (!ag || ag.alive === false) continue;
+          const dx = ag.x - s.x;
+          const dy = ag.y - s.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 <= bestD2) {
+            bestD2 = d2;
+            bestId = ag.id;
+          }
+        }
+        if (bestId !== null) return bestId;
+      }
+      if (s.id !== undefined && s.id !== null) return `slot:${s.id}`;
+      return `pos:${Math.round((s.x || 0) / 2)}:${Math.round((s.y || 0) / 2)}`;
+    }
+
+    function trackFootsteps(frame, map) {
+      if (!frame) return;
+      if (map && map.tiles) getIndoorMask(map);
+      const tick = frame.tick || 0;
+      const wasReset = footstepTick === null || tick < footstepTick || tick - footstepTick > 20;
+      if (wasReset) {
+        prevSprintSlots.clear();
+        lastFootstepByOp.clear();
+      } else if (tick === footstepTick) {
+        return;
+      }
+      footstepTick = tick;
+
+      const sounds = frame.sounds;
+      if (!Array.isArray(sounds) || sounds.length === 0) {
+        prevSprintSlots.clear();
+        return;
+      }
+      const agents = frame.agents || [];
+      const nextSlots = new Map();
+      for (let i = 0; i < sounds.length; i++) {
+        const s = sounds[i];
+        if (!s || s.kind !== 0) continue;
+        const hasSlot = s.id !== undefined && s.id !== null;
+        const hasTtl = Number.isFinite(s.ttl);
+        const ttl = hasTtl ? s.ttl : 12;
+        let isFresh = true;
+        if (hasSlot) {
+          const prev = prevSprintSlots.get(s.id);
+          if (prev) {
+            const ttlRose = ttl > prev.ttl;
+            const movedAtSameTtl = ttl === prev.ttl && (s.x !== prev.x || s.y !== prev.y);
+            isFresh = ttlRose || movedAtSameTtl;
+          } else if (wasReset && hasTtl && ttl < 11) {
+            // Joining mid-round or jumping in replay: skip already-decaying sprint rings.
+            isFresh = false;
+          }
+          nextSlots.set(s.id, { ttl, x: s.x, y: s.y });
+        }
+        if (isFresh) {
+          const opId = resolveSprintOperator(s, agents);
+          const surface = surfaceAt(s.x, s.y, map);
+          playFootstep(surface, s.x, opId, s.y);
+        }
+      }
+      prevSprintSlots.clear();
+      for (const [k, v] of nextSlots) prevSprintSlots.set(k, v);
+    }
+
+    // ---- Grenade lifecycle: pin-pull on throw + 1–2 bounces before pop (#94.6) ----
+    let lastGrenadePinMs = 0;
+    let lastGrenadeBounceMs = 0;
+    const trackedGrenades = new Map();  // slot id -> { x, y, vx, vy, ttl, initialTtl, kind, bouncesPlayed, lastBounceTick, wallBounced }
+    let grenadeTick = null;
+
+    function playGrenadePin(x, yOrPos) {
+      if (!ready()) return false;
+      const y = resolveY(yOrPos);
+      const nowMs = performance.now();
+      if (nowMs - lastGrenadePinMs < 60) return false;
+      lastGrenadePinMs = nowMs;
+      if (playSample("grenade_pin", { x, y, jitter: 0.05 })) return true;
+      const a = ready();
+      if (!a) return false;
+      const t = a.currentTime;
+      const dst = worldSynthDest(a, x, y);
+      noiseBurst(a, t, { type: "highpass", freq: 3400, q: 1.4, gain: 0.05, dur: 0.045, dst });
+      const osc = a.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(2850, t + 0.035);
+      osc.frequency.exponentialRampToValueAtTime(1650, t + 0.085);
+      const g = a.createGain();
+      g.gain.setValueAtTime(0.045, t + 0.035);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+      osc.connect(g).connect(dst);
+      osc.start(t + 0.035);
+      osc.stop(t + 0.095);
+      return true;
+    }
+
+    function playGrenadeBounce(x, bounceIdx = 0, yOrPos = undefined) {
+      if (!ready()) return false;
+      const y = resolveY(yOrPos);
+      const nowMs = performance.now();
+      if (nowMs - lastGrenadeBounceMs < 45) return false;
+      lastGrenadeBounceMs = nowMs;
+      const gain = bounceIdx > 0 ? 0.65 : 1.0;
+      const rate = bounceIdx > 0 ? 1.1 : 1.0;
+      if (playSample("grenade_bounce", { x, y, gain, rate, jitter: 0.06 })) return true;
+      const a = ready();
+      if (!a) return false;
+      const t = a.currentTime;
+      const dst = worldSynthDest(a, x, y);
+      const baseFreq = bounceIdx > 0 ? 1580 : 1280;
+      const osc = a.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(baseFreq, t);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.58, t + 0.07);
+      const g = a.createGain();
+      g.gain.setValueAtTime(0.055 * gain, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+      osc.connect(g).connect(dst);
+      osc.start(t);
+      osc.stop(t + 0.085);
+      return true;
+    }
+
+    function trackGrenades(frame) {
+      if (!frame) return;
+      const tick = frame.tick || 0;
+      const wasReset = grenadeTick === null || tick < grenadeTick || tick - grenadeTick > 20;
+      if (wasReset) {
+        trackedGrenades.clear();
+      } else if (tick === grenadeTick) {
+        return;
+      }
+      grenadeTick = tick;
+
+      const flashes = frame.flashes;
+      if (!Array.isArray(flashes) || flashes.length === 0) {
+        trackedGrenades.clear();
+        return;
+      }
+      const seenIds = new Set();
+      for (let i = 0; i < flashes.length; i++) {
+        const fl = flashes[i];
+        if (!fl || fl.popped) continue;
+        const id = fl.id !== undefined && fl.id !== null ? fl.id : i;
+        seenIds.add(id);
+        const x = fl.x;
+        const y = fl.y;
+        const ttl = Number.isFinite(fl.ttl) ? fl.ttl : 12;
+        const kind = fl.kind === "smoke" ? "smoke" : "flash";
+        const prev = trackedGrenades.get(id);
+        const isNewThrow = !prev || ttl > prev.ttl || kind !== prev.kind;
+        if (isNewThrow) {
+          // Joining mid-round onto an about-to-pop canister: skip late pin-pull.
+          if (!(wasReset && ttl <= 4)) {
+            playGrenadePin(x, y);
+          }
+          trackedGrenades.set(id, {
+            x, y, vx: null, vy: null, ttl,
+            initialTtl: Math.max(ttl, 6),
+            kind, bouncesPlayed: 0, lastBounceTick: tick, wallBounced: false,
+          });
+        } else {
+          const dx = Number.isFinite(x) && Number.isFinite(prev.x) ? x - prev.x : 0;
+          const dy = Number.isFinite(y) && Number.isFinite(prev.y) ? y - prev.y : 0;
+          const speed = Math.hypot(dx, dy);
+          let bouncedThisTick = false;
+          if (prev.bouncesPlayed < 2 && tick - prev.lastBounceTick >= 2 && ttl >= 1) {
+            if (!prev.wallBounced && prev.vx !== null && prev.vy !== null) {
+              const prevSpeed = Math.hypot(prev.vx, prev.vy);
+              const dot = dx * prev.vx + dy * prev.vy;
+              const deflected = prevSpeed > 0.15 && speed > 0.08 && dot < 0.35 * prevSpeed * speed;
+              const stopped = prevSpeed > 0.25 && speed < prevSpeed * 0.35;
+              if (deflected || stopped) {
+                playGrenadeBounce(x, prev.bouncesPlayed, y);
+                prev.bouncesPlayed++;
+                prev.lastBounceTick = tick;
+                prev.wallBounced = true;
+                bouncedThisTick = true;
+              }
+            }
+            if (!bouncedThisTick && ttl >= 2) {
+              const elapsed = prev.initialTtl - ttl;
+              const firstAt = Math.max(3, Math.round(prev.initialTtl * 0.38));
+              const secondAt = Math.max(6, Math.round(prev.initialTtl * 0.72));
+              if (prev.bouncesPlayed === 0 && elapsed >= firstAt) {
+                playGrenadeBounce(x, 0, y);
+                prev.bouncesPlayed = 1;
+                prev.lastBounceTick = tick;
+              } else if (prev.bouncesPlayed === 1 && elapsed >= secondAt) {
+                playGrenadeBounce(x, 1, y);
+                prev.bouncesPlayed = 2;
+                prev.lastBounceTick = tick;
+              }
+            }
+          }
+          prev.vx = dx;
+          prev.vy = dy;
+          prev.x = x;
+          prev.y = y;
+          prev.ttl = ttl;
+        }
+      }
+      for (const id of trackedGrenades.keys()) {
+        if (!seenIds.has(id)) trackedGrenades.delete(id);
+      }
+    }
+
+    // ---- Quiet moments: subtle active-round room tone, ducked under gunfire (#94.7) ----
+    const ROOM_TONE_FADE_S = 0.28;
+    const ROOM_TONE_DUCK_SHOT = 0.25;
+    const ROOM_TONE_DUCK_SHOT_FAR = 0.45;
+    const ROOM_TONE_DUCK_HEAVY = 0.10;
+    const ROOM_TONE_DUCK_ATTACK_S = 0.04;
+    const ROOM_TONE_DUCK_RELEASE_S = 0.75;
+    const ROOM_TONE_HOLD_SHOT_MS = 450;
+    const ROOM_TONE_HOLD_HEAVY_MS = 950;
+
+    let roomToneLevel = null;
+    let roomToneDuck = null;
+    let roomToneSrc = null;
+    let roomToneFilter = null;
+    let roomToneUsingSample = false;
+    let roomToneActive = false;
+    let roomToneDuckUntilMs = 0;
+    let roomToneDuckGain = 1;
+    let roomToneDuckTimer = null;
+
+    function ensureRoomToneNodes(a) {
+      if (!roomToneLevel) {
+        roomToneLevel = a.createGain();
+        roomToneLevel.gain.value = 0;
+        roomToneLevel.connect(worldFilter || master);
+      }
+      if (!roomToneDuck) {
+        roomToneDuck = a.createGain();
+        roomToneDuck.gain.value = roomToneDuckGain;
+        roomToneDuck.connect(roomToneLevel);
+      }
+    }
+
+    function stopRoomToneSource() {
+      if (roomToneSrc) {
+        try { roomToneSrc.stop(); } catch (_) {}
+        try { roomToneSrc.disconnect(); } catch (_) {}
+        roomToneSrc = null;
+      }
+      if (roomToneFilter) {
+        try { roomToneFilter.disconnect(); } catch (_) {}
+        roomToneFilter = null;
+      }
+      roomToneUsingSample = false;
+    }
+
+    function ensureRoomToneSource() {
+      const a = ready();
+      if (!a) return false;
+      ensureRoomToneNodes(a);
+      const buf = samples.get("room_tone");
+      if (buf) {
+        if (roomToneSrc && roomToneUsingSample) return true;
+        stopRoomToneSource();
+        const src = a.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        src.connect(roomToneDuck);
+        src.start(a.currentTime);
+        roomToneSrc = src;
+        roomToneUsingSample = true;
+        return true;
+      }
+      if (roomToneSrc) return true;
+      if (!noiseBuf) return false;
+      // Offline / synth fallback: warm low-pass filtered ambient bed through the same ducking chain.
+      const src = a.createBufferSource();
+      src.buffer = noiseBuf;
+      src.loop = true;
+      let node = src;
+      if (a.createBiquadFilter) {
+        const lp = a.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.value = 260;
+        lp.Q.value = 0.5;
+        node = node.connect(lp);
+        roomToneFilter = lp;
+      }
+      const bedScale = a.createGain();
+      bedScale.gain.value = 0.14;
+      node.connect(bedScale).connect(roomToneDuck);
+      src.start(a.currentTime);
+      roomToneSrc = src;
+      roomToneUsingSample = false;
+      return true;
+    }
+
+    function setRoomToneActive(active) {
+      const want = Boolean(active);
+      const a = ready();
+      if (!want || !a) {
+        roomToneActive = false;
+        if (roomToneLevel && ac && ac.state !== "closed") {
+          roomToneLevel.gain.setTargetAtTime(0, ac.currentTime, 0.12);
+        }
+        return false;
+      }
+      roomToneActive = true;
+      ensureRoomToneSource();
+      roomToneLevel.gain.setTargetAtTime(SAMPLE_GAIN.room_tone, a.currentTime, ROOM_TONE_FADE_S);
+      maybeReleaseRoomToneDuck();
+      return true;
+    }
+
+    function maybeReleaseRoomToneDuck() {
+      if (roomToneDuckGain >= 1) return;
+      if (performance.now() < roomToneDuckUntilMs) return;
+      roomToneDuckGain = 1;
+      if (roomToneDuck && ac && ac.state !== "closed") {
+        roomToneDuck.gain.setTargetAtTime(1, ac.currentTime, ROOM_TONE_DUCK_RELEASE_S);
+      }
+    }
+
+    function duckRoomTone(depth = ROOM_TONE_DUCK_SHOT, holdMs = ROOM_TONE_HOLD_SHOT_MS) {
+      const a = ready();
+      if (!a) return;
+      ensureRoomToneNodes(a);
+      const nowMs = performance.now();
+      roomToneDuckUntilMs = Math.max(roomToneDuckUntilMs, nowMs + holdMs);
+      roomToneDuckGain = Math.min(roomToneDuckGain, depth);
+      roomToneDuck.gain.setTargetAtTime(roomToneDuckGain, a.currentTime, ROOM_TONE_DUCK_ATTACK_S);
+      if (roomToneDuckTimer !== null) clearTimeout(roomToneDuckTimer);
+      roomToneDuckTimer = setTimeout(() => {
+        roomToneDuckTimer = null;
+        maybeReleaseRoomToneDuck();
+      }, Math.max(50, roomToneDuckUntilMs - nowMs + 20));
+    }
+
+    function previewRoomTone() {
+      if (!ready()) return;
+      setRoomToneActive(true);
+      setTimeout(() => setRoomToneActive(false), 3000);
+    }
+
+    function getRoomToneState() {
+      return {
+        active: roomToneActive,
+        ducked: roomToneDuckGain < 0.99,
+        duckGain: roomToneDuckGain,
+        targetLevel: roomToneActive ? SAMPLE_GAIN.room_tone : 0,
+        usingSample: roomToneUsingSample,
+      };
+    }
+
+    // Track round start cues and active-round room tone from frame stream.
+    let lastRoundTick = null;
+    let lastRoundNum = null;
+    let lastRoundDone = false;
+    let roundStartPlayed = false;
+
+    function trackRoundAudio(frame) {
+      if (!frame) return;
+      const tick = frame.tick || 0;
+      const done = Boolean(frame.done);
+      const paused = Boolean(frame.paused);
+      const roundNum = frame.scoreboard && Number.isFinite(frame.scoreboard.round_num)
+        ? frame.scoreboard.round_num
+        : null;
+
+      const roundChanged = roundNum !== null && lastRoundNum !== null && roundNum !== lastRoundNum;
+      const tickWrapped = lastRoundTick !== null && tick < lastRoundTick && tick <= 3;
+      const exitedDone = lastRoundDone && !done;
+      const firstFreshRound = lastRoundTick === null && tick <= 2 && !done;
+
+      if (roundChanged || tickWrapped || exitedDone) {
+        roundStartPlayed = false;
+      }
+      if (!done && !paused && !roundStartPlayed && (roundChanged || tickWrapped || exitedDone || firstFreshRound)) {
+        roundStartPlayed = true;
+        playRoundStart();
+      }
+
+      lastRoundTick = tick;
+      if (roundNum !== null) lastRoundNum = roundNum;
+      lastRoundDone = done;
+
+      setRoomToneActive(!done && !paused);
     }
 
     return {
       unlock, isRunning, isSupported, setVolume, getVolume, setOutputMuted, isOutputMuted,
+      setListener, getListener, clearDropIn, computeSpatial, getDropInAudioState,
+      updateDropIn, setFlashBlind, stopFlashRing, playHitConfirm, playDryClick, playHeartbeat, maybeHeartbeat,
       playShot, playReload, playShotgunShell, playShotgunRack, trackShotgunReloads,
+      playFootstep, trackFootsteps, surfaceAt,
+      setActionFocus, getActionFocus, updateActionFocus, distantShotParams,
+      playGrenadePin, playGrenadeBounce, trackGrenades,
+      setRoomToneActive, duckRoomTone, previewRoomTone, getRoomToneState, trackRoundAudio,
       playRicochet, playFlankHit, playHit, playSurfaceHit, playBodyFall,
-      playSmoke, playPing, playBombBeep, playArmed, playRoundStinger, maybeFuseBeep,
+      playSmoke, playPing, playBombBeep, playArmed, playRoundStinger, playRoundStart, maybeFuseBeep,
       playDink, playShieldClang, playDoorBreach, playFlashPop, playHeal,
       playExplosion, playDefuse,
     };
@@ -1785,11 +3199,19 @@ import { initChrome } from "./static/ui/chrome.js";
       }
     }
     sfxEnabled = !sfxEnabled;
-    if (sfxEnabled && isTrusted && !testMode && !muteMode) {
+    if (!sfxEnabled) {
+      SFX.stopFlashRing();
+      SFX.setRoomToneActive(false);
+    } else if (isTrusted && !testMode && !muteMode) {
       SFX.unlock();
       setTimeout(refreshAudioUI, 80);
     }
     refreshAudioUI();
+  }
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) SFX.setRoomToneActive(false);
+    });
   }
 
   // ================= UI SHELL CONTROLLER (chrome.js) =================
@@ -1960,7 +3382,7 @@ import { initChrome } from "./static/ui/chrome.js";
     if (dioramaLoading) return dioramaLoading;
     dioramaLoading = (async () => {
       try {
-        const mod = await import("./static/diorama3d.js?v=8");
+        const mod = await import("./static/diorama3d.js?v=9");
         if (!mod || typeof mod.createDiorama3D !== "function") {
           throw new Error("createDiorama3D export missing");
         }
@@ -2047,6 +3469,9 @@ import { initChrome } from "./static/ui/chrome.js";
       return null;
     }
   };
+  let renderedFrameCount = 0;
+  let rendered2DFrameCount = 0;
+  let renderedDioramaFrameCount = 0;
   window.__viewerDebug = () => ({
     renderMode,
     replayActive: replayState.active,
@@ -2057,6 +3482,10 @@ import { initChrome } from "./static/ui/chrome.js";
     replayMarkerCount: (replayState.active ? replayState.frozenMarkers : liveReplayMarkers).length,
     followAgentId,
     dioramaResizeCount: window.__dioramaResizeCount,
+    hasFrame: Boolean(getDisplayFrame()),
+    renderedFrames: renderedFrameCount,
+    rendered2DFrames: rendered2DFrameCount,
+    renderedDioramaFrames: renderedDioramaFrameCount,
   });
 
   function resizeArena() {
@@ -2630,8 +4059,30 @@ import { initChrome } from "./static/ui/chrome.js";
       }
     }
 
+    // Sync Human Drop-In spatial listener & player-only cues before dispatching world SFX.
+    const hasSeat = typeof frame.human_seat === "number";
+    const dropInOnFrame = (humanState.active === true || (hasSeat && frame.human_seat >= 0))
+      && !(replayState && replayState.active === true);
+    if (dropInOnFrame) {
+      SFX.updateDropIn(frame, mapData, { fireDown: humanState.fireDown === true });
+    } else if (hasSeat && frame.human_seat < 0) {
+      SFX.clearDropIn();
+    }
+
+    let followFocus = null;
+    if (!dropInOnFrame && typeof followAgentId === "number") {
+      const fAg = curAgents.find((a) => a && a.id === followAgentId);
+      if (fAg && Number.isFinite(fAg.x) && Number.isFinite(fAg.y)) {
+        followFocus = { x: fAg.x, y: fAg.y };
+      }
+    }
+
     SFX.maybeFuseBeep(frame);
     SFX.trackShotgunReloads(frame);
+    SFX.trackFootsteps(frame, mapData);
+    SFX.updateActionFocus(frame, followFocus);
+    SFX.trackGrenades(frame);
+    SFX.trackRoundAudio(frame);
 
     // Ingest supersonic hitscan tracers directly from snapshot (130 ms streak lifetime)
     const frameTracers = frame.tracers || [];
@@ -2672,7 +4123,7 @@ import { initChrome } from "./static/ui/chrome.js";
         x, y: y - 1.1, text: "DINK!", color: "#f8fafc",
         scale: 1.32, born: now, dur: 900,
       });
-      SFX.playDink(x);
+      SFX.playDink(x, { y });
       pushLog("✦ HELMET DINK! (Armor deflected headshot)", "dink");
       pushTicker("DINK!", "HELMET DEFLECT", "dink");
     };
@@ -2690,7 +4141,7 @@ import { initChrome } from "./static/ui/chrome.js";
         x, y: y - 1.05, text: "BLOCK!", color: "#7dd3fc",
         scale: 1.24, born: now, dur: 820,
       });
-      SFX.playShieldClang(x);
+      SFX.playShieldClang(x, { y });
       if (now - lastShieldLogMs > 700) {
         lastShieldLogMs = now;
         pushLog("⛨ SHIELD BLOCK! (Ballistic deflection)", "shield");
@@ -2739,9 +4190,9 @@ import { initChrome } from "./static/ui/chrome.js";
           dur: 2000,
         });
         if (brassCasings.length > 160) brassCasings.shift();
-        SFX.playShot(w, ev.team === 1, ev.x);
+        SFX.playShot(w, ev.team === 1, ev.x, { y: ev.y });
       } else if (ev.kind === "reload") {
-        SFX.playReload(ev.weapon, ev.x);
+        SFX.playReload(ev.weapon, ev.x, { y: ev.y });
       } else if (ev.kind === "tracer") {
         const hk = ev.hit_kind || 0;
         const tdx = ev.x1 - ev.x0;
@@ -2761,8 +4212,8 @@ import { initChrome } from "./static/ui/chrome.js";
             kind: hk, born: now,
           });
           if (scorchDecals.length > 180) scorchDecals.shift();
-          if (hk === 5) SFX.playRicochet(ev.x1);
-          else SFX.playSurfaceHit("wall", ev.x1);
+          if (hk === 5) SFX.playRicochet(ev.x1, { y: ev.y1 });
+          else SFX.playSurfaceHit("wall", ev.x1, { y: ev.y1 });
         } else if (hk === 2) {
           // Thin cover: warm wood splinter sparks + subtle cover chip
           spawnSparkBurst(
@@ -2772,7 +4223,7 @@ import { initChrome } from "./static/ui/chrome.js";
           );
           scorchDecals.push({ x: ev.x1, y: ev.y1, r: 0.20, kind: 2, born: now });
           if (scorchDecals.length > 180) scorchDecals.shift();
-          SFX.playSurfaceHit("wood", ev.x1);
+          SFX.playSurfaceHit("wood", ev.x1, { y: ev.y1 });
         } else if (hk === 3 || hk === 4) {
           // Flesh / 2x Flank: crisp crimson impact ring + crimson hit sparks
           const isFlank = hk === 4;
@@ -2791,10 +4242,10 @@ import { initChrome } from "./static/ui/chrome.js";
               x: ev.x1, y: ev.y1 - 1.05, text: "2× FLANK!", color: "#fbbf24",
               scale: 1.4, born: now, dur: 980,
             });
-            SFX.playFlankHit(ev.x1);
+            SFX.playFlankHit(ev.x1, { y: ev.y1 });
             pushTicker("2× FLANK", "REAR CRIT", "flank");
           } else if (!isFlank) {
-            SFX.playHit(ev.x1);
+            SFX.playHit(ev.x1, { y: ev.y1 });
           }
         } else if (hk === 6) {
           // Metallic helmet DINK!
@@ -2820,7 +4271,7 @@ import { initChrome } from "./static/ui/chrome.js";
           x: ev.x, y: ev.y - 0.85, text: "BREACH!", color: "#fdba74",
           scale: 1.08, born: now, dur: 760,
         });
-        SFX.playDoorBreach(ev.x);
+        SFX.playDoorBreach(ev.x, { y: ev.y });
         pushLog("▣ DOOR BREACHED!", "breach");
         pushTicker("BREACH", "DOOR SHATTERED", "breach");
       } else if (ev.kind === "flash_pop") {
@@ -2832,11 +4283,11 @@ import { initChrome } from "./static/ui/chrome.js";
           ["#ffffff", "#f8fafc", "#e0f2fe", "#fef9c3"],
           0.26, 260, "spark",
         );
-        SFX.playFlashPop(ev.x);
+        SFX.playFlashPop(ev.x, { y: ev.y });
         pushLog("☀ FLASHBANG POP!", "flash");
         pushTicker("FLASH", "CONCUSSION POP", "flash");
       } else if (ev.kind === "heal") {
-        SFX.playHeal(ev.x);
+        SFX.playHeal(ev.x, { y: ev.y });
         pushLog("✚ BUDDY FIELD-HEAL ACTIVE", "heal");
         pushTicker("HEAL", "FIELD MEDIC", "heal");
       } else if (ev.kind === "dmg") {
@@ -2848,7 +4299,7 @@ import { initChrome } from "./static/ui/chrome.js";
               x: ev.x, y: ev.y - 1.05, text: "2× FLANK!", color: "#fbbf24",
               scale: 1.4, born: now, dur: 980,
             });
-            SFX.playFlankHit(ev.x);
+            SFX.playFlankHit(ev.x, { y: ev.y });
             pushTicker("2× FLANK", `-${Math.round(ev.amount)} HP`, "flank");
           }
           pushLog(`⚡ 2× FLANK HIT (-${Math.round(ev.amount)} HP)`, "flank");
@@ -2861,7 +4312,7 @@ import { initChrome } from "./static/ui/chrome.js";
         }
       } else if (ev.kind === "kill") {
         addShake(0.30);
-        SFX.playBodyFall(ev.x);
+        SFX.playBodyFall(ev.x, { y: ev.y });
         deadMarkers.set(ev.id, {
           x: ev.x, y: ev.y, aim: ev.aim ?? 0,
           team: ev.team, role: ev.role ?? 1, weapon: ev.weapon ?? ev.role ?? 1,
@@ -2891,18 +4342,24 @@ import { initChrome } from "./static/ui/chrome.js";
           }
         }
       } else if (ev.kind === "smoke") {
-        SFX.playSmoke(ev.x);
+        SFX.playSmoke(ev.x, { y: ev.y });
       } else if (ev.kind === "ping") {
         SFX.playPing();
       } else if (ev.kind === "armed") {
         const sName = ev.site === 1 ? "SITE A" : "SITE B";
-        SFX.playArmed();
+        const sArr = ev.site === 1 ? frame.site_a : ev.site === 2 ? frame.site_b : null;
+        const sPos = Array.isArray(sArr) ? { x: sArr[0], y: sArr[1] } : null;
+        SFX.playArmed(sPos);
         pushLog(`◉ ${sName} ARMED — FUSE ACTIVE!`, "armed");
       } else if (ev.kind === "round_end") {
+        const sArr = frame.armed_site === 1 ? frame.site_a : frame.armed_site === 2 ? frame.site_b : null;
+        const sPos = Array.isArray(sArr) ? { x: sArr[0], y: sArr[1] } : null;
         // Reason 3 = charge detonated, 4 = defused: that sound first, then the sting.
-        if (ev.win_reason === 3) SFX.playExplosion();
-        else if (ev.win_reason === 4) SFX.playDefuse();
-        SFX.playRoundStinger(ev.winner, ev.win_reason === 3 ? 1.1 : ev.win_reason === 4 ? 0.9 : 0);
+        if (ev.win_reason === 3) SFX.playExplosion(sPos);
+        else if (ev.win_reason === 4) SFX.playDefuse(sPos);
+        const stingerDelay = ev.win_reason === 3 ? 1.1 : ev.win_reason === 4 ? 0.9 : 0;
+        if (humanState && humanState.active === true) SFX.playRoundStinger(ev.winner, stingerDelay, 0);
+        else SFX.playRoundStinger(ev.winner, stingerDelay);
         const wText = ev.winner === 1 ? "BLUE WINS" : ev.winner === 0 ? "RED WINS" : "DRAW";
         const rText = ev.win_reason === 1 ? "red eliminated" : ev.win_reason === 2 ? "blue eliminated" : (ev.win_reason_label || "").replace(/_/g, " ");
         pushLog(`★ ${wText} (${rText})`, "armed");
@@ -3388,6 +4845,7 @@ import { initChrome } from "./static/ui/chrome.js";
     if (!replayState.active) {
       if (liveReplayBuf.length === 0) return;
       replayState.active = true;
+      SFX.clearDropIn();
       replayState.frozenBuf = liveReplayBuf.slice();
       replayState.frozenMaps = new Map(mapTilesByVersion);
       replayState.frozenMarkers = liveReplayMarkers.slice();
@@ -3396,6 +4854,7 @@ import { initChrome } from "./static/ui/chrome.js";
       replayState.lastShownIdx = -1;
       cancelClutchSlowMo(true);
       clearRoundVfx();
+      SFX.setRoomToneActive(false);
       shakeState.amp = 0;
       shakeState.x3d = 0;
       shakeState.y3d = 0;
@@ -3830,6 +5289,8 @@ import { initChrome } from "./static/ui/chrome.js";
         max_armor: ca.max_armor ?? 0,
         has_helmet: Boolean(ca.has_helmet),
         crouched: Boolean(ca.crouched),
+        prone: Boolean(ca.prone),
+        posture_shift: Boolean(ca.posture_shift),
         vaulting: Boolean(ca.vaulting),
         blind_ticks: ca.blind_ticks ?? 0,
         healing_target: ca.healing_target ?? -1,
@@ -3978,6 +5439,8 @@ import { initChrome } from "./static/ui/chrome.js";
           diorama.render(interpFrame, renderState);
           // Ring buffer of diorama.render() CPU ms, read by window.__dioramaPerf().
           dioramaRenderMs[dioramaRenderIdx++ % dioramaRenderMs.length] = performance.now() - t0;
+          renderedDioramaFrameCount++;
+          renderedFrameCount++;
         } catch (_) {
           fallbackFromWebGL("WebGL render error — switched to 2D Radar");
         }
@@ -3989,6 +5452,10 @@ import { initChrome } from "./static/ui/chrome.js";
       }
     } else {
       render2DCanvas(now, displayFrame, agents, blueAgents, redAgents, humanAgentId, false);
+      if (displayFrame) {
+        rendered2DFrameCount++;
+        renderedFrameCount++;
+      }
     }
   }
 
@@ -4173,12 +5640,16 @@ import { initChrome } from "./static/ui/chrome.js";
 
     // ================ FULL 2D TACTICAL ARENA MODE ================
     // 2. Glowing Sites A & B with radial Arm/Defuse Progress Rings & Armed Fuse Countdown
+    // Absent plant_fuse_ticks indicates a pre-#115 recording that ran on the legacy 240t fuse.
+    const frameFuseTotal = (Number.isFinite(displayFrame.plant_fuse_ticks) && displayFrame.plant_fuse_ticks > 0)
+      ? displayFrame.plant_fuse_ticks
+      : LEGACY_FUSE_TICKS;
     drawSite(ctx, displayFrame.site_a, "A", displayFrame.site_a_prog || 0,
       displayFrame.armed_site === 1, displayFrame.defuse_prog || 0,
-      displayFrame.fuse_remaining || 0, tile, now);
+      displayFrame.fuse_remaining || 0, tile, now, frameFuseTotal);
     drawSite(ctx, displayFrame.site_b, "B", displayFrame.site_b_prog || 0,
       displayFrame.armed_site === 2, displayFrame.defuse_prog || 0,
-      displayFrame.fuse_remaining || 0, tile, now);
+      displayFrame.fuse_remaining || 0, tile, now, frameFuseTotal);
 
     // 3. Persistent Wall Scorch Decals & Brass Shell Casings (live only)
     if (!replayState.active) {
@@ -4762,7 +6233,7 @@ import { initChrome } from "./static/ui/chrome.js";
     c.restore();
   }
 
-  function drawSite(c, siteArr, label, prog, isArmed, defuseProg, fuseRem, tile, now) {
+  function drawSite(c, siteArr, label, prog, isArmed, defuseProg, fuseRem, tile, now, fuseTotal = LEGACY_FUSE_TICKS) {
     if (!siteArr || siteArr.length < 3) return;
     const cx = siteArr[0] * tile;
     const cy = siteArr[1] * tile;
@@ -4810,6 +6281,17 @@ import { initChrome } from "./static/ui/chrome.js";
       c.lineCap = "round";
       c.beginPath();
       c.arc(cx, cy, r * 0.84, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * clamp(prog, 0, 1));
+      c.stroke();
+    }
+
+    // Radial Fuse Remaining Ring (when armed, scaled by actual per-episode fuse length)
+    if (isArmed && fuseRem > 0) {
+      const fuseFrac = clamp(fuseRem / Math.max(1, fuseTotal || LEGACY_FUSE_TICKS), 0, 1);
+      c.strokeStyle = fuseFrac <= 0.25 ? "#ef4444" : "#f97316";
+      c.lineWidth = Math.max(2.5, dpr * 2.6);
+      c.lineCap = "round";
+      c.beginPath();
+      c.arc(cx, cy, r * 0.90, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * fuseFrac);
       c.stroke();
     }
 
@@ -5362,7 +6844,8 @@ import { initChrome } from "./static/ui/chrome.js";
     const cy = ag.y * tile;
     const isVaulting = Boolean(ag.vaulting);
     const isCrouched = Boolean(ag.crouched) && !isVaulting;
-    const stanceScale = isVaulting ? 1.22 : isCrouched ? 0.90 : 1.0;
+    const isProne = Boolean(ag.prone) && !isVaulting;
+    const stanceScale = isVaulting ? 1.22 : isProne ? 0.78 : isCrouched ? 0.90 : 1.0;
     const baseRad = Math.max(4.5, tile * 0.58);
     const rad = baseRad * stanceScale;
     const isBlue = ag.team === 1;
@@ -5676,11 +7159,12 @@ import { initChrome } from "./static/ui/chrome.js";
       c.fillText("RLD", cx, ty + th * 0.52);
     }
 
-    // Crisp CRCH micro-indicator below crouched operator
+    // Crisp CRCH / PRNE micro-indicator below a crouched or prone operator
     if (isCrouched) {
+      const postureTag = isProne ? "PRNE" : "CRCH";
       const tagFont = Math.max(7, Math.round(7.2 * dpr));
       c.font = `900 ${tagFont}px ui-monospace, monospace`;
-      const tw = c.measureText("CRCH").width + 5 * dpr;
+      const tw = c.measureText(postureTag).width + 5 * dpr;
       const th = tagFont + 3 * dpr;
       const ty = bottomTagY;
       c.fillStyle = "rgba(12, 18, 30, 0.88)";
@@ -5691,7 +7175,7 @@ import { initChrome } from "./static/ui/chrome.js";
       c.fillStyle = "#cbd5e1";
       c.textAlign = "center";
       c.textBaseline = "middle";
-      c.fillText("CRCH", cx, ty + th * 0.52);
+      c.fillText(postureTag, cx, ty + th * 0.52);
     }
 
     // Floating Mini HP + Kevlar Armor + Ballistic Shield + Stamina Bars above operator
@@ -5919,7 +7403,7 @@ import { initChrome } from "./static/ui/chrome.js";
       const textW = c.measureText(label).width;
       const pillW = Math.max(28 * dpr, textW + padL + padR);
       const baseRad = Math.max(4.5, tile * 0.58);
-      const stanceScale = ag.vaulting ? 1.22 : (ag.crouched ? 0.90 : 1.0);
+      const stanceScale = ag.vaulting ? 1.22 : (ag.prone ? 0.78 : (ag.crouched ? 0.90 : 1.0));
       const rad = baseRad * stanceScale;
 
       const rawX = ag.x * tile;
@@ -6118,6 +7602,7 @@ import { initChrome } from "./static/ui/chrome.js";
     if (rf & RULE_RICOCHET) ruleTags.push("RICOCHET");
     if (rf & RULE_FRIENDLY_FIRE) ruleTags.push("FRIENDLY FIRE");
     if (rf & RULE_TACTICAL_REALISM) ruleTags.push("REALISM");
+    if (rf & RULE_LEGACY_DEFUSE) ruleTags.push("LEGACY DEFUSE");
     if (ui.ruleChip) {
       if (ruleTags.length > 0) {
         ui.ruleChip.style.display = "inline-block";
@@ -6169,10 +7654,14 @@ import { initChrome } from "./static/ui/chrome.js";
           ui.humanShieldPill.style.display = "none";
         }
       }
+      // Prone and its 0.4-0.5 s shift come from the sim; crouch also covers the automatic cover-brace
+      const isProneNow = Boolean(hAg.prone) || humanState.prone;
       const isCrch = Boolean(hAg.crouched) || humanState.crouch;
       if (ui.humanCrouchKbd) {
-        ui.humanCrouchKbd.classList.toggle("active-stance", isCrch);
-        ui.humanCrouchKbd.textContent = isCrch ? "CROUCH" : "WALK";
+        ui.humanCrouchKbd.classList.toggle("active-stance", isProneNow || isCrch);
+        ui.humanCrouchKbd.textContent = hAg.posture_shift
+          ? (humanState.prone ? "GOING PRONE" : "GETTING UP")
+          : (isProneNow ? "PRONE" : (isCrch ? "CROUCH" : "WALK"));
       }
     }
 
@@ -6368,10 +7857,11 @@ import { initChrome } from "./static/ui/chrome.js";
       chrome.setDrawerOpen(false);
       if (!humanToastShown) {
         humanToastShown = true;
-        showToast("WASD Move · LMB Fire · Shift Sprint · C Crouch · Space Vault · E Util · Q Ping · R Reload · F Swap · ? Help", 4000);
+        showToast("WASD Move · LMB Fire · Shift Sprint · C Crouch · Z Prone · Space Vault · E Util · Q Ping · R Reload · F Swap · ? Help", 4000);
       }
       resizeArena();
     } else if (wasHuman && !humanState.active) {
+      SFX.clearDropIn();
       document.documentElement.classList.remove("human-mode");
       canvasFrame.classList.remove("pip-auto-min");
       if (drawerOpenBeforeHuman !== null) {
@@ -6394,6 +7884,10 @@ import { initChrome } from "./static/ui/chrome.js";
     if (ui.humanHud) ui.humanHud.classList.toggle("visible", humanState.active);
 
     // Unified Transport Play/Pause & Speed indicators
+    if (st.paused) {
+      SFX.stopFlashRing();
+      SFX.setRoomToneActive(false);
+    }
     if (ui.pauseBtn) {
       ui.pauseBtn.classList.toggle("active", !!st.paused);
       ui.pauseBtn.textContent = st.paused ? "▶ Resume" : "⏸ Pause";
@@ -6558,6 +8052,11 @@ import { initChrome } from "./static/ui/chrome.js";
         fetch("/api/state").then((r) => r.json()).then(applyStateUI).catch(() => {});
       }
     } else if (msg.type === "frame") {
+      // The tick restarts when a new round spawns everyone standing: drop the posture toggles with it,
+      // or the next input would send the old "prone" again and dive the operator at spawn.
+      if (currFrame && Number(msg.tick) < Number(currFrame.tick) && (humanState.crouch || humanState.prone)) {
+        setHumanPosture(false, false);
+      }
       prevFrame = currFrame;
       currFrame = msg;
       frameRecvMs = performance.now();
@@ -6590,7 +8089,10 @@ import { initChrome } from "./static/ui/chrome.js";
     sse.addEventListener("frame", (e) => handleIncomingMessage(JSON.parse(e.data)));
     sse.addEventListener("state", (e) => handleIncomingMessage(JSON.parse(e.data)));
     sse.addEventListener("coach", (e) => handleIncomingMessage(JSON.parse(e.data)));
-    sse.onerror = () => setConnStatus("RECONNECTING", false);
+    sse.onerror = () => {
+      SFX.stopFlashRing();
+      setConnStatus("RECONNECTING", false);
+    };
   }
 
   function connectTransport(wsAvailable) {
@@ -6618,6 +8120,7 @@ import { initChrome } from "./static/ui/chrome.js";
         }
       };
       ws.onclose = () => {
+        SFX.stopFlashRing();
         if (!opened) {
           ws = null;
           connectSSE();
@@ -6663,6 +8166,7 @@ import { initChrome } from "./static/ui/chrome.js";
       move_dir: computeMoveDir(),
       sprint: keys.has("ShiftLeft") || keys.has("ShiftRight"),
       crouch: humanState.crouch,
+      prone: humanState.prone,
       fire: humanState.fireDown,
       ...(humanState.hasMouse ? { mouse_x: humanState.mouseX, mouse_y: humanState.mouseY } : {}),
       ...(extra || {}),
@@ -6727,8 +8231,7 @@ import { initChrome } from "./static/ui/chrome.js";
         e.preventDefault();
         keys.clear();
         humanState.fireDown = false;
-        humanState.crouch = false;
-        if (ui.humanCrouchKbd) ui.humanCrouchKbd.classList.remove("active-stance");
+        setHumanPosture(false, false);
         postControl({ human_seat: -1 });
         return;
       }
@@ -6829,6 +8332,8 @@ import { initChrome } from "./static/ui/chrome.js";
       e.preventDefault();
       if (!keys.has(e.code)) {
         keys.add(e.code);
+        // Sprinting needs both feet: Shift gets a prone operator back up
+        if ((e.code === "ShiftLeft" || e.code === "ShiftRight") && humanState.prone) setHumanPosture(false, false);
         sendHumanInput(null, true);
       }
     } else if (e.code === "Space" && !e.repeat) {
@@ -6836,9 +8341,12 @@ import { initChrome } from "./static/ui/chrome.js";
       sendHumanInput({ vault: true }, true);
     } else if (e.code === "KeyC" && !e.repeat) {
       e.preventDefault();
-      humanState.crouch = !humanState.crouch;
-      ui.humanCrouchKbd.classList.toggle("active-stance", humanState.crouch);
-      sendHumanInput({ crouch: humanState.crouch }, true);
+      setHumanPosture(!humanState.crouch, false);
+      sendHumanInput(null, true);
+    } else if (e.code === "KeyZ" && !e.repeat) {
+      e.preventDefault();
+      setHumanPosture(false, !humanState.prone);
+      sendHumanInput(null, true);
     } else if (e.code === "KeyF" && !e.repeat) {
       e.preventDefault();
       sendHumanInput({ swap_weapon: true }, true);
@@ -6864,9 +8372,8 @@ import { initChrome } from "./static/ui/chrome.js";
     keys.clear();
     panState.active = false;
     humanState.fireDown = false;
-    humanState.crouch = false;
-    ui.humanCrouchKbd.classList.remove("active-stance");
-    if (humanState.active) sendHumanInput({ crouch: false }, true);
+    setHumanPosture(false, false);
+    if (humanState.active) sendHumanInput(null, true);
   });
 
   function updateMouseWorld(e) {
@@ -6896,6 +8403,17 @@ import { initChrome } from "./static/ui/chrome.js";
     sendHumanInput(null, false);
   });
 
+  function maybePlayImmediateDryClick() {
+    if (!humanState.active || !currFrame || !currFrame.agents) return;
+    const seat = typeof currFrame.human_seat === "number" ? currFrame.human_seat : 0;
+    if (seat < 0) return;
+    const reds = currFrame.agents.filter((a) => a.team === 0);
+    const hAg = reds[seat];
+    if (hAg && hAg.alive && (hAg.ammo ?? 0) <= 0) {
+      SFX.playDryClick();
+    }
+  }
+
   canvas.addEventListener("mousedown", (e) => {
     if (chrome.hasOpenOverlay()) return;
     if (renderMode === "2.5d") {
@@ -6924,6 +8442,7 @@ import { initChrome } from "./static/ui/chrome.js";
     e.preventDefault();
     updateMouseWorld(e);
     humanState.fireDown = true;
+    maybePlayImmediateDryClick();
     sendHumanInput({ fire: true, fire_tap: true }, true);
   });
 
@@ -6959,6 +8478,7 @@ import { initChrome } from "./static/ui/chrome.js";
         e.preventDefault();
         updateMouseWorld3D(e);
         humanState.fireDown = true;
+        maybePlayImmediateDryClick();
         sendHumanInput({ fire: true, fire_tap: true }, true);
       } else if (typeof diorama.screenToWorld === "function") {
         // Spectator click-to-follow on 2.5D diorama canvas (2.0m hit radius)
@@ -7090,11 +8610,7 @@ import { initChrome } from "./static/ui/chrome.js";
       if (e.detail > 0) ui.dropInTopPill.blur();
       keys.clear();
       humanState.fireDown = false;
-      humanState.crouch = false;
-      if (ui.humanCrouchKbd) {
-        ui.humanCrouchKbd.classList.remove("active-stance");
-        ui.humanCrouchKbd.textContent = "WALK";
-      }
+      setHumanPosture(false, false);
       postControl({ human_seat: -1 });
     });
   }
@@ -7245,8 +8761,7 @@ import { initChrome } from "./static/ui/chrome.js";
     } else {
       keys.clear();
       humanState.fireDown = false;
-      humanState.crouch = false;
-      ui.humanCrouchKbd.classList.remove("active-stance");
+      setHumanPosture(false, false);
     }
     postControl({ human_seat: nextSeat });
   });

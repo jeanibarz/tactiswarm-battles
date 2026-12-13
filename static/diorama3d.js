@@ -11,11 +11,11 @@
  *   (cos(aim), 0, sin(aim)) matching sim aim=0 (+X) and aim=+pi/2 (+Y / +Z).
  */
 import * as THREE from './vendor/three.module.min.js';
-import { OVERLAY_LAYER, WORLD_LAYER, pickQuality } from './diorama/common.js?v=8';
-import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=8';
-import { createVfx } from './diorama/vfx.js?v=8';
-import { createEnvironment } from './diorama/environment.js?v=8';
-import { createOperators } from './diorama/operators.js?v=8';
+import { OVERLAY_LAYER, WORLD_LAYER, pickQuality } from './diorama/common.js?v=9';
+import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=9';
+import { createVfx } from './diorama/vfx.js?v=9';
+import { createEnvironment } from './diorama/environment.js?v=9';
+import { createOperators } from './diorama/operators.js?v=9';
 
 // ================= TILE & RULE CONSTANTS =================
 const MAP_DEFAULT_W = 64;
@@ -33,6 +33,7 @@ const TILE_LOW_COVER = 7;
 const TILE_DOOR = 8;
 
 const RULE_PAPER_WALLS = 1 << 0;
+const LEGACY_FUSE_TICKS = 240;
 
 const WEAPON_SHORT = ['SG', 'AR', 'DMR'];
 const TIGHT_SPREAD_RAD = (3.0 * Math.PI) / 180.0;
@@ -540,6 +541,7 @@ export function createDiorama3D(canvas, opts = {}) {
   // Reused scratch buffers for per-frame visibility & lookups (ZERO allocations)
   const agentByIdSlot = new Array(32);
   const rigByIdSlot = new Array(32);
+  const _muzzlePos = new Float32Array(3);
   const honestObsBuf = new Array(16);
   let curHonestTeam = -1;
   let curObsCount = 0;
@@ -573,6 +575,26 @@ export function createDiorama3D(canvas, opts = {}) {
     getBubbleBaseY: (agentId) => {
       const rig = rigByIdSlot[agentId];
       return (rig && rig.hudSprite) ? rig.hudSprite.position.y : 1.75;
+    },
+    // World muzzle of the displayed operator standing at a tracer origin (same team, within
+    // about a tile), so flashes and tracers leave the barrel whatever the shooter's posture.
+    muzzleNear: (x, y, team, out) => {
+      const list = vfxCtx.agents;
+      if (!list) return false;
+      let best = 1.25 * 1.25;
+      let bestId = -1;
+      for (let i = 0; i < vfxCtx.nAgents; i++) {
+        const ag = list[i];
+        if (!ag.alive || ag.downed || (ag.team || 0) !== (team || 0)) continue;
+        const dx = ag.x - x;
+        const dy = ag.y - y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < best) {
+          best = d2;
+          bestId = ag.id ?? i;
+        }
+      }
+      return bestId >= 0 && ops.muzzleOf(bestId, out);
     },
   });
   const vfxCtx = {
@@ -769,8 +791,12 @@ export function createDiorama3D(canvas, opts = {}) {
     // 1. Sites A & B
     const siteAArmed = Boolean(frame.site_a_armed) || frame.armed_site === 1;
     const siteBArmed = Boolean(frame.site_b_armed) || frame.armed_site === 2;
-    env.updateSite(0, frame.site_a, frame.site_a_prog || 0, siteAArmed, frame.defuse_prog || 0, frame.fuse_remaining || 0, nowMs);
-    env.updateSite(1, frame.site_b, frame.site_b_prog || 0, siteBArmed, frame.defuse_prog || 0, frame.fuse_remaining || 0, nowMs);
+    // Absent plant_fuse_ticks indicates a pre-#115 recording (legacy 240t fuse).
+    const fuseTotal = (Number.isFinite(frame.plant_fuse_ticks) && frame.plant_fuse_ticks > 0)
+      ? frame.plant_fuse_ticks
+      : LEGACY_FUSE_TICKS;
+    env.updateSite(0, frame.site_a, frame.site_a_prog || 0, siteAArmed, frame.defuse_prog || 0, frame.fuse_remaining || 0, nowMs, fuseTotal);
+    env.updateSite(1, frame.site_b, frame.site_b_prog || 0, siteBArmed, frame.defuse_prog || 0, frame.fuse_remaining || 0, nowMs, fuseTotal);
     env.update(nowSec, camZoom);
 
     // Determine human-controlled operator
@@ -825,7 +851,9 @@ export function createDiorama3D(canvas, opts = {}) {
         const dist = Math.hypot(dx, dz);
         if (dist > 0.2) {
           humanLaser.visible = true;
-          humanLaser.position.set((humanAgent.x + mx) * 0.5, 0.85, (humanAgent.y + mz) * 0.5);
+          // the laser leaves at barrel height (lower when kneeling or prone)
+          const laserY = ops.muzzleOf(humanAgent.id ?? humanIdx, _muzzlePos) ? _muzzlePos[1] : 0.85;
+          humanLaser.position.set((humanAgent.x + mx) * 0.5, laserY, (humanAgent.y + mz) * 0.5);
           _v0.set(dx / dist, 0, dz / dist);
           _q0.setFromUnitVectors(_xAxis, _v0);
           humanLaser.quaternion.copy(_q0);
@@ -1024,6 +1052,7 @@ export function createDiorama3D(canvas, opts = {}) {
     canvas.removeEventListener('pointerleave', onCamPointerLeave);
     env.dispose();
     vfx.dispose();
+    ops.dispose();
     for (let i = 0; i < disposableGeoms.length; i++) {
       try { disposableGeoms[i].dispose(); } catch (_) {}
     }

@@ -16,17 +16,17 @@
  * clearStaticMapMeshes(), syncDoors() on breaches and update() / updateSite() per frame.
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, SUN_DIR, HDR, setOverlay, makeRng } from './common.js?v=8';
+import { PALETTE, SUN_DIR, HDR, setOverlay, makeRng } from './common.js?v=9';
 import {
   TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR, THIN_H, LOW_H, WALL_H,
   buildTileField, makeSunSampler, shadowTintFor, bakeFloor, createFloorDetailMaps,
   valueNoiseCanvas, cssHex,
-} from './env_bake.js?v=8';
+} from './env_bake.js?v=9';
 import {
   GeoBuilder, buildWallGeometry, doorIsHorizontal,
   createBoardConcreteTexture, createPlainConcreteTexture, createPlywoodTexture, createDoorLeafTexture,
   createThinCoverGeometry, createJerseyGeometry, createCrateStackGeometry,
-} from './env_walls.js?v=8';
+} from './env_walls.js?v=9';
 
 const POLICY_HZ = 20;
 const FRAME_W = 1.6; // flat engraved rim around the map
@@ -710,7 +710,7 @@ export function createEnvironment(opts) {
    * which: 0 = A, 1 = B. Colour and intensity only: nothing here toggles lights or
    * material flags, so arming a bomb never recompiles a shader.
    */
-  function updateSite(which, siteArr, prog, isArmed, defuseProg, fuseRem, nowMs) {
+  function updateSite(which, siteArr, prog, isArmed, defuseProg, fuseRem, nowMs, fuseTotal = 240) {
     const sv = sites[which];
     if (!siteArr || siteArr.length < 3) {
       sv.group.visible = false;
@@ -723,9 +723,10 @@ export function createEnvironment(opts) {
     sv.defuseArc.scale.set(r, 1, r);
 
     if (isArmed) {
-      // Beep faster as the fuse runs down.
-      const fuseSec = Math.max(0, (fuseRem || 0) / POLICY_HZ);
-      const rate = fuseSec < 5 ? 0.02 : fuseSec < 12 ? 0.012 : 0.007;
+      // Beep faster as the fuse runs down (scaled by actual per-episode fuse length).
+      const total = fuseTotal > 0 ? fuseTotal : 240;
+      const fuseFrac = clamp((fuseRem || 0) / total, 0, 1);
+      const rate = fuseFrac <= 0.25 ? 0.02 : fuseFrac <= 0.5 ? 0.012 : 0.007;
       const pulse = 0.5 + 0.5 * Math.sin(nowMs * rate);
       const sharp = pulse * pulse;
       sv.lensMat.color.copy(cHot).multiplyScalar(HDR.objective * (0.75 + 1.25 * sharp));

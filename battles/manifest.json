@@ -6,14 +6,14 @@
    "blue_label": "realism_r3_40m_s43_latest.pt (69.5% WR)",
    "red_label": "realism_r3_40m_s44_latest.pt (69.5% WR)",
    "best_model_side": "red",
-   "winner": "Red",
-   "win_reason": "red_eliminated",
-   "ticks": 379,
-   "kills_blue": 3,
-   "kills_red": 5,
-   "map_seed": 77,
+   "winner": "Blue",
+   "win_reason": "blue_eliminated",
+   "ticks": 418,
+   "kills_blue": 5,
+   "kills_red": 3,
+   "map_seed": 64,
    "preset_name": "Classic 5v5",
-   "excitement_score": 187.65
+   "excitement_score": 179.87
   },
   {
    "file": "01.json.gz",
@@ -22,40 +22,40 @@
    "best_model_side": "red",
    "winner": "Red",
    "win_reason": "red_eliminated",
-   "ticks": 456,
-   "kills_blue": 4,
+   "ticks": 336,
+   "kills_blue": 2,
    "kills_red": 5,
-   "map_seed": 23,
+   "map_seed": 77,
    "preset_name": "Classic 5v5",
-   "excitement_score": 186.65
+   "excitement_score": 167.29
   },
   {
    "file": "02.json.gz",
    "blue_label": "realism_r3_40m_s43_latest.pt (69.5% WR)",
    "red_label": "realism_r3_40m_s44_latest.pt (69.5% WR)",
    "best_model_side": "red",
-   "winner": "Red",
-   "win_reason": "red_eliminated",
-   "ticks": 344,
-   "kills_blue": 4,
-   "kills_red": 5,
-   "map_seed": 123,
+   "winner": "Blue",
+   "win_reason": "blue_eliminated",
+   "ticks": 348,
+   "kills_blue": 5,
+   "kills_red": 2,
+   "map_seed": 7,
    "preset_name": "Classic 5v5",
-   "excitement_score": 186.64
+   "excitement_score": 167.04
   },
   {
    "file": "03.json.gz",
    "blue_label": "realism_r3_40m_s44_latest.pt (69.5% WR)",
    "red_label": "realism_r3_40m_s43_latest.pt (69.5% WR)",
    "best_model_side": "blue",
-   "winner": "Blue",
-   "win_reason": "bomb_defused",
-   "ticks": 552,
-   "kills_blue": 4,
-   "kills_red": 4,
-   "map_seed": 123,
+   "winner": "Red",
+   "win_reason": "red_eliminated",
+   "ticks": 412,
+   "kills_blue": 3,
+   "kills_red": 5,
+   "map_seed": 11,
    "preset_name": "Classic 5v5",
-   "excitement_score": 191.47
+   "excitement_score": 191.43
   },
   {
    "file": "04.json.gz",
@@ -64,12 +64,12 @@
    "best_model_side": "blue",
    "winner": "Red",
    "win_reason": "red_eliminated",
-   "ticks": 435,
-   "kills_blue": 4,
+   "ticks": 503,
+   "kills_blue": 2,
    "kills_red": 5,
-   "map_seed": 101,
+   "map_seed": 55,
    "preset_name": "Classic 5v5",
-   "excitement_score": 188.13
+   "excitement_score": 176.87
   },
   {
    "file": "05.json.gz",
@@ -77,13 +77,13 @@
    "red_label": "realism_r3_40m_s43_latest.pt (69.5% WR)",
    "best_model_side": "blue",
    "winner": "Red",
-   "win_reason": "site_detonated",
-   "ticks": 563,
-   "kills_blue": 3,
-   "kills_red": 4,
-   "map_seed": 11,
+   "win_reason": "red_eliminated",
+   "ticks": 461,
+   "kills_blue": 2,
+   "kills_red": 5,
+   "map_seed": 42,
    "preset_name": "Classic 5v5",
-   "excitement_score": 187.53
+   "excitement_score": 166.35
   }
  ],
  "best_model": {

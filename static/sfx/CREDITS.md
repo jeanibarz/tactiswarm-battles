@@ -12,19 +12,39 @@ Machine-readable provenance: `sources.json`. To add or replace a sound, see
 | `bomb_beep.mp3` | [Setting Electronic Timer 1 Beep](https://freesound.org/people/Rudmer_Rotteveel/sounds/536422/) | Rudmer_Rotteveel | CC0 |
 | `bullet_impact.mp3` | [Bullets hitting Gore](https://freesound.org/s/452155/) | bananplyte | CC0 |
 | `carbine.mp3` | [AR15 - Single Shot](https://freesound.org/people/GeneralSigma/sounds/515322/) | GeneralSigma | CC0 |
+| `carbine_2.mp3` † | [AR15 Indoors (open windows)](https://freesound.org/people/modusmogulus/sounds/815698/) | modusmogulus | CC0 |
+| `carbine_3.mp3` † | [m4carbine_fire](https://freesound.org/people/db465/sounds/865985/) | db465 | CC0 |
 | `defuse.mp3` | [20131209_plug out_OlympusLS10_xy.wav](https://freesound.org/people/Soundscape_Leuphana/sounds/210313/) | Soundscape_Leuphana | CC0 |
 | `dmr.mp3` | [Rifle kaliber 6.5-55 compressed the spike by 12 dB.wav](https://freesound.org/people/straget/sounds/410552/) | straget | CC0 |
+| `dmr_2.mp3` † | [Sniper Shot](https://freesound.org/people/LeMudCrab/sounds/163460/) | LeMudCrab | CC0 |
+| `dmr_3.mp3` † | [Centerfire Rifle Gun Shot 02.wav](https://freesound.org/people/LilMati/sounds/483536/) | LilMati | CC0 |
 | `door_breach.mp3` | [Breaking through a wooden door.wav](https://freesound.org/people/ethanchase7744/sounds/441665/) | ethanchase7744 | CC0 |
 | `explosion.mp3` | [Explosion](https://freesound.org/people/FlashTrauma/sounds/398283/) | FlashTrauma | CC0 |
 | `flashbang.mp3` | [Flashbang](https://freesound.org/people/modusmogulus/sounds/737326/) | modusmogulus | CC0 |
+| `footstep_concrete_1.mp3` † | [ConcreteFootsteps.wav](https://freesound.org/people/JamGrif/sounds/554380/) | JamGrif | CC0 |
+| `footstep_concrete_2.mp3` † | [Hiking Boot Footsteps on Stone](https://freesound.org/people/Fission9/sounds/521590/) | Fission9 | CC0 |
+| `footstep_concrete_3.mp3` † | [concrete footsteps 1.wav](https://freesound.org/people/patchytherat/sounds/535052/) | patchytherat | CC0 |
+| `footstep_concrete_4.mp3` † | [Dry Footsteps Loop](https://freesound.org/people/qubodup/sounds/816017/) | qubodup | CC0 |
+| `footstep_gravel_1.mp3` † | [Footsteps_Boots_Gritty_Ground_(Gravel).wav](https://freesound.org/people/Nox_Sound/sounds/530589/) | Nox_Sound | CC0 |
+| `footstep_gravel_2.mp3` † | [Hiking Boot Footsteps on Gravel](https://freesound.org/people/Fission9/sounds/521588/) | Fission9 | CC0 |
+| `footstep_gravel_3.mp3` † | [wet gravel road_mixdown.wav](https://freesound.org/people/Amanda1004/sounds/449931/) | Amanda1004 | CC0 |
+| `footstep_gravel_4.mp3` † | [FX_003_footstep_gravel_l.wav](https://freesound.org/people/d00121058/sounds/390758/) | d00121058 | CC0 |
+| `grenade_bounce.mp3` † | [Empty metal can falling on mic](https://freesound.org/people/cb9382/sounds/875198/) | cb9382 | CC0 |
+| `grenade_pin.mp3` † | [Tire gauge pin ringing and clicks](https://freesound.org/people/AnthonyChan0/sounds/209645/) | AnthonyChan0 | CC0 |
 | `heal.mp3` | [Tape Bandages Rip](https://freesound.org/people/SecureSubset/sounds/800275/) | SecureSubset | CC0 |
 | `helmet_dink.mp3` | [Helmet clash](https://freesound.org/s/813397/) | Luisa_Sanchez | CC0 |
 | `ping.mp3` | [Walkie Talkie - Roger Beep](https://freesound.org/people/bruce965/sounds/321906/) | bruce965 | CC0 |
 | `reload.mp3` | [AK-47 Assault Rifle being unloaded and reloaded](https://freesound.org/people/ser%C3%B8ut%C5%8Dnin--depriv%C9%99d/sounds/674742/) | serøutōnin--deprivəd | CC0 |
 | `ricochet.mp3` | [Ricochet 2.wav](https://freesound.org/s/392975/) | morganpurkis | CC0 |
-| `round_stinger.mp3` | [Stage Clear](https://freesound.org/people/Qvantor/sounds/878611/) | Qvantor | CC0 |
+| `room_tone.mp3` † | [JM_AMB_Room Tone 01_MONO](https://freesound.org/people/Julien_Matthey/sounds/837886/) | Julien_Matthey | CC0 |
+| `round_draw.mp3` † | [Classic Glass Hit-C6](https://freesound.org/people/CAT-FOX_ALEX/sounds/865789/) | CAT-FOX_ALEX | CC0 |
+| `round_loss.mp3` † | [Game over sounds 1](https://freesound.org/people/afleetingspeck/sounds/232444/) | afleetingspeck | CC0 |
+| `round_start.mp3` † | [Countdown Start](https://freesound.org/people/stomachache/sounds/680825/) | stomachache | CC0 |
+| `round_win.mp3` † | [Stage Clear](https://freesound.org/people/Qvantor/sounds/878611/) | Qvantor | CC0 |
 | `shield_clang.mp3` | [Metallic Clang.aif](https://freesound.org/s/125404/) | jasonLON | CC0 |
 | `shotgun.mp3` | [Shotgun - Fire.wav](https://freesound.org/people/AbuNijmeh/sounds/318973/) | AbuNijmeh | CC0 |
+| `shotgun_2.mp3` † | [shotgun_fire](https://freesound.org/people/db465/sounds/865986/) | db465 | CC0 |
+| `shotgun_3.mp3` † | [Shotgun 001 - Single shot](https://freesound.org/people/pgi/sounds/257963/) | pgi | CC0 |
 | `shotgun_pump.mp3` | [SHOTGUN RACKING](https://freesound.org/people/avh9911/sounds/579508/) | avh9911 | CC0 |
 | `shotgun_shell.mp3` † | [Shotgun tube loading](https://freesound.org/people/ManniHW/sounds/884979/) | ManniHW | CC0 |
 | `smoke_grenade.mp3` | [Dropping a smoke bomb on the ground](https://freesound.org/people/pfranzen/sounds/583262/) | pfranzen | CC-BY-4.0 |

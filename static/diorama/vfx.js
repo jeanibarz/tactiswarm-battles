@@ -18,7 +18,7 @@
  * Coordinates: sim (x, y) -> three (x, height, y).
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, SUN_DIR, HDR, setOverlay } from './common.js?v=8';
+import { PALETTE, SUN_DIR, HDR, setOverlay } from './common.js?v=9';
 
 // ---- Particle kinds (per-instance float, branched on in the shader).
 const K_GLOW = 0; // camera-facing soft disc
@@ -36,7 +36,7 @@ const FLOOR_Y = 0.035;
 const TRACER_Y = 0.95;
 const SMOKE_TTL_TICKS = 160;
 const TICKS_PER_SEC = 20;
-const FUSE_TICKS = 240;
+const LEGACY_FUSE_TICKS = 240;
 
 const MAX_SMOKES = 12;
 const MAX_FLASH_CANISTERS = 8;
@@ -908,21 +908,20 @@ export function createVfx(deps) {
   let recentMuzzleCursor = 0;
   for (let i = 0; i < 8; i++) recentMuzzles[i * 3 + 2] = -1;
 
-  function muzzleFlash(x0, y0, ux, uz, weapon) {
-    const mx = x0 + ux * 0.9;
-    const mz = y0 + uz * 0.9;
+  // (mx, my, mz) is the muzzle itself, so the flash follows the shooter's posture.
+  function muzzleFlash(mx, my, mz, ux, uz, weapon) {
     const big = weapon === 0 ? 1.35 : weapon === 2 ? 1.15 : 1.0;
     const life = weapon === 0 ? 0.09 : 0.07;
-    emit(layerAdd, K_STAR, mx, 1.0, mz, 0, 0, 0, life, C.fireCore, HDR.fire, 1, 0.3 * big, 0.85 * big, 0, 0, Math.random(), 0, weapon === 0 ? 6 : 4, 0);
-    emit(layerAdd, K_CONE, mx - ux * 0.1, 1.0, mz - uz * 0.1, ux, 0, uz, life * 0.9, C.fireEdge, HDR.fire * 0.8, 1, 1.5 * big, 0.6 * big, 0, 0, Math.random(), 0, 0, 0);
-    emit(layerAdd, K_GLOW, mx, 1.0, mz, 0, 0, 0, life * 0.8, C.fireCore, HDR.fire, 1, 0.3 * big, 0.45 * big, 0, 0, 0, 0, 0, 0);
+    emit(layerAdd, K_STAR, mx, my, mz, 0, 0, 0, life, C.fireCore, HDR.fire, 1, 0.3 * big, 0.85 * big, 0, 0, Math.random(), 0, weapon === 0 ? 6 : 4, 0);
+    emit(layerAdd, K_CONE, mx - ux * 0.1, my, mz - uz * 0.1, ux, 0, uz, life * 0.9, C.fireEdge, HDR.fire * 0.8, 1, 1.5 * big, 0.6 * big, 0, 0, Math.random(), 0, 0, 0);
+    emit(layerAdd, K_GLOW, mx, my, mz, 0, 0, 0, life * 0.8, C.fireCore, HDR.fire, 1, 0.3 * big, 0.45 * big, 0, 0, 0, 0, 0, 0);
     // fake light spilled on the floor (replaces the muzzle PointLights)
     emit(layerAdd, K_POOL, mx, 0.045, mz, 0, 0, 0, 0.12, C.fireEdge, 0.5, 1, 2.6 * big, 3.0 * big, 0, 0, 0, 0, 0, 0);
     // powder wisp
-    emit(layerAlpha, K_PUFF, mx, 1.0, mz, ux * 1.2, 0.5, uz * 1.2, 0.55, C.powder, 0.8, 0.22, 0.12, 0.5, 0, 2.5, Math.random(), rnd(-1, 1), 0, 0.02);
+    emit(layerAlpha, K_PUFF, mx, my, mz, ux * 1.2, 0.5, uz * 1.2, 0.55, C.powder, 0.8, 0.22, 0.12, 0.5, 0, 2.5, Math.random(), rnd(-1, 1), 0, 0.02);
     // ejected casing: right-hand port, perpendicular to the barrel
     const side = rnd(1.5, 2.6);
-    emit(layerAlpha, K_CHIP, x0 + ux * 0.35, 1.0, y0 + uz * 0.35, -uz * side + ux * rnd(-0.4, 0.4), rnd(2.2, 3.4), ux * side + uz * rnd(-0.4, 0.4),
+    emit(layerAlpha, K_CHIP, mx - ux * 0.6, my, mz - uz * 0.6, -uz * side + ux * rnd(-0.4, 0.4), rnd(2.2, 3.4), ux * side + uz * rnd(-0.4, 0.4),
       2.4, weapon === 0 ? C.crimson : C.brass, weapon === 0 ? 0.55 : 0.85, 1, 0.04, 0.04, 15, 0, Math.random(), rnd(18, 34), weapon === 0 ? 2.6 : 2.2, 0);
   }
 
@@ -1006,6 +1005,7 @@ export function createVfx(deps) {
     }
   }
 
+  const _muzzle = new Float32Array(3);
   function spawnTracer(x0, y0, x1, y1, weapon, hitKind, team) {
     const dx = x1 - x0;
     const dz = y1 - y0;
@@ -1015,11 +1015,23 @@ export function createVfx(deps) {
     const uz = dz / len;
     const speed = weapon === 2 ? 260 : weapon === 0 ? 170 : 210;
     const travel = clamp(len / speed, 0.04, 0.32);
+    // The round leaves the shooter's real muzzle when a posed operator stands at the tracer
+    // origin (prone and kneeling shooters fire from low down); otherwise from chest height.
     const start = Math.min(0.9, len * 0.5);
-    const sx = x0 + ux * start;
-    const sz = y0 + uz * start;
-    const bx = dx - ux * start;
-    const bz = dz - uz * start;
+    let sx = x0 + ux * start;
+    let sy = TRACER_Y;
+    let sz = y0 + uz * start;
+    if (deps.muzzleNear && deps.muzzleNear(x0, y0, team, _muzzle)) {
+      const along = (_muzzle[0] - x0) * ux + (_muzzle[2] - y0) * uz;
+      if (along > 0 && along < len * 0.6) {
+        sx = _muzzle[0];
+        sy = _muzzle[1];
+        sz = _muzzle[2];
+      }
+    }
+    const bx = x1 - sx;
+    const by = TRACER_Y - sy;
+    const bz = y1 - sz;
 
     // Head colour keeps the hit-kind semantics; the tail carries the shooter's team.
     const head = hitKind === 8 ? C.powder : hitKind === 7 ? C.shield : hitKind === 6 ? C.silver : hitKind === 4 ? C.crimson : weapon === 0 ? C.fireEdge : C.fireCore;
@@ -1027,8 +1039,8 @@ export function createVfx(deps) {
     const headLen = weapon === 2 ? 3.4 : weapon === 0 ? 1.5 : 2.4;
     const tailLen = weapon === 2 ? 15 : weapon === 0 ? 5 : 9;
     const width = weapon === 2 ? 0.085 : weapon === 0 ? 0.055 : 0.07;
-    emit(layerAdd, K_BEAM, sx, TRACER_Y, sz, bx, 0, bz, travel + 0.3, tail, weapon === 0 ? 1.0 : 1.5, 1, width * 1.25, 0, travel, 0, 0, 0, tailLen, 0);
-    emit(layerAdd, K_BEAM, sx, TRACER_Y, sz, bx, 0, bz, travel + 0.03, head, HDR.tracer, 1, width, headLen, travel, 0, 0, 0, 0, 0);
+    emit(layerAdd, K_BEAM, sx, sy, sz, bx, by, bz, travel + 0.3, tail, weapon === 0 ? 1.0 : 1.5, 1, width * 1.25, 0, travel, 0, 0, 0, tailLen, 0);
+    emit(layerAdd, K_BEAM, sx, sy, sz, bx, by, bz, travel + 0.03, head, HDR.tracer, 1, width, headLen, travel, 0, 0, 0, 0, 0);
 
     // Muzzle end and impact end are fog-tested separately: seeing a shooter must not
     // reveal what the round hit behind a wall, and vice versa.
@@ -1044,7 +1056,7 @@ export function createVfx(deps) {
         const o = recentMuzzleCursor * 3;
         recentMuzzles[o] = x0; recentMuzzles[o + 1] = y0; recentMuzzles[o + 2] = curTick;
         recentMuzzleCursor = (recentMuzzleCursor + 1) % 8;
-        muzzleFlash(x0, y0, ux, uz, weapon);
+        muzzleFlash(sx, sy, sz, ux, uz, weapon);
       }
     }
     const hitsBody = hitKind === 3 || hitKind === 4 || hitKind === 6 || hitKind === 7;
@@ -1539,7 +1551,12 @@ export function createVfx(deps) {
       }
     }
     if (armed && !done && bombKnown) {
-      const fuse = clamp((frame.fuse_remaining || 0) / FUSE_TICKS, 0, 1);
+      // Absent plant_fuse_ticks indicates a pre-#115 recording (legacy 240t fuse);
+      // all live and newly recorded frames carry plant_fuse_ticks explicitly.
+      const fuseTotal = (Number.isFinite(frame.plant_fuse_ticks) && frame.plant_fuse_ticks > 0)
+        ? frame.plant_fuse_ticks
+        : LEGACY_FUSE_TICKS;
+      const fuse = clamp((frame.fuse_remaining || 0) / fuseTotal, 0, 1);
       const urgency = 1 - fuse;
       // Beep period shrinks from 1 s to 0.11 s as the fuse burns down.
       const period = 0.11 + 0.9 * fuse * fuse;
