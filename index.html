@@ -68,13 +68,13 @@
         <div class="popover-panel" id="fowPopover" role="menu" hidden>
           <div class="popover-title"><span>Fog of War</span><span>Keys 1–3</span></div>
           <button type="button" class="popover-item fow-opt active" data-view="xray" role="menuitemradio" aria-checked="true">
-            <span>X-Ray (All)</span><span class="item-key">1</span>
+            <span>X-Ray (All)</span><kbd class="item-key">1</kbd>
           </button>
           <button type="button" class="popover-item fow-opt blue-mode" data-view="blue" role="menuitemradio" aria-checked="false">
-            <span>Blue Honest</span><span class="item-key">2</span>
+            <span>Blue Honest</span><kbd class="item-key">2</kbd>
           </button>
           <button type="button" class="popover-item fow-opt red-mode" data-view="red" role="menuitemradio" aria-checked="false">
-            <span>Red Honest</span><span class="item-key">3</span>
+            <span>Red Honest</span><kbd class="item-key">3</kbd>
           </button>
         </div>
       </div>
@@ -82,10 +82,16 @@
       <!-- 3. Visual Layers Popover [Layers ▾] -->
       <div class="popover-wrap">
         <button type="button" class="topbar-btn" id="layersBtn" title="Visual Overlays &amp; Live FPS">
-          <span>Layers</span><span class="count-badge" id="layersCount">3</span><span class="caret">▾</span>
+          <span>Layers</span><span class="count-badge" id="layersCount">5</span><span class="caret">▾</span>
         </button>
         <div class="popover-panel" id="layersPopover" hidden>
           <div class="popover-title"><span>Visual Overlays</span></div>
+          <button type="button" class="popover-item on" id="nameplatesToggle" title="Toggle Operator Call-Sign Nameplates [N]" aria-pressed="true">
+            <span>Nameplates</span><span class="item-right"><kbd class="item-key">N</kbd><span class="item-state" data-state>ON</span></span>
+          </button>
+          <button type="button" class="popover-item on" id="captionsToggle" title="Toggle Broadcast Commentary Captions [C]" aria-pressed="true">
+            <span>Captions</span><span class="item-right"><kbd class="item-key">C</kbd><span class="item-state" data-state>ON</span></span>
+          </button>
           <button type="button" class="popover-item" id="ghostToggle" title="Toggle JEPA Belief Ghosts &amp; Memory Overlay" aria-pressed="false">
             <span>JEPA Ghosts</span><span class="item-state" data-state>OFF</span>
           </button>
@@ -93,7 +99,10 @@
             <span>Sound Rings</span><span class="item-state" data-state>OFF</span>
           </button>
           <button type="button" class="popover-item on" id="radioToggle" title="Toggle Tactical Radio Callout Bubbles [B]" aria-pressed="true">
-            <span>Radio Bubbles</span><span class="item-key">B</span>
+            <span>Radio Bubbles</span><span class="item-right"><kbd class="item-key">B</kbd><span class="item-state" data-state>ON</span></span>
+          </button>
+          <button type="button" class="popover-item on" id="gaugesToggle" title="Toggle Broadcast Gauges &amp; Win Probability HUD [G]" aria-pressed="true">
+            <span>Broadcast Gauges</span><span class="item-right"><kbd class="item-key">G</kbd><span class="item-state" data-state>ON</span></span>
           </button>
           <button type="button" class="popover-item shake-on" id="shakeToggle" title="Toggle Damped Micro-Shake" aria-pressed="true">
             <span>Camera Shake</span><span class="item-state" data-state>ON</span>
@@ -101,7 +110,19 @@
           <button type="button" class="popover-item on" id="pipToggle" title="Toggle 2D PiP Minimap in 2.5D mode" aria-pressed="true">
             <span>2D PiP Minimap</span><span class="item-state" data-state>ON</span>
           </button>
+          <button type="button" class="popover-item" id="perfHudToggle" title="Toggle Live FPS / Render / Sim / Infer Telemetry Strip" aria-pressed="false">
+            <span>Perf HUD</span><span class="item-state" data-state>OFF</span>
+          </button>
           <div class="popover-sep"></div>
+          <div class="popover-quality-row" id="qualityRow">
+            <span>Quality <span class="popover-mode-tag">2.5D</span></span>
+            <div class="quality-seg" id="qualitySeg" role="group" aria-label="2.5D Graphics Quality">
+              <button type="button" class="quality-btn active" data-quality="auto" title="Auto-detect graphics tier">Auto</button>
+              <button type="button" class="quality-btn" data-quality="high" title="High FX (HDR bloom + shadows)">High</button>
+              <button type="button" class="quality-btn" data-quality="medium" title="Medium FX">Med</button>
+              <button type="button" class="quality-btn" data-quality="low" title="Fast Inspect (Low FX: no shadows or HDR post)">Low</button>
+            </div>
+          </div>
           <div class="popover-fps-row">
             <span>Frame Rate</span>
             <span class="fps-badge" id="fpsBadge">60 FPS</span>
@@ -151,24 +172,106 @@
 
       <div class="arena-meta">
         <span class="meta-chip accent" id="ruleChip" style="display:none">PAPER WALLS</span>
+        <div class="perf-hud" id="perfHud" hidden aria-live="off">
+          <span>FPS <b id="perfFps">--</b></span>
+          <span>RND <b id="perfRender">--</b></span>
+          <span>SIM <b id="perfSim">--</b></span>
+          <span>INF <b id="perfInfer">--</b></span>
+          <span id="perfTier">AUTO</span>
+        </div>
+        <section class="broadcast-gauges" id="broadcastGauges" aria-label="Broadcast gauges" hidden>
+          <div class="bg-wp-row">
+            <span class="bg-wp-pct blue" id="bgWpBluePct">50%</span>
+            <div class="bg-wp-bar" aria-label="Win probability bar">
+              <div class="bg-wp-fill blue" id="bgWpBlueFill" style="width:50%"></div>
+              <div class="bg-wp-fill red" id="bgWpRedFill" style="width:50%"></div>
+              <span class="bg-wp-mid" aria-hidden="true"></span>
+            </div>
+            <span class="bg-wp-pct red" id="bgWpRedPct">50%</span>
+            <span class="bg-wp-src" id="bgWpSource" title="Heuristic win-probability model">WP</span>
+            <button type="button" class="bg-hide-btn" id="bgHideBtn" title="Hide broadcast gauges [G]" aria-label="Hide broadcast gauges">×</button>
+          </div>
+          <div class="bg-teams-row">
+            <div class="bg-team blue">
+              <div class="bg-team-top">
+                <span class="bg-pips" id="bgBluePips"></span>
+                <span class="bg-status" id="bgBlueStatus" hidden></span>
+              </div>
+              <div class="bg-bars">
+                <div class="bg-metric" title="Blue effective HP (HP + armor + shield)">
+                  <span class="bg-mlbl">HP</span>
+                  <span class="bg-mtrack"><span class="bg-mfill hp blue" id="bgBlueHpFill" style="width:100%"></span></span>
+                  <span class="bg-mval" id="bgBlueHpVal">--</span>
+                </div>
+                <div class="bg-metric" title="Blue ammo reserve">
+                  <span class="bg-mlbl">AM</span>
+                  <span class="bg-mtrack"><span class="bg-mfill ammo blue" id="bgBlueAmmoFill" style="width:100%"></span></span>
+                  <span class="bg-mval" id="bgBlueAmmoVal">--</span>
+                </div>
+                <div class="bg-metric" title="Blue utility remaining (flashes + smokes)">
+                  <span class="bg-mlbl">UT</span>
+                  <span class="bg-mtrack"><span class="bg-mfill util blue" id="bgBlueUtilFill" style="width:100%"></span></span>
+                  <span class="bg-mval" id="bgBlueUtilVal">--</span>
+                </div>
+              </div>
+            </div>
+            <div class="bg-team red">
+              <div class="bg-team-top">
+                <span class="bg-status" id="bgRedStatus" hidden></span>
+                <span class="bg-pips" id="bgRedPips"></span>
+              </div>
+              <div class="bg-bars">
+                <div class="bg-metric" title="Red effective HP (HP + armor + shield)">
+                  <span class="bg-mlbl">HP</span>
+                  <span class="bg-mtrack"><span class="bg-mfill hp red" id="bgRedHpFill" style="width:100%"></span></span>
+                  <span class="bg-mval" id="bgRedHpVal">--</span>
+                </div>
+                <div class="bg-metric" title="Red ammo reserve">
+                  <span class="bg-mlbl">AM</span>
+                  <span class="bg-mtrack"><span class="bg-mfill ammo red" id="bgRedAmmoFill" style="width:100%"></span></span>
+                  <span class="bg-mval" id="bgRedAmmoVal">--</span>
+                </div>
+                <div class="bg-metric" title="Red utility remaining (flashes + smokes)">
+                  <span class="bg-mlbl">UT</span>
+                  <span class="bg-mtrack"><span class="bg-mfill util red" id="bgRedUtilFill" style="width:100%"></span></span>
+                  <span class="bg-mval" id="bgRedUtilVal">--</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="bg-curve-wrap" id="bgCurveWrap" aria-label="Round win probability curve"></div>
+        </section>
+        <div class="defuse-margin-pill" id="defuseMarginPill" role="status" aria-live="off" hidden>
+          <span class="dm-site" id="dmSite">SITE A</span>
+          <span class="dm-status" id="dmStatus">SAFE</span>
+          <span class="dm-times" id="dmTimes">FUSE 0.0s · DEF 0.0s</span>
+        </div>
       </div>
 
       <button type="button" class="floating-follow-chip" id="floatingFollowChip" hidden title="Click to stop following [Esc]">FOLLOWING B1 ×</button>
 
-      <div class="event-ticker" id="eventTicker"></div>
+      <div class="arena-top-right" id="arenaTopRight">
+        <div class="kill-feed" id="killFeed" role="log" aria-live="off" aria-label="Kill feed"></div>
+        <div class="event-ticker" id="eventTicker"></div>
+      </div>
 
       <div class="round-banner" id="roundBanner" aria-live="polite">
         <div class="round-banner-title" id="roundBannerTitle">BLUE VICTORY</div>
         <div class="round-banner-sub" id="roundBannerSub">SITE A DETONATED</div>
+        <div class="round-end-card" id="roundEndCard" hidden></div>
       </div>
+
+      <div class="caption-overlay" id="captionOverlay" role="region" aria-live="polite" aria-label="Broadcast commentary captions" hidden></div>
 
       <div class="human-hud" id="humanHud">
         <div class="human-hud-dock">
+          <span class="human-hp-pill" id="humanHpPill">HP <b id="humanHp">100</b><span class="human-hp-bar"><span class="human-hp-fill" id="humanHpFill"></span></span></span>
           <span class="human-ammo-pill" id="humanAmmoPill"><b id="humanWeapon">SG</b> · <span id="humanAmmoText"><b id="humanAmmo">8/8</b></span></span>
           <span class="human-armor-pill" id="humanArmorPill">A<b id="humanArmor">60</b> · <b id="humanHelmet">HLM</b></span>
           <span class="human-shield-pill" id="humanShieldPill" style="display:none">SHD <b id="humanShield">80/80</b> · <b id="humanShieldState">UP</b></span>
           <span class="human-util-pill"><b id="humanUtilLabel">Flash</b> ×<b id="humanSmokes">2</b></span>
           <span class="human-stance-pill" id="humanCrouchKbd">WALK</span>
+          <span class="human-kia-note" id="humanKiaNote" hidden>SPECTATING · NEXT ROUND OR ESC</span>
           <button type="button" class="human-help-btn" id="humanHudHelpBtn" aria-label="Controls and Shortcuts" title="Controls &amp; Shortcuts [?]">?</button>
         </div>
       </div>
@@ -212,16 +315,23 @@
           </button>
         </div>
       </div>
-      <button type="button" class="replay-btn" id="resetBtn" title="Reset Round">↺</button>
-      <button type="button" class="replay-btn" id="newSeedBtn" title="New Random Seed">🎲</button>
+      <button type="button" class="replay-btn" id="resetBtn" aria-label="Reset Round" title="Reset Round">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+      </button>
+      <button type="button" class="replay-btn" id="newSeedBtn" aria-label="New Random Seed" title="New Random Seed">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor"/></svg>
+      </button>
     </div>
 
     <!-- Mobile Quick-Action Bar (< 900px, >= 40px touch targets) -->
     <div class="mobile-action-bar" id="mobileActionBar" role="toolbar" aria-label="Mobile Quick Actions">
       <button type="button" class="mob-btn" id="mobileViewBtn" aria-label="Switch 2D and 2.5D View">2.5D</button>
       <button type="button" class="mob-btn" id="mobileFowBtn" aria-label="Fog of War">FOW</button>
-      <button type="button" class="mob-btn" id="mobileLayersBtn" aria-label="Visual Layers">Layers <span class="count-badge" id="mobileLayersCount">3</span></button>
-      <button type="button" class="mob-btn sfx-on" id="mobileAudioBtn" aria-label="Toggle Sound">🔊</button>
+      <button type="button" class="mob-btn" id="mobileLayersBtn" aria-label="Visual Layers">Layers <span class="count-badge" id="mobileLayersCount">5</span></button>
+      <button type="button" class="mob-btn sfx-on" id="mobileAudioBtn" aria-label="Toggle Sound" aria-pressed="true">
+        <svg class="icon-sfx-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+        <svg class="icon-sfx-off" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+      </button>
       <div class="mob-stepper" data-showcase-only>
         <button type="button" id="mobilePrevBtn" data-showcase-prev aria-label="Previous battle">◀</button>
         <span id="mobileShowcaseIdx">1/1</span>
@@ -288,6 +398,14 @@
               <button type="button" class="mini-icon-btn" id="rosterToggleBtn" title="Collapse / Expand Squad Roster">▾</button>
             </div>
           </div>
+          <div class="roster-summary" id="rosterSummary" title="Total alive squad HP comparison (Blue vs Red)">
+            <span class="sum-blue" id="rosterBlueHp">500 HP</span>
+            <div class="roster-summary-track">
+              <div class="roster-summary-fill-blue" id="rosterBlueBar" style="width:50%"></div>
+              <div class="roster-summary-fill-red" id="rosterRedBar" style="width:50%"></div>
+            </div>
+            <span class="sum-red" id="rosterRedHp">500 HP</span>
+          </div>
           <div class="roster-grid" id="rosterBody">
             <div class="roster-col" id="rosterBlueCol"></div>
             <div class="roster-col" id="rosterRedCol"></div>
@@ -297,20 +415,20 @@
         <!-- Objective Progress -->
         <div class="section">
           <div style="display:flex;flex-direction:column;gap:5px;">
-            <div class="prog-row">
-              <span>SITE A</span>
+            <div class="prog-row is-idle" id="rowSiteA">
+              <span class="prog-label"><span class="prog-badge">A</span>SITE</span>
               <div class="prog-track"><div class="prog-fill site" id="barSiteA"></div></div>
-              <span id="pctSiteA" style="text-align:right">0%</span>
+              <span class="prog-val" id="pctSiteA">0%</span>
             </div>
-            <div class="prog-row">
-              <span>SITE B</span>
+            <div class="prog-row is-idle" id="rowSiteB">
+              <span class="prog-label"><span class="prog-badge">B</span>SITE</span>
               <div class="prog-track"><div class="prog-fill site" id="barSiteB"></div></div>
-              <span id="pctSiteB" style="text-align:right">0%</span>
+              <span class="prog-val" id="pctSiteB">0%</span>
             </div>
-            <div class="prog-row">
-              <span>DEFUSE</span>
+            <div class="prog-row is-idle" id="rowDefuse">
+              <span class="prog-label"><span class="prog-badge defuse">DF</span>DEF</span>
               <div class="prog-track"><div class="prog-fill defuse" id="barDefuse"></div></div>
-              <span id="pctDefuse" style="text-align:right">0%</span>
+              <span class="prog-val" id="pctDefuse">0%</span>
             </div>
           </div>
         </div>
@@ -333,7 +451,7 @@
         <div class="section" data-live-only>
           <div class="section-head">
             <span>Squad Controllers</span>
-            <button type="button" class="mini-icon-btn" id="refreshCkptBtn" title="Rescan runs/ for .pt checkpoints">↻ Scan .pt</button>
+            <button type="button" class="mini-icon-btn" id="refreshCkptBtn" title="Rescan runs/ for .pt checkpoints"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7"/><path d="M13.5 2.5v3h-3"/></svg><span>Scan .pt</span></button>
           </div>
           <div class="select-grid">
             <div class="field">
@@ -351,7 +469,7 @@
         <div class="section" id="mapSection" data-live-only>
           <div class="section-head">
             <span>Tactical Maps <span id="mapPoolBadge" style="color:var(--blue);font-weight:700">· 10 SMALL</span></span>
-            <button type="button" class="mini-icon-btn" id="randomMapBtn" title="Switch to a random tactical map">🎲 Random</button>
+            <button type="button" class="mini-icon-btn" id="randomMapBtn" title="Switch to a random tactical map"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2.2"/><circle cx="5.4" cy="5.4" r="0.9" fill="currentColor" stroke="none"/><circle cx="10.6" cy="5.4" r="0.9" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="0.9" fill="currentColor" stroke="none"/><circle cx="5.4" cy="10.6" r="0.9" fill="currentColor" stroke="none"/><circle cx="10.6" cy="10.6" r="0.9" fill="currentColor" stroke="none"/></svg><span>Random</span></button>
           </div>
           <div class="map-grid" id="mapGrid"></div>
           <div class="map-desc" id="mapDesc">
@@ -389,12 +507,17 @@
             <button type="button" class="coach-chip" data-directive="Hold tight crossfire">Hold tight crossfire</button>
           </div>
           <div class="coach-input-row">
-            <input id="coachInput" type="text" maxlength="96" placeholder="Directive (e.g. Flank B, no flash)..." autocomplete="off" />
+            <input id="coachInput" type="text" maxlength="96" placeholder="e.g. Flank B, no flash" autocomplete="off" />
             <button type="button" class="coach-send-btn" id="coachSendBtn">Send</button>
             <button type="button" class="coach-reset-btn" id="coachResetBtn" title="Clear directive">×</button>
           </div>
           <div class="coach-active-row" id="coachActiveText">NO DIRECTIVE (DEFAULT)</div>
           <div class="coach-axes" id="coachAxes">
+            <div class="coach-axis-scale" aria-hidden="true">
+              <span></span>
+              <div class="coach-axis-scale-ticks"><span>-1.0</span><span>0</span><span>+1.0</span></div>
+              <span></span>
+            </div>
             <div class="coach-axis-row">
               <span class="coach-axis-lbl">AGGR</span>
               <div class="coach-axis-track"><span class="coach-axis-zero"></span><div class="coach-axis-fill" id="coachBarAggr"></div></div>
@@ -422,59 +545,75 @@
         <!-- Live Anti-Collapse Telemetry -->
         <div class="section">
           <div class="section-head">
-            <span>Anti-Collapse Telemetry</span>
+            <span>Tactical Telemetry</span>
             <span id="accBadge">ACC 0%</span>
           </div>
           <div class="telem-grid">
-            <div class="telem-tile">
+            <div class="telem-tile is-zero">
               <div class="telem-val cyan" id="tSmokes">0</div>
               <div class="telem-lbl">Smokes</div>
             </div>
-            <div class="telem-tile">
+            <div class="telem-tile is-zero">
               <div class="telem-val green" id="tSmokeBlocks">0</div>
               <div class="telem-lbl">LOS Blocks</div>
             </div>
-            <div class="telem-tile">
+            <div class="telem-tile is-zero">
               <div class="telem-val amber" id="tFlanks">0</div>
               <div class="telem-lbl">2× Flanks</div>
             </div>
-            <div class="telem-tile">
+            <div class="telem-tile is-zero">
               <div class="telem-val" id="tCrossfire">0</div>
               <div class="telem-lbl">Crossfires</div>
             </div>
-            <div class="telem-tile">
+            <div class="telem-tile is-zero">
               <div class="telem-val red" id="tSuppAssists">0</div>
               <div class="telem-lbl">Supp Assists</div>
             </div>
-            <div class="telem-tile">
+            <div class="telem-tile is-zero">
               <div class="telem-val cyan"><span id="tCoverBlocks">0</span><span style="color:var(--text-dim);font-size:11px">/</span><span id="tShieldBlocks">0</span></div>
               <div class="telem-lbl">Cover / Shld</div>
             </div>
-            <div class="telem-tile">
+            <div class="telem-tile is-zero">
               <div class="telem-val" id="tPings">0</div>
               <div class="telem-lbl">Pings</div>
             </div>
-            <div class="telem-tile">
-              <div class="telem-val" id="tKills">0-0</div>
+            <div class="telem-tile is-zero">
+              <div class="telem-val" id="tKills"><span id="tKillsBlue" class="k-blue">0</span><span class="k-sep">-</span><span id="tKillsRed" class="k-red">0</span></div>
               <div class="telem-lbl">Kills B-R</div>
             </div>
-            <div class="telem-tile">
+            <div class="telem-tile is-zero">
               <div class="telem-val amber" id="tDoors">0</div>
               <div class="telem-lbl">Breaches</div>
             </div>
-            <div class="telem-tile">
+            <div class="telem-tile is-zero">
               <div class="telem-val" id="tFlashes">0</div>
               <div class="telem-lbl">Flashes</div>
             </div>
-            <div class="telem-tile">
+            <div class="telem-tile is-zero">
               <div class="telem-val cyan" id="tDinks">0</div>
               <div class="telem-lbl">Dinks</div>
             </div>
-            <div class="telem-tile">
+            <div class="telem-tile is-zero">
               <div class="telem-val green" id="tHealed">0</div>
               <div class="telem-lbl">HP Healed</div>
             </div>
           </div>
+        </div>
+
+        <!-- Live-Only Commentary Captions & Flywheel Ratings Export -->
+        <div class="section" id="commentarySection" data-live-only>
+          <div class="section-head">
+            <span>COMMENTARY RATINGS</span>
+            <span id="commentaryLinesBadge" style="color:var(--text-dim)">0 LINES</span>
+          </div>
+          <div class="commentary-ratings-summary" id="commentaryRatingsSummary">0 rated · 0 up · 0 down</div>
+          <div class="commentary-ratings-btns">
+            <button type="button" class="mini-icon-btn" id="loadCommentaryBtn" title="Load a local commentary.json file for playback &amp; rating">Load JSON…</button>
+            <button type="button" class="mini-icon-btn" id="exportRatingsBtn" title="Export local thumbs up/down ratings to a JSONL file for the training flywheel">Export JSONL</button>
+            <button type="button" class="mini-icon-btn" id="clearRatingsBtn" title="Clear locally stored commentary ratings">Clear</button>
+            <input type="file" id="commentaryFileInput" accept=".json,application/json" hidden />
+          </div>
+          <div class="commentary-ratings-status" id="commentaryRatingsStatus"></div>
         </div>
       </div>
     </div>
@@ -496,7 +635,10 @@
           <li><span>Toggle Inspector Panel</span><span class="kbd">I</span></li>
           <li><span>Mute / Enable Audio</span><span class="kbd">M</span></li>
           <li><span>Fog-of-War (X-Ray / Blue / Red)</span><span><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span></span></li>
+          <li><span>Operator Nameplates</span><span class="kbd">N</span></li>
+          <li><span>Commentary Captions</span><span class="kbd">C</span></li>
           <li><span>Radio Callout Bubbles</span><span class="kbd">B</span></li>
+          <li><span>Toggle Broadcast Gauges</span><span class="kbd">G</span></li>
           <li><span>Play / Pause (Spectator)</span><span class="kbd">Space</span></li>
           <li><span>Step ±1 Frame (±1s w/ Shift)</span><span><span class="kbd">[</span> <span class="kbd">]</span></span></li>
           <li><span>Jump Prev / Next Event Marker</span><span><span class="kbd">Alt</span>+<span class="kbd">←</span> <span class="kbd">→</span></span></li>
@@ -529,6 +671,44 @@
 
 <script type="module">
 import { initChrome } from "./static/ui/chrome.js";
+import { loadCallsigns } from "./static/broadcast/callsigns.js";
+import {
+  buildKillFeedEntries,
+  extractKillFeedEventsFromFrames,
+  renderKillFeed,
+  resolveKillFeedTargetAgentIds,
+  selectVisibleKillFeed,
+} from "./static/broadcast/killfeed.js";
+import {
+  DEFAULT_TAP_PULSE_MS,
+  buildVisibleNameplates,
+  computePulsedAgents,
+  resolveNameplateLayout,
+  resolveLabelTier,
+  planQuietLabel,
+} from "./static/broadcast/nameplates.js";
+import {
+  extractStateSummary,
+  loadWinProbModel,
+  predictFrameWinProb,
+} from "./static/broadcast/win_prob.js";
+import {
+  buildRoundAnalytics,
+  renderEndOfRoundCard,
+  renderGaugesHud,
+} from "./static/broadcast/gauges.js";
+import {
+  computeReplayClockSeconds,
+  formatRatingsJsonl,
+  loadRatings,
+  normalizeCommentaryDoc,
+  ratingKey,
+  renderCaptionOverlay,
+  saveRatings,
+  selectActiveCaption,
+  setLineRating,
+  summarizeRatings,
+} from "./static/broadcast/captions.js";
 (() => {
   "use strict";
 
@@ -553,6 +733,8 @@ import { initChrome } from "./static/ui/chrome.js";
   const RULE_FRIENDLY_FIRE = 1 << 4;
   const RULE_TACTICAL_REALISM = 1 << 12;
   const RULE_LEGACY_DEFUSE = 1 << 17;
+  const RULE_HE_GRENADES = 1 << 23;
+  const TS_HE_WARN_TICKS = 15;
   const LEGACY_FUSE_TICKS = 240;
 
   const ROLE_GLYPH = ["B", "S", "R"]; // Breacher, Smoker, Scout(Recon)
@@ -585,11 +767,26 @@ import { initChrome } from "./static/ui/chrome.js";
     roundPhase: document.getElementById("roundPhase"),
     btnMode2D: document.getElementById("btnMode2D"),
     btnMode25D: document.getElementById("btnMode25D"),
+    nameplatesToggle: document.getElementById("nameplatesToggle"),
+    captionsToggle: document.getElementById("captionsToggle"),
     ghostToggle: document.getElementById("ghostToggle"),
     ringsToggle: document.getElementById("ringsToggle"),
     radioToggle: document.getElementById("radioToggle"),
+    gaugesToggle: document.getElementById("gaugesToggle"),
     shakeToggle: document.getElementById("shakeToggle"),
     pipToggle: document.getElementById("pipToggle"),
+    perfHudToggle: document.getElementById("perfHudToggle"),
+    qualitySeg: document.getElementById("qualitySeg"),
+    perfHud: document.getElementById("perfHud"),
+    perfFps: document.getElementById("perfFps"),
+    perfRender: document.getElementById("perfRender"),
+    perfSim: document.getElementById("perfSim"),
+    perfInfer: document.getElementById("perfInfer"),
+    perfTier: document.getElementById("perfTier"),
+    rosterBlueHp: document.getElementById("rosterBlueHp"),
+    rosterRedHp: document.getElementById("rosterRedHp"),
+    rosterBlueBar: document.getElementById("rosterBlueBar"),
+    rosterRedBar: document.getElementById("rosterRedBar"),
     sfxToggle: document.getElementById("sfxToggle"),
     sfxVolume: document.getElementById("sfxVolume"),
     sfxVolumeVal: document.getElementById("sfxVolumeVal"),
@@ -611,13 +808,56 @@ import { initChrome } from "./static/ui/chrome.js";
     presetChip: document.getElementById("presetChip"),
     seedChip: document.getElementById("seedChip"),
     ruleChip: document.getElementById("ruleChip"),
+    killFeed: document.getElementById("killFeed"),
+    captionOverlay: document.getElementById("captionOverlay"),
+    commentaryLinesBadge: document.getElementById("commentaryLinesBadge"),
+    commentaryRatingsSummary: document.getElementById("commentaryRatingsSummary"),
+    commentaryRatingsStatus: document.getElementById("commentaryRatingsStatus"),
+    loadCommentaryBtn: document.getElementById("loadCommentaryBtn"),
+    commentaryFileInput: document.getElementById("commentaryFileInput"),
+    exportRatingsBtn: document.getElementById("exportRatingsBtn"),
+    clearRatingsBtn: document.getElementById("clearRatingsBtn"),
     eventTicker: document.getElementById("eventTicker"),
     viewerToast: document.getElementById("viewerToast"),
     pipBadge: document.getElementById("pipBadge"),
     roundBanner: document.getElementById("roundBanner"),
     roundBannerTitle: document.getElementById("roundBannerTitle"),
     roundBannerSub: document.getElementById("roundBannerSub"),
+    roundEndCard: document.getElementById("roundEndCard"),
+    gauges: {
+      root: document.getElementById("broadcastGauges"),
+      hideBtn: document.getElementById("bgHideBtn"),
+      wpBluePct: document.getElementById("bgWpBluePct"),
+      wpRedPct: document.getElementById("bgWpRedPct"),
+      wpBlueFill: document.getElementById("bgWpBlueFill"),
+      wpRedFill: document.getElementById("bgWpRedFill"),
+      wpSource: document.getElementById("bgWpSource"),
+      bluePips: document.getElementById("bgBluePips"),
+      redPips: document.getElementById("bgRedPips"),
+      blueStatus: document.getElementById("bgBlueStatus"),
+      redStatus: document.getElementById("bgRedStatus"),
+      blueHpVal: document.getElementById("bgBlueHpVal"),
+      blueHpFill: document.getElementById("bgBlueHpFill"),
+      blueAmmoVal: document.getElementById("bgBlueAmmoVal"),
+      blueAmmoFill: document.getElementById("bgBlueAmmoFill"),
+      blueUtilVal: document.getElementById("bgBlueUtilVal"),
+      blueUtilFill: document.getElementById("bgBlueUtilFill"),
+      redHpVal: document.getElementById("bgRedHpVal"),
+      redHpFill: document.getElementById("bgRedHpFill"),
+      redAmmoVal: document.getElementById("bgRedAmmoVal"),
+      redAmmoFill: document.getElementById("bgRedAmmoFill"),
+      redUtilVal: document.getElementById("bgRedUtilVal"),
+      redUtilFill: document.getElementById("bgRedUtilFill"),
+      curveWrap: document.getElementById("bgCurveWrap"),
+      defusePill: document.getElementById("defuseMarginPill"),
+      defuseSite: document.getElementById("dmSite"),
+      defuseStatus: document.getElementById("dmStatus"),
+      defuseTimes: document.getElementById("dmTimes"),
+    },
     humanHud: document.getElementById("humanHud"),
+    humanHpPill: document.getElementById("humanHpPill"),
+    humanHp: document.getElementById("humanHp"),
+    humanHpFill: document.getElementById("humanHpFill"),
     humanAmmoPill: document.getElementById("humanAmmoPill"),
     humanWeapon: document.getElementById("humanWeapon"),
     humanAmmoText: document.getElementById("humanAmmoText"),
@@ -629,6 +869,7 @@ import { initChrome } from "./static/ui/chrome.js";
     humanShield: document.getElementById("humanShield"),
     humanShieldState: document.getElementById("humanShieldState"),
     humanCrouchKbd: document.getElementById("humanCrouchKbd"),
+    humanKiaNote: document.getElementById("humanKiaNote"),
     humanUtilLabel: document.getElementById("humanUtilLabel"),
     humanSmokes: document.getElementById("humanSmokes"),
     engineBanner: document.getElementById("engineBanner"),
@@ -658,10 +899,15 @@ import { initChrome } from "./static/ui/chrome.js";
     tShieldBlocks: document.getElementById("tShieldBlocks"),
     tPings: document.getElementById("tPings"),
     tKills: document.getElementById("tKills"),
+    tKillsBlue: document.getElementById("tKillsBlue"),
+    tKillsRed: document.getElementById("tKillsRed"),
     tDoors: document.getElementById("tDoors"),
     tFlashes: document.getElementById("tFlashes"),
     tDinks: document.getElementById("tDinks"),
     tHealed: document.getElementById("tHealed"),
+    rowSiteA: document.getElementById("rowSiteA"),
+    rowSiteB: document.getElementById("rowSiteB"),
+    rowDefuse: document.getElementById("rowDefuse"),
     barSiteA: document.getElementById("barSiteA"),
     barSiteB: document.getElementById("barSiteB"),
     barDefuse: document.getElementById("barDefuse"),
@@ -742,10 +988,18 @@ import { initChrome } from "./static/ui/chrome.js";
     if (raw === null) return fallback === true;  // overlays start hidden unless asked for
     return !["0", "false", "off", "no"].includes(raw.toLowerCase());
   }
+  let showNameplates = overlayDefault("nameplates", viewDefaults.nameplates !== false);
+  let showCaptions = overlayDefault("captions", viewDefaults.captions !== false);
   let showGhosts = overlayDefault("ghosts", viewDefaults.ghosts);
   let showSoundRings = overlayDefault("rings", viewDefaults.soundRings);
   let showRadio = true;
+  const rawGaugesParam = urlParams.get("gauges");
+  let showGauges = rawGaugesParam === null ? true : !["0", "false", "off", "no"].includes(rawGaugesParam.toLowerCase());
   let showPip = true;
+  let showPerfHud = overlayDefault("perf", false);
+  const urlQualityParam = (urlParams.get("quality") || "").toLowerCase();
+  let qualityChoice = ["low", "medium", "high"].includes(urlQualityParam) ? urlQualityParam : "auto";
+  let lastServerPerf = { sim_ms: null, infer_ms: null, total_ms: null };
   let pipMinimized = false;
   let humanToastShown = false;
   let drawerOpenBeforeHuman = null;
@@ -782,10 +1036,18 @@ import { initChrome } from "./static/ui/chrome.js";
   // 2.5D Camera pan drag state
   const panState = { active: false, button: -1, lastX: 0, lastY: 0 };
 
-  // Broadcast Event Ticker dedup tracker
+  // Broadcast Event Ticker dedup tracker & CS-style Kill Feed state
   const lastTickerMsByTag = new Map();
   let lastShieldTickerMs = 0;
   let lastShieldLogMs = 0;
+  let callsignRegistry = null;
+  let liveKillEvents = [];
+  let liveKillEntriesCache = null;
+  let lastLiveKillTickRecorded = -1;
+  const kfHoverAgentIds = new Set();
+  const kfTapPulses = new Map(); // agentId -> expiresMs
+  let last2DNameplateCount = 0;
+  let last2DLabelTier = "";
 
   // Client Replay Ring Buffer & Freeze Protection (max 700 frames)
   const MAX_REPLAY_FRAMES = 700;
@@ -811,7 +1073,18 @@ import { initChrome } from "./static/ui/chrome.js";
     frozenBuf: [],
     frozenMaps: new Map(),
     frozenMarkers: [],
+    frozenKillEvents: [],
+    frozenKillEntries: null,
+    frozenGaugeFrames: [],
+    frozenGaugesAnalytics: null,
   };
+  let winProbModel = null;
+  let liveGaugeFrames = [];
+  let liveGaugeVersion = 0;
+  let liveGaugesAnalytics = null;
+  let liveGaugesAnalyticsVersion = -1;
+  let lastGaugesRenderKey = "";
+  let lastRoundEndCardKey = "";
 
   // Click-to-Follow & PiP redraw flag
   let followAgentId = null;
@@ -830,11 +1103,66 @@ import { initChrome } from "./static/ui/chrome.js";
 
   // VFX transient & round-persistent pools
   const floatingTexts = [];  // {x, y, text, color, scale, born, dur}
+  const MAX_PLACED_BOXES_2D = 48;
+  const placedBoxes2D = Array.from({ length: MAX_PLACED_BOXES_2D }, () => ({ x0: 0, y0: 0, x1: 0, y1: 0 }));
+  let placedBoxCount2D = 0;
+  function pushPlacedBox2D(x0, y0, x1, y1) {
+    if (placedBoxCount2D >= MAX_PLACED_BOXES_2D) return;
+    const b = placedBoxes2D[placedBoxCount2D++];
+    b.x0 = x0;
+    b.y0 = y0;
+    b.x1 = x1;
+    b.y1 = y1;
+  }
+  function boxesOverlap2D(ax0, ay0, ax1, ay1, bx0, by0, bx1, by1) {
+    return ax0 < bx1 && ax1 > bx0 && ay0 < by1 && ay1 > by0;
+  }
+  const PIP_DASH = [0, 0];
+  const EMPTY_DASH = [];
+  const MAX_POSTURE_BOXES_2D = 24;
+  const postureBoxes2D = Array.from({ length: MAX_POSTURE_BOXES_2D }, () => ({ x0: 0, y0: 0, x1: 0, y1: 0 }));
+  let postureBoxes2DCount = 0;
+  function placePosturePill2D(cx, ty, tw, th, flipY) {
+    let bestY = ty;
+    const pad = 1.5 * dpr;
+    const step = th + 2 * dpr;
+    let found = false;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const candY = attempt < 3 ? (ty + attempt * step) : flipY;
+      const x0 = cx - tw * 0.5 - pad;
+      const y0 = candY - pad;
+      const x1 = cx + tw * 0.5 + pad;
+      const y1 = candY + th + pad;
+      let hit = false;
+      for (let i = 0; i < postureBoxes2DCount; i++) {
+        const b = postureBoxes2D[i];
+        if (boxesOverlap2D(x0, y0, x1, y1, b.x0, b.y0, b.x1, b.y1)) {
+          hit = true;
+          break;
+        }
+      }
+      if (!hit) {
+        bestY = candY;
+        found = true;
+        break;
+      }
+    }
+    if (!found) bestY = ty + 3 * step;
+    if (postureBoxes2DCount < MAX_POSTURE_BOXES_2D) {
+      const dst = postureBoxes2D[postureBoxes2DCount++];
+      dst.x0 = cx - tw * 0.5 - pad;
+      dst.y0 = bestY - pad;
+      dst.x1 = cx + tw * 0.5 + pad;
+      dst.y1 = bestY + th + pad;
+    }
+    return bestY;
+  }
   const muzzleFlashes = [];  // {x, y, aim, team, weapon, born, dur, seed}
   const activeTracers = [];  // {x0, y0, x1, y1, hit_kind, weapon, team, born, dur}
   const hitSparks = [];      // {x, y, vx, vy, color, shape, len, born, dur}
   const impactRings = [];    // {x, y, flank, silver, born, dur}
   const flashShockwaves = []; // {x, y, born, dur}
+  const heExplosions = [];   // {x, y, born, dur}
   const healParticles = [];   // {x, y, vx, vy, born, dur}
   const scorchDecals = [];   // {x, y, r, kind, born} (cleared on round reset)
   const brassCasings = [];   // {x, y, vx, vy, ang, vang, weapon, born, dur}
@@ -2184,6 +2512,29 @@ import { initChrome } from "./static/ui/chrome.js";
       noiseBurst(a, t, { type: "lowpass", freq: 1800, endFreq: 140, gain: 0.2, dur: 0.42, dst });
     }
 
+    // HE frag grenade detonation: reuses CC0 explosion.mp3 pitched tighter + WebAudio sub-bass fallback.
+    function playHeExplosion(x, yOrPos) {
+      if (!ready()) return;
+      const y = resolveY(yOrPos);
+      const expOpts = { rate: 1.25, gain: 0.72, jitter: 0.04, x, y, spatialOnly: true, distRef: 12, distHalf: 28, minGain: 0.25 };
+      if (playSample("explosion", expOpts)) return;
+      const a = ready();
+      if (!a) return;
+      const t = a.currentTime;
+      const dst = worldSynthDest(a, x, y, expOpts);
+      const osc = a.createOscillator();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(135, t);
+      osc.frequency.exponentialRampToValueAtTime(32, t + 0.30);
+      const g = a.createGain();
+      g.gain.setValueAtTime(0.18, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+      osc.connect(g).connect(dst);
+      osc.start(t);
+      osc.stop(t + 0.38);
+      noiseBurst(a, t, { type: "lowpass", freq: 2100, endFreq: 180, gain: 0.16, dur: 0.30, dst });
+    }
+
     // The charge made safe (round won by defusal): a wire is cut, then the timer's
     // beep dies away in three falling steps.
     function playDefuse(pos = null) {
@@ -2444,8 +2795,8 @@ import { initChrome } from "./static/ui/chrome.js";
         if (ev.kind === "shot" && ev.team === hAg.team) {
           sameTeamShots.push(ev);
           if (ev.id === hAg.id) firedThisTick = true;
-        } else if (ev.kind === "kill" && ev.id !== undefined) {
-          killedIds.add(ev.id);
+        } else if ((ev.kind === "kill" || ev.kind === "team_kill") && (ev.victim !== undefined || ev.id !== undefined)) {
+          killedIds.add(ev.victim !== undefined ? ev.victim : ev.id);
         }
       }
 
@@ -2827,20 +3178,21 @@ import { initChrome } from "./static/ui/chrome.js";
       return true;
     }
 
-    function playGrenadeBounce(x, bounceIdx = 0, yOrPos = undefined) {
+    function playGrenadeBounce(x, bounceIdx = 0, yOrPos = undefined, kind = "flash") {
       if (!ready()) return false;
       const y = resolveY(yOrPos);
       const nowMs = performance.now();
       if (nowMs - lastGrenadeBounceMs < 45) return false;
       lastGrenadeBounceMs = nowMs;
       const gain = bounceIdx > 0 ? 0.65 : 1.0;
-      const rate = bounceIdx > 0 ? 1.1 : 1.0;
+      const baseRate = kind === "he" ? 0.88 : 1.0;
+      const rate = baseRate * (bounceIdx > 0 ? 1.1 : 1.0);
       if (playSample("grenade_bounce", { x, y, gain, rate, jitter: 0.06 })) return true;
       const a = ready();
       if (!a) return false;
       const t = a.currentTime;
       const dst = worldSynthDest(a, x, y);
-      const baseFreq = bounceIdx > 0 ? 1580 : 1280;
+      const baseFreq = (bounceIdx > 0 ? 1580 : 1280) * baseRate;
       const osc = a.createOscillator();
       osc.type = "triangle";
       osc.frequency.setValueAtTime(baseFreq, t);
@@ -2879,7 +3231,7 @@ import { initChrome } from "./static/ui/chrome.js";
         const x = fl.x;
         const y = fl.y;
         const ttl = Number.isFinite(fl.ttl) ? fl.ttl : 12;
-        const kind = fl.kind === "smoke" ? "smoke" : "flash";
+        const kind = fl.kind === "smoke" ? "smoke" : (fl.kind === "he" ? "he" : "flash");
         const prev = trackedGrenades.get(id);
         const isNewThrow = !prev || ttl > prev.ttl || kind !== prev.kind;
         if (isNewThrow) {
@@ -2904,7 +3256,7 @@ import { initChrome } from "./static/ui/chrome.js";
               const deflected = prevSpeed > 0.15 && speed > 0.08 && dot < 0.35 * prevSpeed * speed;
               const stopped = prevSpeed > 0.25 && speed < prevSpeed * 0.35;
               if (deflected || stopped) {
-                playGrenadeBounce(x, prev.bouncesPlayed, y);
+                playGrenadeBounce(x, prev.bouncesPlayed, y, prev.kind);
                 prev.bouncesPlayed++;
                 prev.lastBounceTick = tick;
                 prev.wallBounced = true;
@@ -2916,11 +3268,11 @@ import { initChrome } from "./static/ui/chrome.js";
               const firstAt = Math.max(3, Math.round(prev.initialTtl * 0.38));
               const secondAt = Math.max(6, Math.round(prev.initialTtl * 0.72));
               if (prev.bouncesPlayed === 0 && elapsed >= firstAt) {
-                playGrenadeBounce(x, 0, y);
+                playGrenadeBounce(x, 0, y, prev.kind);
                 prev.bouncesPlayed = 1;
                 prev.lastBounceTick = tick;
               } else if (prev.bouncesPlayed === 1 && elapsed >= secondAt) {
-                playGrenadeBounce(x, 1, y);
+                playGrenadeBounce(x, 1, y, prev.kind);
                 prev.bouncesPlayed = 2;
                 prev.lastBounceTick = tick;
               }
@@ -3129,7 +3481,7 @@ import { initChrome } from "./static/ui/chrome.js";
       playRicochet, playFlankHit, playHit, playSurfaceHit, playBodyFall,
       playSmoke, playPing, playBombBeep, playArmed, playRoundStinger, playRoundStart, maybeFuseBeep,
       playDink, playShieldClang, playDoorBreach, playFlashPop, playHeal,
-      playExplosion, playDefuse,
+      playExplosion, playHeExplosion, playDefuse,
     };
   })();
   window.__viewerAudioDebug = () => ({
@@ -3178,9 +3530,14 @@ import { initChrome } from "./static/ui/chrome.js";
     }
     if (ui.mobileAudioBtn) {
       ui.mobileAudioBtn.classList.toggle("sfx-on", sfxEnabled);
+      ui.mobileAudioBtn.classList.toggle("sfx-off", !sfxEnabled);
       ui.mobileAudioBtn.classList.toggle("sfx-suspended", suspended);
-      ui.mobileAudioBtn.textContent = sfxEnabled ? "🔊" : "🔇";
       ui.mobileAudioBtn.setAttribute("aria-pressed", String(sfxEnabled));
+      ui.mobileAudioBtn.title = !sfxEnabled
+        ? "Sound muted — tap to unmute"
+        : suspended
+          ? "Sound waiting for gesture — tap to enable"
+          : "Sound on — tap to mute";
     }
   }
   refreshAudioUI();
@@ -3241,6 +3598,150 @@ import { initChrome } from "./static/ui/chrome.js";
   if (typeof savedUiPrefs.showPip === "boolean") {
     showPip = savedUiPrefs.showPip;
   }
+  if (urlParams.get("nameplates") === null && typeof savedUiPrefs.showNameplates === "boolean") {
+    showNameplates = savedUiPrefs.showNameplates;
+  }
+  if (rawGaugesParam === null && typeof savedUiPrefs.showGauges === "boolean") {
+    showGauges = savedUiPrefs.showGauges;
+  }
+  if (urlParams.get("captions") === null && typeof savedUiPrefs.showCaptions === "boolean") {
+    showCaptions = savedUiPrefs.showCaptions;
+  }
+
+  // Broadcast commentary captions & locally stored thumbs up/down ratings
+  let commentaryTimeline = null;
+  let activeCaptionId = null;
+  let showcaseHoldOffset = 0;
+  let commentaryRatings = testMode ? {} : loadRatings();
+
+  function updateCommentaryRatingsUI() {
+    if (ui.commentaryLinesBadge) {
+      const nLines = commentaryTimeline && Array.isArray(commentaryTimeline.lines) ? commentaryTimeline.lines.length : 0;
+      ui.commentaryLinesBadge.textContent = `${nLines} ${nLines === 1 ? "LINE" : "LINES"}`;
+    }
+    const sum = summarizeRatings(commentaryRatings);
+    if (ui.commentaryRatingsSummary) {
+      ui.commentaryRatingsSummary.textContent = `${sum.total} rated · ${sum.up} up · ${sum.down} down`;
+    }
+    if (ui.exportRatingsBtn) {
+      ui.exportRatingsBtn.disabled = sum.total === 0;
+    }
+    if (ui.clearRatingsBtn) {
+      ui.clearRatingsBtn.disabled = sum.total === 0;
+    }
+  }
+
+  function handleRateCaptionLine(line, vote) {
+    if (!line || !line.id) return;
+    const mode = document.documentElement.dataset.mode === "showcase" ? "showcase" : "live";
+    const { ratings } = setLineRating(commentaryRatings, { line, vote, mode });
+    commentaryRatings = ratings;
+    if (!testMode) {
+      saveRatings(commentaryRatings);
+    }
+    updateCommentaryRatingsUI();
+    refreshCaptionOverlay(getDisplayFrame(), performance.now());
+  }
+
+  function hydrateCommentary(doc, { battleId = "", factsHash = "" } = {}) {
+    commentaryTimeline = doc ? normalizeCommentaryDoc(doc, { battleId, factsHash }) : null;
+    activeCaptionId = null;
+    updateCommentaryRatingsUI();
+    refreshCaptionOverlay(getDisplayFrame(), performance.now());
+  }
+
+  function refreshCaptionOverlay(frame, nowMs) {
+    if (!ui.captionOverlay) return;
+    if (!showCaptions || !commentaryTimeline || !commentaryTimeline.lines.length || !frame) {
+      activeCaptionId = null;
+      renderCaptionOverlay(ui.captionOverlay, null, { enabled: false });
+      return;
+    }
+    const buf = replayState.active ? replayState.frozenBuf : liveReplayBuf;
+    const activeIdx = replayState.active
+      ? replayState.idx
+      : showcasePrehydrated
+        ? Math.min(Math.max(0, buf.length - 1), liveDisplayIdx + showcaseHoldOffset)
+        : buf.length - 1;
+    const paused = Boolean(replayState.active || (serverState && serverState.paused) || frame.paused);
+    const interpAlpha = paused ? 0 : clamp((nowMs - frameRecvMs) / Math.max(16, tickMs), 0, 1);
+    const simTimeS = computeReplayClockSeconds({
+      frame,
+      buffer: buf,
+      activeIdx,
+      interpAlpha,
+      paused,
+      policyHz: POLICY_HZ,
+    });
+    const effSpeed =
+      serverState && typeof serverState.speed === "number" && Number.isFinite(serverState.speed) && serverState.speed > 0
+        ? serverState.speed
+        : typeof frame.speed === "number" && Number.isFinite(frame.speed) && frame.speed > 0
+          ? frame.speed
+          : 1.0;
+    const active = selectActiveCaption(commentaryTimeline, simTimeS, { speed: effSpeed });
+    activeCaptionId = active && active.line ? active.line.id : null;
+    const activeVote =
+      active && active.line
+        ? (commentaryRatings[ratingKey(active.line.battle_id, active.line.id)]?.vote ?? null)
+        : null;
+    renderCaptionOverlay(ui.captionOverlay, active, {
+      enabled: showCaptions,
+      activeVote,
+      onRate: handleRateCaptionLine,
+    });
+  }
+
+  function downloadTextFile(filename, content, mime = "application/x-ndjson;charset=utf-8") {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function exportCommentaryRatingsJsonl() {
+    // Strictly live-local viewer only (static site has no backend; never write over network there).
+    const isShowcase = document.documentElement.dataset.mode === "showcase";
+    const jsonl = formatRatingsJsonl(commentaryRatings);
+    if (!jsonl) {
+      if (ui.commentaryRatingsStatus) ui.commentaryRatingsStatus.textContent = "No ratings to export yet.";
+      return;
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const filename = `tactiswarm_commentary_ratings_${stamp}.jsonl`;
+    downloadTextFile(filename, jsonl);
+
+    if (isShowcase) {
+      if (ui.commentaryRatingsStatus) ui.commentaryRatingsStatus.textContent = `Downloaded ${filename}`;
+      return;
+    }
+    try {
+      const records = jsonl.trim().split("\n").map((line) => JSON.parse(line));
+      const res = await fetch("/api/commentary/ratings/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ratings: records }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (ui.commentaryRatingsStatus) {
+          ui.commentaryRatingsStatus.textContent = `Saved ${data.count} ratings (${data.filename}) & downloaded`;
+        }
+        return;
+      }
+    } catch (_) {
+      // Browser download already succeeded even if server endpoint unavailable
+    }
+    if (ui.commentaryRatingsStatus) {
+      ui.commentaryRatingsStatus.textContent = `Downloaded ${filename}`;
+    }
+  }
+  updateCommentaryRatingsUI();
 
   function updateLayerButtonState(btn, on, cls = "on") {
     if (!btn) return;
@@ -3251,15 +3752,25 @@ import { initChrome } from "./static/ui/chrome.js";
   }
 
   function syncChrome() {
+    updateLayerButtonState(ui.nameplatesToggle, showNameplates, "on");
+    updateLayerButtonState(ui.captionsToggle, showCaptions, "on");
     updateLayerButtonState(ui.ghostToggle, showGhosts, "on");
     updateLayerButtonState(ui.ringsToggle, showSoundRings, "on");
     updateLayerButtonState(ui.radioToggle, showRadio, "on");
+    updateLayerButtonState(ui.gaugesToggle, showGauges, "on");
     updateLayerButtonState(ui.shakeToggle, shakeEnabled, "shake-on");
     updateLayerButtonState(ui.pipToggle, showPip, "on");
+    updateLayerButtonState(ui.perfHudToggle, showPerfHud, "on");
+    if (ui.perfHud) ui.perfHud.hidden = !showPerfHud;
+    if (ui.qualitySeg) {
+      ui.qualitySeg.querySelectorAll(".quality-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.quality === qualityChoice);
+      });
+    }
     canvasFrame.classList.toggle("pip-hidden", !showPip);
     chrome.sync({
       viewMode,
-      layers: { ghosts: showGhosts, rings: showSoundRings, radio: showRadio, shake: shakeEnabled, pip: showPip },
+      layers: { nameplates: showNameplates, captions: showCaptions, ghosts: showGhosts, rings: showSoundRings, radio: showRadio, gauges: showGauges, shake: shakeEnabled, pip: showPip, perf: showPerfHud },
       mapName: serverState?.map?.name || "Outpost",
       presetName: serverState?.preset?.name || "Classic 5v5",
       mapSeed: serverState?.map_seed,
@@ -3312,6 +3823,7 @@ import { initChrome } from "./static/ui/chrome.js";
   // ================= CANVAS SIZING, 2.5D DIORAMA & STATIC MAP BAKE =================
   function showToast(msg, durMs = 3400) {
     if (!ui.viewerToast) return;
+    ui.viewerToast.classList.remove("toast-controls");
     ui.viewerToast.textContent = msg;
     ui.viewerToast.classList.add("visible");
     if (toastTimer) clearTimeout(toastTimer);
@@ -3321,7 +3833,32 @@ import { initChrome } from "./static/ui/chrome.js";
     }, durMs);
   }
 
+  function showControlsToast(bindings, durMs = 4200) {
+    if (!ui.viewerToast) return;
+    const grid = document.createElement("div");
+    grid.className = "toast-kbd-grid";
+    for (let i = 0; i < bindings.length; i++) {
+      const item = document.createElement("span");
+      item.className = "toast-kbd-item";
+      const k = document.createElement("kbd");
+      k.textContent = bindings[i][0];
+      const lbl = document.createTextNode(bindings[i][1]);
+      item.appendChild(k);
+      item.appendChild(lbl);
+      grid.appendChild(item);
+    }
+    ui.viewerToast.classList.add("toast-controls");
+    ui.viewerToast.replaceChildren(grid);
+    ui.viewerToast.classList.add("visible");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      ui.viewerToast.classList.remove("visible");
+      toastTimer = null;
+    }, durMs);
+  }
+
   function updateRenderModePills() {
+    document.documentElement.classList.toggle("mode-2d", renderMode === "2d");
     if (ui.btnMode2D) ui.btnMode2D.classList.toggle("active", renderMode === "2d");
     if (ui.btnMode25D) {
       ui.btnMode25D.classList.toggle("active", renderMode === "2.5d");
@@ -3382,11 +3919,12 @@ import { initChrome } from "./static/ui/chrome.js";
     if (dioramaLoading) return dioramaLoading;
     dioramaLoading = (async () => {
       try {
-        const mod = await import("./static/diorama3d.js?v=9");
+        const mod = await import("./static/diorama3d.js?v=10");
         if (!mod || typeof mod.createDiorama3D !== "function") {
           throw new Error("createDiorama3D export missing");
         }
-        const inst = mod.createDiorama3D(canvas3d, { testMode });
+        const qOpt = qualityChoice === "auto" ? undefined : qualityChoice;
+        const inst = mod.createDiorama3D(canvas3d, { testMode, quality: qOpt });
         if (!inst) {
           throw new Error("WebGL unavailable");
         }
@@ -3401,6 +3939,35 @@ import { initChrome } from "./static/ui/chrome.js";
       }
     })();
     return dioramaLoading;
+  }
+
+  let dioramaQualityGen = 0;
+  async function setDioramaQuality(nextQuality) {
+    const norm = ["auto", "low", "medium", "high"].includes(nextQuality) ? nextQuality : "auto";
+    if (norm === qualityChoice) return;
+    qualityChoice = norm;
+    const gen = ++dioramaQualityGen;
+    syncChrome();
+    if (dioramaLoading) {
+      try { await dioramaLoading; } catch (_) {}
+      if (gen !== dioramaQualityGen) return;
+    }
+    if (renderMode !== "2.5d") return;
+    if (diorama) {
+      try { diorama.dispose(); } catch (_) {}
+      diorama = null;
+    }
+    dioramaRenderIdx = 0;
+    lastDioramaMapVersion = -1;
+    lastDioramaW = 0;
+    lastDioramaH = 0;
+    const inst = await ensureDiorama();
+    if (gen !== dioramaQualityGen || renderMode !== "2.5d" || !inst) return;
+    resizeArena();
+    if (mapData) syncDioramaMap(mapData);
+    if (followAgentId !== null && typeof inst.setFollowAgent === "function") {
+      try { inst.setFollowAgent(followAgentId, 1.45); } catch (_) {}
+    }
   }
 
   async function setRenderMode(mode) {
@@ -3472,21 +4039,39 @@ import { initChrome } from "./static/ui/chrome.js";
   let renderedFrameCount = 0;
   let rendered2DFrameCount = 0;
   let renderedDioramaFrameCount = 0;
-  window.__viewerDebug = () => ({
-    renderMode,
-    replayActive: replayState.active,
-    replayCount: (replayState.active ? replayState.frozenBuf : liveReplayBuf).length,
-    replayIdx: replayState.idx,
-    replayLiveIdx: liveDisplayIdx,
-    showcasePrehydrated,
-    replayMarkerCount: (replayState.active ? replayState.frozenMarkers : liveReplayMarkers).length,
-    followAgentId,
-    dioramaResizeCount: window.__dioramaResizeCount,
-    hasFrame: Boolean(getDisplayFrame()),
-    renderedFrames: renderedFrameCount,
-    rendered2DFrames: rendered2DFrameCount,
-    renderedDioramaFrames: renderedDioramaFrameCount,
-  });
+  window.__viewerDebug = () => {
+    const dStats = (renderMode === "2.5d" && diorama && typeof diorama.getStats === "function") ? diorama.getStats() : null;
+    const activePulses = getActivePulsedAgents(getDisplayFrame(), performance.now());
+    return {
+      renderMode,
+      viewMode,
+      showNameplates,
+      showCaptions,
+      showRadio,
+      captionLineCount: commentaryTimeline && Array.isArray(commentaryTimeline.lines) ? commentaryTimeline.lines.length : 0,
+      activeCaptionId,
+      ratingsSummary: summarizeRatings(commentaryRatings),
+      activeNameplateCount: renderMode === "2.5d" ? (dStats?.nameplateCount ?? 0) : last2DNameplateCount,
+      labelTier: renderMode === "2.5d" ? (dStats?.labelTier ?? "") : last2DLabelTier,
+      pulsedAgentIds: Array.from(activePulses.keys()),
+      replayActive: replayState.active,
+      replayCount: (replayState.active ? replayState.frozenBuf : liveReplayBuf).length,
+      killFeedCount: ui.killFeed ? ui.killFeed.children.length : 0,
+      gaugesVisible: Boolean(ui.gauges && ui.gauges.root && !ui.gauges.root.hidden),
+      winProbModelLoaded: Boolean(winProbModel),
+      roundEndCardVisible: Boolean(ui.roundEndCard && !ui.roundEndCard.hidden),
+      replayIdx: replayState.idx,
+      replayLiveIdx: liveDisplayIdx,
+      showcasePrehydrated,
+      replayMarkerCount: (replayState.active ? replayState.frozenMarkers : liveReplayMarkers).length,
+      followAgentId,
+      dioramaResizeCount: window.__dioramaResizeCount,
+      hasFrame: Boolean(getDisplayFrame()),
+      renderedFrames: renderedFrameCount,
+      rendered2DFrames: rendered2DFrameCount,
+      renderedDioramaFrames: renderedDioramaFrameCount,
+    };
+  };
 
   function resizeArena() {
     const rect = arenaStage.getBoundingClientRect();
@@ -3579,33 +4164,99 @@ import { initChrome } from "./static/ui/chrome.js";
     }
     mapCtx.stroke();
 
-    // Sector coordinate labels along top & left margins (skip on compact 210px PiP radar)
+    // Skip dense stencil callouts & perimeter coordinate ruler on compact 210px PiP radar
     const isPiPMap = renderMode === "2.5d";
-    if (!isPiPMap) {
-      mapCtx.fillStyle = "rgba(140, 160, 188, 0.24)";
-      mapCtx.font = `700 ${Math.max(8, Math.floor(9 * dpr))}px ui-monospace, monospace`;
-      for (let s = 0; s < 8; s++) {
-        const colChar = String.fromCharCode(65 + s);
-        mapCtx.fillText(colChar, (s * 8 + 3.6) * tile, 11 * dpr);
-        mapCtx.fillText(String(s + 1), 4 * dpr, (s * 8 + 4.3) * tile);
-      }
-    }
 
-    // Spawn & Site floor pads
+    // Tactical Spawn Pads & Site floor pads
+    const drawSpawnPad2D = (tileType, rgb, tag) => {
+      let minX = MAP_W, minY = MAP_H, maxX = -1, maxY = -1;
+      let any = false;
+      mapCtx.save();
+      mapCtx.beginPath();
+      for (let ty = 0; ty < MAP_H; ty++) {
+        for (let tx = 0; tx < MAP_W; tx++) {
+          if (tiles[ty * MAP_W + tx] === tileType) {
+            mapCtx.rect(tx * tile, ty * tile, tile + 0.5, tile + 0.5);
+            if (tx < minX) minX = tx;
+            if (tx > maxX) maxX = tx;
+            if (ty < minY) minY = ty;
+            if (ty > maxY) maxY = ty;
+            any = true;
+          }
+        }
+      }
+      if (!any) {
+        mapCtx.restore();
+        return;
+      }
+      mapCtx.clip();
+      mapCtx.fillStyle = `rgba(${rgb}, 0.10)`;
+      mapCtx.fillRect(minX * tile, minY * tile, (maxX - minX + 1) * tile, (maxY - minY + 1) * tile);
+      // Subtle diagonal tactical hatch pattern
+      const x0 = minX * tile;
+      const y0 = minY * tile;
+      const x1 = (maxX + 1) * tile;
+      const y1 = (maxY + 1) * tile;
+      const padH = y1 - y0;
+      mapCtx.strokeStyle = `rgba(${rgb}, 0.17)`;
+      mapCtx.lineWidth = Math.max(0.9, tile * 0.10);
+      const step = Math.max(4, tile * 1.65);
+      mapCtx.beginPath();
+      for (let hx = x0 - padH; hx < x1 + padH; hx += step) {
+        mapCtx.moveTo(hx, y1);
+        mapCtx.lineTo(hx + padH, y0);
+      }
+      mapCtx.stroke();
+      mapCtx.restore();
+
+      // Perimeter trim on outer exposed spawn edges
+      const trimW = Math.max(1.1, tile * 0.12);
+      const isSame = (tx, ty) => tx >= 0 && ty >= 0 && tx < MAP_W && ty < MAP_H && tiles[ty * MAP_W + tx] === tileType;
+      mapCtx.fillStyle = `rgba(${rgb}, 0.56)`;
+      for (let ty = minY; ty <= maxY; ty++) {
+        for (let tx = minX; tx <= maxX; tx++) {
+          if (!isSame(tx, ty)) continue;
+          const sx = tx * tile;
+          const sy = ty * tile;
+          if (!isSame(tx, ty - 1)) mapCtx.fillRect(sx, sy, tile, trimW);
+          if (!isSame(tx, ty + 1)) mapCtx.fillRect(sx, sy + tile - trimW, tile, trimW);
+          if (!isSame(tx - 1, ty)) mapCtx.fillRect(sx, sy, trimW, tile);
+          if (!isSame(tx + 1, ty)) mapCtx.fillRect(sx + tile - trimW, sy, trimW, tile);
+        }
+      }
+
+      // Crisp corner L-brackets
+      const arm = Math.min(tile * 1.45, (x1 - x0) * 0.25, (y1 - y0) * 0.25);
+      mapCtx.save();
+      mapCtx.strokeStyle = `rgba(${rgb}, 0.88)`;
+      mapCtx.lineWidth = Math.max(1.3, tile * 0.18);
+      mapCtx.beginPath();
+      mapCtx.moveTo(x0, y0 + arm); mapCtx.lineTo(x0, y0); mapCtx.lineTo(x0 + arm, y0);
+      mapCtx.moveTo(x1 - arm, y0); mapCtx.lineTo(x1, y0); mapCtx.lineTo(x1, y0 + arm);
+      mapCtx.moveTo(x0, y1 - arm); mapCtx.lineTo(x0, y1); mapCtx.lineTo(x0 + arm, y1);
+      mapCtx.moveTo(x1 - arm, y1); mapCtx.lineTo(x1, y1); mapCtx.lineTo(x1, y1 - arm);
+      mapCtx.stroke();
+
+      // Stencil label (skip on compact 2.5D PiP minimap)
+      if (!isPiPMap && tag && (x1 - x0) >= tile * 3 && (y1 - y0) >= tile * 3) {
+        mapCtx.fillStyle = `rgba(${rgb}, 0.58)`;
+        mapCtx.font = `800 ${Math.max(7, Math.round(tile * 0.78))}px ui-monospace, "JetBrains Mono", monospace`;
+        mapCtx.textAlign = "center";
+        mapCtx.textBaseline = "middle";
+        mapCtx.fillText(tag, (x0 + x1) * 0.5, (y0 + y1) * 0.5);
+      }
+      mapCtx.restore();
+    };
+    // Engine tile 5 = Attacker (T / Red) spawn; tile 6 = Defender (CT / Blue) spawn.
+    drawSpawnPad2D(TILE_SPAWN_BLUE, "244, 63, 94", "T · INSERT");
+    drawSpawnPad2D(TILE_SPAWN_RED, "56, 189, 248", "CT · DEPLOY");
+
     for (let y = 0; y < MAP_H; y++) {
       for (let x = 0; x < MAP_W; x++) {
         const t = tiles[y * MAP_W + x];
-        const px = x * tile;
-        const py = y * tile;
-        if (t === TILE_SPAWN_BLUE) {
-          mapCtx.fillStyle = "rgba(244, 63, 94, 0.11)";
-          mapCtx.fillRect(px, py, tile + 0.5, tile + 0.5);
-        } else if (t === TILE_SPAWN_RED) {
-          mapCtx.fillStyle = "rgba(14, 165, 233, 0.11)";
-          mapCtx.fillRect(px, py, tile + 0.5, tile + 0.5);
-        } else if (t === TILE_SITE_A || t === TILE_SITE_B) {
+        if (t === TILE_SITE_A || t === TILE_SITE_B) {
           mapCtx.fillStyle = "rgba(245, 158, 11, 0.09)";
-          mapCtx.fillRect(px, py, tile + 0.5, tile + 0.5);
+          mapCtx.fillRect(x * tile, y * tile, tile + 0.5, tile + 0.5);
         }
       }
     }
@@ -3616,16 +4267,16 @@ import { initChrome } from "./static/ui/chrome.js";
     const sb = mapData.site_b || [48, 48, 4.5];
     const calloutAnchors = (Array.isArray(mapData.callouts) && mapData.callouts.length > 0)
       ? mapData.callouts.map((c) => ({
-          label: String(c.label || "").toUpperCase(),
+          label: String(c.label || "").toUpperCase().replace(/-/g, " "),
           x: clamp(Number(c.x) || 32, 6, MAP_W - 6),
           y: clamp(Number(c.y) || 32, 6, MAP_H - 6),
         }))
       : [
-          { label: "A-SITE", x: clamp(sa[0], 9, MAP_W - 9), y: clamp(sa[1] + (sa[1] < 32 ? 6.0 : -6.0), 6, MAP_H - 6) },
-          { label: "B-WAREHOUSE", x: clamp(sb[0], 11, MAP_W - 11), y: clamp(sb[1] + (sb[1] > 32 ? -6.0 : 6.0), 6, MAP_H - 6) },
-          { label: "MID-COURT", x: 32, y: 32 },
-          { label: "A-LONG", x: clamp((10 + sa[0]) * 0.48, 12, MAP_W - 12), y: clamp(sa[1] * 0.72, 6, 22) },
-          { label: "B-TUNNEL", x: clamp((10 + sb[0]) * 0.48, 12, MAP_W - 12), y: clamp(sb[1] + (MAP_H - sb[1]) * 0.22, 42, MAP_H - 6) },
+          { label: "A SITE", x: clamp(sa[0], 9, MAP_W - 9), y: clamp(sa[1] + (sa[1] < 32 ? 6.0 : -6.0), 6, MAP_H - 6) },
+          { label: "B WAREHOUSE", x: clamp(sb[0], 11, MAP_W - 11), y: clamp(sb[1] + (sb[1] > 32 ? -6.0 : 6.0), 6, MAP_H - 6) },
+          { label: "MID COURT", x: 32, y: 32 },
+          { label: "A LONG", x: clamp((10 + sa[0]) * 0.48, 12, MAP_W - 12), y: clamp(sa[1] * 0.72, 6, 22) },
+          { label: "B TUNNEL", x: clamp((10 + sb[0]) * 0.48, 12, MAP_W - 12), y: clamp(sb[1] + (MAP_H - sb[1]) * 0.22, 42, MAP_H - 6) },
           { label: "CONNECTOR", x: clamp((32 + (sa[0] + sb[0]) * 0.5) * 0.52, 20, MAP_W - 10), y: 32 },
         ];
 
@@ -3636,7 +4287,7 @@ import { initChrome } from "./static/ui/chrome.js";
     };
 
     const isPocketClear = (cx, cy, halfW, heightTiles) => {
-      if (cx - halfW < 3 || cx + halfW > MAP_W - 4) return false;
+      if (cx - halfW < 2 || cx + halfW > MAP_W - 3) return false;
       if (cy < 3 || cy + heightTiles > MAP_H - 3) return false;
       for (let dy = 0; dy < heightTiles; dy++) {
         for (let dx = -halfW; dx <= halfW; dx++) {
@@ -3646,18 +4297,41 @@ import { initChrome } from "./static/ui/chrome.js";
       return true;
     };
 
+    mapCtx.save();
+    const stampFontPx = Math.max(8, Math.round(tile * 1.08));
+    mapCtx.font = `800 ${stampFontPx}px ui-monospace, "JetBrains Mono", monospace`;
+    mapCtx.textAlign = "center";
+    mapCtx.textBaseline = "middle";
+    const padX = tile * 0.45;
+    const padY = tile * 0.38;
+
     const placedCallouts = [];
-    const findClearCalloutSpot = (anchorX, anchorY) => {
+    const siteList = [sa, sb];
+    const isClearOfSites = (worldX, worldY, halfW, height, margin) => {
+      const boxMinX = worldX - halfW;
+      const boxMaxX = worldX + halfW;
+      const boxMinY = worldY - height * 0.5;
+      const boxMaxY = worldY + height * 0.5;
+      for (let i = 0; i < siteList.length; i++) {
+        const s = siteList[i];
+        const siteR = Math.max(2.5, s[2] || 4.5);
+        const nearX = clamp(s[0], boxMinX, boxMaxX);
+        const nearY = clamp(s[1], boxMinY, boxMaxY);
+        if (Math.hypot(s[0] - nearX, s[1] - nearY) <= siteR + margin) return false;
+      }
+      return true;
+    };
+    const findClearCalloutSpot = (anchorX, anchorY, reqHalfW, reqH) => {
       const ax = Math.round(anchorX);
       const ay = Math.round(anchorY);
       const minSep = 10.0;
       const passes = [
-        { halfW: 2, height: 2, avoidSiteR: 3.8, maxR: 26 },
-        { halfW: 2, height: 2, avoidSiteR: 0.0, maxR: 28 },
-        { halfW: 1, height: 2, avoidSiteR: 0.0, maxR: 28 },
+        { halfW: reqHalfW, height: reqH, siteMargin: 1.6, maxR: 28 },
+        { halfW: reqHalfW, height: reqH, siteMargin: 0.8, maxR: 30 },
+        { halfW: Math.max(2, reqHalfW - 1), height: reqH, siteMargin: 0.8, maxR: 30 },
       ];
       for (let p = 0; p < passes.length; p++) {
-        const { halfW, height, avoidSiteR, maxR } = passes[p];
+        const { halfW, height, siteMargin, maxR } = passes[p];
         for (let r = 0; r <= maxR; r++) {
           for (let dy = -r; dy <= r; dy++) {
             for (let dx = -r; dx <= r; dx++) {
@@ -3667,10 +4341,7 @@ import { initChrome } from "./static/ui/chrome.js";
               if (!isPocketClear(cx, cy, halfW, height)) continue;
               const worldX = cx + 0.5;
               const worldY = cy + height * 0.5;
-              if (avoidSiteR > 0) {
-                if (Math.hypot(worldX - sa[0], worldY - sa[1]) < avoidSiteR) continue;
-                if (Math.hypot(worldX - sb[0], worldY - sb[1]) < avoidSiteR) continue;
-              }
+              if (!isClearOfSites(worldX, worldY, halfW, height, siteMargin)) continue;
               let tooClose = false;
               for (let k = 0; k < placedCallouts.length; k++) {
                 if (Math.hypot(worldX - placedCallouts[k].x, worldY - placedCallouts[k].y) < minSep) {
@@ -3688,31 +4359,30 @@ import { initChrome } from "./static/ui/chrome.js";
 
     for (let i = 0; i < calloutAnchors.length; i++) {
       const co = calloutAnchors[i];
-      const spot = findClearCalloutSpot(co.x, co.y);
+      const tw = mapCtx.measureText(co.label).width;
+      const reqHalfW = Math.max(2, Math.ceil((tw * 0.5 + padX) / tile));
+      const reqH = Math.max(2, Math.ceil((stampFontPx + padY * 2) / tile));
+      const spot = findClearCalloutSpot(co.x, co.y, reqHalfW, reqH);
       if (spot) {
-        placedCallouts.push({ label: co.label, x: spot.x, y: spot.y });
+        placedCallouts.push({ label: co.label, x: spot.x, y: spot.y, tw });
       }
     }
 
-    mapCtx.save();
-    const stampFontPx = Math.max(7, Math.round(tile * 1.04));
-    mapCtx.font = `800 ${stampFontPx}px ui-monospace, "JetBrains Mono", monospace`;
-    mapCtx.textAlign = "center";
-    mapCtx.textBaseline = "middle";
     for (let i = 0; i < placedCallouts.length; i++) {
       const co = placedCallouts[i];
       const cx = co.x * tile;
       const cy = co.y * tile;
-      const tw = mapCtx.measureText(co.label).width;
-      const padX = tile * 0.45;
-      const padY = tile * 0.38;
-      // Subtle blueprint corner brackets
-      mapCtx.strokeStyle = "rgba(148, 163, 184, 0.14)";
-      mapCtx.lineWidth = Math.max(1, dpr * 0.75);
+      const tw = co.tw;
       const bx0 = cx - tw * 0.5 - padX;
       const bx1 = cx + tw * 0.5 + padX;
       const by0 = cy - stampFontPx * 0.5 - padY;
       const by1 = cy + stampFontPx * 0.5 + padY;
+      // Subtle dark blueprint backing plate
+      mapCtx.fillStyle = "rgba(6, 10, 18, 0.30)";
+      mapCtx.fillRect(bx0, by0, bx1 - bx0, by1 - by0);
+      // Blueprint corner brackets
+      mapCtx.strokeStyle = "rgba(148, 184, 214, 0.34)";
+      mapCtx.lineWidth = Math.max(1, dpr * 0.75);
       const br = Math.max(2.5, tile * 0.40);
       mapCtx.beginPath();
       mapCtx.moveTo(bx0, by0 + br); mapCtx.lineTo(bx0, by0); mapCtx.lineTo(bx0 + br, by0);
@@ -3721,7 +4391,7 @@ import { initChrome } from "./static/ui/chrome.js";
       mapCtx.moveTo(bx1 - br, by1); mapCtx.lineTo(bx1, by1); mapCtx.lineTo(bx1, by1 - br);
       mapCtx.stroke();
       // Stenciled label
-      mapCtx.fillStyle = "rgba(148, 163, 184, 0.19)";
+      mapCtx.fillStyle = "rgba(226, 232, 240, 0.48)";
       mapCtx.fillText(co.label, cx, cy);
     }
     mapCtx.restore();
@@ -3771,27 +4441,51 @@ import { initChrome } from "./static/ui/chrome.js";
           if (!downWall) mapCtx.fillRect(px, py + tile - ext * 0.35, tile + 0.5, Math.max(1.2, ext * 0.9));
           if (!rightWall) mapCtx.fillRect(px + tile - 1, py - ext * 0.35, Math.max(1, dpr * 0.9), tile + 0.5);
         } else if (t === TILE_THIN_COVER) {
-          // Industrial steel-amber cover base
-          mapCtx.fillStyle = "#3f2612";
+          // 2.5D-matched tactical timber crate: beveled rim, recessed plank panel, penetration stripe, gunmetal cleats
+          mapCtx.fillStyle = "#6d5235";
           mapCtx.fillRect(px, py, tile + 0.5, tile + 0.5);
-          // Diagonal hazard hatch stripes
+          const inset = tile * 0.14;
+          const innerSize = tile - inset * 2;
+          mapCtx.fillStyle = "#4b3723";
+          mapCtx.fillRect(px + inset, py + inset, innerSize, innerSize);
+          // 2 subtle dark plank seams
+          mapCtx.strokeStyle = "rgba(20, 14, 9, 0.55)";
+          mapCtx.lineWidth = Math.max(0.8, dpr * 0.65);
+          mapCtx.beginPath();
+          const seam1Y = py + inset + innerSize / 3;
+          const seam2Y = py + inset + (innerSize * 2) / 3;
+          mapCtx.moveTo(px + inset, seam1Y);
+          mapCtx.lineTo(px + inset + innerSize, seam1Y);
+          mapCtx.moveTo(px + inset, seam2Y);
+          mapCtx.lineTo(px + inset + innerSize, seam2Y);
+          mapCtx.stroke();
+          // 1 muted amber penetration stripe inside recessed panel
           mapCtx.save();
           mapCtx.beginPath();
-          mapCtx.rect(px, py, tile, tile);
+          mapCtx.rect(px + inset, py + inset, innerSize, innerSize);
           mapCtx.clip();
-          mapCtx.strokeStyle = "rgba(245, 158, 11, 0.68)";
-          mapCtx.lineWidth = Math.max(1, tile * 0.14);
+          mapCtx.strokeStyle = "rgba(217, 119, 6, 0.52)";
+          mapCtx.lineWidth = Math.max(1, tile * 0.13);
           mapCtx.beginPath();
-          mapCtx.moveTo(px - tile * 0.4, py + tile * 0.7);
-          mapCtx.lineTo(px + tile * 0.7, py - tile * 0.4);
-          mapCtx.moveTo(px + tile * 0.1, py + tile * 1.2);
-          mapCtx.lineTo(px + tile * 1.2, py + tile * 0.1);
+          mapCtx.moveTo(px + inset - tile * 0.1, py + tile - inset + tile * 0.1);
+          mapCtx.lineTo(px + tile - inset + tile * 0.1, py + inset - tile * 0.1);
           mapCtx.stroke();
           mapCtx.restore();
-          // Crisp copper-orange metallic trim
-          mapCtx.strokeStyle = "rgba(251, 191, 36, 0.55)";
-          mapCtx.lineWidth = Math.max(1, dpr * 0.7);
-          mapCtx.strokeRect(px + 0.5, py + 0.5, tile - 1, tile - 1);
+          // Crisp top-left highlight & subtle bottom-right bevel shadow
+          const hl = Math.max(1, dpr * 0.75);
+          mapCtx.fillStyle = "rgba(214, 186, 148, 0.28)";
+          mapCtx.fillRect(px, py, tile + 0.5, hl);
+          mapCtx.fillRect(px, py, hl, tile + 0.5);
+          mapCtx.fillStyle = "rgba(20, 14, 9, 0.45)";
+          mapCtx.fillRect(px, py + tile - hl, tile + 0.5, hl);
+          mapCtx.fillRect(px + tile - hl, py, hl, tile + 0.5);
+          // 4 subtle dark gunmetal corner cleats
+          const cleat = Math.max(1.4, tile * 0.16);
+          mapCtx.fillStyle = "#3a3d44";
+          mapCtx.fillRect(px, py, cleat, cleat);
+          mapCtx.fillRect(px + tile - cleat, py, cleat, cleat);
+          mapCtx.fillRect(px, py + tile - cleat, cleat, cleat);
+          mapCtx.fillRect(px + tile - cleat, py + tile - cleat, cleat, cleat);
         } else if (t === TILE_LOW_COVER) {
           // Waist-high tactical concrete/sandbag Jersey barrier (muted steel-olive/khaki)
           const pad = Math.max(0.8, tile * 0.08);
@@ -3835,77 +4529,195 @@ import { initChrome } from "./static/ui/chrome.js";
           mapCtx.lineWidth = Math.max(0.9, dpr * 0.65);
           mapCtx.strokeRect(px + pad + 0.3, py + pad + 0.3, bw - 0.6, bh - 0.6);
         } else if (t === TILE_DOOR) {
-          // Breachable Warm Oak Wooden Door with brass hinge & lock hardware
+          // Breachable Tactical Door: brushed-steel jambs + muted slate-walnut leaf + silver push-bar
           const leftSolid = x > 0 && (tiles[y * MAP_W + (x - 1)] === TILE_WALL || tiles[y * MAP_W + (x - 1)] === TILE_DOOR);
           const rightSolid = x < MAP_W - 1 && (tiles[y * MAP_W + (x + 1)] === TILE_WALL || tiles[y * MAP_W + (x + 1)] === TILE_DOOR);
           const upSolid = y > 0 && (tiles[(y - 1) * MAP_W + x] === TILE_WALL || tiles[(y - 1) * MAP_W + x] === TILE_DOOR);
           const downSolid = y < MAP_H - 1 && (tiles[(y + 1) * MAP_W + x] === TILE_WALL || tiles[(y + 1) * MAP_W + x] === TILE_DOOR);
           const horizDoor = (leftSolid || rightSolid) && !(upSolid && downSolid);
 
-          // Recessed timber door jamb threshold
-          mapCtx.fillStyle = "#2b190d";
+          // Cool steel doorway threshold recess
+          mapCtx.fillStyle = "#1e293b";
           mapCtx.fillRect(px, py, tile + 0.4, tile + 0.4);
+          const jambW = Math.max(1.4, tile * 0.15);
 
           if (horizDoor) {
-            // Horizontal oak door slab centered in doorway
-            const slabY = py + tile * 0.18;
-            const slabH = tile * 0.64;
-            mapCtx.fillStyle = "#7c4a24";
-            mapCtx.fillRect(px + 0.4, slabY, tile - 0.8, slabH);
-            // Warm oak plank highlight strip
-            mapCtx.fillStyle = "#a16232";
-            mapCtx.fillRect(px + 0.8, slabY + 0.6, tile - 1.6, slabH * 0.36);
-            // Plank grain seam
-            mapCtx.strokeStyle = "rgba(38, 20, 8, 0.72)";
-            mapCtx.lineWidth = Math.max(0.8, dpr * 0.7);
+            // Brushed-steel left/right jamb caps
+            mapCtx.fillStyle = "#475569";
+            mapCtx.fillRect(px, py + tile * 0.08, jambW, tile * 0.84);
+            mapCtx.fillRect(px + tile - jambW, py + tile * 0.08, jambW, tile * 0.84);
+            // Muted slate-walnut door leaf
+            const slabY = py + tile * 0.22;
+            const slabH = tile * 0.56;
+            mapCtx.fillStyle = "#6b5b4e";
+            mapCtx.fillRect(px + jambW * 0.6, slabY, tile - jambW * 1.2, slabH);
+            // Subtle cool bevel highlight
+            mapCtx.fillStyle = "#847365";
+            mapCtx.fillRect(px + jambW * 0.8, slabY + 0.5, tile - jambW * 1.6, slabH * 0.32);
+            // Center panel seam
+            mapCtx.strokeStyle = "rgba(15, 23, 42, 0.68)";
+            mapCtx.lineWidth = Math.max(0.8, dpr * 0.65);
             mapCtx.beginPath();
-            mapCtx.moveTo(px + 0.8, slabY + slabH * 0.52);
-            mapCtx.lineTo(px + tile - 0.8, slabY + slabH * 0.52);
+            mapCtx.moveTo(px + jambW * 0.8, slabY + slabH * 0.52);
+            mapCtx.lineTo(px + tile - jambW * 0.8, slabY + slabH * 0.52);
             mapCtx.stroke();
-            // Brass hinge & knob markers
-            mapCtx.fillStyle = "#facc15";
-            const hs = Math.max(1.8, tile * 0.16);
-            mapCtx.fillRect(px + tile * 0.12, slabY - hs * 0.25, hs, hs * 0.75);
-            mapCtx.fillRect(px + tile * 0.74, slabY + slabH * 0.32, hs * 0.9, hs * 0.9);
+            // Silver panic push-bar detail
+            const barH = Math.max(1.3, tile * 0.14);
+            const barX = px + tile * 0.22;
+            const barW = tile * 0.56;
+            const barY = slabY + slabH * 0.5 - barH * 0.5;
+            mapCtx.fillStyle = "#cbd5e1";
+            mapCtx.fillRect(barX, barY, barW, barH);
+            mapCtx.fillStyle = "#f1f5f9";
+            mapCtx.fillRect(barX, barY, barW, Math.max(0.7, barH * 0.4));
           } else {
-            // Vertical oak door slab centered in doorway
-            const slabX = px + tile * 0.18;
-            const slabW = tile * 0.64;
-            mapCtx.fillStyle = "#7c4a24";
-            mapCtx.fillRect(slabX, py + 0.4, slabW, tile - 0.8);
-            mapCtx.fillStyle = "#a16232";
-            mapCtx.fillRect(slabX + 0.6, py + 0.8, slabW * 0.36, tile - 1.6);
-            mapCtx.strokeStyle = "rgba(38, 20, 8, 0.72)";
-            mapCtx.lineWidth = Math.max(0.8, dpr * 0.7);
+            // Brushed-steel top/bottom jamb caps
+            mapCtx.fillStyle = "#475569";
+            mapCtx.fillRect(px + tile * 0.08, py, tile * 0.84, jambW);
+            mapCtx.fillRect(px + tile * 0.08, py + tile - jambW, tile * 0.84, jambW);
+            // Muted slate-walnut door leaf
+            const slabX = px + tile * 0.22;
+            const slabW = tile * 0.56;
+            mapCtx.fillStyle = "#6b5b4e";
+            mapCtx.fillRect(slabX, py + jambW * 0.6, slabW, tile - jambW * 1.2);
+            mapCtx.fillStyle = "#847365";
+            mapCtx.fillRect(slabX + 0.5, py + jambW * 0.8, slabW * 0.32, tile - jambW * 1.6);
+            mapCtx.strokeStyle = "rgba(15, 23, 42, 0.68)";
+            mapCtx.lineWidth = Math.max(0.8, dpr * 0.65);
             mapCtx.beginPath();
-            mapCtx.moveTo(slabX + slabW * 0.52, py + 0.8);
-            mapCtx.lineTo(slabX + slabW * 0.52, py + tile - 0.8);
+            mapCtx.moveTo(slabX + slabW * 0.52, py + jambW * 0.8);
+            mapCtx.lineTo(slabX + slabW * 0.52, py + tile - jambW * 0.8);
             mapCtx.stroke();
-            // Brass hinge & knob markers
-            mapCtx.fillStyle = "#facc15";
-            const hs = Math.max(1.8, tile * 0.16);
-            mapCtx.fillRect(slabX - hs * 0.25, py + tile * 0.12, hs * 0.75, hs);
-            mapCtx.fillRect(slabX + slabW * 0.32, py + tile * 0.74, hs * 0.9, hs * 0.9);
+            // Silver panic push-bar detail
+            const barW = Math.max(1.3, tile * 0.14);
+            const barY = py + tile * 0.22;
+            const barH = tile * 0.56;
+            const barX = slabX + slabW * 0.5 - barW * 0.5;
+            mapCtx.fillStyle = "#cbd5e1";
+            mapCtx.fillRect(barX, barY, barW, barH);
+            mapCtx.fillStyle = "#f1f5f9";
+            mapCtx.fillRect(barX, barY, Math.max(0.7, barW * 0.4), barH);
           }
-          // Subtle amber-oak perimeter framing
-          mapCtx.strokeStyle = "rgba(217, 152, 82, 0.55)";
+          // Crisp brushed-steel perimeter framing (visually distinct from amber thin cover)
+          mapCtx.strokeStyle = "rgba(148, 163, 184, 0.55)";
           mapCtx.lineWidth = Math.max(0.8, dpr * 0.65);
           mapCtx.strokeRect(px + 0.5, py + 0.5, tile - 1, tile - 1);
         }
       }
     }
+
+    // Pass 3 (2D Full Radar only): Tactical Perimeter Coordinate Ruler (A–H / 1–8)
+    if (!isPiPMap) {
+      mapCtx.save();
+      // Darkened bezel overlay on the 1-tile outer perimeter wall
+      mapCtx.fillStyle = "rgba(6, 10, 18, 0.40)";
+      mapCtx.fillRect(0, 0, w, tile);
+      mapCtx.fillRect(0, h - tile, w, tile);
+      mapCtx.fillRect(0, tile, tile, Math.max(0, h - tile * 2));
+      mapCtx.fillRect(w - tile, tile, tile, Math.max(0, h - tile * 2));
+
+      // Crisp 1px inner cyan hairline framing the playable arena
+      mapCtx.strokeStyle = "rgba(56, 189, 248, 0.16)";
+      mapCtx.lineWidth = Math.max(1, dpr * 0.75);
+      mapCtx.strokeRect(tile + 0.5, tile + 0.5, w - tile * 2 - 1, h - tile * 2 - 1);
+
+      // Major sector ticks (i = 8..56 step 8) & minor half-sector ticks (i = 4..60 step 8)
+      const majorTick = tile * 0.56;
+      const minorTick = tile * 0.28;
+      mapCtx.strokeStyle = "rgba(56, 189, 248, 0.44)";
+      mapCtx.lineWidth = Math.max(1, dpr * 0.8);
+      mapCtx.beginPath();
+      for (let i = 8; i <= 56; i += 8) {
+        const p = Math.round(i * tile) + 0.5;
+        mapCtx.moveTo(p, tile); mapCtx.lineTo(p, tile - majorTick);
+        mapCtx.moveTo(p, h - tile); mapCtx.lineTo(p, h - tile + majorTick);
+        mapCtx.moveTo(tile, p); mapCtx.lineTo(tile - majorTick, p);
+        mapCtx.moveTo(w - tile, p); mapCtx.lineTo(w - tile + majorTick, p);
+      }
+      mapCtx.stroke();
+
+      mapCtx.strokeStyle = "rgba(148, 163, 184, 0.24)";
+      mapCtx.lineWidth = Math.max(0.8, dpr * 0.65);
+      mapCtx.beginPath();
+      for (let i = 4; i <= 60; i += 8) {
+        const p = Math.round(i * tile) + 0.5;
+        mapCtx.moveTo(p, tile); mapCtx.lineTo(p, tile - minorTick);
+        mapCtx.moveTo(p, h - tile); mapCtx.lineTo(p, h - tile + minorTick);
+        mapCtx.moveTo(tile, p); mapCtx.lineTo(tile - minorTick, p);
+        mapCtx.moveTo(w - tile, p); mapCtx.lineTo(w - tile + minorTick, p);
+      }
+      mapCtx.stroke();
+
+      // Centered sector labels A–H (top bezel) and 1–8 (left bezel)
+      const rulerFontPx = Math.max(7, Math.min(Math.round(tile * 0.76), Math.round(10.5 * dpr)));
+      mapCtx.fillStyle = "rgba(186, 212, 238, 0.70)";
+      mapCtx.font = `800 ${rulerFontPx}px ui-monospace, "JetBrains Mono", monospace`;
+      mapCtx.textAlign = "center";
+      mapCtx.textBaseline = "middle";
+      for (let s = 0; s < 8; s++) {
+        const colChar = String.fromCharCode(65 + s);
+        mapCtx.fillText(colChar, (s * 8 + 4) * tile, tile * 0.52);
+        mapCtx.fillText(String(s + 1), tile * 0.50, (s * 8 + 4) * tile);
+      }
+
+      // Small origin reticle dot at top-left bezel corner
+      mapCtx.fillStyle = "rgba(56, 189, 248, 0.55)";
+      mapCtx.beginPath();
+      mapCtx.arc(tile * 0.50, tile * 0.52, Math.max(1.4, tile * 0.14), 0, Math.PI * 2);
+      mapCtx.fill();
+      mapCtx.restore();
+    }
   }
 
   // ================= EVENT LOG & VFX INGESTION =================
-  function pushLog(text, cls) {
-    logLines.unshift({ text, cls });
-    if (logLines.length > 6) logLines.pop();
+  const EVENT_LOG_TAG_MAP = {
+    "kill-blue": "ELIM",
+    "kill-red": "ELIM",
+    flank: "FLNK",
+    dink: "DINK",
+    shield: "SHLD",
+    breach: "BRCH",
+    flash: "FLSH",
+    heal: "HEAL",
+    armed: "ARM",
+  };
+
+  function formatEventLogTime(tick) {
+    const secs = Math.max(0, Number(tick) || 0) / POLICY_HZ;
+    return `T+${secs.toFixed(1)}s`;
+  }
+
+  function pushLog(text, cls, tick = currFrame?.tick) {
+    const raw = String(text ?? "");
+    const cleanText = raw.replace(/^(?:[✦⛨▣☀✚⚡✕◉★*x+]\s+)/, "");
+    let tag = EVENT_LOG_TAG_MAP[cls] || "INFO";
+    if (cls === "armed" && (raw.startsWith("★") || /\b(?:wins|draw)\b/i.test(cleanText))) {
+      tag = "RND";
+    }
+    const safeTick = (tick !== null && tick !== undefined && Number.isFinite(Number(tick)))
+      ? Number(tick)
+      : null;
+    logLines.unshift({ text: cleanText, cls, tag, tick: safeTick });
+    if (logLines.length > 18) logLines.pop();
     // DOM-safe: event text (incl. server-supplied labels) renders as inert text.
     const frag = document.createDocumentFragment();
     for (const l of logLines) {
       const line = document.createElement("div");
       line.className = l.cls ? `log-line ${l.cls}` : "log-line";
       line.textContent = l.text;
+      line.title = l.text;
+      if (l.tag) {
+        const tagEl = document.createElement("span");
+        tagEl.className = "ev-tag";
+        tagEl.textContent = l.tag;
+        line.prepend(tagEl);
+      }
+      if (l.tick !== null && l.tick !== undefined) {
+        const timeEl = document.createElement("span");
+        timeEl.className = "ev-time";
+        timeEl.textContent = formatEventLogTime(l.tick);
+        line.prepend(timeEl);
+      }
       frag.appendChild(line);
     }
     ui.eventLog.replaceChildren(frag);
@@ -3914,6 +4726,8 @@ import { initChrome } from "./static/ui/chrome.js";
   // Live Broadcast Event Ticker (top-right, max 3 glassmorphic pills, 3.2s fade)
   function pushTicker(tag, detail, cls) {
     if (!ui.eventTicker) return;
+    // Kill lines render in the dedicated CS-style #killFeed overlay above #eventTicker.
+    if (ui.killFeed && (tag === "ELIM" || tag === "TK")) return;
     const now = performance.now();
     const dedupKey = `${tag}:${detail || ""}`;
     if (now - (lastTickerMsByTag.get(dedupKey) || 0) < 220) return;
@@ -4003,6 +4817,283 @@ import { initChrome } from "./static/ui/chrome.js";
     }, 650);
   }
 
+  function resetLiveKillFeed() {
+    liveKillEvents = [];
+    liveKillEntriesCache = null;
+    lastLiveKillTickRecorded = -1;
+    kfHoverAgentIds.clear();
+    kfTapPulses.clear();
+    if (!replayState.active && ui.killFeed) {
+      renderKillFeed(ui.killFeed, []);
+    }
+  }
+
+  function hydrateShowcaseKillFeed(steps) {
+    liveKillEvents = extractKillFeedEventsFromFrames(steps);
+    liveKillEntriesCache = null;
+    lastLiveKillTickRecorded = -1;
+    kfHoverAgentIds.clear();
+    kfTapPulses.clear();
+    if (!replayState.active && ui.killFeed) {
+      renderKillFeed(ui.killFeed, []);
+    }
+  }
+
+  function recordLiveKillEventsFromFrame(msg) {
+    if (!msg) return;
+    const tick = typeof msg.tick === "number" && Number.isFinite(msg.tick) ? msg.tick : 0;
+    if (lastLiveKillTickRecorded >= 0 && tick < lastLiveKillTickRecorded) {
+      resetLiveKillFeed();
+      invalidateGaugesAnalytics(true);
+    }
+    if (!Array.isArray(msg.events) || msg.events.length === 0) return;
+    if (tick === lastLiveKillTickRecorded) return;
+    const teamSize =
+      Number.isInteger(msg.team_size) && msg.team_size > 0
+        ? msg.team_size
+        : Array.isArray(msg.agents) && msg.agents.length >= 2
+          ? Math.floor(msg.agents.length / 2)
+          : undefined;
+    const humanSeat = Number.isInteger(msg.human_seat) ? msg.human_seat : undefined;
+    let added = false;
+    for (let i = 0; i < msg.events.length; i++) {
+      const ev = msg.events[i];
+      if (!ev || (ev.kind !== "kill" && ev.kind !== "team_kill" && ev.kind !== "helmet_break")) continue;
+      liveKillEvents.push({
+        ...ev,
+        tick,
+        ...(teamSize !== undefined ? { team_size: teamSize } : {}),
+        ...(humanSeat !== undefined ? { human_seat: humanSeat } : {}),
+      });
+      added = true;
+    }
+    if (added) {
+      lastLiveKillTickRecorded = tick;
+      liveKillEntriesCache = null;
+    }
+  }
+
+  function getActiveKillEntries() {
+    if (replayState.active) {
+      if (!replayState.frozenKillEntries) {
+        replayState.frozenKillEntries = buildKillFeedEntries(replayState.frozenKillEvents, {
+          registry: callsignRegistry,
+        });
+      }
+      return replayState.frozenKillEntries;
+    }
+    if (!liveKillEntriesCache) {
+      liveKillEntriesCache = buildKillFeedEntries(liveKillEvents, {
+        registry: callsignRegistry,
+      });
+    }
+    return liveKillEntriesCache;
+  }
+
+  function getActivePulsedAgents(frame, nowMs) {
+    kfTapPulses.forEach((exp, aid) => {
+      if (exp <= nowMs) kfTapPulses.delete(aid);
+    });
+    const tick = frame && typeof frame.tick === "number" && Number.isFinite(frame.tick) ? frame.tick : 0;
+    return computePulsedAgents({
+      killEntries: getActiveKillEntries(),
+      currentTick: tick,
+      hoverAgentIds: kfHoverAgentIds,
+      tapPulses: kfTapPulses,
+      nowMs,
+      tapDurationMs: DEFAULT_TAP_PULSE_MS,
+    });
+  }
+
+  function refreshKillFeed(frame) {
+    if (!ui.killFeed) return;
+    if (!frame || typeof frame.tick !== "number" || !Number.isFinite(frame.tick)) {
+      renderKillFeed(ui.killFeed, []);
+      return;
+    }
+    const entries = getActiveKillEntries();
+    const visible = selectVisibleKillFeed(entries, frame.tick);
+    renderKillFeed(ui.killFeed, visible);
+  }
+
+  if (ui.killFeed) {
+    ui.killFeed.addEventListener("pointerover", (e) => {
+      if (humanState.active) return;
+      const target = e.target && e.target.closest ? e.target : null;
+      const row = target ? target.closest(".kf-row") : null;
+      kfHoverAgentIds.clear();
+      if (!row) return;
+      const ids = resolveKillFeedTargetAgentIds(row, target);
+      for (let i = 0; i < ids.length; i++) kfHoverAgentIds.add(ids[i]);
+    });
+    ui.killFeed.addEventListener("pointerleave", () => {
+      kfHoverAgentIds.clear();
+    });
+    ui.killFeed.addEventListener("click", (e) => {
+      if (humanState.active) return;
+      const target = e.target && e.target.closest ? e.target : null;
+      const row = target ? target.closest(".kf-row") : null;
+      if (!row) return;
+      e.stopPropagation();
+      const ids = resolveKillFeedTargetAgentIds(row, target);
+      const exp = performance.now() + DEFAULT_TAP_PULSE_MS;
+      for (let i = 0; i < ids.length; i++) kfTapPulses.set(ids[i], exp);
+      row.classList.add("kf-pulse-active");
+      window.setTimeout(() => row.classList.remove("kf-pulse-active"), 550);
+    });
+  }
+
+  function invalidateGaugesAnalytics(resetFrames = false) {
+    if (resetFrames) {
+      liveGaugeFrames = [];
+    }
+    liveGaugeVersion++;
+    liveGaugesAnalytics = null;
+    liveGaugesAnalyticsVersion = -1;
+    replayState.frozenGaugesAnalytics = null;
+    lastGaugesRenderKey = "";
+    lastRoundEndCardKey = "";
+  }
+
+  function recordLiveGaugeFrame(msg) {
+    if (!msg) return;
+    const tick = typeof msg.tick === "number" && Number.isFinite(msg.tick) ? msg.tick : 0;
+    if (liveGaugeFrames.length > 0) {
+      const prev = liveGaugeFrames[liveGaugeFrames.length - 1];
+      const prevTick = typeof prev.tick === "number" ? prev.tick : -1;
+      if (tick < prevTick) {
+        liveGaugeFrames = [];
+      } else if (tick === prevTick && prev.done) {
+        return;
+      }
+    }
+    if (liveGaugeFrames.length < 2400) {
+      liveGaugeFrames.push(msg);
+      liveGaugeVersion++;
+    }
+  }
+
+  function getActiveGaugesAnalytics() {
+    const activeMap = replayState.active ? mapData : (latestLiveMap || mapData);
+    if (replayState.active) {
+      if (!replayState.frozenGaugesAnalytics) {
+        const srcFrames =
+          replayState.frozenGaugeFrames && replayState.frozenGaugeFrames.length > 0
+            ? replayState.frozenGaugeFrames
+            : replayState.frozenBuf;
+        replayState.frozenGaugesAnalytics = buildRoundAnalytics(srcFrames, {
+          model: winProbModel,
+          initMap: activeMap,
+          registry: callsignRegistry,
+        });
+      }
+      return replayState.frozenGaugesAnalytics;
+    }
+    if (!liveGaugesAnalytics || liveGaugesAnalyticsVersion !== liveGaugeVersion) {
+      const srcFrames = liveGaugeFrames.length > 0 ? liveGaugeFrames : liveReplayBuf;
+      liveGaugesAnalytics = buildRoundAnalytics(srcFrames, {
+        model: winProbModel,
+        initMap: activeMap,
+        registry: callsignRegistry,
+      });
+      liveGaugesAnalyticsVersion = liveGaugeVersion;
+    }
+    return liveGaugesAnalytics;
+  }
+
+  function refreshBroadcastGauges(frame) {
+    if (!ui.gauges || !ui.gauges.root) return;
+    const effectiveHonest = humanState.active
+      ? "red"
+      : (viewMode === "blue" || viewMode === "red" ? viewMode : null);
+    if (!showGauges || !frame || !Array.isArray(frame.agents)) {
+      renderGaugesHud(ui.gauges, { visible: false });
+      lastGaugesRenderKey = "hidden";
+      if (ui.roundEndCard) {
+        ui.roundEndCard.hidden = true;
+        lastRoundEndCardKey = "";
+      }
+      return;
+    }
+    const tick = typeof frame.tick === "number" && Number.isFinite(frame.tick) ? frame.tick : 0;
+    const versionKey = replayState.active ? replayState.frozenBuf.length : liveGaugeVersion;
+    const renderKey = `${replayState.active ? "R" : "L"}:${tick}:${versionKey}:${effectiveHonest || "X"}:${winProbModel ? 1 : 0}:${callsignRegistry ? 1 : 0}:${frame.done ? 1 : 0}`;
+    if (renderKey === lastGaugesRenderKey) return;
+    lastGaugesRenderKey = renderKey;
+
+    const activeMap = replayState.active ? mapData : (latestLiveMap || mapData);
+    const analytics = getActiveGaugesAnalytics();
+    const summary = extractStateSummary(frame, activeMap);
+    let wpRed = null;
+    let wpSource = "heuristic";
+    if (typeof frame.wp_mc === "number" && Number.isFinite(frame.wp_mc)) {
+      wpRed = frame.wp_mc;
+      wpSource = "mc";
+    } else if (typeof frame.wp_heur === "number" && Number.isFinite(frame.wp_heur)) {
+      wpRed = frame.wp_heur;
+    } else {
+      wpRed = predictFrameWinProb(frame, { initMap: activeMap, model: winProbModel });
+    }
+    const points =
+      analytics && analytics.points.length > 0
+        ? analytics.points
+        : [{ tick, wpRed, source: wpSource, armed: summary.armed }];
+    const swings = analytics ? analytics.swings : [];
+    const maxTick = Math.max(summary.max_ticks || 700, analytics ? analytics.maxTick : 1, tick || 1);
+
+    renderGaugesHud(ui.gauges, {
+      visible: true,
+      summary,
+      wpRed,
+      wpSource,
+      points,
+      swings,
+      maxTick,
+      honestMasked: Boolean(effectiveHonest),
+      honestSide: effectiveHonest,
+    });
+
+    if (ui.roundEndCard) {
+      if (frame.done && analytics && analytics.endSummary) {
+        const cardKey = `${renderKey}:${analytics.endSummary.winner}:${analytics.endSummary.ticks}`;
+        if (cardKey !== lastRoundEndCardKey) {
+          lastRoundEndCardKey = cardKey;
+          renderEndOfRoundCard(ui.roundEndCard, analytics.endSummary);
+        }
+      } else {
+        ui.roundEndCard.hidden = true;
+        lastRoundEndCardKey = "";
+      }
+    }
+  }
+
+  loadCallsigns()
+    .then((reg) => {
+      callsignRegistry = reg;
+      liveKillEntriesCache = null;
+      replayState.frozenKillEntries = null;
+      invalidateGaugesAnalytics();
+      const cur = getDisplayFrame();
+      if (cur) {
+        refreshKillFeed(cur);
+        refreshBroadcastGauges(cur);
+      }
+    })
+    .catch((err) => {
+      console.warn("Broadcast callsigns unavailable; using slot fallback:", err);
+    });
+
+  loadWinProbModel()
+    .then((mdl) => {
+      winProbModel = mdl;
+      invalidateGaugesAnalytics();
+      const cur = getDisplayFrame();
+      if (cur) refreshBroadcastGauges(cur);
+    })
+    .catch((err) => {
+      console.warn("Broadcast win-probability model unavailable; using neutral fallback:", err);
+    });
+
   function clearRoundVfx() {
     deadMarkers.clear();
     bulletTrails.clear();
@@ -4012,6 +5103,7 @@ import { initChrome } from "./static/ui/chrome.js";
     brassCasings.length = 0;
     impactRings.length = 0;
     flashShockwaves.length = 0;
+    heExplosions.length = 0;
     healParticles.length = 0;
     hitSparks.length = 0;
     muzzleFlashes.length = 0;
@@ -4124,7 +5216,7 @@ import { initChrome } from "./static/ui/chrome.js";
         scale: 1.32, born: now, dur: 900,
       });
       SFX.playDink(x, { y });
-      pushLog("✦ HELMET DINK! (Armor deflected headshot)", "dink");
+      pushLog("✦ Helmet deflected headshot", "dink", frame.tick);
       pushTicker("DINK!", "HELMET DEFLECT", "dink");
     };
 
@@ -4144,7 +5236,7 @@ import { initChrome } from "./static/ui/chrome.js";
       SFX.playShieldClang(x, { y });
       if (now - lastShieldLogMs > 700) {
         lastShieldLogMs = now;
-        pushLog("⛨ SHIELD BLOCK! (Ballistic deflection)", "shield");
+        pushLog("⛨ Ballistic shield block", "shield", frame.tick);
       }
       if (now - lastShieldTickerMs > 900) {
         lastShieldTickerMs = now;
@@ -4272,7 +5364,7 @@ import { initChrome } from "./static/ui/chrome.js";
           scale: 1.08, born: now, dur: 760,
         });
         SFX.playDoorBreach(ev.x, { y: ev.y });
-        pushLog("▣ DOOR BREACHED!", "breach");
+        pushLog("▣ Door breached", "breach", frame.tick);
         pushTicker("BREACH", "DOOR SHATTERED", "breach");
       } else if (ev.kind === "flash_pop") {
         addShake(0.25);
@@ -4284,11 +5376,27 @@ import { initChrome } from "./static/ui/chrome.js";
           0.26, 260, "spark",
         );
         SFX.playFlashPop(ev.x, { y: ev.y });
-        pushLog("☀ FLASHBANG POP!", "flash");
+        pushLog("☀ Flashbang detonated", "flash", frame.tick);
         pushTicker("FLASH", "CONCUSSION POP", "flash");
+      } else if (ev.kind === "he_detonate") {
+        addShake(0.48);
+        if (typeof heExplosions !== "undefined") {
+          heExplosions.push({ x: ev.x, y: ev.y, born: now, dur: 620 });
+          if (heExplosions.length > 16) heExplosions.shift();
+        }
+        scorchDecals.push({ x: ev.x, y: ev.y, r: 1.45, kind: 3, born: now });
+        if (scorchDecals.length > 180) scorchDecals.shift();
+        spawnSparkBurst(
+          ev.x, ev.y, 0, 0, 22,
+          ["#fff7ed", "#fbbf24", "#f97316", "#ef4444"],
+          0.34, 420, "spark",
+        );
+        SFX.playHeExplosion(ev.x, { y: ev.y });
+        pushLog("✦ HE frag detonated", "breach", frame.tick);
+        pushTicker("FRAG", "HE DETONATION", "breach");
       } else if (ev.kind === "heal") {
         SFX.playHeal(ev.x, { y: ev.y });
-        pushLog("✚ BUDDY FIELD-HEAL ACTIVE", "heal");
+        pushLog("✚ Buddy field-heal", "heal", frame.tick);
         pushTicker("HEAL", "FIELD MEDIC", "heal");
       } else if (ev.kind === "dmg") {
         if (ev.flank) {
@@ -4302,7 +5410,7 @@ import { initChrome } from "./static/ui/chrome.js";
             SFX.playFlankHit(ev.x, { y: ev.y });
             pushTicker("2× FLANK", `-${Math.round(ev.amount)} HP`, "flank");
           }
-          pushLog(`⚡ 2× FLANK HIT (-${Math.round(ev.amount)} HP)`, "flank");
+          pushLog(`⚡ 2× flank hit (-${Math.round(ev.amount)} HP)`, "flank", frame.tick);
         } else {
           floatingTexts.push({
             x: ev.x, y: ev.y - 0.72, text: `-${Math.round(ev.amount)}`,
@@ -4310,22 +5418,45 @@ import { initChrome } from "./static/ui/chrome.js";
             scale: 0.92, born: now, dur: 620,
           });
         }
-      } else if (ev.kind === "kill") {
+      } else if (ev.kind === "kill" || ev.kind === "team_kill") {
         addShake(0.30);
         SFX.playBodyFall(ev.x, { y: ev.y });
-        deadMarkers.set(ev.id, {
+        const victimId = (typeof ev.victim === "number" && Number.isFinite(ev.victim)) ? ev.victim : ev.id;
+        const victimTeam = (typeof ev.victim_team === "number" && Number.isFinite(ev.victim_team)) ? ev.victim_team : ev.team;
+        deadMarkers.set(victimId, {
           x: ev.x, y: ev.y, aim: ev.aim ?? 0,
-          team: ev.team, role: ev.role ?? 1, weapon: ev.weapon ?? ev.role ?? 1,
+          team: victimTeam, role: ev.role ?? 1, weapon: typeof ev.weapon === "number" ? ev.weapon : (ev.role ?? 1),
         });
         floatingTexts.push({
-          x: ev.x, y: ev.y - 1.3, text: "ELIMINATED",
-          color: ev.team === 1 ? "#38bdf8" : "#fb7185",
+          x: ev.x, y: ev.y - 1.3, text: ev.kind === "team_kill" ? "TEAM KILL" : "ELIMINATED",
+          color: victimTeam === 1 ? "#38bdf8" : "#fb7185",
           scale: 1.05, born: now, dur: 1100,
         });
-        const side = ev.team === 1 ? "BLUE" : "RED";
+        const side = victimTeam === 1 ? "BLUE" : "RED";
         const role = ROLE_LABEL[ev.role] || "Op";
-        pushLog(`✕ ${side} ${role} eliminated`, ev.team === 1 ? "kill-blue" : "kill-red");
-        pushTicker("ELIM", `${side} ${role.toUpperCase()}`, ev.team === 1 ? "elim-red" : "elim-blue");
+        const hasKiller = typeof ev.killer === "number" && Number.isFinite(ev.killer) && ev.killer >= 0;
+        if (hasKiller) {
+          const teamSize = Math.max(1, Number(frame.team_size) || Math.floor(curAgents.length / 2) || 5);
+          const killerTeam = (typeof ev.killer_team === "number" && Number.isFinite(ev.killer_team))
+            ? ev.killer_team
+            : (ev.kind === "team_kill" ? victimTeam : (victimTeam === 1 ? 0 : 1));
+          const kSide = killerTeam === 1 ? "BLUE" : "RED";
+          const kSlot = (ev.killer % teamSize) + 1;
+          const vSlot = (typeof victimId === "number" && Number.isFinite(victimId) && victimId >= 0)
+            ? (victimId % teamSize) + 1
+            : null;
+          const pairLabel = vSlot !== null ? `${kSide} #${kSlot} ▸ ${side} #${vSlot}` : `${kSide} #${kSlot} ▸ ${side}`;
+          if (ev.kind === "team_kill") {
+            pushLog(`✕ TK ${pairLabel}`, victimTeam === 1 ? "kill-blue" : "kill-red", frame.tick);
+            pushTicker("TK", pairLabel, victimTeam === 1 ? "elim-blue" : "elim-red");
+          } else {
+            pushLog(`✕ ${pairLabel}`, victimTeam === 1 ? "kill-blue" : "kill-red", frame.tick);
+            pushTicker("ELIM", pairLabel, victimTeam === 1 ? "elim-red" : "elim-blue");
+          }
+        } else {
+          pushLog(`✕ ${side} ${role} eliminated`, victimTeam === 1 ? "kill-blue" : "kill-red", frame.tick);
+          pushTicker(ev.kind === "team_kill" ? "TK" : "ELIM", `${side} ${role.toUpperCase()}`, victimTeam === 1 ? "elim-red" : "elim-blue");
+        }
 
         // Optional spectator-only clutch slow-mo on 1vX or final survivor kill
         if (clutchSlowMoEnabled && !humanState.active) {
@@ -4350,7 +5481,7 @@ import { initChrome } from "./static/ui/chrome.js";
         const sArr = ev.site === 1 ? frame.site_a : ev.site === 2 ? frame.site_b : null;
         const sPos = Array.isArray(sArr) ? { x: sArr[0], y: sArr[1] } : null;
         SFX.playArmed(sPos);
-        pushLog(`◉ ${sName} ARMED — FUSE ACTIVE!`, "armed");
+        pushLog(`◉ ${sName} armed — fuse live`, "armed", frame.tick);
       } else if (ev.kind === "round_end") {
         const sArr = frame.armed_site === 1 ? frame.site_a : frame.armed_site === 2 ? frame.site_b : null;
         const sPos = Array.isArray(sArr) ? { x: sArr[0], y: sArr[1] } : null;
@@ -4360,9 +5491,9 @@ import { initChrome } from "./static/ui/chrome.js";
         const stingerDelay = ev.win_reason === 3 ? 1.1 : ev.win_reason === 4 ? 0.9 : 0;
         if (humanState && humanState.active === true) SFX.playRoundStinger(ev.winner, stingerDelay, 0);
         else SFX.playRoundStinger(ev.winner, stingerDelay);
-        const wText = ev.winner === 1 ? "BLUE WINS" : ev.winner === 0 ? "RED WINS" : "DRAW";
+        const wText = ev.winner === 1 ? "Blue wins" : ev.winner === 0 ? "Red wins" : "Round draw";
         const rText = ev.win_reason === 1 ? "red eliminated" : ev.win_reason === 2 ? "blue eliminated" : (ev.win_reason_label || "").replace(/_/g, " ");
-        pushLog(`★ ${wText} (${rText})`, "armed");
+        pushLog(`★ ${wText} (${rText})`, "armed", frame.tick);
         if (ev.win_reason === 3 || ev.win_reason === 4) {
           triggerClutchSlowMo();
         }
@@ -4448,6 +5579,10 @@ import { initChrome } from "./static/ui/chrome.js";
         row.className = `roster-row ${team === 1 ? "team-blue" : "team-red"}`;
         row.style.display = "none";
 
+        const slotEl = document.createElement("span");
+        slotEl.className = "roster-slot";
+        slotEl.textContent = String(i + 1);
+
         const roleEl = document.createElement("span");
         roleEl.className = "roster-role";
 
@@ -4456,19 +5591,37 @@ import { initChrome } from "./static/ui/chrome.js";
 
         const barWrap = document.createElement("div");
         barWrap.className = "roster-bar-wrap";
+        const hpTrack = document.createElement("div");
+        hpTrack.className = "roster-track roster-hp-track";
         const hpEl = document.createElement("div");
         hpEl.className = "roster-hp-fill";
+        hpTrack.appendChild(hpEl);
+        const armTrack = document.createElement("div");
+        armTrack.className = "roster-track roster-arm-track";
         const armEl = document.createElement("div");
         armEl.className = "roster-arm-fill";
+        armTrack.appendChild(armEl);
+        const shdTrack = document.createElement("div");
+        shdTrack.className = "roster-track roster-shd-track";
+        shdTrack.hidden = true;
         const shdEl = document.createElement("div");
         shdEl.className = "roster-shd-fill";
-        barWrap.appendChild(hpEl);
-        barWrap.appendChild(armEl);
-        barWrap.appendChild(shdEl);
+        shdTrack.appendChild(shdEl);
+        barWrap.appendChild(hpTrack);
+        barWrap.appendChild(armTrack);
+        barWrap.appendChild(shdTrack);
 
         const statusEl = document.createElement("span");
         statusEl.className = "roster-status";
+        const stateBadgeEl = document.createElement("span");
+        stateBadgeEl.className = "roster-st-badge";
+        stateBadgeEl.hidden = true;
+        const hpNumEl = document.createElement("span");
+        hpNumEl.className = "roster-hp-num";
+        statusEl.appendChild(stateBadgeEl);
+        statusEl.appendChild(hpNumEl);
 
+        row.appendChild(slotEl);
         row.appendChild(roleEl);
         row.appendChild(weapEl);
         row.appendChild(barWrap);
@@ -4476,7 +5629,8 @@ import { initChrome } from "./static/ui/chrome.js";
         container.appendChild(row);
 
         const slot = {
-          row, roleEl, weapEl, hpEl, armEl, shdEl, statusEl,
+          row, slotEl, roleEl, weapEl, barWrap, armTrack, shdTrack, hpEl, armEl, shdEl,
+          statusEl, stateBadgeEl, hpNumEl,
           team,
           slotIndex: i,
           agentId: null,
@@ -4487,9 +5641,14 @@ import { initChrome } from "./static/ui/chrome.js";
           hpCol: "",
           armPct: -1,
           shdPct: -1,
-          statusText: "",
-          statusCls: "",
+          hasShield: false,
+          shieldUp: false,
+          badgeText: "",
+          badgeCls: "",
+          hpNumText: "",
+          hpNumCls: "",
           dead: false,
+          lowHp: false,
           followed: false,
           isHuman: false,
         };
@@ -4516,10 +5675,13 @@ import { initChrome } from "./static/ui/chrome.js";
   function buildEventMarkerMeta(ev, tick) {
     let color = null;
     let what = null;
-    if (ev.kind === "kill") {
-      color = ev.team === 1 ? "#38bdf8" : "#fb7185";
-      const side = ev.team === 1 ? "BLUE" : "RED";
-      what = `${side} ${ROLE_LABEL[ev.role] || "Op"} eliminated`;
+    if (ev.kind === "kill" || ev.kind === "team_kill") {
+      const vTeam = (typeof ev.victim_team === "number" && Number.isFinite(ev.victim_team)) ? ev.victim_team : ev.team;
+      color = vTeam === 1 ? "#38bdf8" : "#fb7185";
+      const side = vTeam === 1 ? "BLUE" : "RED";
+      what = ev.kind === "team_kill"
+        ? `${side} ${ROLE_LABEL[ev.role] || "Op"} team-killed`
+        : `${side} ${ROLE_LABEL[ev.role] || "Op"} eliminated`;
     } else if (ev.kind === "armed") {
       color = "#f59e0b";
       what = `${ev.site === 1 ? "Site A" : "Site B"} armed`;
@@ -4538,6 +5700,9 @@ import { initChrome } from "./static/ui/chrome.js";
     } else if (ev.kind === "flash_pop") {
       color = "#f8fafc";
       what = "Flashbang detonated";
+    } else if (ev.kind === "he_detonate") {
+      color = "#f97316";
+      what = "HE frag detonated";
     }
     if (!color) return null;
     return { color, label: `${fmtEventTime(tick)} · ${what}` };
@@ -4596,6 +5761,8 @@ import { initChrome } from "./static/ui/chrome.js";
       liveReplayMarkers = [];
       mapTilesByVersion.clear();
       lastLiveTick = -1;
+      resetLiveKillFeed();
+      invalidateGaugesAnalytics(true);
     }
     mapTilesByVersion.set(mv, tilesCopy);
     latestLiveMap = { ...mp, tiles: tilesCopy, map_version: mv };
@@ -4632,6 +5799,11 @@ import { initChrome } from "./static/ui/chrome.js";
       // the live position pointer instead of appending duplicates.
       const idx = showcaseTickToIdx.get(tick);
       if (idx !== undefined) {
+        if (tick === lastLiveTick) {
+          showcaseHoldOffset++;
+        } else {
+          showcaseHoldOffset = 0;
+        }
         liveDisplayIdx = idx;
         lastLiveTick = tick;
         if (!replayState.active) updateReplayBarUI();
@@ -4642,6 +5814,8 @@ import { initChrome } from "./static/ui/chrome.js";
       // Round auto-reset without map tile change
       liveReplayBuf = [];
       liveReplayMarkers = [];
+      resetLiveKillFeed();
+      invalidateGaugesAnalytics(true);
       if (latestLiveMap) {
         const curMv = latestLiveMap.map_version ?? 0;
         const curTiles = mapTilesByVersion.get(curMv) || latestLiveMap.tiles;
@@ -4664,6 +5838,8 @@ import { initChrome } from "./static/ui/chrome.js";
     const idx = liveReplayBuf.length;
     const evs = msg.events || [];
     liveReplayBuf.push({ frame: msg, mapVersion: mv, events: evs });
+    recordLiveKillEventsFromFrame(msg);
+    recordLiveGaugeFrame(msg);
 
     let addedMarker = false;
     for (let i = 0; i < evs.length; i++) {
@@ -4700,7 +5876,7 @@ import { initChrome } from "./static/ui/chrome.js";
         const pct = clamp((m.idx / maxIdx) * 100, 0, 100);
         el.style.display = "block";
         el.style.left = pct.toFixed(2) + "%";
-        el.style.background = m.color;
+        el.style.backgroundColor = m.color;
         el.title = m.label || "";
         el.setAttribute("aria-label", m.label || "Replay event");
         el.dataset.seekIdx = String(m.idx);
@@ -4849,6 +6025,11 @@ import { initChrome } from "./static/ui/chrome.js";
       replayState.frozenBuf = liveReplayBuf.slice();
       replayState.frozenMaps = new Map(mapTilesByVersion);
       replayState.frozenMarkers = liveReplayMarkers.slice();
+      replayState.frozenKillEvents = liveKillEvents.slice();
+      replayState.frozenKillEntries = null;
+      replayState.frozenGaugeFrames = liveGaugeFrames.slice();
+      replayState.frozenGaugesAnalytics = null;
+      lastGaugesRenderKey = "";
       replayState.playing = false;
       replayState.playAccum = 0;
       replayState.lastShownIdx = -1;
@@ -4882,6 +6063,11 @@ import { initChrome } from "./static/ui/chrome.js";
     replayState.frozenBuf = [];
     replayState.frozenMaps = new Map();
     replayState.frozenMarkers = [];
+    replayState.frozenKillEvents = [];
+    replayState.frozenKillEntries = null;
+    replayState.frozenGaugeFrames = [];
+    replayState.frozenGaugesAnalytics = null;
+    lastGaugesRenderKey = "";
     replayState.idx = Math.max(0, liveReplayBuf.length - 1);
 
     // Restore live map tiles & diorama state
@@ -4994,6 +6180,22 @@ import { initChrome } from "./static/ui/chrome.js";
     showcasePrehydrated = true;
     showcaseTimelineBase = base;
     liveDisplayIdx = 0;
+    showcaseHoldOffset = 0;
+    if (typeof hydrateShowcaseKillFeed === "function") {
+      hydrateShowcaseKillFeed(detail.steps);
+    }
+    if (typeof invalidateGaugesAnalytics === "function") {
+      if (Array.isArray(liveGaugeFrames)) {
+        liveGaugeFrames = liveReplayBuf.map((e) => e.frame);
+      }
+      invalidateGaugesAnalytics(false);
+    }
+    if (typeof hydrateCommentary === "function") {
+      hydrateCommentary(detail.commentary || null, {
+        battleId: detail.battleId || (detail.meta && detail.meta.file) || "",
+        factsHash: (detail.commentary && detail.commentary.facts_hash) || (detail.meta && detail.meta.facts_hash) || "",
+      });
+    }
     refreshReplayTicks();
     updateReplayBarUI();
   }
@@ -5120,7 +6322,11 @@ import { initChrome } from "./static/ui/chrome.js";
         const hpPct = (!alive || hiddenByFog)
           ? 0
           : Math.round(clamp((ag.hp || 0) / Math.max(1, ag.max_hp || 100), 0, 1) * 100);
-        const hpCol = hpPct > 55 ? "#34d399" : hpPct > 28 ? "#fbbf24" : "#ef4444";
+        const hpCol = hpPct > 55
+          ? (slot.team === 1 ? "#38bdf8" : "#fb7185")
+          : hpPct > 28
+            ? "#fbbf24"
+            : "#ef4444";
         if (slot.hpPct !== hpPct) {
           slot.hpPct = hpPct;
           slot.hpEl.style.width = hpPct + "%";
@@ -5128,6 +6334,11 @@ import { initChrome } from "./static/ui/chrome.js";
         if (slot.hpCol !== hpCol) {
           slot.hpCol = hpCol;
           slot.hpEl.style.background = hpCol;
+        }
+        const isLowHp = alive && !hiddenByFog && hpPct <= 28;
+        if (slot.lowHp !== isLowHp) {
+          slot.lowHp = isLowHp;
+          slot.row.classList.toggle("low-hp", isLowHp);
         }
 
         const maxArm = Math.max(0, ag.max_armor ?? 0);
@@ -5139,45 +6350,68 @@ import { initChrome } from "./static/ui/chrome.js";
         }
 
         const maxShd = Math.max(0, ag.max_shield_hp ?? 0);
-        const shdPct = (alive && !hiddenByFog && maxShd > 0)
+        const hasShd = maxShd > 0 && !hiddenByFog;
+        if (slot.hasShield !== hasShd) {
+          slot.hasShield = hasShd;
+          slot.shdTrack.hidden = !hasShd;
+          slot.barWrap.classList.toggle("has-shield", hasShd);
+        }
+        const shdPct = (alive && !hiddenByFog && hasShd)
           ? Math.round(clamp((ag.shield_hp || 0) / maxShd, 0, 1) * 100) : 0;
         if (slot.shdPct !== shdPct) {
           slot.shdPct = shdPct;
           slot.shdEl.style.width = shdPct + "%";
         }
+        const shdUp = Boolean(alive && !hiddenByFog && hasShd && ag.shield_up);
+        if (slot.shieldUp !== shdUp) {
+          slot.shieldUp = shdUp;
+          slot.shdTrack.classList.toggle("shield-up", shdUp);
+        }
 
-        let stText = "";
-        let stCls = "";
+        let badgeText = "";
+        let badgeCls = "";
+        let hpNumText = "";
+        let hpNumCls = "";
         if (!alive) {
-          stText = "KIA";
-          stCls = "st-kia";
+          hpNumText = "KIA";
+          hpNumCls = "st-kia";
         } else if (hiddenByFog) {
-          stText = "FOG";
-          stCls = "st-kia";
-        } else if ((ag.blind_ticks ?? 0) > 0) {
-          stText = "BLD";
-          stCls = "st-bld";
-        } else if ((ag.reload_prog ?? 0) > 0.005) {
-          stText = "RLD";
-          stCls = "st-rld";
-        } else if (ag.shield_up) {
-          stText = "SHD";
-          stCls = "st-shd";
-        } else if ((ag.healing_target ?? -1) >= 0) {
-          stText = "HEAL";
-          stCls = "st-heal";
+          hpNumText = "FOG";
+          hpNumCls = "st-kia";
         } else {
-          stText = String(Math.max(0, Math.round(ag.hp || 0)));
-          stCls = "";
+          hpNumText = String(Math.max(0, Math.round(ag.hp || 0)));
+          if ((ag.blind_ticks ?? 0) > 0) {
+            badgeText = "BLD";
+            badgeCls = "st-bld";
+          } else if ((ag.reload_prog ?? 0) > 0.005) {
+            badgeText = "RLD";
+            badgeCls = "st-rld";
+          } else if (ag.shield_up) {
+            badgeText = "SHD";
+            badgeCls = "st-shd";
+          } else if ((ag.healing_target ?? -1) >= 0) {
+            badgeText = "HEAL";
+            badgeCls = "st-heal";
+          }
         }
-        if (slot.statusText !== stText) {
-          slot.statusText = stText;
-          slot.statusEl.textContent = stText;
+        if (slot.badgeText !== badgeText) {
+          slot.badgeText = badgeText;
+          slot.stateBadgeEl.textContent = badgeText;
+          slot.stateBadgeEl.hidden = !badgeText;
         }
-        if (slot.statusCls !== stCls) {
-          if (slot.statusCls) slot.statusEl.classList.remove(slot.statusCls);
-          if (stCls) slot.statusEl.classList.add(stCls);
-          slot.statusCls = stCls;
+        if (slot.badgeCls !== badgeCls) {
+          if (slot.badgeCls) slot.stateBadgeEl.classList.remove(slot.badgeCls);
+          if (badgeCls) slot.stateBadgeEl.classList.add(badgeCls);
+          slot.badgeCls = badgeCls;
+        }
+        if (slot.hpNumText !== hpNumText) {
+          slot.hpNumText = hpNumText;
+          slot.hpNumEl.textContent = hpNumText;
+        }
+        if (slot.hpNumCls !== hpNumCls) {
+          if (slot.hpNumCls) slot.hpNumEl.classList.remove(slot.hpNumCls);
+          if (hpNumCls) slot.hpNumEl.classList.add(hpNumCls);
+          slot.hpNumCls = hpNumCls;
         }
 
         const isDead = !alive;
@@ -5324,11 +6558,38 @@ import { initChrome } from "./static/ui/chrome.js";
     lastRenderMs = now;
     frameCounter++;
 
-    // Update FPS badge every 400 ms
+    // Update FPS badge & optional live Perf HUD every 400 ms (pure textContent updates)
     fpsFrames++;
     if (now - fpsLastMs >= 400) {
       const fps = Math.round((fpsFrames * 1000) / (now - fpsLastMs));
-      if (ui.fpsBadge) ui.fpsBadge.textContent = `${fps} FPS`;
+      if (ui.fpsBadge) {
+        ui.fpsBadge.textContent = `${fps} FPS`;
+        ui.fpsBadge.classList.toggle("fps-warn", fps >= 25 && fps < 45);
+        ui.fpsBadge.classList.toggle("fps-low", fps < 25);
+      }
+      if (showPerfHud && ui.perfHud && !ui.perfHud.hidden) {
+        if (ui.perfFps) ui.perfFps.textContent = String(fps);
+        if (ui.perfRender) {
+          const p = window.__dioramaPerf ? window.__dioramaPerf() : null;
+          ui.perfRender.textContent = (renderMode === "2.5d" && p && p.frames > 0)
+            ? `${p.median.toFixed(1)}/${p.p95.toFixed(1)}ms`
+            : "2D";
+        }
+        if (ui.perfSim) {
+          ui.perfSim.textContent = lastServerPerf.sim_ms !== null
+            ? `${lastServerPerf.sim_ms.toFixed(2)}ms`
+            : "--";
+        }
+        if (ui.perfInfer) {
+          ui.perfInfer.textContent = lastServerPerf.infer_ms !== null
+            ? `${lastServerPerf.infer_ms.toFixed(2)}ms`
+            : "--";
+        }
+        if (ui.perfTier) {
+          const st = diorama && typeof diorama.getStats === "function" ? diorama.getStats() : null;
+          ui.perfTier.textContent = st ? String(st.quality || "low").toUpperCase() : qualityChoice.toUpperCase();
+        }
+      }
       fpsFrames = 0;
       fpsLastMs = now;
     }
@@ -5361,6 +6622,9 @@ import { initChrome } from "./static/ui/chrome.js";
     }
 
     const displayFrame = getDisplayFrame();
+    if (typeof refreshCaptionOverlay === "function") {
+      refreshCaptionOverlay(displayFrame, now);
+    }
 
     // Sync follow chip if diorama unlocked follow internally (e.g. pan/Home)
     if (renderMode === "2.5d" && diorama && followAgentId !== null && typeof diorama.getCameraState === "function") {
@@ -5418,15 +6682,24 @@ import { initChrome } from "./static/ui/chrome.js";
           site_a: displayFrame.site_a || (mapData && mapData.site_a) || [48, 16, 4.5],
           site_b: displayFrame.site_b || (mapData && mapData.site_b) || [48, 48, 4.5],
         };
+        const activeKillEntries = getActiveKillEntries();
+        const pulsedAgents = getActivePulsedAgents(displayFrame, now);
         const renderState = {
           dt,
           now,
           viewMode,
+          showNameplates,
           showGhosts,
           showSoundRings,
           showRadio,
+          callsignRegistry,
+          killEntries: activeKillEntries,
+          pulsedAgents,
+          deadMarkers: replayState.active ? null : deadMarkers,
           humanActive: !replayState.active && humanState.active,
           humanAgentIdx,
+          humanSeat: displayFrame.human_seat ?? -1,
+          humanAgentId,
           mouseWorldX: humanState.mouseX,
           mouseWorldY: humanState.mouseY,
           shakeX: replayState.active ? 0 : shakeState.x3d,
@@ -5614,21 +6887,78 @@ import { initChrome } from "./static/ui/chrome.js";
             const cy = (minY + maxY) * 0.5;
             const isPanned = Math.hypot(cx - MAP_W * 0.5, cy - MAP_H * 0.5) > 1.2;
             const isFollowing = followAgentId !== null || (b.followAgentId !== null && b.followAgentId !== undefined);
-            if (zoom > 1.04 || isPanned || isFollowing) {
-              const rx0 = clamp(minX, 0.2, MAP_W - 0.2) * tile;
-              const ry0 = clamp(minY, 0.2, MAP_H - 0.2) * tile;
-              const rx1 = clamp(maxX, 0.2, MAP_W - 0.2) * tile;
-              const ry1 = clamp(maxY, 0.2, MAP_H - 0.2) * tile;
-              if (rx1 > rx0 + 2 && ry1 > ry0 + 2) {
-                ctx.save();
-                ctx.fillStyle = "rgba(125, 211, 252, 0.06)";
-                ctx.fillRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
-                ctx.strokeStyle = "#7dd3fc";
-                ctx.lineWidth = Math.max(1.2, dpr * 1.25);
-                ctx.setLineDash([4 * dpr, 3 * dpr]);
-                ctx.strokeRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
-                ctx.restore();
+            const rx0 = clamp(minX, 0.2, MAP_W - 0.2) * tile;
+            const ry0 = clamp(minY, 0.2, MAP_H - 0.2) * tile;
+            const rx1 = clamp(maxX, 0.2, MAP_W - 0.2) * tile;
+            const ry1 = clamp(maxY, 0.2, MAP_H - 0.2) * tile;
+            const rw = rx1 - rx0;
+            const rh = ry1 - ry0;
+            if ((zoom > 1.04 || isPanned || isFollowing || rw < w - 4 * dpr || rh < h - 4 * dpr) && rw > 2 && rh > 2) {
+              ctx.save();
+              // 4 subtle exterior dim strips so active camera region pops clearly on PiP
+              ctx.fillStyle = "rgba(4, 7, 13, 0.34)";
+              if (ry0 > 0) ctx.fillRect(0, 0, w, ry0);
+              if (ry1 < h) ctx.fillRect(0, ry1, w, h - ry1);
+              if (rx0 > 0) ctx.fillRect(0, ry0, rx0, rh);
+              if (rx1 < w) ctx.fillRect(rx1, ry0, w - rx1, rh);
+
+              // Subtle interior tint + crisp dashed inner frame (zero per-frame dash allocs)
+              ctx.fillStyle = "rgba(125, 211, 252, 0.05)";
+              ctx.fillRect(rx0, ry0, rw, rh);
+              ctx.strokeStyle = "rgba(125, 211, 252, 0.62)";
+              ctx.lineWidth = Math.max(1.0, dpr * 1.0);
+              PIP_DASH[0] = 4 * dpr;
+              PIP_DASH[1] = 3 * dpr;
+              ctx.setLineDash(PIP_DASH);
+              ctx.strokeRect(rx0, ry0, rw, rh);
+              ctx.setLineDash(EMPTY_DASH);
+
+              // 4 bold solid corner L-brackets
+              const len = clamp(Math.min(rw, rh) * 0.22, 5 * dpr, 11 * dpr);
+              ctx.strokeStyle = isFollowing ? "#fde047" : "#bae6fd";
+              ctx.lineWidth = Math.max(1.6, dpr * 1.6);
+              ctx.lineCap = "square";
+              ctx.beginPath();
+              ctx.moveTo(rx0, ry0 + len); ctx.lineTo(rx0, ry0); ctx.lineTo(rx0 + len, ry0);
+              ctx.moveTo(rx1 - len, ry0); ctx.lineTo(rx1, ry0); ctx.lineTo(rx1, ry0 + len);
+              ctx.moveTo(rx1, ry1 - len); ctx.lineTo(rx1, ry1); ctx.lineTo(rx1 - len, ry1);
+              ctx.moveTo(rx0 + len, ry1); ctx.lineTo(rx0, ry1); ctx.lineTo(rx0, ry1 - len);
+              ctx.stroke();
+
+              // Compact dark-backed zoom pill when zoomed in (> 1.04x)
+              if (zoom > 1.04) {
+                const zTxt = `${zoom.toFixed(1)}×`;
+                const zFont = Math.max(8, Math.round(8.5 * dpr));
+                ctx.font = `800 ${zFont}px ui-monospace, monospace`;
+                const zW = ctx.measureText(zTxt).width + 7 * dpr;
+                const zH = zFont + 4 * dpr;
+                const closeZoneX = w - 28 * dpr;
+                const closeZoneY = 28 * dpr;
+                const badgeZoneX = 52 * dpr;
+                const badgeZoneY = h - 24 * dpr;
+                let zx = clamp(rx0 + 2 * dpr, 3 * dpr, w - zW - 3 * dpr);
+                let zy = clamp(ry0 + 2 * dpr, 3 * dpr, h - zH - 3 * dpr);
+                if (zx + zW > closeZoneX && zy < closeZoneY) {
+                  if (closeZoneX - zW - 3 * dpr >= 3 * dpr) {
+                    zx = closeZoneX - zW - 3 * dpr;
+                  } else {
+                    zy = closeZoneY + 2 * dpr;
+                  }
+                }
+                if (zx < badgeZoneX && zy + zH > badgeZoneY) {
+                  zy = Math.max(3 * dpr, badgeZoneY - zH - 2 * dpr);
+                }
+                ctx.fillStyle = "rgba(6, 10, 18, 0.88)";
+                ctx.fillRect(zx, zy, zW, zH);
+                ctx.strokeStyle = isFollowing ? "rgba(253, 224, 71, 0.72)" : "rgba(186, 230, 253, 0.58)";
+                ctx.lineWidth = Math.max(0.9, dpr * 0.9);
+                ctx.strokeRect(zx, zy, zW, zH);
+                ctx.fillStyle = isFollowing ? "#fde047" : "#e0f2fe";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.fillText(zTxt, zx + zW * 0.5, zy + zH * 0.52);
               }
+              ctx.restore();
             }
           }
         } catch (_) {}
@@ -5800,11 +7130,12 @@ import { initChrome } from "./static/ui/chrome.js";
     }
 
     // 8. Tactical Operators (Red Attack vs Blue Defend) with Weapon Silhouettes, Spread Wedge & Reload Arc
+    postureBoxes2DCount = 0;
     for (let i = 0; i < agents.length; i++) {
       const ag = agents[i];
       if (!ag.alive) continue;
       if (!isVisibleInView(ag.x, ag.y, ag.team)) continue;
-      drawOperator(ctx, ag, !replayState.active && humanState.active && ag.id === humanAgentId, tile, now, followAgentId !== null && ag.id === followAgentId);
+      drawOperator(ctx, ag, !replayState.active && humanState.active && ag.id === humanAgentId, tile, now, followAgentId !== null && ag.id === followAgentId, ruleFlags);
     }
 
     // 9. Incandescent Supersonic Hitscan Tracers
@@ -5981,13 +7312,19 @@ import { initChrome } from "./static/ui/chrome.js";
       drawVolumetricSmoke(ctx, smokes[i], tile, now);
     }
 
-    // 10b. Blinding Radial Flashbang Whiteout Shockwaves (live only)
+    // 10b. Blinding Radial Flashbang Whiteout Shockwaves & HE Frag Blasts (live only)
     if (!replayState.active) {
       for (let i = flashShockwaves.length - 1; i >= 0; i--) {
         const sw = flashShockwaves[i];
         const p = Math.max(0, (now - sw.born) / sw.dur);
         if (p >= 1) { flashShockwaves.splice(i, 1); continue; }
         drawFlashShockwave(ctx, sw, p, tile);
+      }
+      for (let i = heExplosions.length - 1; i >= 0; i--) {
+        const ex = heExplosions[i];
+        const p = Math.max(0, (now - ex.born) / ex.dur);
+        if (p >= 1) { heExplosions.splice(i, 1); continue; }
+        drawHeExplosion(ctx, ex, p, tile);
       }
     }
 
@@ -6015,33 +7352,67 @@ import { initChrome } from "./static/ui/chrome.js";
       }
     }
 
-    // 13b. Tactical Radio Callout Bubbles (Strict Team-Encrypted Honest-View Filter)
-    if (showRadio && !isPiP && Array.isArray(displayFrame.radio_callouts) && displayFrame.radio_callouts.length > 0) {
-      const radioAllowedTeam = (!replayState.active && humanState.active)
-        ? 0
-        : viewMode === "blue"
-          ? 1
-          : viewMode === "red"
-            ? 0
-            : -1;
-      drawRadioCallouts2D(ctx, displayFrame.radio_callouts, agentById, tile, w, h, radioAllowedTeam);
+    // 13b. Unified Operator Call-Sign Nameplates + Radio Status Tags (Honest-View & Fog-Gated)
+    placedBoxCount2D = 0;
+    if (!isPiP && (showNameplates || showRadio)) {
+      last2DNameplateCount = drawNameplatesAndRadio2D(
+        ctx,
+        displayFrame,
+        agents,
+        tile,
+        w,
+        h,
+        now,
+        isVisibleInView,
+        humanAgentId
+      );
+    } else if (!isPiP) {
+      last2DNameplateCount = 0;
     }
 
-    // 14. Dramatic Floating Callouts (live only)
+    // 14. Dramatic Floating Callouts (live only, nudged clear of placedBoxes2D & each other)
     if (!replayState.active) {
       for (let i = floatingTexts.length - 1; i >= 0; i--) {
         const ft = floatingTexts[i];
         const p = (now - ft.born) / ft.dur;
         if (p >= 1) { floatingTexts.splice(i, 1); continue; }
         const ease = 1 - Math.pow(1 - p, 3);
-        const fx = ft.x * tile;
-        const fy = (ft.y - ease * 2.1) * tile;
         const alphaTxt = p < 0.7 ? 1 : (1 - p) / 0.3;
         const sz = Math.max(10, Math.round(12 * dpr * ft.scale));
         ctx.save();
         ctx.globalAlpha = clamp(alphaTxt, 0, 1);
         ctx.font = `900 ${sz}px ui-monospace, monospace`;
         ctx.textAlign = "center";
+        const tw = ctx.measureText(ft.text).width;
+        const th = sz * 1.15;
+        const padX = 2 * dpr;
+        const padY = 2 * dpr;
+        const fx = clamp(ft.x * tile, tw * 0.5 + 4 * dpr, Math.max(tw * 0.5 + 4 * dpr, w - tw * 0.5 - 4 * dpr));
+        const minFy = th + 4 * dpr;
+        const maxFy = Math.max(minFy, h - 4 * dpr);
+        let fy = clamp((ft.y - ease * 2.1) * tile, minFy, maxFy);
+        for (let pass = 0; pass < 3; pass++) {
+          let moved = false;
+          const ax0 = fx - tw * 0.5 - padX;
+          const ax1 = fx + tw * 0.5 + padX;
+          const ay0 = fy - th * 0.85 - padY;
+          const ay1 = fy + th * 0.25 + padY;
+          for (let bIdx = 0; bIdx < placedBoxCount2D; bIdx++) {
+            const b = placedBoxes2D[bIdx];
+            if (boxesOverlap2D(ax0, ay0, ax1, ay1, b.x0, b.y0, b.x1, b.y1)) {
+              const upFy = b.y0 - th * 0.25 - padY;
+              if (upFy >= minFy) {
+                fy = upFy;
+              } else {
+                fy = clamp(b.y1 + th * 0.85 + padY, minFy, maxFy);
+              }
+              moved = true;
+              break;
+            }
+          }
+          if (!moved) break;
+        }
+        pushPlacedBox2D(fx - tw * 0.5 - padX, fy - th * 0.85 - padY, fx + tw * 0.5 + padX, fy + th * 0.25 + padY);
         ctx.lineWidth = Math.max(2.5, dpr * 2.2);
         ctx.strokeStyle = "rgba(4, 7, 13, 0.92)";
         ctx.strokeText(ft.text, fx, fy);
@@ -6314,9 +7685,23 @@ import { initChrome } from "./static/ui/chrome.js";
 
     if (isArmed) {
       const secs = (fuseRem / POLICY_HZ).toFixed(1) + "s";
-      c.font = `900 ${Math.max(10, Math.round(r * 0.3))}px ui-monospace, monospace`;
+      const fuseFontPx = Math.max(10, Math.round(r * 0.3));
+      c.font = `900 ${fuseFontPx}px ui-monospace, monospace`;
+      const fuseFrac = clamp(fuseRem / Math.max(1, fuseTotal || LEGACY_FUSE_TICKS), 0, 1);
+      const pillYCenter = cy + r * 0.3;
+      const textW = c.measureText(secs).width;
+      const padX = 6 * dpr;
+      const padY = 2.5 * dpr;
+      const pillW = textW + padX * 2;
+      const pillH = fuseFontPx + padY * 2;
+      traceRoundedRect2D(c, cx - pillW * 0.5, pillYCenter - pillH * 0.5, pillW, pillH, 4 * dpr);
+      c.fillStyle = "rgba(6, 10, 18, 0.88)";
+      c.fill();
+      c.strokeStyle = fuseFrac <= 0.25 ? "#ef4444" : "rgba(249, 115, 22, 0.82)";
+      c.lineWidth = Math.max(1, dpr);
+      c.stroke();
       c.fillStyle = "#fef2f2";
-      c.fillText(secs, cx, cy + r * 0.3);
+      c.fillText(secs, cx, pillYCenter);
     }
     c.restore();
   }
@@ -6398,34 +7783,59 @@ import { initChrome } from "./static/ui/chrome.js";
     const fade = frac < 0.15 ? frac / 0.15 : 1.0;
 
     c.save();
-    // 6 layered drifting volumetric puffs
-    for (let k = 0; k < 6; k++) {
-      const ang = (k * Math.PI * 2) / 6 + now * 0.00035 * (k % 2 === 0 ? 1 : -1) + sm.id;
-      const off = r * (k === 0 ? 0.06 : 0.34);
+    // Soft ambient shadow base beneath the cloud
+    const baseG = c.createRadialGradient(cx + r * 0.08, cy + r * 0.1, r * 0.12, cx, cy, r * 1.06);
+    baseG.addColorStop(0, `rgba(15, 23, 38, ${(0.34 * fade).toFixed(3)})`);
+    baseG.addColorStop(0.75, `rgba(15, 23, 38, ${(0.18 * fade).toFixed(3)})`);
+    baseG.addColorStop(1, "rgba(15, 23, 38, 0)");
+    c.fillStyle = baseG;
+    c.beginPath();
+    c.arc(cx, cy, r * 1.06, 0, Math.PI * 2);
+    c.fill();
+
+    // 8 organic drifting lobes with soft warm-cool shading (no harsh flat bubble look)
+    for (let k = 0; k < 8; k++) {
+      const seed = (sm.id || 1) * 1.618 + k * 2.39996;
+      const dir = k % 2 === 0 ? 1 : -1;
+      const ang = seed + now * (0.00018 + (k % 3) * 0.00007) * dir;
+      const off = r * (k === 0 ? 0.05 : (k < 4 ? 0.28 : 0.46));
       const px = cx + Math.cos(ang) * off;
       const py = cy + Math.sin(ang) * off;
-      const pr = r * (k === 0 ? 0.85 : 0.64);
-      const g = c.createRadialGradient(px, py, pr * 0.15, px, py, pr);
-      g.addColorStop(0, `rgba(186, 202, 224, ${(0.44 * fade).toFixed(3)})`);
-      g.addColorStop(0.65, `rgba(128, 148, 174, ${(0.30 * fade).toFixed(3)})`);
-      g.addColorStop(1, "rgba(100, 116, 139, 0)");
+      const pr = r * (k === 0 ? 0.72 : (k < 4 ? 0.56 : 0.42));
+      const lightShift = k % 2 === 0 ? 1 : 0;
+      const g = c.createRadialGradient(px - pr * 0.22, py - pr * 0.22, pr * 0.06, px, py, pr);
+      g.addColorStop(0, lightShift
+        ? `rgba(210, 222, 236, ${(0.32 * fade).toFixed(3)})`
+        : `rgba(168, 184, 204, ${(0.30 * fade).toFixed(3)})`);
+      g.addColorStop(0.52, `rgba(116, 134, 158, ${(0.22 * fade).toFixed(3)})`);
+      g.addColorStop(1, "rgba(74, 88, 110, 0)");
       c.fillStyle = g;
       c.beginPath();
       c.arc(px, py, pr, 0, Math.PI * 2);
       c.fill();
     }
 
-    // Subtle tactical boundary + TTL countdown arc
-    c.strokeStyle = `rgba(203, 213, 225, ${(0.25 * fade).toFixed(3)})`;
-    c.lineWidth = Math.max(1, dpr);
+    // Subtle tactical 4-tick occlusion markers (no hard outer circular ring) + compact TTL arc
+    const tickIn = r * 0.84;
+    const tickOut = r * 0.96;
+    c.strokeStyle = `rgba(203, 213, 225, ${(0.28 * fade).toFixed(3)})`;
+    c.lineWidth = Math.max(1.0, dpr * 0.9);
+    c.lineCap = "round";
     c.beginPath();
-    c.arc(cx, cy, r * 0.94, 0, Math.PI * 2);
+    for (let t = 0; t < 4; t++) {
+      const ang = t * (Math.PI * 0.5);
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      c.moveTo(cx + ca * tickIn, cy + sa * tickIn);
+      c.lineTo(cx + ca * tickOut, cy + sa * tickOut);
+    }
     c.stroke();
 
-    c.strokeStyle = `rgba(226, 232, 240, ${(0.72 * fade).toFixed(3)})`;
-    c.lineWidth = Math.max(1.8, dpr * 1.8);
+    const ttlR = Math.max(4.5, Math.min(r * 0.34, tile * 0.95));
+    c.strokeStyle = `rgba(226, 232, 240, ${(0.48 * fade).toFixed(3)})`;
+    c.lineWidth = Math.max(1.25, dpr * 1.25);
     c.beginPath();
-    c.arc(cx, cy, r * 0.94, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
+    c.arc(cx, cy, ttlR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
     c.stroke();
     c.restore();
   }
@@ -6434,7 +7844,7 @@ import { initChrome } from "./static/ui/chrome.js";
     const cx = snd.x * tile;
     const cy = snd.y * tile;
     const maxR = Math.max(2.0, snd.r) * tile;
-    const life = clamp((snd.ttl || 1) / 14, 0, 1);
+    const life = clamp((snd.ttl || 1) / (snd.kind === 12 ? 16 : 14), 0, 1);
     const expand = 1 - life;
     const curR = maxR * (0.28 + expand * 0.72);
 
@@ -6446,13 +7856,14 @@ import { initChrome } from "./static/ui/chrome.js";
     else if (snd.kind === 5) rgb = "248, 250, 252"; // 5 = flashbang pop (blinding white)
     else if (snd.kind === 6) rgb = "167, 139, 250"; // 6 = radio callout (soft comms violet)
     else if (snd.kind === 7) rgb = "16, 185, 129"; // 7 = objective channeling keypad pulse (emerald)
+    else if (snd.kind === 12) rgb = "245, 158, 11"; // 12 = HE frag blast (amber shockwave)
 
     c.save();
     if (snd.kind === 3 || snd.kind === 6 || snd.kind === 7) {
       c.setLineDash([4 * dpr, 3 * dpr]);
     }
-    c.strokeStyle = `rgba(${rgb}, ${(life * (snd.kind === 5 ? 0.92 : snd.kind === 6 ? 0.58 : 0.78)).toFixed(3)})`;
-    c.lineWidth = Math.max(1.5, dpr * (snd.kind === 1 || snd.kind === 4 || snd.kind === 5 ? 2.2 : 1.5));
+    c.strokeStyle = `rgba(${rgb}, ${(life * (snd.kind === 5 ? 0.92 : snd.kind === 12 ? 0.90 : snd.kind === 6 ? 0.58 : 0.78)).toFixed(3)})`;
+    c.lineWidth = Math.max(1.5, dpr * (snd.kind === 12 ? 2.6 : (snd.kind === 1 || snd.kind === 4 || snd.kind === 5 ? 2.2 : 1.5)));
     c.beginPath();
     c.arc(cx, cy, curR, 0, Math.PI * 2);
     c.stroke();
@@ -6768,32 +8179,53 @@ import { initChrome } from "./static/ui/chrome.js";
     const spin = now * 0.018 + (fl.id || 0) * 2.1;
     const len = Math.max(5.2, tile * 0.46);
     const wid = Math.max(2.6, tile * 0.23);
+    const isSmokeCan = fl.kind === "smoke";
+    const isHeCan = fl.kind === "he";
 
     c.save();
+    // Subtle dashed 5.5 m danger radius ring during final TS_HE_WARN_TICKS (15 ticks)
+    if (isHeCan && (fl.ttl ?? 22) <= TS_HE_WARN_TICKS) {
+      const warnR = 5.5 * tile;
+      const urgency = clamp(1 - (fl.ttl ?? 0) / TS_HE_WARN_TICKS, 0, 1);
+      const warnPulse = 0.55 + 0.45 * Math.sin(now * (0.018 + urgency * 0.02));
+      c.save();
+      c.strokeStyle = `rgba(239, 68, 68, ${(0.22 + 0.34 * urgency * warnPulse).toFixed(3)})`;
+      c.lineWidth = Math.max(1.1, dpr * (1.1 + 0.6 * urgency));
+      c.setLineDash([5 * dpr, 4 * dpr]);
+      c.beginPath();
+      c.arc(cx, cy, warnR, 0, Math.PI * 2);
+      c.stroke();
+      c.setLineDash([]);
+      c.restore();
+    }
+
     // Subtle ground shadow
     c.fillStyle = "rgba(0, 0, 0, 0.45)";
     c.beginPath();
     c.arc(cx + dpr * 1.4, cy + dpr * 1.8, len * 0.55, 0, Math.PI * 2);
     c.fill();
 
-    // Spinning silver canister body
+    // Spinning canister body: olive for HE frag, silver for flash/smoke
     c.translate(cx, cy);
     c.rotate(spin);
-    c.fillStyle = "#e2e8f0";
-    c.strokeStyle = "#475569";
+    c.fillStyle = isHeCan ? "#4d7c0f" : "#e2e8f0";
+    c.strokeStyle = isHeCan ? "#365314" : "#475569";
     c.lineWidth = Math.max(0.9, dpr * 0.85);
     c.fillRect(-len * 0.5, -wid * 0.5, len, wid);
     c.strokeRect(-len * 0.5, -wid * 0.5, len, wid);
-    // Tactical band: emerald for B3 smoke canister, sky-blue for flashbang
-    const isSmokeCan = fl.kind === "smoke";
-    c.fillStyle = isSmokeCan ? "#10b981" : "#38bdf8";
+    // Tactical band: crimson for HE frag, emerald for smoke canister, sky-blue for flashbang
+    c.fillStyle = isHeCan ? "#ef4444" : (isSmokeCan ? "#10b981" : "#38bdf8");
     c.fillRect(-len * 0.16, -wid * 0.5, len * 0.32, wid);
 
-    // Trailing puff (smoke canister) or crackling fuse spark (flashbang) at top end
-    const spPulse = 0.65 + 0.35 * Math.sin(now * 0.06);
+    // Trailing puff (smoke), pulsing crimson spark (HE frag), or crackling fuse spark (flashbang)
+    const spPulse = 0.65 + 0.35 * Math.sin(now * (isHeCan ? 0.08 : 0.06));
     const fx = len * 0.58;
     const sparkGrad = c.createRadialGradient(fx, 0, 0, fx, 0, len * 0.72);
-    if (isSmokeCan) {
+    if (isHeCan) {
+      sparkGrad.addColorStop(0, `rgba(254, 226, 226, ${spPulse.toFixed(2)})`);
+      sparkGrad.addColorStop(0.5, `rgba(239, 68, 68, ${(0.9 * spPulse).toFixed(2)})`);
+      sparkGrad.addColorStop(1, "rgba(239, 68, 68, 0)");
+    } else if (isSmokeCan) {
       sparkGrad.addColorStop(0, `rgba(226, 232, 240, ${(0.85 * spPulse).toFixed(2)})`);
       sparkGrad.addColorStop(0.55, `rgba(16, 185, 129, ${(0.55 * spPulse).toFixed(2)})`);
       sparkGrad.addColorStop(1, "rgba(148, 163, 184, 0)");
@@ -6809,6 +8241,47 @@ import { initChrome } from "./static/ui/chrome.js";
     c.restore();
   }
 
+  function drawHeExplosion(c, ex, p, tile) {
+    const pClamped = clamp(p, 0, 1);
+    const cx = ex.x * tile;
+    const cy = ex.y * tile;
+    const ease = 1 - Math.pow(1 - pClamped, 2.4);
+    const maxR = tile * 5.5;
+    const curR = Math.max(1.2, tile * 0.55 + maxR * ease);
+    const fade = Math.pow(clamp(1 - pClamped, 0, 1), 1.3);
+
+    c.save();
+    // Brief charred blast scorch mark at center
+    const scorchR = tile * (1.2 + 0.65 * ease);
+    const scorchGrad = c.createRadialGradient(cx, cy, 0, cx, cy, scorchR);
+    scorchGrad.addColorStop(0, `rgba(15, 10, 8, ${(0.62 * fade).toFixed(3)})`);
+    scorchGrad.addColorStop(0.65, `rgba(41, 20, 10, ${(0.28 * fade).toFixed(3)})`);
+    scorchGrad.addColorStop(1, "rgba(15, 10, 8, 0)");
+    c.fillStyle = scorchGrad;
+    c.beginPath();
+    c.arc(cx, cy, scorchR, 0, Math.PI * 2);
+    c.fill();
+
+    // Amber-orange fiery blast bloom (distinct from white flashbang)
+    const grad = c.createRadialGradient(cx, cy, 0, cx, cy, curR);
+    grad.addColorStop(0, `rgba(255, 247, 237, ${(0.82 * fade).toFixed(3)})`);
+    grad.addColorStop(0.28, `rgba(251, 146, 60, ${(0.66 * fade).toFixed(3)})`);
+    grad.addColorStop(0.66, `rgba(239, 68, 68, ${(0.30 * fade).toFixed(3)})`);
+    grad.addColorStop(1, "rgba(239, 68, 68, 0)");
+    c.fillStyle = grad;
+    c.beginPath();
+    c.arc(cx, cy, curR, 0, Math.PI * 2);
+    c.fill();
+
+    // Crisp amber-orange outer shockwave ring
+    c.strokeStyle = `rgba(251, 146, 60, ${(0.72 * fade).toFixed(3)})`;
+    c.lineWidth = Math.max(1.6, dpr * 2.4 * (1 - pClamped * 0.45));
+    c.beginPath();
+    c.arc(cx, cy, curR * 0.94, 0, Math.PI * 2);
+    c.stroke();
+    c.restore();
+  }
+
   function drawFlashShockwave(c, sw, p, tile) {
     const pClamped = clamp(p, 0, 1);
     const cx = sw.x * tile;
@@ -6819,27 +8292,27 @@ import { initChrome } from "./static/ui/chrome.js";
     const fade = Math.pow(clamp(1 - pClamped, 0, 1), 1.4);
 
     c.save();
-    // Blinding radial whiteout bloom
+    // Soft radial flashbang whiteout bloom
     const grad = c.createRadialGradient(cx, cy, 0, cx, cy, curR);
-    grad.addColorStop(0, `rgba(255, 255, 255, ${(0.95 * fade).toFixed(3)})`);
-    grad.addColorStop(0.38, `rgba(240, 249, 255, ${(0.68 * fade).toFixed(3)})`);
-    grad.addColorStop(0.76, `rgba(186, 230, 253, ${(0.24 * fade).toFixed(3)})`);
+    grad.addColorStop(0, `rgba(255, 255, 255, ${(0.76 * fade).toFixed(3)})`);
+    grad.addColorStop(0.38, `rgba(240, 249, 255, ${(0.48 * fade).toFixed(3)})`);
+    grad.addColorStop(0.76, `rgba(186, 230, 253, ${(0.16 * fade).toFixed(3)})`);
     grad.addColorStop(1, "rgba(255, 255, 255, 0)");
     c.fillStyle = grad;
     c.beginPath();
     c.arc(cx, cy, curR, 0, Math.PI * 2);
     c.fill();
 
-    // Crisp luminous outer shockwave ring
-    c.strokeStyle = `rgba(255, 255, 255, ${(0.92 * fade).toFixed(3)})`;
-    c.lineWidth = Math.max(2.0, dpr * 2.6 * (1 - p * 0.5));
+    // Softened shockwave ring (alpha <= 0.45)
+    c.strokeStyle = `rgba(255, 255, 255, ${(0.42 * fade).toFixed(3)})`;
+    c.lineWidth = Math.max(1.4, dpr * 1.8 * (1 - pClamped * 0.5));
     c.beginPath();
     c.arc(cx, cy, curR * 0.92, 0, Math.PI * 2);
     c.stroke();
     c.restore();
   }
 
-  function drawOperator(c, ag, isHuman, tile, now, isFollowed) {
+  function drawOperator(c, ag, isHuman, tile, now, isFollowed, ruleFlags = 0) {
     const cx = ag.x * tile;
     const cy = ag.y * tile;
     const isVaulting = Boolean(ag.vaulting);
@@ -7120,6 +8593,14 @@ import { initChrome } from "./static/ui/chrome.js";
       c.restore();
     }
 
+    // Pre-compute floating HP/armor/shield top Y so crowded posture pills can flip cleanly above bars
+    const barW = Math.max(18, baseRad * 2.5);
+    const barH = Math.max(3, dpr * 2.8);
+    const armH = maxArmor > 0 ? Math.max(1.8, dpr * 1.6) : 0;
+    const shdH = (maxShieldHp > 0 && shieldHp > 0) ? Math.max(1.8, dpr * 1.6) : 0;
+    const bx = cx - barW / 2;
+    const by = cy - rad - barH * 2.4 - (maxArmor > 0 ? armH + dpr * 1.2 : 0) - (shdH > 0 ? shdH + dpr * 1.1 : 0);
+
     // Track bottom micro-tag offset so RLD and CRCH stack cleanly without overlapping
     let bottomTagY = cy + rad + 4 * dpr;
 
@@ -7141,13 +8622,13 @@ import { initChrome } from "./static/ui/chrome.js";
       c.arc(cx, cy, rRing, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * rem);
       c.stroke();
 
-      // Crisp RLD micro-tag below operator
+      // Crisp RLD micro-tag below operator (anti-overlap against neighboring posture pills)
       const tagFont = Math.max(7.5, Math.round(7.8 * dpr));
       c.font = `900 ${tagFont}px ui-monospace, monospace`;
       const tw = c.measureText("RLD").width + 5 * dpr;
       const th = tagFont + 3.5 * dpr;
-      const ty = bottomTagY;
-      bottomTagY += th + 2 * dpr;
+      const ty = placePosturePill2D(cx, bottomTagY, tw, th, by - th - 3 * dpr);
+      if (ty >= bottomTagY) bottomTagY = ty + th + 2 * dpr;
       c.fillStyle = "rgba(12, 18, 30, 0.9)";
       c.fillRect(cx - tw * 0.5, ty, tw, th);
       c.strokeStyle = "rgba(251, 191, 36, 0.75)";
@@ -7159,14 +8640,14 @@ import { initChrome } from "./static/ui/chrome.js";
       c.fillText("RLD", cx, ty + th * 0.52);
     }
 
-    // Crisp CRCH / PRNE micro-indicator below a crouched or prone operator
+    // Crisp CRCH / PRNE micro-indicator below a crouched or prone operator (anti-overlap)
     if (isCrouched) {
       const postureTag = isProne ? "PRNE" : "CRCH";
       const tagFont = Math.max(7, Math.round(7.2 * dpr));
       c.font = `900 ${tagFont}px ui-monospace, monospace`;
       const tw = c.measureText(postureTag).width + 5 * dpr;
       const th = tagFont + 3 * dpr;
-      const ty = bottomTagY;
+      const ty = placePosturePill2D(cx, bottomTagY, tw, th, by - th - 3 * dpr);
       c.fillStyle = "rgba(12, 18, 30, 0.88)";
       c.fillRect(cx - tw * 0.5, ty, tw, th);
       c.strokeStyle = "rgba(148, 163, 184, 0.65)";
@@ -7179,12 +8660,6 @@ import { initChrome } from "./static/ui/chrome.js";
     }
 
     // Floating Mini HP + Kevlar Armor + Ballistic Shield + Stamina Bars above operator
-    const barW = Math.max(18, baseRad * 2.5);
-    const barH = Math.max(3, dpr * 2.8);
-    const armH = maxArmor > 0 ? Math.max(1.8, dpr * 1.6) : 0;
-    const shdH = (maxShieldHp > 0 && shieldHp > 0) ? Math.max(1.8, dpr * 1.6) : 0;
-    const bx = cx - barW / 2;
-    const by = cy - rad - barH * 2.4 - (maxArmor > 0 ? armH + dpr * 1.2 : 0) - (shdH > 0 ? shdH + dpr * 1.1 : 0);
     const hpFrac = clamp((ag.hp || 0) / Math.max(1, ag.max_hp || 100), 0, 1);
     const hpCol = hpFrac > 0.55 ? "#34d399" : hpFrac > 0.28 ? "#fbbf24" : "#ef4444";
 
@@ -7255,9 +8730,10 @@ import { initChrome } from "./static/ui/chrome.js";
       c.restore();
     }
 
-    // Tiny smoke charge pips beside HP bar
+    // Tiny utility charge pips beside HP bar (crimson for Scout HE under RULE_HE_GRENADES)
+    const isHeCarrier = ((ruleFlags & RULE_HE_GRENADES) !== 0) && ag.role === 2;
     for (let s = 0; s < (ag.smokes || 0); s++) {
-      c.fillStyle = "#cbd5e1";
+      c.fillStyle = isHeCarrier ? "#ef4444" : "#cbd5e1";
       c.beginPath();
       c.arc(bx + barW + (s + 1) * dpr * 3.2, by + barH * 0.5, dpr * 1.3, 0, Math.PI * 2);
       c.fill();
@@ -7298,7 +8774,7 @@ import { initChrome } from "./static/ui/chrome.js";
       c.restore();
     }
 
-    if (isHuman) {
+    if (isHuman && !showNameplates) {
       c.fillStyle = "#fde047";
       c.font = `900 ${Math.max(8, Math.round(8.5 * dpr))}px ui-monospace, monospace`;
       c.fillText("YOU", cx, by - dpr * 4.5);
@@ -7375,143 +8851,165 @@ import { initChrome } from "./static/ui/chrome.js";
     c.closePath();
   }
 
-  function drawRadioCallouts2D(c, callouts, agentById, tile, canvasW, canvasH, allowedTeam) {
-    const fontPx = Math.max(8, Math.round(9 * dpr));
-    const pillH = fontPx + 6 * dpr;
-    const caretH = 3.5 * dpr;
-    const barW = Math.max(2.0, 2.5 * dpr);
-    const padL = barW + 5.5 * dpr;
-    const padR = 5.5 * dpr;
+  function drawNameplatesAndRadio2D(c, displayFrame, agents, tile, canvasW, canvasH, now, isVisibleInView, humanAgentId) {
+    const killEntries = getActiveKillEntries();
+    const pulsedAgents = getActivePulsedAgents(displayFrame, now);
+    const humanActiveNow = !replayState.active && humanState.active;
+    const plates = buildVisibleNameplates({
+      agents,
+      radioCallouts: displayFrame.radio_callouts || [],
+      killEntries,
+      deadMarkers: replayState.active ? null : deadMarkers,
+      currentTick: displayFrame.tick || 0,
+      teamSize: displayFrame.team_size,
+      humanSeat: displayFrame.human_seat ?? -1,
+      humanAgentId,
+      humanActive: humanActiveNow,
+      viewMode,
+      isVisibleInView,
+      registry: callsignRegistry,
+      showNameplates,
+      showRadio,
+      pulsedAgents,
+    });
+    if (plates.length === 0) return 0;
+
+    // Quiet style: boxless outlined call-sign text. Idle detail follows zoom
+    // (dot -> initials -> full name); events bring the full name forward.
+    const pxPerTile = tile / Math.max(1, dpr);
+    const tier = resolveLabelTier(pxPerTile);
+    last2DLabelTier = tier;
+    const zoomScale = clamp(pxPerTile / 13.5, 0.85, 1.2);
+    const nameFontPx = Math.max(8, Math.round(8.8 * dpr * zoomScale));
+    const statusFontPx = Math.max(7, Math.round(7.2 * dpr * zoomScale));
+    const nameFont = `700 ${nameFontPx}px Inter, system-ui, -apple-system, "Segoe UI", sans-serif`;
+    const initialsFont = `800 ${Math.max(7, Math.round(7.8 * dpr * zoomScale))}px ui-monospace, "JetBrains Mono", Menlo, monospace`;
+    const statusFont = `800 ${statusFontPx}px ui-monospace, "JetBrains Mono", Menlo, monospace`;
     const marginX = 4 * dpr;
     const marginTop = 4 * dpr;
-    const marginBot = caretH + 4 * dpr;
+    const baseRad = Math.max(4.5, tile * 0.58);
+    const barH = Math.max(3, dpr * 2.8);
+    const haloW = Math.max(2, 2.6 * dpr);
 
-    c.save();
-    c.font = `800 ${fontPx}px ui-monospace, "JetBrains Mono", Menlo, monospace`;
-
-    const visible = [];
-    for (let i = 0; i < callouts.length; i++) {
-      const co = callouts[i];
-      if (!co || !(co.ttl > 0)) continue;
-      if (allowedTeam >= 0 && co.team !== allowedTeam) continue;
-      const ag = agentById.get(co.agent_id);
+    // Operator body keep-out obstacles so nudging never covers any visible operator
+    const obstacles = [];
+    for (let i = 0; i < agents.length; i++) {
+      const ag = agents[i];
       if (!ag || !ag.alive || ag.downed) continue;
-
-      const label = (co.label !== undefined && co.label !== null && String(co.label).trim())
-        ? String(co.label).trim()
-        : (`C${co.code ?? 0}`);
-      const textW = c.measureText(label).width;
-      const pillW = Math.max(28 * dpr, textW + padL + padR);
-      const baseRad = Math.max(4.5, tile * 0.58);
+      if (!isVisibleInView(ag.x, ag.y, ag.team)) continue;
       const stanceScale = ag.vaulting ? 1.22 : (ag.prone ? 0.78 : (ag.crouched ? 0.90 : 1.0));
       const rad = baseRad * stanceScale;
+      obstacles.push({ x: ag.x * tile, y: ag.y * tile, halfW: rad * 1.22, halfH: rad * 1.22 });
+    }
 
-      const rawX = ag.x * tile;
-      const rawY = ag.y * tile - rad * 3.0;
-      const cx = clamp(rawX, pillW * 0.5 + marginX, Math.max(pillW * 0.5 + marginX, canvasW - pillW * 0.5 - marginX));
-      const cy = clamp(rawY, pillH * 0.5 + marginTop, Math.max(pillH * 0.5 + marginTop, canvasH - pillH * 0.5 - marginBot));
+    c.save();
+    const shown = [];
+    const layoutInputs = [];
+    for (let i = 0; i < plates.length; i++) {
+      const plate = plates[i];
+      const label = planQuietLabel(plate, tier);
+      if (!label.visible || label.alpha <= 0.005) continue;
+      const font = label.emphasized || tier === "full" ? nameFont : initialsFont;
+      c.font = font;
+      const nameW = label.text ? c.measureText(label.text).width : 0;
+      c.font = statusFont;
+      const statusW = label.statusText ? c.measureText(label.statusText).width : 0;
+      const lineH = nameFontPx * 1.15;
+      const textH = (label.text ? lineH : 0) + (label.statusText ? statusFontPx * 1.2 : 0);
+      const boxW = Math.max(nameW, statusW) + haloW * 2;
+      const boxH = textH + haloW;
 
-      visible.push({
-        co,
-        label,
-        pillW,
-        cx,
-        cy,
+      const ag = plate.agent;
+      let anchorY;
+      if (plate.kind === "dead") {
+        anchorY = plate.y * tile - Math.max(5.5, tile * 0.56) - boxH * 0.5 - 1.5 * dpr;
+      } else {
+        const stanceScale = ag && ag.vaulting ? 1.22 : (ag && ag.prone ? 0.78 : (ag && ag.crouched ? 0.90 : 1.0));
+        const rad = baseRad * stanceScale;
+        const maxArmor = ag ? (ag.max_armor || 0) : 0;
+        const maxShieldHp = ag ? (ag.max_shield_hp || 0) : 0;
+        const shieldHp = ag ? (ag.shield_hp || 0) : 0;
+        const armH = maxArmor > 0 ? Math.max(1.8, dpr * 1.6) : 0;
+        const shdH = (maxShieldHp > 0 && shieldHp > 0) ? Math.max(1.8, dpr * 1.6) : 0;
+        const hpTopY = plate.y * tile - rad - barH * 2.4 - (maxArmor > 0 ? armH + dpr * 1.2 : 0) - (shdH > 0 ? shdH + dpr * 1.1 : 0);
+        const blindClear = (ag && (ag.blind_ticks || 0) > 0) ? 10 * dpr : 0;
+        anchorY = hpTopY - blindClear - boxH * 0.5 - 1.5 * dpr;
+      }
+      shown.push({ plate, label, font, boxW, boxH, lineH });
+      layoutInputs.push({
+        id: `${plate.kind}:${plate.id}`,
+        anchorX: plate.x * tile,
+        anchorY,
+        width: boxW,
+        height: boxH,
+        priority: plate.priority,
       });
     }
 
-    // Simple 1-pass Y-nudge if two visible pills overlap within 52px horizontally & 18px vertically
-    const overlapX = 52 * dpr;
-    const overlapY = 18 * dpr;
-    const nudgeY = 19 * dpr;
-    for (let i = 1; i < visible.length; i++) {
-      const cur = visible[i];
-      for (let j = 0; j < i; j++) {
-        const prev = visible[j];
-        if (Math.abs(cur.cx - prev.cx) < overlapX && Math.abs(cur.cy - prev.cy) < overlapY) {
-          const upY = cur.cy - nudgeY;
-          if (upY >= pillH * 0.5 + marginTop) {
-            cur.cy = upY;
-          } else {
-            cur.cy = clamp(cur.cy + nudgeY, pillH * 0.5 + marginTop, canvasH - pillH * 0.5 - marginBot);
-          }
-        }
-      }
-    }
+    const placed = resolveNameplateLayout(layoutInputs, {
+      upDir: -1,
+      padX: 2.0 * dpr,
+      padY: 1.5 * dpr,
+      minX: marginX,
+      maxX: Math.max(marginX + 1, canvasW - marginX),
+      minY: marginTop,
+      maxY: Math.max(marginTop + 1, canvasH - marginTop),
+      obstacles,
+    });
 
-    c.textAlign = "left";
+    c.textAlign = "center";
     c.textBaseline = "middle";
-    const radius = Math.max(3, 3.5 * dpr);
-
-    for (let i = 0; i < visible.length; i++) {
-      const item = visible[i];
-      const co = item.co;
-      const alpha = Math.max(0, Math.min(1, co.ttl / 8));
-      if (alpha <= 0.005) continue;
-
-      const emergent = Boolean(co.emergent);
-      const isBlue = co.team === 1;
-      const borderCol = emergent ? "#a78bfa" : (isBlue ? "#38bdf8" : "#fb7185");
-      const category = co.category || (emergent ? "emergent" : "move");
-      const accentCol = RADIO_CAT_COLORS[category] || (emergent ? "#a78bfa" : (isBlue ? "#38bdf8" : "#fb7185"));
-
-      const px = item.cx - item.pillW * 0.5;
-      const py = item.cy - pillH * 0.5;
+    c.lineJoin = "round";
+    for (let i = 0; i < shown.length; i++) {
+      const { plate, label, font, boxW, boxH, lineH } = shown[i];
+      const pos = placed[i];
+      const pulsed = plate.pulseStrength > 0.02;
+      const isBlue = plate.team === "blue";
+      const isHuman = Boolean(plate.isHuman);
+      const nameCol = pulsed ? "#fef08a" : (isHuman ? "#fef08a" : (isBlue ? "#7dd3fc" : "#fda4af"));
+      const top = pos.y - boxH * 0.5;
+      pushPlacedBox2D(pos.x - boxW * 0.5, top, pos.x + boxW * 0.5, top + boxH);
 
       c.save();
-      c.globalAlpha = alpha;
-
-      // Pill dark-glass background + downward caret
-      if (emergent) {
-        c.shadowColor = "rgba(167, 139, 250, 0.55)";
-        c.shadowBlur = 4 * dpr;
+      c.globalAlpha = label.alpha;
+      if (pos.nudged) {
+        c.globalAlpha = label.alpha * 0.45;
+        c.strokeStyle = isBlue ? "rgba(56, 189, 248, 0.8)" : "rgba(251, 113, 133, 0.8)";
+        c.lineWidth = Math.max(0.8, 0.9 * dpr);
+        c.beginPath();
+        c.moveTo(pos.x, top + boxH);
+        c.lineTo(pos.anchorX, pos.anchorY + boxH * 0.5);
+        c.stroke();
+        c.globalAlpha = label.alpha;
       }
-      traceRoundedRect2D(c, px, py, item.pillW, pillH, radius);
-      c.fillStyle = "rgba(7, 12, 22, 0.88)";
-      c.fill();
-
-      // Tiny downward pointer caret
-      c.beginPath();
-      c.moveTo(item.cx - 3.2 * dpr, py + pillH - 0.5);
-      c.lineTo(item.cx, py + pillH + caretH);
-      c.lineTo(item.cx + 3.2 * dpr, py + pillH - 0.5);
-      c.closePath();
-      c.fillStyle = "rgba(7, 12, 22, 0.88)";
-      c.fill();
-
-      // 1px team border or violet dashed border for emergent
-      traceRoundedRect2D(c, px, py, item.pillW, pillH, radius);
-      if (emergent) {
-        c.setLineDash([3.5 * dpr, 2.2 * dpr]);
+      c.lineWidth = haloW;
+      c.strokeStyle = "rgba(6, 10, 16, 0.88)";
+      let y = top + haloW * 0.5;
+      if (label.statusText) {
+        const sy = y + statusFontPx * 0.6;
+        c.font = statusFont;
+        c.strokeText(label.statusText, pos.x, sy);
+        c.fillStyle = plate.statusEmergent ? "#ddd6fe" : (RADIO_CAT_COLORS[plate.statusCategory] || "#c4b5fd");
+        c.fillText(label.statusText, pos.x, sy);
+        y += statusFontPx * 1.2;
       }
-      c.strokeStyle = borderCol;
-      c.lineWidth = Math.max(1.0, 1.0 * dpr);
-      c.stroke();
-      c.setLineDash([]);
-      c.shadowBlur = 0;
-
-      // Caret stroke V
-      c.strokeStyle = borderCol;
-      c.lineWidth = Math.max(0.9, 0.9 * dpr);
-      c.beginPath();
-      c.moveTo(item.cx - 3.0 * dpr, py + pillH);
-      c.lineTo(item.cx, py + pillH + caretH);
-      c.lineTo(item.cx + 3.0 * dpr, py + pillH);
-      c.stroke();
-
-      // 2.5px left category accent bar
-      c.fillStyle = accentCol;
-      traceRoundedRect2D(c, px + 2 * dpr, py + 2.2 * dpr, barW, pillH - 4.4 * dpr, 1.2 * dpr);
-      c.fill();
-
-      // Crisp bold 9px monospace label
-      c.fillStyle = emergent ? "#ede9fe" : "#f8fafc";
-      c.fillText(item.label, px + padL, py + pillH * 0.52);
-
+      if (label.text) {
+        const ny = y + lineH * 0.5;
+        c.font = font;
+        if (pulsed) {
+          c.shadowColor = "rgba(250, 204, 21, 0.6)";
+          c.shadowBlur = 6 * dpr;
+        }
+        c.strokeText(label.text, pos.x, ny);
+        c.shadowBlur = 0;
+        c.fillStyle = plate.kind === "dead" && !pulsed ? (isBlue ? "#bae6fd" : "#fecdd3") : nameCol;
+        c.fillText(label.text, pos.x, ny);
+      }
       c.restore();
     }
 
     c.restore();
+    return shown.length;
   }
 
   function drawReticle(c, x, y, scale) {
@@ -7540,6 +9038,8 @@ import { initChrome } from "./static/ui/chrome.js";
   }
   function updateHudFromFrame(f) {
     if (!f) return;
+    refreshKillFeed(f);
+    refreshBroadcastGauges(f);
 
     const sb = f.scoreboard || {};
     ui.blueScore.textContent = sb.red_rounds ?? 0;
@@ -7603,6 +9103,7 @@ import { initChrome } from "./static/ui/chrome.js";
     if (rf & RULE_FRIENDLY_FIRE) ruleTags.push("FRIENDLY FIRE");
     if (rf & RULE_TACTICAL_REALISM) ruleTags.push("REALISM");
     if (rf & RULE_LEGACY_DEFUSE) ruleTags.push("LEGACY DEFUSE");
+    if (rf & RULE_HE_GRENADES) ruleTags.push("HE FRAGS");
     if (ui.ruleChip) {
       if (ruleTags.length > 0) {
         ui.ruleChip.style.display = "inline-block";
@@ -7612,11 +9113,45 @@ import { initChrome } from "./static/ui/chrome.js";
       }
     }
 
-    // Human smoke/flash charges, armor/helmet, crouch, & live weapon/ammo HUD display
+    if (f.perf && typeof f.perf === "object") {
+      if (Number.isFinite(f.perf.sim_ms)) lastServerPerf.sim_ms = f.perf.sim_ms;
+      if (Number.isFinite(f.perf.infer_ms)) lastServerPerf.infer_ms = f.perf.infer_ms;
+      if (Number.isFinite(f.perf.total_ms)) lastServerPerf.total_ms = f.perf.total_ms;
+    }
+
+    // Squad HP comparison summary strip (strictly honors Honest-View FOW: zero hidden enemy HP leak)
+    const effectiveHonest = humanState.active ? "red" : (viewMode === "blue" || viewMode === "red" ? viewMode : null);
+    let blueTotHp = 0, redTotHp = 0;
+    for (let i = 0; i < blues.length; i++) if (blues[i].alive) blueTotHp += Math.max(0, Math.round(blues[i].hp || 0));
+    for (let i = 0; i < reds.length; i++) if (reds[i].alive) redTotHp += Math.max(0, Math.round(reds[i].hp || 0));
+    const maskBlueHp = effectiveHonest === "red";
+    const maskRedHp = effectiveHonest === "blue";
+    if (ui.rosterBlueHp) ui.rosterBlueHp.textContent = maskBlueHp ? "FOG" : `${blueTotHp} HP`;
+    if (ui.rosterRedHp) ui.rosterRedHp.textContent = maskRedHp ? "FOG" : `${redTotHp} HP`;
+    const totHp = blueTotHp + redTotHp;
+    const bluePct = (maskBlueHp || maskRedHp) ? 50 : (totHp > 0 ? Math.round((blueTotHp / totHp) * 100) : 50);
+    if (ui.rosterBlueBar) ui.rosterBlueBar.style.width = `${bluePct}%`;
+    if (ui.rosterRedBar) ui.rosterRedBar.style.width = `${100 - bluePct}%`;
+
+    // Human smoke/flash charges, live HP bar, armor/helmet, crouch, & live weapon/ammo HUD display
     if (f.human_seat >= 0 && reds[f.human_seat]) {
       const hAg = reds[f.human_seat];
+      const hKia = !hAg.alive;
+      if (ui.humanHud) ui.humanHud.classList.toggle("is-kia", hKia);
+      if (ui.humanKiaNote) ui.humanKiaNote.hidden = !hKia;
+      if (ui.humanHpPill && ui.humanHp && ui.humanHpFill) {
+        const hpVal = hAg.alive ? Math.max(0, Math.round(hAg.hp ?? 0)) : 0;
+        const hpMax = Math.max(1, Math.round(hAg.max_hp ?? 100));
+        const hpFrac = clamp(hpVal / hpMax, 0, 1);
+        ui.humanHp.textContent = hAg.alive ? String(hpVal) : "KIA";
+        ui.humanHpFill.style.width = `${Math.round(hpFrac * 100)}%`;
+        ui.humanHpPill.classList.toggle("kia", !hAg.alive);
+        ui.humanHpPill.classList.toggle("low", hAg.alive && hpFrac <= 0.35);
+        ui.humanHpPill.classList.toggle("mid", hAg.alive && hpFrac > 0.35 && hpFrac <= 0.65);
+      }
       ui.humanSmokes.textContent = hAg.smokes ?? 0;
-      ui.humanUtilLabel.textContent = (hAg.role === 0) ? "Flash" : "Smoke";
+      const isHumanHe = ((rf & RULE_HE_GRENADES) !== 0) && hAg.role === 2;
+      ui.humanUtilLabel.textContent = (hAg.role === 0) ? "Flash" : (isHumanHe ? "HE" : "Smoke");
       const w = hAg.weapon ?? hAg.role ?? 1;
       const ammo = hAg.ammo ?? 0;
       const maxAmmo = Math.max(1, hAg.max_ammo ?? 24);
@@ -7688,32 +9223,114 @@ import { initChrome } from "./static/ui/chrome.js";
 
     // Anti-collapse telemetry
     const st = f.stats || {};
-    ui.tSmokes.textContent = st.smokes_thrown ?? 0;
-    ui.tSmokeBlocks.textContent = st.smoke_los_blocks ?? 0;
-    ui.tFlanks.textContent = st.flank_hits ?? 0;
-    ui.tCrossfire.textContent = st.crossfire_assists ?? 0;
-    ui.tSuppAssists.textContent = st.suppression_assists ?? 0;
-    ui.tCoverBlocks.textContent = st.cover_blocks ?? 0;
-    if (ui.tShieldBlocks) ui.tShieldBlocks.textContent = st.shield_blocks ?? 0;
-    ui.tPings.textContent = st.pings_sent ?? 0;
-    ui.tKills.textContent = `${st.kills_red ?? 0}-${st.kills_blue ?? 0}`;
-    ui.tDoors.textContent = st.doors_breached ?? 0;
-    ui.tFlashes.textContent = st.flashes_thrown ?? 0;
-    ui.tDinks.textContent = st.helmet_dinks ?? 0;
-    ui.tHealed.textContent = Math.round(st.hp_healed ?? 0);
+    const setTelemTile = (el, active) => {
+      const tile = el && el.closest(".telem-tile");
+      if (!tile) return;
+      tile.classList.toggle("is-zero", !active);
+      tile.classList.toggle("is-active", active);
+    };
+    const vSmokes = st.smokes_thrown ?? 0;
+    const vSmokeBlocks = st.smoke_los_blocks ?? 0;
+    const vFlanks = st.flank_hits ?? 0;
+    const vCrossfire = st.crossfire_assists ?? 0;
+    const vSuppAssists = st.suppression_assists ?? 0;
+    const vCoverBlocks = st.cover_blocks ?? 0;
+    const vShieldBlocks = st.shield_blocks ?? 0;
+    const vPings = st.pings_sent ?? 0;
+    const vKillsR = st.kills_red ?? 0;
+    const vKillsB = st.kills_blue ?? 0;
+    const vDoors = st.doors_breached ?? 0;
+    const vFlashes = st.flashes_thrown ?? 0;
+    const vDinks = st.helmet_dinks ?? 0;
+    const vHealed = Math.round(st.hp_healed ?? 0);
+    ui.tSmokes.textContent = vSmokes;
+    ui.tSmokeBlocks.textContent = vSmokeBlocks;
+    ui.tFlanks.textContent = vFlanks;
+    ui.tCrossfire.textContent = vCrossfire;
+    ui.tSuppAssists.textContent = vSuppAssists;
+    ui.tCoverBlocks.textContent = vCoverBlocks;
+    if (ui.tShieldBlocks) ui.tShieldBlocks.textContent = vShieldBlocks;
+    ui.tPings.textContent = vPings;
+    if (ui.tKillsBlue && ui.tKillsRed) {
+      ui.tKillsBlue.textContent = vKillsR;
+      ui.tKillsRed.textContent = vKillsB;
+    } else {
+      ui.tKills.textContent = `${vKillsR}-${vKillsB}`;
+    }
+    ui.tDoors.textContent = vDoors;
+    ui.tFlashes.textContent = vFlashes;
+    ui.tDinks.textContent = vDinks;
+    ui.tHealed.textContent = vHealed;
+    setTelemTile(ui.tSmokes, vSmokes > 0);
+    setTelemTile(ui.tSmokeBlocks, vSmokeBlocks > 0);
+    setTelemTile(ui.tFlanks, vFlanks > 0);
+    setTelemTile(ui.tCrossfire, vCrossfire > 0);
+    setTelemTile(ui.tSuppAssists, vSuppAssists > 0);
+    setTelemTile(ui.tCoverBlocks, (vCoverBlocks + vShieldBlocks) > 0);
+    setTelemTile(ui.tPings, vPings > 0);
+    setTelemTile(ui.tKills, (vKillsR + vKillsB) > 0);
+    setTelemTile(ui.tDoors, vDoors > 0);
+    setTelemTile(ui.tFlashes, vFlashes > 0);
+    setTelemTile(ui.tDinks, vDinks > 0);
+    setTelemTile(ui.tHealed, vHealed > 0);
     const shots = st.shots_fired || 0;
     const hits = st.hits_landed || 0;
     ui.accBadge.textContent = `ACC ${shots > 0 ? Math.round((hits / shots) * 100) : 0}% (${hits}/${shots})`;
 
-    const pA = Math.round(clamp(f.site_a_prog || 0, 0, 1) * 100);
-    const pB = Math.round(clamp(f.site_b_prog || 0, 0, 1) * 100);
-    const pD = Math.round(clamp(f.defuse_prog || 0, 0, 1) * 100);
-    ui.barSiteA.style.width = pA + "%";
-    ui.pctSiteA.textContent = pA + "%";
-    ui.barSiteB.style.width = pB + "%";
-    ui.pctSiteB.textContent = pB + "%";
+    // Right-Rail Objective Rows — live armed countdown, urgency states & FOW honesty (parity with diorama3d.js)
+    const siteA = f.site_a || (mapData && mapData.site_a);
+    const siteB = f.site_b || (mapData && mapData.site_b);
+    const fovDegHud = f.fov_deg || 100;
+    const visRangeHud = f.vision_range || 26;
+    const hudObservers = effectiveHonest === "blue" ? blues : (effectiveHonest === "red" ? reds : null);
+    const siteAVis = !hudObservers || Boolean(siteA && siteA.length >= 2 && isPointVisibleToSquad(siteA[0], siteA[1], hudObservers, fovDegHud, visRangeHud));
+    const siteBVis = !hudObservers || Boolean(siteB && siteB.length >= 2 && isPointVisibleToSquad(siteB[0], siteB[1], hudObservers, fovDegHud, visRangeHud));
+    const armedSite = f.armed_site || 0;
+    const siteAArmed = armedSite === 1;
+    const siteBArmed = armedSite === 2;
+    const fuseTotal = (Number.isFinite(f.plant_fuse_ticks) && f.plant_fuse_ticks > 0) ? f.plant_fuse_ticks : LEGACY_FUSE_TICKS;
+    const fuseRem = Math.max(0, f.fuse_remaining || 0);
+    const fusePct = clamp((fuseRem / fuseTotal) * 100, 0, 100);
+    const fuseS = (fuseRem / POLICY_HZ).toFixed(1);
+
+    const rawPA = Math.round(clamp(f.site_a_prog || 0, 0, 1) * 100);
+    const rawPB = Math.round(clamp(f.site_b_prog || 0, 0, 1) * 100);
+    const rawPD = Math.round(clamp(f.defuse_prog || 0, 0, 1) * 100);
+    const pA = (effectiveHonest === "blue" && !siteAArmed && !siteAVis) ? 0 : rawPA;
+    const pB = (effectiveHonest === "blue" && !siteBArmed && !siteBVis) ? 0 : rawPB;
+    const armedSiteVis = siteAArmed ? siteAVis : (siteBArmed ? siteBVis : (siteAVis || siteBVis));
+    const pD = (effectiveHonest === "red" && !armedSiteVis) ? 0 : rawPD;
+
+    if (siteAArmed) {
+      ui.barSiteA.style.width = fusePct.toFixed(1) + "%";
+      ui.pctSiteA.textContent = `ARM ${fuseS}s`;
+    } else {
+      ui.barSiteA.style.width = pA + "%";
+      ui.pctSiteA.textContent = pA + "%";
+    }
+    if (ui.rowSiteA) {
+      ui.rowSiteA.classList.toggle("is-armed", siteAArmed);
+      ui.rowSiteA.classList.toggle("is-idle", !siteAArmed && pA === 0);
+    }
+
+    if (siteBArmed) {
+      ui.barSiteB.style.width = fusePct.toFixed(1) + "%";
+      ui.pctSiteB.textContent = `ARM ${fuseS}s`;
+    } else {
+      ui.barSiteB.style.width = pB + "%";
+      ui.pctSiteB.textContent = pB + "%";
+    }
+    if (ui.rowSiteB) {
+      ui.rowSiteB.classList.toggle("is-armed", siteBArmed);
+      ui.rowSiteB.classList.toggle("is-idle", !siteBArmed && pB === 0);
+    }
+
     ui.barDefuse.style.width = pD + "%";
     ui.pctDefuse.textContent = pD + "%";
+    if (ui.rowDefuse) {
+      ui.rowDefuse.classList.toggle("is-defusing", pD > 0);
+      ui.rowDefuse.classList.toggle("is-idle", pD === 0);
+    }
 
     // Update pre-allocated Squad Roster (zero innerHTML) & follow chip callsign
     updateSquadRoster(f);
@@ -7734,6 +9351,8 @@ import { initChrome } from "./static/ui/chrome.js";
       barEl.className = "coach-axis-fill neg";
     }
     valEl.textContent = Math.abs(v) < 0.005 ? "0.00" : ((v > 0 ? "+" : "") + v.toFixed(2));
+    valEl.classList.toggle("pos", v >= 0.005);
+    valEl.classList.toggle("neg", v <= -0.005);
   }
 
   function updateCoachUI(coachData) {
@@ -7855,9 +9474,22 @@ import { initChrome } from "./static/ui/chrome.js";
       drawerOpenBeforeHuman = chrome.isDrawerOpen();
       document.documentElement.classList.add("human-mode");
       chrome.setDrawerOpen(false);
+      if (diorama && typeof diorama.resetCamera === "function") diorama.resetCamera();
       if (!humanToastShown) {
         humanToastShown = true;
-        showToast("WASD Move · LMB Fire · Shift Sprint · C Crouch · Z Prone · Space Vault · E Util · Q Ping · R Reload · F Swap · ? Help", 4000);
+        showControlsToast([
+          ["WASD", "Move"],
+          ["LMB", "Fire"],
+          ["Shift", "Sprint"],
+          ["C", "Crouch"],
+          ["Z", "Prone"],
+          ["Space", "Vault"],
+          ["E", "Util"],
+          ["Q", "Ping"],
+          ["R", "Reload"],
+          ["F", "Swap"],
+          ["?", "Help"],
+        ], 4200);
       }
       resizeArena();
     } else if (wasHuman && !humanState.active) {
@@ -7874,6 +9506,10 @@ import { initChrome } from "./static/ui/chrome.js";
       syncReplayControlsDisabled();
       updateFollowChip();
     }
+    if (wasHuman !== humanState.active) {
+      const df = getDisplayFrame();
+      if (df) refreshBroadcastGauges(df);
+    }
     if (ui.dropInBtn) {
       ui.dropInBtn.classList.toggle("active", humanState.active);
       ui.dropInBtn.textContent = humanState.active
@@ -7881,7 +9517,13 @@ import { initChrome } from "./static/ui/chrome.js";
         : "▶ Play Red #1 (T · WASD + Mouse)";
     }
     canvasFrame.classList.toggle("human-active", humanState.active);
-    if (ui.humanHud) ui.humanHud.classList.toggle("visible", humanState.active);
+    if (ui.humanHud) {
+      ui.humanHud.classList.toggle("visible", humanState.active);
+      if (!humanState.active) {
+        ui.humanHud.classList.remove("is-kia");
+        if (ui.humanKiaNote) ui.humanKiaNote.hidden = true;
+      }
+    }
 
     // Unified Transport Play/Pause & Speed indicators
     if (st.paused) {
@@ -7982,6 +9624,10 @@ import { initChrome } from "./static/ui/chrome.js";
         const btn = document.createElement("button");
         btn.className = "preset-card" + (p.preset_id === st.preset_id ? " active" : "");
         btn.dataset.preset = String(p.preset_id);
+        const pName = String(p.name ?? "");
+        const pProto = String(p.protocol ?? "");
+        const pDesc = String(p.desc ?? "");
+        btn.title = `${pName}${pProto ? ` · ${pProto}` : ""}${pDesc ? ` — ${pDesc}` : ""}`;
         const nameEl = document.createElement("div");
         nameEl.className = "preset-name";
         nameEl.textContent = String(p.name ?? "");
@@ -8022,10 +9668,33 @@ import { initChrome } from "./static/ui/chrome.js";
     }
   }
 
+  function toggleNameplates() {
+    showNameplates = !showNameplates;
+    chrome.saveUiPrefs({ showNameplates });
+    syncChrome();
+    pipForceRedraw = true;
+  }
+
+  function toggleCaptions() {
+    showCaptions = !showCaptions;
+    chrome.saveUiPrefs({ showCaptions });
+    syncChrome();
+    refreshCaptionOverlay(getDisplayFrame(), performance.now());
+  }
+
   function toggleRadio() {
     showRadio = !showRadio;
     syncChrome();
     pipForceRedraw = true;
+  }
+  function toggleGauges() {
+    showGauges = !showGauges;
+    chrome.saveUiPrefs({ showGauges });
+    syncChrome();
+    lastGaugesRenderKey = "";
+    const cur = getDisplayFrame();
+    if (cur) refreshBroadcastGauges(cur);
+    else if (ui.gauges) renderGaugesHud(ui.gauges, { visible: false });
   }
   async function postControl(body) {
     try {
@@ -8075,7 +9744,9 @@ import { initChrome } from "./static/ui/chrome.js";
 
   function setConnStatus(label, ok) {
     if (!ui.connChip) return;
-    ui.connChip.textContent = label;
+    // Strip redundant "LIVE · " prefix since #replayModeBadge already renders LIVE right beside it.
+    const compact = String(label || "").replace(/^LIVE\s*·\s*/i, "");
+    ui.connChip.textContent = compact || label;
     ui.connChip.title = label;
     ui.connChip.classList.toggle("offline", !ok);
   }
@@ -8201,7 +9872,10 @@ import { initChrome } from "./static/ui/chrome.js";
     }
     syncChrome();
     const df = getDisplayFrame();
-    if (df) updateSquadRoster(df);
+    if (df) {
+      updateSquadRoster(df);
+      refreshBroadcastGauges(df);
+    }
     pipForceRedraw = true;
   }
 
@@ -8250,10 +9924,22 @@ import { initChrome } from "./static/ui/chrome.js";
       setRenderMode(renderMode === "2.5d" ? "2d" : "2.5d");
       return;
     }
+    // Global [N] Operator Call-Sign Nameplates toggle
+    if (e.code === "KeyN" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      toggleNameplates();
+      return;
+    }
     // Global [B] Tactical Radio Callout Bubbles toggle
     if (e.code === "KeyB" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       toggleRadio();
+      return;
+    }
+    // Global [G] Broadcast Gauges HUD toggle
+    if (e.code === "KeyG" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      toggleGauges();
       return;
     }
     // Global [I] Toggle Inspector Panel (Cinema Mode)
@@ -8318,6 +10004,11 @@ import { initChrome } from "./static/ui/chrome.js";
         }
         e.preventDefault();
         togglePlayPause();
+        return;
+      }
+      if (e.code === "KeyC" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        toggleCaptions();
         return;
       }
       if (e.code === "KeyL" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -8551,6 +10242,59 @@ import { initChrome } from "./static/ui/chrome.js";
     });
   });
 
+  if (ui.nameplatesToggle) {
+    ui.nameplatesToggle.addEventListener("click", () => {
+      toggleNameplates();
+    });
+  }
+
+  if (ui.captionsToggle) {
+    ui.captionsToggle.addEventListener("click", () => {
+      toggleCaptions();
+    });
+  }
+
+  if (ui.loadCommentaryBtn && ui.commentaryFileInput) {
+    ui.loadCommentaryBtn.addEventListener("click", () => {
+      ui.commentaryFileInput.click();
+    });
+    ui.commentaryFileInput.addEventListener("change", async () => {
+      const file = ui.commentaryFileInput.files && ui.commentaryFileInput.files[0];
+      ui.commentaryFileInput.value = "";
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const doc = parsed && typeof parsed === "object" && parsed.commentary ? parsed.commentary : parsed;
+        hydrateCommentary(doc, { battleId: file.name || "local" });
+        if (ui.commentaryRatingsStatus) {
+          const n = commentaryTimeline ? commentaryTimeline.lines.length : 0;
+          ui.commentaryRatingsStatus.textContent = `Loaded ${n} caption lines from ${file.name}`;
+        }
+      } catch (err) {
+        if (ui.commentaryRatingsStatus) {
+          ui.commentaryRatingsStatus.textContent = `Invalid commentary JSON: ${err && err.message ? err.message : err}`;
+        }
+      }
+    });
+  }
+
+  if (ui.exportRatingsBtn) {
+    ui.exportRatingsBtn.addEventListener("click", () => {
+      exportCommentaryRatingsJsonl().catch(() => {});
+    });
+  }
+
+  if (ui.clearRatingsBtn) {
+    ui.clearRatingsBtn.addEventListener("click", () => {
+      commentaryRatings = {};
+      if (!testMode) saveRatings(commentaryRatings);
+      updateCommentaryRatingsUI();
+      refreshCaptionOverlay(getDisplayFrame(), performance.now());
+      if (ui.commentaryRatingsStatus) ui.commentaryRatingsStatus.textContent = "Cleared local ratings.";
+    });
+  }
+
   if (ui.ghostToggle) {
     ui.ghostToggle.addEventListener("click", () => {
       showGhosts = !showGhosts;
@@ -8572,6 +10316,17 @@ import { initChrome } from "./static/ui/chrome.js";
       toggleRadio();
     });
   }
+  if (ui.gaugesToggle) {
+    ui.gaugesToggle.addEventListener("click", () => {
+      toggleGauges();
+    });
+  }
+  if (ui.gauges && ui.gauges.hideBtn) {
+    ui.gauges.hideBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) ui.gauges.hideBtn.blur();
+      toggleGauges();
+    });
+  }
 
   if (ui.pipToggle) {
     ui.pipToggle.addEventListener("click", () => {
@@ -8579,6 +10334,20 @@ import { initChrome } from "./static/ui/chrome.js";
       chrome.saveUiPrefs({ showPip });
       syncChrome();
       pipForceRedraw = true;
+    });
+  }
+  if (ui.perfHudToggle) {
+    ui.perfHudToggle.addEventListener("click", () => {
+      showPerfHud = !showPerfHud;
+      syncChrome();
+    });
+  }
+  if (ui.qualitySeg) {
+    ui.qualitySeg.addEventListener("click", (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest(".quality-btn") : null;
+      if (!btn || !btn.dataset.quality) return;
+      if (e.detail > 0) btn.blur();
+      setDioramaQuality(btn.dataset.quality);
     });
   }
   if (ui.mobileViewBtn) {
@@ -8907,6 +10676,19 @@ import { initChrome } from "./static/ui/chrome.js";
       applyStateUI(st);
       recordMapPayload(mp);
       connectTransport(Boolean(st.ws_available));
+      if (document.documentElement.dataset.mode !== "showcase") {
+        fetch("/api/commentary")
+          .then((r) => (r.ok ? r.json() : null))
+          .then((payload) => {
+            if (payload && payload.commentary) {
+              hydrateCommentary(payload.commentary, {
+                battleId: payload.battle_id || "live",
+                factsHash: payload.commentary.facts_hash || "",
+              });
+            }
+          })
+          .catch(() => {});
+      }
       if (wantInitial25D) {
         await setRenderMode("2.5d");
       }

@@ -187,7 +187,7 @@
           </div>
           <ul>
             <li><strong>DMR:</strong> <code>1</code> round × <code>46</code> flat dmg up to <code>30 m</code> (<strong><code>92</code> dmg on <code>2×</code> flank!</strong>), cd <code>9 t</code>, mag <code>8</code>, reload <code>34 t</code>, spread <code>0.8°</code> base / <code>20.0°</code> move.</li>
-            <li><strong>1× Smoke Grenade:</strong> <code>4.5 m</code> radius, <code>8 s</code> duration for solo disengage or crossfire setup.</li>
+            <li><strong>1× Smoke Grenade:</strong> <code>4.5 m</code> radius, <code>8 s</code> duration for solo disengage or crossfire setup <em>(replaced by <strong>1× HE Frag Grenade</strong> under opt-in <code>TS_RULE_HE_GRENADES</code>, bit 23)</em>.</li>
             <li><strong>High Mobility:</strong> <code>1.15×</code> walk (<code>4.5 m/s</code> base) and sprint (<code>7.2 m/s</code> base) speed + widest <code>120°</code> vision cone.</li>
           </ul>
         </div>
@@ -255,6 +255,7 @@
             <li><strong>Cardinal Vault:</strong> Sprint into adjacent <code>LOW_COVER</code> (or press <kbd>Space</kbd>) to vault in <code>6 t</code> for <code>0.25</code> stamina (<code>1.50×</code> spread while vaulting).</li>
             <li><strong>Suppression:</strong> Near-misses within <code>1.80 m</code> (<code>2.40 m</code> heavy) add up to <code>+8°</code> spread &amp; <code>-15%</code> speed; decays after <code>10</code> calm ticks.</li>
             <li><strong>Auto-Reload &amp; Scavenge:</strong> Auto-reloads on empty (<code>8 m</code> click) or calm walking &lt;75% mag; under opt-in <code>TS_RULE_SHOTGUN_SHELL_RELOAD</code> (bit 16), the pump shotgun reloads shell-by-shell (<code>9 t</code>/shell + <code>8 t</code> rack if started empty) and is interruptible by fire; auto-swaps dropped weapons within <code>1.50 m</code> when empty (or press <kbd>F</kbd>).</li>
+            <li><strong>Explosive (HE) Grenades (Opt-In <code>TS_RULE_HE_GRENADES</code>, bit 23 — off by default):</strong> Replaces Scout's smoke with <code>1×</code> bouncing HE grenade (<code>18.0 m/s</code> standing/braced, <code>10.0 m/s</code> voluntary crouch/prone lob, <code>2</code> bounces @ <code>0.65</code> restitution, <code>22</code>-tick / 1.10 s fuse). Breaches visible doors within <code>3.0 m</code>, deals <code>80.0</code> → <code>15.0</code> radial dmg over <code>1.5</code>–<code>5.5 m</code> (<code>0.50</code> frontal Breacher shield absorb + stagger, floor-blast <code>LOW_COVER</code> reduction, Kevlar armor, up to <code>0.45</code> enemy suppression, always <code>1.0×</code> self-dmg), emits <code>7.5 m</code> <code>HE_WARN</code> (<code>ttl ≤ 15</code> or bounced) and a <code>30.0 m</code> <code>HE_BLAST</code> cue.</li>
             <li><strong>Tactical Ping:</strong> Projects marker up to <code>22 m</code> (<code>80 t</code> TTL, <code>20 t</code> cd); reveals allies outside radio range under <code>PROXIMITY_RADIO</code>.</li>
           </ul>
         </div>

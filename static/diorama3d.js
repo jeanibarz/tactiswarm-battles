@@ -11,11 +11,11 @@
  *   (cos(aim), 0, sin(aim)) matching sim aim=0 (+X) and aim=+pi/2 (+Y / +Z).
  */
 import * as THREE from './vendor/three.module.min.js';
-import { OVERLAY_LAYER, WORLD_LAYER, pickQuality } from './diorama/common.js?v=9';
-import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=9';
-import { createVfx } from './diorama/vfx.js?v=9';
-import { createEnvironment } from './diorama/environment.js?v=9';
-import { createOperators } from './diorama/operators.js?v=9';
+import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/common.js?v=10';
+import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=10';
+import { createVfx } from './diorama/vfx.js?v=10';
+import { createEnvironment } from './diorama/environment.js?v=10';
+import { createOperators } from './diorama/operators.js?v=10';
 
 // ================= TILE & RULE CONSTANTS =================
 const MAP_DEFAULT_W = 64;
@@ -43,7 +43,7 @@ const PITCH_RAD = (48 * Math.PI) / 180;
 const SIN_PITCH = Math.sin(PITCH_RAD);
 const COS_PITCH = Math.cos(PITCH_RAD);
 const CAM_DIST = 68;
-const BASE_HALF_EXTENT = 30.2;
+const BASE_HALF_EXTENT = 26.8;
 
 // Pool sizes (strictly pre-allocated, zero per-frame allocations)
 const MAX_OPERATORS = 16;
@@ -182,6 +182,195 @@ function createCornerBracketGeometry(halfSize = 0.62, arm = 0.24) {
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   return geom;
+}
+
+function createReticleGeometry() {
+  // Merged non-indexed XZ geometry: cyan ring + 4 ticks + central gold dot (1 draw call)
+  const ringSegs = 24;
+  const dotSegs = 12;
+  const totalVerts = ringSegs * 6 + 4 * 6 + dotSegs * 3;
+  const positions = new Float32Array(totalVerts * 3);
+  const colors = new Float32Array(totalVerts * 3);
+  let ptr = 0;
+
+  function pushVert(x, y, z, r, g, b) {
+    positions[ptr] = x;
+    positions[ptr + 1] = y;
+    positions[ptr + 2] = z;
+    colors[ptr] = r;
+    colors[ptr + 1] = g;
+    colors[ptr + 2] = b;
+    ptr += 3;
+  }
+
+  function pushQuadXZ(x0, z0, x1, z1, y, r, g, b) {
+    pushVert(x0, y, z0, r, g, b);
+    pushVert(x1, y, z0, r, g, b);
+    pushVert(x1, y, z1, r, g, b);
+    pushVert(x0, y, z0, r, g, b);
+    pushVert(x1, y, z1, r, g, b);
+    pushVert(x0, y, z1, r, g, b);
+  }
+
+  _c0.setHex(0x38bdf8);
+  const cr = _c0.r, cg = _c0.g, cb = _c0.b;
+  const ringStep = (Math.PI * 2) / ringSegs;
+  for (let i = 0; i < ringSegs; i++) {
+    const a0 = i * ringStep;
+    const a1 = (i + 1) * ringStep;
+    const c0 = Math.cos(a0), s0 = Math.sin(a0);
+    const c1 = Math.cos(a1), s1 = Math.sin(a1);
+    pushVert(c0 * 0.45, 0, s0 * 0.45, cr, cg, cb);
+    pushVert(c0 * 0.56, 0, s0 * 0.56, cr, cg, cb);
+    pushVert(c1 * 0.56, 0, s1 * 0.56, cr, cg, cb);
+    pushVert(c0 * 0.45, 0, s0 * 0.45, cr, cg, cb);
+    pushVert(c1 * 0.56, 0, s1 * 0.56, cr, cg, cb);
+    pushVert(c1 * 0.45, 0, s1 * 0.45, cr, cg, cb);
+  }
+
+  // 4 tick quads (0.32 x 0.07 at +/-0.72 on X/Z)
+  pushQuadXZ(0.72 - 0.16, -0.035, 0.72 + 0.16, 0.035, 0, cr, cg, cb);
+  pushQuadXZ(-0.72 - 0.16, -0.035, -0.72 + 0.16, 0.035, 0, cr, cg, cb);
+  pushQuadXZ(-0.035, 0.72 - 0.16, 0.035, 0.72 + 0.16, 0, cr, cg, cb);
+  pushQuadXZ(-0.035, -0.72 - 0.16, 0.035, -0.72 + 0.16, 0, cr, cg, cb);
+
+  // Central gold dot (r = 0.11, 12 segs)
+  _c0.setHex(0xfde047);
+  const gr = _c0.r, gg = _c0.g, gb = _c0.b;
+  const dotStep = (Math.PI * 2) / dotSegs;
+  for (let i = 0; i < dotSegs; i++) {
+    const a0 = i * dotStep;
+    const a1 = (i + 1) * dotStep;
+    pushVert(0, 0, 0, gr, gg, gb);
+    pushVert(Math.cos(a0) * 0.11, 0, Math.sin(a0) * 0.11, gr, gg, gb);
+    pushVert(Math.cos(a1) * 0.11, 0, Math.sin(a1) * 0.11, gr, gg, gb);
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geom;
+}
+
+function createHumanRingGeometry() {
+  // Merged non-indexed XZ geometry for the Drop-In player ground ring beacon
+  const segs = 36;
+  const totalVerts = segs * 6 + 3 + segs * 6 + 4 * 6 + 3;
+  const positions = new Float32Array(totalVerts * 3);
+  const colors = new Float32Array(totalVerts * 3);
+  let ptr = 0;
+
+  function pushVert(x, y, z, r, g, b) {
+    positions[ptr] = x;
+    positions[ptr + 1] = y;
+    positions[ptr + 2] = z;
+    colors[ptr] = r;
+    colors[ptr + 1] = g;
+    colors[ptr + 2] = b;
+    ptr += 3;
+  }
+
+  function pushRingXZ(innerR, outerR, y, hex) {
+    _c0.setHex(hex);
+    const r = _c0.r, g = _c0.g, b = _c0.b;
+    const step = (Math.PI * 2) / segs;
+    for (let i = 0; i < segs; i++) {
+      const a0 = i * step;
+      const a1 = (i + 1) * step;
+      const c0 = Math.cos(a0), s0 = Math.sin(a0);
+      const c1 = Math.cos(a1), s1 = Math.sin(a1);
+      pushVert(c0 * innerR, y, s0 * innerR, r, g, b);
+      pushVert(c0 * outerR, y, s0 * outerR, r, g, b);
+      pushVert(c1 * outerR, y, s1 * outerR, r, g, b);
+      pushVert(c0 * innerR, y, s0 * innerR, r, g, b);
+      pushVert(c1 * outerR, y, s1 * outerR, r, g, b);
+      pushVert(c1 * innerR, y, s1 * innerR, r, g, b);
+    }
+  }
+
+  function pushQuadXZ(x0, z0, x1, z1, y, r, g, b) {
+    pushVert(x0, y, z0, r, g, b);
+    pushVert(x1, y, z0, r, g, b);
+    pushVert(x1, y, z1, r, g, b);
+    pushVert(x0, y, z0, r, g, b);
+    pushVert(x1, y, z1, r, g, b);
+    pushVert(x0, y, z1, r, g, b);
+  }
+
+  // Dark navy contrast backing ring (r = 0.77..0.96, y = -0.002)
+  pushRingXZ(0.77, 0.96, -0.002, 0x090d16);
+
+  // Dark navy contrast backing triangle for forward aim chevron (+X, y = -0.002)
+  _c0.setHex(0x090d16);
+  pushVert(1.33, -0.002, 0, _c0.r, _c0.g, _c0.b);
+  pushVert(0.91, -0.002, -0.21, _c0.r, _c0.g, _c0.b);
+  pushVert(0.91, -0.002, 0.21, _c0.r, _c0.g, _c0.b);
+
+  // Tactical gold ring (r = 0.81..0.91, y = 0)
+  pushRingXZ(0.81, 0.91, 0, 0xfde047);
+
+  // 4 outer compass ticks at 0/90/180/270 deg (r = 0.93..1.10, half-width 0.045)
+  _c0.setHex(0xfef08a);
+  const tr = _c0.r, tg = _c0.g, tb = _c0.b;
+  pushQuadXZ(0.93, -0.045, 1.10, 0.045, 0, tr, tg, tb);
+  pushQuadXZ(-1.10, -0.045, -0.93, 0.045, 0, tr, tg, tb);
+  pushQuadXZ(-0.045, 0.93, 0.045, 1.10, 0, tr, tg, tb);
+  pushQuadXZ(-0.045, -1.10, 0.045, -0.93, 0, tr, tg, tb);
+
+  // Bold forward aim chevron triangle at +X
+  _c0.setHex(0xfde047);
+  pushVert(1.26, 0, 0, _c0.r, _c0.g, _c0.b);
+  pushVert(0.94, 0, -0.17, _c0.r, _c0.g, _c0.b);
+  pushVert(0.94, 0, 0.17, _c0.r, _c0.g, _c0.b);
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geom;
+}
+
+function createHumanChevronTexture() {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, 64, 64);
+
+  const fillGrad = g.createLinearGradient(0, 7, 0, 56);
+  fillGrad.addColorStop(0, '#fef9c3');
+  fillGrad.addColorStop(1, '#facc15');
+
+  g.lineJoin = 'round';
+  g.lineCap = 'round';
+  g.strokeStyle = '#090d16';
+  g.lineWidth = 5;
+  g.fillStyle = fillGrad;
+
+  // Small top diamond accent
+  g.beginPath();
+  g.moveTo(32, 7);
+  g.lineTo(38, 13);
+  g.lineTo(32, 19);
+  g.lineTo(26, 13);
+  g.closePath();
+  g.stroke();
+  g.fill();
+
+  // Crisp downward tactical chevron pointing at the operator's HP bar
+  g.beginPath();
+  g.moveTo(12, 24);
+  g.lineTo(32, 30);
+  g.lineTo(52, 24);
+  g.lineTo(32, 56);
+  g.closePath();
+  g.stroke();
+  g.fill();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  return tex;
 }
 
 // ================= PROCEDURAL TEXTURE GENERATORS =================
@@ -362,16 +551,28 @@ export function createDiorama3D(canvas, opts = {}) {
     if (Math.abs(camZoom - goalZoom) < 1e-5 && Math.abs(camVelZoom) < 1e-4) { camZoom = goalZoom; camVelZoom = 0; }
   }
 
+  let curMapW = MAP_DEFAULT_W;
+  let curMapH = MAP_DEFAULT_H;
+  let prevTiles = null;
+  let wasHumanActive = false;
+
+  const _baseExtents = { halfW: BASE_HALF_EXTENT, halfH: BASE_HALF_EXTENT };
+  function computeBaseHalfExtents(aspect) {
+    if (aspect >= 1) {
+      _baseExtents.halfH = BASE_HALF_EXTENT;
+      _baseExtents.halfW = BASE_HALF_EXTENT * aspect;
+    } else {
+      _baseExtents.halfW = Math.max(BASE_HALF_EXTENT, curMapW * 0.5 + 2.4);
+      _baseExtents.halfH = _baseExtents.halfW / Math.max(0.2, aspect);
+    }
+    return _baseExtents;
+  }
+
   function updateCameraTransform(shakeX, shakeY) {
     const aspect = viewWidth / Math.max(1, viewHeight);
-    let halfW, halfH;
-    if (aspect >= 1) {
-      halfH = BASE_HALF_EXTENT / camZoom;
-      halfW = halfH * aspect;
-    } else {
-      halfW = BASE_HALF_EXTENT / camZoom;
-      halfH = halfW / aspect;
-    }
+    const base = computeBaseHalfExtents(aspect);
+    const halfW = base.halfW / camZoom;
+    const halfH = base.halfH / camZoom;
     camera.left = -halfW;
     camera.right = halfW;
     camera.top = halfH;
@@ -409,19 +610,9 @@ export function createDiorama3D(canvas, opts = {}) {
   function trackMat(m) { disposableMats.push(m); return m; }
   function trackTex(t) { disposableTexs.push(t); return t; }
 
-  // 4. Shared Architectural Textures, Geometries & Materials
-  const dropTagTex = [
-    trackTex(createWeaponTagTexture('SG')),
-    trackTex(createWeaponTagTexture('AR')),
-    trackTex(createWeaponTagTexture('DMR')),
-  ];
-
+  // 4. Shared Architectural Material Handles
   // Thin-cover material handle: render() drives its emissive for the paper-walls rule.
   const thinCoverMat = env.thinCoverMat;
-
-  let curMapW = MAP_DEFAULT_W;
-  let curMapH = MAP_DEFAULT_H;
-  let prevTiles = null;
 
   // 5. Bomb sites: see environment.js (updateSite).
 
@@ -444,21 +635,6 @@ export function createDiorama3D(canvas, opts = {}) {
   function recordDowned(agentId, x, y, aim, team) {
     ops.recordDowned(agentId, x, y, aim, team);
   }
-  // Shared meshes still used by the heal-tether and floor weapon-pickup pools.
-  const sgBodyGeom = trackGeom(new THREE.BoxGeometry(0.62, 0.13, 0.13));
-  const arBodyGeom = trackGeom(new THREE.BoxGeometry(0.84, 0.11, 0.10));
-  const dmrBodyGeom = trackGeom(new THREE.BoxGeometry(1.12, 0.09, 0.08));
-  const matGunLight = trackMat(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.65 }));
-  const matPumpAmber = trackMat(new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.6, metalness: 0.15 }));
-  const matScopeCyan = trackMat(new THREE.MeshStandardMaterial({
-    color: 0x38bdf8,
-    emissive: new THREE.Color(0x38bdf8),
-    emissiveIntensity: 0.55,
-    roughness: 0.2,
-    metalness: 0.8,
-  }));
-  const floorRingGeom = trackGeom(new THREE.RingGeometry(0.58, 0.72, 24));
-  const floorOuterRingGeom = trackGeom(new THREE.RingGeometry(0.76, 0.90, 24));
 
   // 7-11, 13, 15. Tracers, muzzle flashes, smoke, flashbangs, heal tethers, drops, belief
   // ghosts, radio bubbles, particles and rings are created by createVfx() (diorama/vfx.js).
@@ -498,45 +674,57 @@ export function createDiorama3D(canvas, opts = {}) {
   humanGroup.add(humanWedge);
 
   const reticleGroup = new THREE.Group();
-  const retRingMat = trackMat(new THREE.MeshBasicMaterial({
-    color: 0x38bdf8,
+  reticleGroup.visible = false;
+  const reticleMat = trackMat(new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.94,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  }));
+  const reticleMesh = new THREE.Mesh(trackGeom(createReticleGeometry()), reticleMat);
+  reticleMesh.renderOrder = 22;
+  setOverlay(reticleMesh);
+  reticleGroup.add(reticleMesh);
+  reticleGroup.position.y = 0.09;
+  setOverlay(reticleGroup);
+  scene.add(reticleGroup);
+  scene.add(humanGroup);
+
+  // 14b. Human Drop-In 2.5D Player Beacon (OVERLAY_LAYER, visible immediately on Drop-In)
+  const humanBeaconGroup = new THREE.Group();
+  humanBeaconGroup.visible = false;
+  const humanRingMat = trackMat(new THREE.MeshBasicMaterial({
+    vertexColors: true,
     transparent: true,
     opacity: 0.92,
     depthTest: false,
     depthWrite: false,
+    toneMapped: false,
     side: THREE.DoubleSide,
   }));
-  const retRing = new THREE.Mesh(trackGeom(new THREE.RingGeometry(0.45, 0.56, 24)), retRingMat);
-  retRing.rotation.x = -Math.PI / 2;
-  retRing.renderOrder = 22;
-  reticleGroup.add(retRing);
+  const humanGroundRing = new THREE.Mesh(trackGeom(createHumanRingGeometry()), humanRingMat);
+  humanGroundRing.renderOrder = 20;
+  setOverlay(humanGroundRing);
+  humanBeaconGroup.add(humanGroundRing);
 
-  const retTickGeom = trackGeom(new THREE.BoxGeometry(0.32, 0.02, 0.07));
-  const tickOffsets = [
-    [0.72, 0, 0],
-    [-0.72, 0, 0],
-    [0, 0.72, Math.PI / 2],
-    [0, -0.72, Math.PI / 2],
-  ];
-  for (let i = 0; i < 4; i++) {
-    const tk = new THREE.Mesh(retTickGeom, retRingMat);
-    tk.position.set(tickOffsets[i][0], 0, tickOffsets[i][1]);
-    tk.rotation.y = tickOffsets[i][2];
-    tk.renderOrder = 22;
-    reticleGroup.add(tk);
-  }
-  const retDotMat = trackMat(new THREE.MeshBasicMaterial({
-    color: 0xfde047,
+  const humanChevronTex = trackTex(createHumanChevronTexture());
+  const humanChevronMat = trackMat(new THREE.SpriteMaterial({
+    map: humanChevronTex,
+    transparent: true,
     depthTest: false,
     depthWrite: false,
+    toneMapped: false,
   }));
-  const retDot = new THREE.Mesh(trackGeom(new THREE.CircleGeometry(0.11, 12)), retDotMat);
-  retDot.rotation.x = -Math.PI / 2;
-  retDot.renderOrder = 23;
-  reticleGroup.add(retDot);
-  reticleGroup.position.y = 0.09;
-  humanGroup.add(reticleGroup);
-  scene.add(humanGroup);
+  const humanChevron = new THREE.Sprite(humanChevronMat);
+  humanChevron.renderOrder = 32;
+  setOverlay(humanChevron);
+  humanBeaconGroup.add(humanChevron);
+
+  setOverlay(humanBeaconGroup);
+  scene.add(humanBeaconGroup);
 
   // Reused scratch buffers for per-frame visibility & lookups (ZERO allocations)
   const agentByIdSlot = new Array(32);
@@ -566,6 +754,8 @@ export function createDiorama3D(canvas, opts = {}) {
     quality,
     isVisibleInView,
     clipPlanes: arenaClipPlanes,
+    dropWeaponGeoms: ops.dropWeaponGeoms,
+    dropWeaponMat: ops.dropWeaponMat,
     getViewHeight: () => viewHeight,
     getMapSize: () => {
       vfxMapSize[0] = curMapW;
@@ -574,7 +764,7 @@ export function createDiorama3D(canvas, opts = {}) {
     },
     getBubbleBaseY: (agentId) => {
       const rig = rigByIdSlot[agentId];
-      return (rig && rig.hudSprite) ? rig.hudSprite.position.y : 1.75;
+      return (rig && rig.hud) ? rig.hud.position.y : 1.88;
     },
     // World muzzle of the displayed operator standing at a tracer origin (same team, within
     // about a tile), so flashes and tracers leave the barrel whatever the shooter's posture.
@@ -598,8 +788,12 @@ export function createDiorama3D(canvas, opts = {}) {
     },
   });
   const vfxCtx = {
-    tick: 0, newTick: false, nowSec: 0, dt: 0, viewMode: 'xray', isReplay: false, humanActive: false,
-    showGhosts: true, showRadio: true, showSoundRings: true, agents: null, nAgents: 0, agentById: agentByIdSlot,
+    tick: 0, newTick: false, nowSec: 0, dt: 0, camZoom: 1, viewMode: 'xray', isReplay: false, humanActive: false, humanIdx: -1,
+    humanSeat: -1, humanAgentId: -1,
+    showNameplates: true, showGhosts: true, showRadio: true, showSoundRings: true,
+    callsignRegistry: null, killEntries: null, pulsedAgents: null, deadMarkers: null,
+    camTargetX: MAP_DEFAULT_W * 0.5, camTargetZ: MAP_DEFAULT_H * 0.5, camHalfW: BASE_HALF_EXTENT, camHalfH: BASE_HALF_EXTENT,
+    agents: null, nAgents: 0, agentById: agentByIdSlot,
   };
 
   function clearTransientVfx() {
@@ -644,7 +838,7 @@ export function createDiorama3D(canvas, opts = {}) {
       mapH === curMapH
     ) {
       // Breach debris comes from frame events in vfx.update (fog-gated, scrub-safe).
-      env.syncDoors(tiles, null);
+      env.syncDoors(tiles, null, !wasReplay);
       if (prevTiles && prevTiles.length === tiles.length) {
         for (let i = 0; i < tiles.length; i++) prevTiles[i] = tiles[i];
       }
@@ -674,7 +868,7 @@ export function createDiorama3D(canvas, opts = {}) {
 
   function syncDoorTiles(tiles) {
     if (disposed || !tiles) return;
-    env.syncDoors(tiles, null);
+    env.syncDoors(tiles, null, false);
     if (prevTiles && prevTiles.length === tiles.length) {
       for (let i = 0; i < tiles.length; i++) prevTiles[i] = tiles[i];
     }
@@ -713,6 +907,13 @@ export function createDiorama3D(canvas, opts = {}) {
       }
       followAgentId = nextFollow;
     }
+
+    // Auto-recenter on entering Drop-In so the full tactical arena is framed with no stale follow/zoom.
+    const nextHumanActive = Boolean(st.humanActive);
+    if (!wasHumanActive && nextHumanActive) {
+      resetCamera(testMode);
+    }
+    wasHumanActive = nextHumanActive;
 
     if (!frame) {
       stepCamera(dt);
@@ -788,16 +989,26 @@ export function createDiorama3D(canvas, opts = {}) {
       thinCoverMat.emissiveIntensity = 0.04;
     }
 
-    // 1. Sites A & B
+    // 1. Sites A & B (armed state & fuse are global; plant/defuse progress respect honest-view FOW)
+    const sa = frame.site_a;
+    const sb = frame.site_b;
     const siteAArmed = Boolean(frame.site_a_armed) || frame.armed_site === 1;
     const siteBArmed = Boolean(frame.site_b_armed) || frame.armed_site === 2;
+    const siteAVis = curHonestTeam < 0 || Boolean(sa && sa.length >= 2 && isVisibleInView(sa[0], sa[1], -1));
+    const siteBVis = curHonestTeam < 0 || Boolean(sb && sb.length >= 2 && isVisibleInView(sb[0], sb[1], -1));
+    const rawDefuse = frame.defuse_prog || 0;
+    const siteAProg = (curHonestTeam === 1 && !siteAVis) ? 0 : (frame.site_a_prog || 0);
+    const siteBProg = (curHonestTeam === 1 && !siteBVis) ? 0 : (frame.site_b_prog || 0);
+    const siteADefuse = (curHonestTeam === 0 && !siteAVis) ? 0 : rawDefuse;
+    const siteBDefuse = (curHonestTeam === 0 && !siteBVis) ? 0 : rawDefuse;
     // Absent plant_fuse_ticks indicates a pre-#115 recording (legacy 240t fuse).
     const fuseTotal = (Number.isFinite(frame.plant_fuse_ticks) && frame.plant_fuse_ticks > 0)
       ? frame.plant_fuse_ticks
       : LEGACY_FUSE_TICKS;
-    env.updateSite(0, frame.site_a, frame.site_a_prog || 0, siteAArmed, frame.defuse_prog || 0, frame.fuse_remaining || 0, nowMs, fuseTotal);
-    env.updateSite(1, frame.site_b, frame.site_b_prog || 0, siteBArmed, frame.defuse_prog || 0, frame.fuse_remaining || 0, nowMs, fuseTotal);
-    env.update(nowSec, camZoom);
+    env.updateSite(0, sa, siteAProg, siteAArmed, siteADefuse, frame.fuse_remaining || 0, nowMs, fuseTotal);
+    env.updateSite(1, sb, siteBProg, siteBArmed, siteBDefuse, frame.fuse_remaining || 0, nowMs, fuseTotal);
+    const worldPerPx = (camera.top - camera.bottom) / Math.max(1, viewHeight);
+    env.update(nowSec, camZoom, worldPerPx);
 
     // Determine human-controlled operator
     const humanIdx = typeof st.humanAgentIdx === 'number' ? st.humanAgentIdx : (frame.human_seat ?? -1);
@@ -827,19 +1038,56 @@ export function createDiorama3D(canvas, opts = {}) {
     vfxCtx.tick = tick;
     vfxCtx.nowSec = nowSec;
     vfxCtx.dt = dt;
+    vfxCtx.camZoom = camZoom;
     vfxCtx.viewMode = viewMode;
     vfxCtx.isReplay = isReplay;
     vfxCtx.humanActive = humanActive;
+    vfxCtx.humanIdx = humanAgent ? (humanAgent.id ?? humanIdx) : humanIdx;
+    vfxCtx.humanSeat = typeof st.humanSeat === 'number' ? st.humanSeat : (frame.human_seat ?? -1);
+    vfxCtx.humanAgentId = typeof st.humanAgentId === 'number' ? st.humanAgentId : -1;
+    vfxCtx.showNameplates = st.showNameplates !== false;
     vfxCtx.showGhosts = showGhosts;
     vfxCtx.showRadio = showRadio;
     vfxCtx.showSoundRings = st.showSoundRings !== false;
+    vfxCtx.callsignRegistry = st.callsignRegistry || null;
+    vfxCtx.killEntries = st.killEntries || null;
+    vfxCtx.pulsedAgents = st.pulsedAgents || null;
+    vfxCtx.deadMarkers = st.deadMarkers || null;
+    vfxCtx.camTargetX = camTargetX;
+    vfxCtx.camTargetZ = camTargetZ;
+    vfxCtx.camHalfW = (camera.right - camera.left) * 0.5;
+    vfxCtx.camHalfH = (camera.top - camera.bottom) * 0.5;
     vfxCtx.agents = agents;
     vfxCtx.nAgents = nAgents;
     vfx.update(frame, vfxCtx);
 
-    // 10. Human Aim Laser + Ground Dispersion Wedge + Reticle
+    // 10a. Human Drop-In 2.5D Player Beacon (renders immediately on Drop-In even before mouse move)
+    if (humanActive && humanAgent && humanAgent.alive && !humanAgent.downed) {
+      humanBeaconGroup.visible = true;
+      humanGroundRing.position.set(humanAgent.x, 0.08, humanAgent.y);
+      humanGroundRing.rotation.y = -(humanAgent.aim || 0);
+      const s = testMode ? 1.0 : (1.0 + 0.035 * Math.sin(nowSec * 4.2));
+      humanGroundRing.scale.set(s, 1, s);
+
+      const hRig = rigByIdSlot[humanAgent.id ?? humanIdx];
+      const pxPerUnit = viewHeight / Math.max(1e-3, camera.top - camera.bottom);
+      const pxPerUnitY = pxPerUnit * COS_PITCH;
+      const hudScale = clamp(viewWidth / 900, 0.62, 1.0);
+      const hpAnchorY = (hRig && hRig.hud) ? hRig.hud.position.y : 1.88;
+      const hpTopY = hpAnchorY + (15.5 * hudScale) / Math.max(1e-3, pxPerUnitY);
+      const bob = testMode ? 0 : 0.05 * Math.sin(nowSec * 5.0);
+      const chevY = hpTopY + (11.0 * hudScale) / Math.max(1e-3, pxPerUnitY) + bob;
+      const chevWorld = (18.0 * hudScale) / Math.max(1e-3, pxPerUnit);
+      humanChevron.position.set(humanAgent.x, chevY, humanAgent.y);
+      humanChevron.scale.set(chevWorld, chevWorld, 1);
+    } else {
+      humanBeaconGroup.visible = false;
+    }
+
+    // 10b. Human Aim Laser + Ground Dispersion Wedge + Reticle
     if (humanActive && typeof st.mouseWorldX === 'number' && typeof st.mouseWorldY === 'number') {
       humanGroup.visible = true;
+      reticleGroup.visible = true;
       const mx = clamp(st.mouseWorldX, 0, curMapW);
       const mz = clamp(st.mouseWorldY, 0, curMapH);
       reticleGroup.position.set(mx, 0.09, mz);
@@ -882,6 +1130,7 @@ export function createDiorama3D(canvas, opts = {}) {
       }
     } else {
       humanGroup.visible = false;
+      reticleGroup.visible = false;
     }
 
     // Final WebGL render passes + telemetry counter
@@ -954,13 +1203,14 @@ export function createDiorama3D(canvas, opts = {}) {
     const clamped = clamp(Number(deltaY) || 0, -240, 240);
     const factor = Math.exp(-clamped * 0.0014);
     const prevZoom = goalZoom;
-    goalZoom = clamp(goalZoom * factor, 0.85, 2.5);
+    goalZoom = clamp(goalZoom * factor, 0.85, 3.5);
     if (followAgentId !== null || goalZoom === prevZoom) return;
     // Zoom to cursor: keep the ground point under the pointer fixed on screen.
     // A point at NDC (nx, ny) sits at target + (nx * halfW, -ny * halfH / sin(pitch)) / zoom.
     const aspect = viewWidth / Math.max(1, viewHeight);
-    const halfH0 = aspect >= 1 ? BASE_HALF_EXTENT : BASE_HALF_EXTENT / aspect;
-    const halfW0 = halfH0 * aspect;
+    const base = computeBaseHalfExtents(aspect);
+    const halfW0 = base.halfW;
+    const halfH0 = base.halfH;
     if (pointerInside) {
       const k = 1 / prevZoom - 1 / goalZoom;
       goalTargetX += pointerNdcX * halfW0 * k;
@@ -980,15 +1230,24 @@ export function createDiorama3D(canvas, opts = {}) {
     const worldH = camera.top - camera.bottom;
     const worldPerPxX = worldW / Math.max(1, viewWidth);
     const worldPerPxZ = (worldH / Math.max(1, viewHeight)) / SIN_PITCH;
-    goalTargetX = clamp(goalTargetX - (Number(dx) || 0) * worldPerPxX, 10, curMapW - 10);
-    goalTargetZ = clamp(goalTargetZ - (Number(dy) || 0) * worldPerPxZ, 10, curMapH - 10);
+    goalTargetX = clamp(goalTargetX - (Number(dx) || 0) * worldPerPxX, 4, curMapW - 4);
+    goalTargetZ = clamp(goalTargetZ - (Number(dy) || 0) * worldPerPxZ, 4, curMapH - 4);
   }
 
-  function resetCamera() {
+  function resetCamera(instant = testMode) {
     followAgentId = null;
     goalZoom = 1.0;
     goalTargetX = curMapW * 0.5;
     goalTargetZ = curMapH * 0.5;
+    if (instant) {
+      camZoom = goalZoom;
+      camTargetX = goalTargetX;
+      camTargetZ = goalTargetZ;
+      camVelX = 0;
+      camVelZ = 0;
+      camVelZoom = 0;
+      updateCameraTransform(0, 0);
+    }
   }
 
   function setFollowAgent(agentId, zoomOpt) {
@@ -1003,7 +1262,7 @@ export function createDiorama3D(canvas, opts = {}) {
     }
     followAgentId = numId;
     if (goalZoom < 1.25) {
-      goalZoom = clamp(Number(zoomOpt) || 1.45, 1.0, 2.5);
+      goalZoom = clamp(Number(zoomOpt) || 1.45, 1.0, 3.5);
     }
   }
 
@@ -1017,18 +1276,18 @@ export function createDiorama3D(canvas, opts = {}) {
     };
   }
 
+  const camBoundsOut = { minX: 0, maxX: 0, minZ: 0, maxZ: 0, zoom: 1, followAgentId: null };
   function getCameraBounds() {
     const halfW = (camera.right - camera.left) * 0.5;
     const halfH = (camera.top - camera.bottom) * 0.5;
     const halfZ = halfH / SIN_PITCH;
-    return {
-      minX: clamp(camTargetX - halfW, 0, curMapW),
-      maxX: clamp(camTargetX + halfW, 0, curMapW),
-      minZ: clamp(camTargetZ - halfZ, 0, curMapH),
-      maxZ: clamp(camTargetZ + halfZ, 0, curMapH),
-      zoom: camZoom,
-      followAgentId,
-    };
+    camBoundsOut.minX = clamp(camTargetX - halfW, 0, curMapW);
+    camBoundsOut.maxX = clamp(camTargetX + halfW, 0, curMapW);
+    camBoundsOut.minZ = clamp(camTargetZ - halfZ, 0, curMapH);
+    camBoundsOut.maxZ = clamp(camTargetZ + halfZ, 0, curMapH);
+    camBoundsOut.zoom = camZoom;
+    camBoundsOut.followAgentId = followAgentId;
+    return camBoundsOut;
   }
 
   function getStats() {
@@ -1041,6 +1300,8 @@ export function createDiorama3D(canvas, opts = {}) {
       geometries: renderer.info.memory.geometries,
       textures: renderer.info.memory.textures,
       pixelRatio: renderer.getPixelRatio(),
+      nameplateCount: typeof vfx.getNameplateCount === 'function' ? vfx.getNameplateCount() : 0,
+      labelTier: typeof vfx.getLabelTier === 'function' ? vfx.getLabelTier() : '',
       post: { ...post.info, environment: Boolean(scene.environment) },
     };
   }

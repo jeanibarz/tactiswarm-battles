@@ -12,7 +12,7 @@
  * SUN_DIR, exactly like the real-time key light.
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, SUN_DIR, makeRng } from './common.js?v=9';
+import { PALETTE, SUN_DIR, makeRng } from './common.js?v=10';
 
 export const TILE_WALL = 1;
 export const TILE_THIN_COVER = 2;
@@ -374,13 +374,13 @@ function bakeLightCanvas(field, sunVis, res) {
 }
 
 // ---- Callout placement (open floor, no overlap with walls or each other) -----
-function placeCallouts(field, specs, measure) {
+function placeCallouts(field, specs, measure, sunVis) {
   const { w: mapW, h: mapH, tiles } = field;
   const isBlockedTile = (tx, ty) => {
     if (tx < 2 || ty < 2 || tx >= mapW - 2 || ty >= mapH - 2) return true;
     const t = tiles[ty * mapW + tx] || 0;
     if (t === TILE_WALL || t === TILE_THIN_COVER || t === TILE_LOW_COVER || t === TILE_DOOR ||
-      t === TILE_SITE_A || t === TILE_SITE_B) return true;
+      t === TILE_SITE_A || t === TILE_SITE_B || t === TILE_SPAWN_BLUE || t === TILE_SPAWN_RED) return true;
     // The camera looks from the south: a wall hides the two floor tiles north of it.
     for (let k = 1; k <= 2; k++) {
       const s = tiles[(ty + k) * mapW + tx] || 0;
@@ -388,16 +388,20 @@ function placeCallouts(field, specs, measure) {
     }
     return false;
   };
+  const hasSun = typeof sunVis === 'function';
   const placed = [];
   for (let i = 0; i < specs.length; i++) {
     const co = specs[i];
     const halfW = measure(co.label) * 0.5 + 0.6;
     const halfH = 1.0;
+    const sampleSpan = halfW * 0.6;
     let bestX = co.x;
     let bestY = co.y;
+    let bestScore = -Infinity;
     let found = false;
-    for (let step = 0; step < 140 && !found; step++) {
-      const r = step === 0 ? 0 : 0.75 + step * 0.22;
+    let validCount = 0;
+    for (let step = 0; step < 120 && validCount < 16; step++) {
+      const r = step === 0 ? 0 : 0.55 + step * 0.12;
       const ang = step * 0.85;
       const cx = clamp(co.x + Math.cos(ang) * r, halfW + 2, mapW - halfW - 2);
       const cy = clamp(co.y + Math.sin(ang) * r, halfH + 2, mapH - halfH - 2);
@@ -415,9 +419,18 @@ function placeCallouts(field, specs, measure) {
         }
       }
       if (!bad) {
-        bestX = cx;
-        bestY = cy;
-        found = true;
+        const sunScore = hasSun
+          ? (sunVis(cx - sampleSpan, cy, 0.05) + sunVis(cx, cy, 0.05) + sunVis(cx + sampleSpan, cy, 0.05)) / 3
+          : 1;
+        const dist = Math.hypot(cx - co.x, cy - co.y);
+        const score = sunScore * 2.2 - dist * 1.4;
+        validCount++;
+        if (score > bestScore) {
+          bestScore = score;
+          bestX = cx;
+          bestY = cy;
+          found = true;
+        }
       }
     }
     if (!found) continue; // a stencil that would run under a wall is worse than none
@@ -461,16 +474,63 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
     }
   }
 
-  // 2. Indoor screed: warmer, a touch lighter, smaller 2 m panels.
+  const isWall = (tx, ty) => tx >= 0 && ty >= 0 && tx < mapW && ty < mapH && tiles[ty * mapW + tx] === TILE_WALL;
+  const isHorizDoor = (tx, ty) => (isWall(tx - 1, ty) || isWall(tx + 1, ty)) && !(isWall(tx, ty - 1) && isWall(tx, ty + 1));
+
+  // 2. Indoor screed: warmer epoxy concrete, clearly readable from outdoor slab.
   for (let ty = 0; ty < mapH; ty++) {
     for (let tx = 0; tx < mapW; tx++) {
       const i = ty * mapW + tx;
       if (indoor[i]) {
         g.fillStyle = cssHex(PALETTE.floorIndoor);
         g.fillRect(tx * tp, ty * tp, tp + 0.5, tp + 0.5);
-      } else if (tiles[i] === TILE_DOOR) {
-        g.fillStyle = '#1b1d21'; // steel threshold plate
+        // Subtle warm epoxy sheen tint so interior rooms read cleanly from above.
+        g.fillStyle = 'rgba(248, 224, 196, 0.032)';
         g.fillRect(tx * tp, ty * tp, tp + 0.5, tp + 0.5);
+      } else if (tiles[i] === TILE_DOOR) {
+        const x0 = tx * tp;
+        const y0 = ty * tp;
+        const horiz = isHorizDoor(tx, ty);
+        g.fillStyle = '#232830'; // brushed steel threshold plate
+        g.fillRect(x0, y0, tp + 0.5, tp + 0.5);
+        g.strokeStyle = 'rgba(210, 222, 236, 0.22)';
+        g.lineWidth = Math.max(1, tp * 0.06);
+        g.strokeRect(x0 + tp * 0.1, y0 + tp * 0.1, tp * 0.8, tp * 0.8);
+        // 4 fine ribbed steel tread bars running perpendicular to foot traffic.
+        const barW = Math.max(1, tp * 0.045);
+        const grooveW = Math.max(0.75, tp * 0.028);
+        const span0 = tp * 0.20;
+        const spanLen = tp * 0.60;
+        for (let k = 0; k < 4; k++) {
+          const frac = 0.26 + k * 0.16;
+          if (horiz) {
+            const ry = y0 + tp * frac - barW * 0.5;
+            g.fillStyle = 'rgba(205, 218, 234, 0.24)';
+            g.fillRect(x0 + span0, ry, spanLen, barW);
+            g.fillStyle = 'rgba(8, 10, 14, 0.48)';
+            g.fillRect(x0 + span0, ry + barW, spanLen, grooveW);
+          } else {
+            const rx = x0 + tp * frac - barW * 0.5;
+            g.fillStyle = 'rgba(205, 218, 234, 0.24)';
+            g.fillRect(rx, y0 + span0, barW, spanLen);
+            g.fillStyle = 'rgba(8, 10, 14, 0.48)';
+            g.fillRect(rx + barW, y0 + span0, grooveW, spanLen);
+          }
+        }
+        // 4 tiny corner rivets on the steel threshold plate.
+        const rivR = Math.max(0.75, tp * 0.032);
+        for (const [rxF, ryF] of [[0.15, 0.15], [0.85, 0.15], [0.15, 0.85], [0.85, 0.85]]) {
+          const cx = x0 + tp * rxF;
+          const cy = y0 + tp * ryF;
+          g.fillStyle = 'rgba(8, 10, 14, 0.55)';
+          g.beginPath();
+          g.arc(cx + 0.4, cy + 0.4, rivR * 1.15, 0, Math.PI * 2);
+          g.fill();
+          g.fillStyle = 'rgba(215, 226, 240, 0.38)';
+          g.beginPath();
+          g.arc(cx, cy, rivR, 0, Math.PI * 2);
+          g.fill();
+        }
       }
     }
   }
@@ -568,6 +628,105 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
     g.stroke();
   }
 
+  // 5b. Interior room floor details: rubberized wall baseboards & recessed iron drain grates.
+  const bbW = tp * 0.12;
+  const drainCandidates = [];
+  for (let ty = 0; ty < mapH; ty++) {
+    for (let tx = 0; tx < mapW; tx++) {
+      const i = ty * mapW + tx;
+      if (indoor[i] !== 1) continue;
+      const x0 = tx * tp;
+      const y0 = ty * tp;
+      const wN = isWall(tx, ty - 1);
+      const wS = isWall(tx, ty + 1);
+      const wW = isWall(tx - 1, ty);
+      const wE = isWall(tx + 1, ty);
+      if (wN || wS || wW || wE) {
+        g.fillStyle = 'rgba(14, 17, 23, 0.36)';
+        if (wN) g.fillRect(x0, y0, tp, bbW);
+        if (wS) g.fillRect(x0, y0 + tp - bbW, tp, bbW);
+        if (wW) g.fillRect(x0, y0, bbW, tp);
+        if (wE) g.fillRect(x0 + tp - bbW, y0, bbW, tp);
+        g.fillStyle = 'rgba(210, 218, 230, 0.08)';
+        if (wN) {
+          const lx = x0 + (wW ? bbW : 0);
+          const lw = tp - (wW ? bbW : 0) - (wE ? bbW : 0);
+          if (lw > 0) g.fillRect(lx, y0 + bbW, lw, 1);
+        }
+        if (wS) {
+          const lx = x0 + (wW ? bbW : 0);
+          const lw = tp - (wW ? bbW : 0) - (wE ? bbW : 0);
+          if (lw > 0) g.fillRect(lx, y0 + tp - bbW - 1, lw, 1);
+        }
+        if (wW) {
+          const ly = y0 + (wN ? bbW : 0);
+          const lh = tp - (wN ? bbW : 0) - (wS ? bbW : 0);
+          if (lh > 0) g.fillRect(x0 + bbW, ly, 1, lh);
+        }
+        if (wE) {
+          const ly = y0 + (wN ? bbW : 0);
+          const lh = tp - (wN ? bbW : 0) - (wS ? bbW : 0);
+          if (lh > 0) g.fillRect(x0 + tp - bbW - 1, ly, 1, lh);
+        }
+      }
+      if ((tiles[i] || 0) === 0) {
+        drainCandidates.push([tx, ty]);
+      }
+    }
+  }
+  // Deterministically pick up to 8 interior-only drain grates spaced >= 4 tiles apart.
+  for (let i = drainCandidates.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = drainCandidates[i];
+    drainCandidates[i] = drainCandidates[j];
+    drainCandidates[j] = tmp;
+  }
+  const drains = [];
+  for (let i = 0; i < drainCandidates.length && drains.length < 8; i++) {
+    const [tx, ty] = drainCandidates[i];
+    let ok = true;
+    for (let j = 0; j < drains.length; j++) {
+      if (Math.hypot(tx - drains[j][0], ty - drains[j][1]) < 4) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) continue;
+    drains.push([tx, ty]);
+    const cx = (tx + 0.5) * tp;
+    const cy = (ty + 0.5) * tp;
+    // Faint 0.75*tp damp concrete ring.
+    const dampR = tp * 0.375;
+    const dg = g.createRadialGradient(cx, cy, tp * 0.14, cx, cy, dampR);
+    dg.addColorStop(0, 'rgba(10, 14, 18, 0.22)');
+    dg.addColorStop(0.68, 'rgba(10, 14, 18, 0.10)');
+    dg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    g.fillStyle = dg;
+    g.fillRect(cx - dampR, cy - dampR, dampR * 2, dampR * 2);
+    // 0.38*tp recessed square iron grate with dark outer frame and 4 metallic slots.
+    const gs = tp * 0.38;
+    const gx = cx - gs * 0.5;
+    const gy = cy - gs * 0.5;
+    g.fillStyle = 'rgba(14, 17, 22, 0.86)';
+    g.fillRect(gx, gy, gs, gs);
+    const pad = gs * 0.15;
+    const inner = gs - pad * 2;
+    g.fillStyle = 'rgba(72, 80, 92, 0.72)';
+    g.fillRect(gx + pad, gy + pad, inner, inner);
+    const slotH = Math.max(0.75, inner * 0.13);
+    const hiH = Math.max(0.5, slotH * 0.45);
+    for (let s = 0; s < 4; s++) {
+      const sy = gy + pad + (s + 0.5) * (inner / 4) - slotH * 0.5;
+      g.fillStyle = 'rgba(6, 8, 12, 0.92)';
+      g.fillRect(gx + pad, sy, inner, slotH);
+      g.fillStyle = 'rgba(190, 202, 218, 0.22)';
+      g.fillRect(gx + pad, sy + slotH, inner, hiH);
+    }
+    g.strokeStyle = 'rgba(155, 168, 184, 0.28)';
+    g.lineWidth = Math.max(1, tp * 0.035);
+    g.strokeRect(gx + 0.5, gy + 0.5, gs - 1, gs - 1);
+  }
+
   // 6. Painted markings on their own layer so they can be worn as one.
   const paint = document.createElement('canvas');
   paint.width = size;
@@ -590,57 +749,126 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
     const cx = site[0] * tp;
     const cy = site[1] * tp;
     const r = Math.max(2.5, site[2] || 4.5) * tp;
-    // Pad: slightly lighter, smoother pour with a dark perimeter joint.
+    // Pad: slightly lighter, smoother pour with a dark perimeter joint + warm amber glow.
     g.save();
     g.beginPath();
     g.arc(cx, cy, r + 0.38 * tp, 0, Math.PI * 2);
-    g.fillStyle = 'rgba(255,244,225,0.075)';
+    g.fillStyle = 'rgba(255,244,225,0.085)';
+    g.fill();
+    const padGrad = g.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
+    padGrad.addColorStop(0, cssHex(amber, 0.14));
+    padGrad.addColorStop(0.75, cssHex(amber, 0.04));
+    padGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = padGrad;
     g.fill();
     g.lineWidth = jointW * 1.4;
-    g.strokeStyle = 'rgba(0,0,0,0.5)';
+    g.strokeStyle = 'rgba(0,0,0,0.55)';
+    g.stroke();
+    // Crisp outer concrete curb highlight just inside the dark perimeter seam.
+    g.beginPath();
+    g.arc(cx, cy, r + 0.38 * tp - jointW * 1.1, 0, Math.PI * 2);
+    g.lineWidth = Math.max(1, jointW * 0.75);
+    g.strokeStyle = 'rgba(255, 244, 225, 0.11)';
+    g.stroke();
+    // 4 orthogonal radial concrete apron expansion joint lines (0.54*r to r + 0.38*tp).
+    const rJointIn = r * 0.54;
+    const rJointOut = r + 0.38 * tp;
+    g.lineWidth = Math.max(1, jointW * 0.9);
+    g.strokeStyle = 'rgba(0, 0, 0, 0.42)';
+    g.beginPath();
+    for (let k = 0; k < 4; k++) {
+      const a = k * Math.PI * 0.5;
+      const ca = Math.cos(a), sa2 = Math.sin(a);
+      g.moveTo(cx + ca * rJointIn, cy + sa2 * rJointIn);
+      g.lineTo(cx + ca * rJointOut, cy + sa2 * rJointOut);
+    }
+    g.stroke();
+    g.lineWidth = 1;
+    g.strokeStyle = 'rgba(255, 244, 225, 0.07)';
+    g.beginPath();
+    for (let k = 0; k < 4; k++) {
+      const a = k * Math.PI * 0.5;
+      const ca = Math.cos(a), sa2 = Math.sin(a);
+      const ox = -sa2 * jointW * 0.65;
+      const oy = ca * jointW * 0.65;
+      g.moveTo(cx + ca * rJointIn + ox, cy + sa2 * rJointIn + oy);
+      g.lineTo(cx + ca * rJointOut + ox, cy + sa2 * rJointOut + oy);
+    }
     g.stroke();
     g.restore();
     // Ring.
-    p.strokeStyle = cssHex(amber, 0.92);
-    p.lineWidth = tp * 0.2;
+    p.strokeStyle = cssHex(amber, 0.94);
+    p.lineWidth = tp * 0.21;
     p.beginPath();
     p.arc(cx, cy, r, 0, Math.PI * 2);
     p.stroke();
-    p.strokeStyle = cssHex(amber, 0.5);
-    p.lineWidth = tp * 0.07;
+    p.strokeStyle = cssHex(amber, 0.54);
+    p.lineWidth = tp * 0.075;
     p.beginPath();
-    p.arc(cx, cy, r - 0.42 * tp, 0, Math.PI * 2);
+    p.arc(cx, cy, r - 0.44 * tp, 0, Math.PI * 2);
+    p.stroke();
+    // 4 diagonal tactical corner brackets at +/-45 deg / +/-135 deg outside the site ring.
+    const rBr = r + 0.25 * tp;
+    const rBrIn = r + 0.15 * tp;
+    const brHalf = 0.13;
+    p.strokeStyle = cssHex(amber, 0.78);
+    p.lineWidth = Math.max(1.2, tp * 0.09);
+    for (let k = 0; k < 4; k++) {
+      const a = (k * 0.5 + 0.25) * Math.PI;
+      const a0 = a - brHalf;
+      const a1 = a + brHalf;
+      p.beginPath();
+      p.moveTo(cx + Math.cos(a0) * rBrIn, cy + Math.sin(a0) * rBrIn);
+      p.lineTo(cx + Math.cos(a0) * rBr, cy + Math.sin(a0) * rBr);
+      p.arc(cx, cy, rBr, a0, a1);
+      p.lineTo(cx + Math.cos(a1) * rBrIn, cy + Math.sin(a1) * rBrIn);
+      p.stroke();
+    }
+    // Subtle tactical inner crosshair ring.
+    p.strokeStyle = cssHex(amber, 0.26);
+    p.lineWidth = tp * 0.06;
+    p.beginPath();
+    p.arc(cx, cy, r * 0.52, 0, Math.PI * 2);
     p.stroke();
     // Hazard ticks pointing inward.
-    p.strokeStyle = cssHex(amber, 0.8);
+    p.strokeStyle = cssHex(amber, 0.85);
     p.lineWidth = tp * 0.16;
     p.beginPath();
     for (let k = 0; k < 24; k++) {
       const a = (k / 24) * Math.PI * 2;
-      const len = k % 6 === 0 ? 0.95 : 0.42;
+      const len = k % 6 === 0 ? 1.05 : 0.44;
       p.moveTo(cx + Math.cos(a) * (r - 0.1 * tp), cy + Math.sin(a) * (r - 0.1 * tp));
       p.lineTo(cx + Math.cos(a) * (r - len * tp), cy + Math.sin(a) * (r - len * tp));
     }
     p.stroke();
     // Letter, stencil style.
-    p.fillStyle = cssHex(amber, 0.74);
+    p.fillStyle = cssHex(amber, 0.82);
     p.font = `900 ${Math.round(tp * 3.4)}px ui-monospace, "JetBrains Mono", Menlo, monospace`;
     p.textAlign = 'center';
     p.textBaseline = 'middle';
     p.fillText(letter, cx, cy + tp * 0.12);
+    // Crisp micro-stencil SITE A / SITE B below center letter.
+    p.fillStyle = cssHex(amber, 0.56);
+    p.font = `900 ${Math.max(5, Math.round(tp * 0.34))}px ui-monospace, Menlo, monospace`;
+    p.fillText(`SITE ${letter}`, cx, cy + r * 0.66);
   };
   drawSite(sa, 'A');
   drawSite(sb, 'B');
 
-  // 6b. Spawn zones: team paint (border, corner blocks, diagonal hatching).
-  const drawSpawn = (tileType, hex) => {
+  // 6b. Spawn zones: refined tactical deployment pads (subtle hatch, crisp corner brackets & stencil).
+  const drawSpawn = (tileType, hex, tag) => {
     let any = false;
+    let minX = mapW, maxX = -1, minY = mapH, maxY = -1;
     p.save();
     p.beginPath();
     for (let ty = 0; ty < mapH; ty++) {
       for (let tx = 0; tx < mapW; tx++) {
         if ((tiles[ty * mapW + tx] || 0) === tileType) {
           p.rect(tx * tp, ty * tp, tp, tp);
+          if (tx < minX) minX = tx;
+          if (tx > maxX) maxX = tx;
+          if (ty < minY) minY = ty;
+          if (ty > maxY) maxY = ty;
           any = true;
         }
       }
@@ -650,20 +878,20 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
       return;
     }
     p.clip();
-    p.fillStyle = cssHex(hex, 0.1);
+    p.fillStyle = cssHex(hex, 0.085);
     p.fillRect(0, 0, size, size);
-    p.strokeStyle = cssHex(hex, 0.3);
-    p.lineWidth = tp * 0.16;
+    p.strokeStyle = cssHex(hex, 0.16);
+    p.lineWidth = tp * 0.11;
     p.beginPath();
-    for (let k = -size; k < size * 2; k += tp * 1.5) {
+    for (let k = -size; k < size * 2; k += tp * 1.9) {
       p.moveTo(k, size);
       p.lineTo(k + size, 0);
     }
     p.stroke();
     p.restore();
-    // Border on the outer edges of the zone.
-    const bw = tp * 0.17;
-    p.fillStyle = cssHex(hex, 0.85);
+    // Crisp slim perimeter border on outer edges of the deployment pad.
+    const bw = tp * 0.12;
+    p.fillStyle = cssHex(hex, 0.65);
     const same = (tx, ty) => tx >= 0 && ty >= 0 && tx < mapW && ty < mapH && (tiles[ty * mapW + tx] || 0) === tileType;
     for (let ty = 0; ty < mapH; ty++) {
       for (let tx = 0; tx < mapW; tx++) {
@@ -674,10 +902,31 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
         if (!same(tx + 1, ty)) p.fillRect((tx + 1) * tp - bw, ty * tp, bw, tp);
       }
     }
+    // Bold tactical corner L-brackets + subtle deployment pad stencil.
+    const x0 = minX * tp, y0 = minY * tp;
+    const x1 = (maxX + 1) * tp, y1 = (maxY + 1) * tp;
+    const arm = Math.min(tp * 1.5, (x1 - x0) * 0.25, (y1 - y0) * 0.25);
+    p.strokeStyle = cssHex(hex, 0.92);
+    p.lineWidth = tp * 0.22;
+    p.beginPath();
+    p.moveTo(x0, y0 + arm); p.lineTo(x0, y0); p.lineTo(x0 + arm, y0);
+    p.moveTo(x1 - arm, y0); p.lineTo(x1, y0); p.lineTo(x1, y0 + arm);
+    p.moveTo(x0, y1 - arm); p.lineTo(x0, y1); p.lineTo(x0 + arm, y1);
+    p.moveTo(x1 - arm, y1); p.lineTo(x1, y1); p.lineTo(x1, y1 - arm);
+    p.stroke();
+    if (tag && (x1 - x0) >= tp * 3 && (y1 - y0) >= tp * 3) {
+      p.save();
+      p.fillStyle = cssHex(hex, 0.56);
+      p.font = `900 ${Math.round(tp * 0.85)}px ui-monospace, "JetBrains Mono", Menlo, monospace`;
+      p.textAlign = 'center';
+      p.textBaseline = 'middle';
+      p.fillText(tag, (x0 + x1) * 0.5, (y0 + y1) * 0.5);
+      p.restore();
+    }
   };
   // Engine tile 5 = Attacker (Terrorist/Red) spawn; tile 6 = Defender (Counter-Terrorist/Blue) spawn.
-  drawSpawn(TILE_SPAWN_BLUE, PALETTE.teamRed);
-  drawSpawn(TILE_SPAWN_RED, PALETTE.teamBlue);
+  drawSpawn(TILE_SPAWN_BLUE, PALETTE.teamRed, 'T · INSERT');
+  drawSpawn(TILE_SPAWN_RED, PALETTE.teamBlue, 'CT · DEPLOY');
 
   // 6c. Callout stencils (white road paint).
   const fontPx = Math.round(tp * 1.05);
@@ -698,16 +947,91 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
         { label: 'B TUNNEL', x: clamp((10 + sb[0]) * 0.48, 14, mapW - 14), y: clamp(sb[1] + (mapH - sb[1]) * 0.22, 42, mapH - 7) },
         { label: 'CONNECTOR', x: clamp((32 + (sa[0] + sb[0]) * 0.5) * 0.52, 22, mapW - 12), y: mapH / 2 },
       ];
-  const placed = placeCallouts(field, specs, (label) => p.measureText(label).width / tp);
+  const placed = placeCallouts(field, specs, (label) => p.measureText(label).width / tp, sunVis);
+  const calloutRuleH = Math.max(1.5, tp * 0.09);
   for (let i = 0; i < placed.length; i++) {
     const c = placed[i];
     const px = c.x * tp;
     const py = c.y * tp;
-    p.fillStyle = 'rgba(214,220,228,0.40)';
+    p.fillStyle = 'rgba(214,220,228,0.56)';
     p.fillText(c.label, px, py);
     // Stencil rule under the text.
     const tw = p.measureText(c.label).width;
-    p.fillRect(px - tw * 0.5, py + fontPx * 0.62, tw, Math.max(1.5, tp * 0.09));
+    p.fillRect(px - tw * 0.5, py + fontPx * 0.62, tw, calloutRuleH);
+  }
+
+  // 6c2. Permanent doorway approach caution bands (on paint, weathered in 6d) & boot-scuff (on g).
+  const scuffed = new Uint8Array(mapW * mapH);
+  const drawHazardBand = (bx, by, bw, bh) => {
+    p.save();
+    p.beginPath();
+    p.rect(bx, by, bw, bh);
+    p.clip();
+    const pitch = Math.max(3.5, tp * 0.26);
+    const stripeW = pitch * 0.355;
+    const span = bh + 4;
+    p.lineWidth = stripeW;
+    p.strokeStyle = 'rgba(218, 165, 58, 0.36)';
+    p.beginPath();
+    for (let d = -bh - pitch; d < bw + bh + pitch; d += pitch) {
+      p.moveTo(bx + d, by + bh + 2);
+      p.lineTo(bx + d + span, by - 2);
+    }
+    p.stroke();
+    p.strokeStyle = 'rgba(20, 24, 32, 0.38)';
+    p.beginPath();
+    for (let d = -bh - pitch * 0.5; d < bw + bh + pitch; d += pitch) {
+      p.moveTo(bx + d, by + bh + 2);
+      p.lineTo(bx + d + span, by - 2);
+    }
+    p.stroke();
+    p.restore();
+    p.strokeStyle = 'rgba(14, 18, 24, 0.52)';
+    p.lineWidth = Math.max(1, tp * 0.04);
+    p.strokeRect(bx, by, bw, bh);
+  };
+  for (let ty = 0; ty < mapH; ty++) {
+    for (let tx = 0; tx < mapW; tx++) {
+      if (tiles[ty * mapW + tx] !== TILE_DOOR) continue;
+      const horiz = isHorizDoor(tx, ty);
+      const flanks = horiz
+        ? [[tx, ty - 1, -1], [tx, ty + 1, 1]]
+        : [[tx - 1, ty, -1], [tx + 1, ty, 1]];
+      for (const [ax, ay, side] of flanks) {
+        if (ax < 0 || ay < 0 || ax >= mapW || ay >= mapH) continue;
+        const ai = ay * mapW + ax;
+        const at = tiles[ai] || 0;
+        if (at === TILE_WALL || at === TILE_DOOR) continue;
+        if (horiz) {
+          const bw = tp * 0.86;
+          const bh = tp * 0.34;
+          const bx = (tx + 0.07) * tp;
+          const by = side < 0 ? ty * tp - bh : (ty + 1) * tp;
+          drawHazardBand(bx, by, bw, bh);
+        } else {
+          const bw = tp * 0.34;
+          const bh = tp * 0.86;
+          const bx = side < 0 ? tx * tp - bw : (tx + 1) * tp;
+          const by = (ty + 0.07) * tp;
+          drawHazardBand(bx, by, bw, bh);
+        }
+        if (!scuffed[ai]) {
+          scuffed[ai] = 1;
+          g.save();
+          g.translate((ax + 0.5) * tp, (ay + 0.5) * tp);
+          g.scale(horiz ? 1.15 : 0.85, horiz ? 0.85 : 1.15);
+          const scuffR = tp * 0.42;
+          const sg = g.createRadialGradient(0, 0, scuffR * 0.1, 0, 0, scuffR);
+          sg.addColorStop(0, 'rgba(0,0,0,0.16)');
+          sg.addColorStop(1, 'rgba(0,0,0,0)');
+          g.fillStyle = sg;
+          g.beginPath();
+          g.arc(0, 0, scuffR, 0, Math.PI * 2);
+          g.fill();
+          g.restore();
+        }
+      }
+    }
   }
 
   // 6d. Wear: scuff the paint with blotchy noise so it reads as paint, not UI.
@@ -739,6 +1063,25 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
   g.globalCompositeOperation = 'multiply';
   g.drawImage(light, 0, 0, size, size);
   g.restore();
+
+  // 7b. Post-multiply callout rebound pass: keeps floor stencils legible near wall shadows
+  //     while still reading as painted concrete markings (no extra shadow or glow).
+  if (placed.length > 0) {
+    g.save();
+    g.font = `900 ${fontPx}px ui-monospace, "JetBrains Mono", Menlo, monospace`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = 'rgba(214,220,228,0.24)';
+    for (let i = 0; i < placed.length; i++) {
+      const c = placed[i];
+      const px = c.x * tp;
+      const py = c.y * tp;
+      g.fillText(c.label, px, py);
+      const tw = g.measureText(c.label).width;
+      g.fillRect(px - tw * 0.5, py + fontPx * 0.62, tw, calloutRuleH);
+    }
+    g.restore();
+  }
 
   return { canvas, siteA: sa, siteB: sb };
 }

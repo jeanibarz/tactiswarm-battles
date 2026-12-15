@@ -345,15 +345,21 @@ export function initChrome({ onAction = () => {} } = {}) {
   setDrawerOpen(drawerOpen);
 
   // Auto-collapse drawer when crossing down into mobile (< 900px) so the Bottom Sheet starts closed
+  let prevWasMobile = window.innerWidth < 900;
+  function handleViewportMobileCross() {
+    const isNowMobile = window.innerWidth < 900;
+    if (isNowMobile && !prevWasMobile && drawerOpen) {
+      setDrawerOpen(false);
+    }
+    prevWasMobile = isNowMobile;
+  }
   if (typeof window.matchMedia === "function") {
     const mobileMq = window.matchMedia("(max-width: 899px)");
-    const onMobileChange = (ev) => {
-      if (ev.matches && drawerOpen) setDrawerOpen(false);
-    };
     if (typeof mobileMq.addEventListener === "function") {
-      mobileMq.addEventListener("change", onMobileChange);
+      mobileMq.addEventListener("change", handleViewportMobileCross);
     }
   }
+  window.addEventListener("resize", handleViewportMobileCross, { passive: true });
 
   function dismissTopLayer() {
     if (helpDialog && helpDialog.open) {
@@ -375,8 +381,8 @@ export function initChrome({ onAction = () => {} } = {}) {
     const layersCount = document.getElementById("layersCount");
     const mobileLayersCount = document.getElementById("mobileLayersCount");
     if (snapshot.layers) {
-      const { ghosts, rings, radio, shake, pip } = snapshot.layers;
-      const count = [ghosts, rings, radio, shake, pip].filter(Boolean).length;
+      const { nameplates, ghosts, rings, radio, shake, pip, perf } = snapshot.layers;
+      const count = [nameplates, ghosts, rings, radio, shake, pip, perf].filter(Boolean).length + (snapshot.layers.gauges ? 1 : 0) + (snapshot.layers.captions ? 1 : 0);
       if (layersCount) layersCount.textContent = String(count);
       if (mobileLayersCount) mobileLayersCount.textContent = String(count);
     }

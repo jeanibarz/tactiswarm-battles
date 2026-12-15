@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "schema_id": "tactiswarm.broadcast.win_prob.v1",
+  "model_type": "logistic_regression",
+  "target": "red_win",
+  "tick_hz": 20,
+  "feature_names": [
+    "alive_diff",
+    "eff_hp_ratio",
+    "utility_diff",
+    "armed",
+    "fuse_defuse_margin",
+    "defuse_no_time",
+    "defuse_prog_armed",
+    "nearest_def_dist",
+    "blinded_diff",
+    "suppressed_diff",
+    "time_left_unarmed",
+    "armed_x_alive_diff",
+    "armed_x_eff_hp_ratio"
+  ],
+  "intercept": -1.696116,
+  "weights": [
+    3.473269,
+    0.452266,
+    -1.238762,
+    3.592395,
+    -0.760359,
+    2.143362,
+    -2.003553,
+    2.223042,
+    0.090627,
+    0.399594,
+    1.319111,
+    -0.055907,
+    0.296669
+  ],
+  "calibration": {
+    "method": "none"
+  },
+  "prob_clip": [
+    0.005,
+    0.995
+  ],
+  "metadata": {
+    "l2_reg": 10.0,
+    "train_maps": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "heldout_maps": [
+      8,
+      9
+    ],
+    "train_rounds": 236,
+    "val_rounds": 74,
+    "test_seed_rounds": 78,
+    "test_map_rounds": 78
+  }
+}

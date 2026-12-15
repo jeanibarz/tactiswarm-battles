@@ -1,89 +1,114 @@
 {
+ "schema_version": 2,
  "faction_theme": "blue_ct_red_t",
  "battles": [
   {
    "file": "00.json.gz",
-   "blue_label": "r3_ego_65m_s42_latest.pt (60.9% WR)",
+   "blue_label": "aim_c1a_s42_latest.pt (61.2% WR)",
+   "red_label": "nav_n1_s43_latest.pt (70.8% WR)",
+   "best_model_side": "red",
+   "winner": "Blue",
+   "win_reason": "timeout",
+   "ticks": 701,
+   "kills_blue": 3,
+   "kills_red": 4,
+   "map_seed": 7,
+   "preset_name": "Classic 5v5",
+   "excitement_score": 131.45,
+   "has_commentary": true,
+   "commentary_lines": 8,
+   "commentary_model": "deepseek/deepseek-v4.1-flash-1017",
+   "facts_hash": "046d064384dfb601a499d72b0627c92f004c96f17ae8fa4c00d0356a57e2f1dd"
+  },
+  {
+   "file": "01.json.gz",
+   "blue_label": "aim_c1a_s42_latest.pt (61.2% WR)",
    "red_label": "nav_n1_s43_latest.pt (70.8% WR)",
    "best_model_side": "red",
    "winner": "Red",
    "win_reason": "red_eliminated",
-   "ticks": 680,
-   "kills_blue": 4,
+   "ticks": 449,
+   "kills_blue": 2,
    "kills_red": 5,
-   "map_seed": 55,
+   "map_seed": 23,
    "preset_name": "Classic 5v5",
-   "excitement_score": 151.23
+   "excitement_score": 129.97,
+   "has_commentary": true,
+   "commentary_lines": 5,
+   "commentary_model": "deepseek/deepseek-v4.1-flash-1017",
+   "facts_hash": "e80e0d253ceb28fb3a802a3b7c607048c7294875149da8182379f3390dca8138"
   },
   {
-   "file": "01.json.gz",
-   "blue_label": "r3_ego_65m_s42_latest.pt (60.9% WR)",
+   "file": "02.json.gz",
+   "blue_label": "aim_c1a_s42_latest.pt (61.2% WR)",
    "red_label": "nav_n1_s43_latest.pt (70.8% WR)",
    "best_model_side": "red",
    "winner": "Blue",
    "win_reason": "timeout",
    "ticks": 701,
    "kills_blue": 4,
-   "kills_red": 4,
-   "map_seed": 88,
-   "preset_name": "Classic 5v5",
-   "excitement_score": 140.33
-  },
-  {
-   "file": "02.json.gz",
-   "blue_label": "r3_ego_65m_s42_latest.pt (60.9% WR)",
-   "red_label": "nav_n1_s43_latest.pt (70.8% WR)",
-   "best_model_side": "red",
-   "winner": "Blue",
-   "win_reason": "blue_eliminated",
-   "ticks": 564,
-   "kills_blue": 5,
    "kills_red": 3,
-   "map_seed": 31,
+   "map_seed": 101,
    "preset_name": "Classic 5v5",
-   "excitement_score": 133.5
+   "excitement_score": 127.78,
+   "has_commentary": true,
+   "commentary_lines": 8,
+   "commentary_model": "deepseek/deepseek-v4.1-flash-1017",
+   "facts_hash": "ff3b7405bb6d0a258b7f215a970ff5695acd6710a871fe0ffcc7f34515adc739"
   },
   {
    "file": "03.json.gz",
    "blue_label": "nav_n1_s43_latest.pt (70.8% WR)",
-   "red_label": "r3_ego_65m_s42_latest.pt (60.9% WR)",
+   "red_label": "aim_c1a_s42_latest.pt (61.2% WR)",
    "best_model_side": "blue",
-   "winner": "Red",
-   "win_reason": "red_eliminated",
-   "ticks": 404,
-   "kills_blue": 4,
-   "kills_red": 5,
-   "map_seed": 7,
+   "winner": "Blue",
+   "win_reason": "blue_eliminated",
+   "ticks": 366,
+   "kills_blue": 5,
+   "kills_red": 1,
+   "map_seed": 55,
    "preset_name": "Classic 5v5",
-   "excitement_score": 158.72
+   "excitement_score": 114.11,
+   "has_commentary": true,
+   "commentary_lines": 4,
+   "commentary_model": "deepseek/deepseek-v4.1-flash-1017",
+   "facts_hash": "e508c128f0dd8609f96a8cda648aa0e0cc7cdc77dca671d30a499c5fe9f76a55"
   },
   {
    "file": "04.json.gz",
    "blue_label": "nav_n1_s43_latest.pt (70.8% WR)",
-   "red_label": "r3_ego_65m_s42_latest.pt (60.9% WR)",
+   "red_label": "aim_c1a_s42_latest.pt (61.2% WR)",
    "best_model_side": "blue",
    "winner": "Red",
    "win_reason": "red_eliminated",
-   "ticks": 508,
-   "kills_blue": 3,
+   "ticks": 408,
+   "kills_blue": 2,
    "kills_red": 5,
-   "map_seed": 101,
+   "map_seed": 31,
    "preset_name": "Classic 5v5",
-   "excitement_score": 153.58
+   "excitement_score": 109.58,
+   "has_commentary": true,
+   "commentary_lines": 6,
+   "commentary_model": "deepseek/deepseek-v4.1-flash-1017",
+   "facts_hash": "8a4b58c7c2f27c95566102b0d74d2b46ec56da481fb787b6c2ea894d1b152739"
   },
   {
    "file": "05.json.gz",
    "blue_label": "nav_n1_s43_latest.pt (70.8% WR)",
-   "red_label": "r3_ego_65m_s42_latest.pt (60.9% WR)",
+   "red_label": "aim_c1a_s42_latest.pt (61.2% WR)",
    "best_model_side": "blue",
    "winner": "Blue",
    "win_reason": "blue_eliminated",
-   "ticks": 466,
+   "ticks": 615,
    "kills_blue": 5,
    "kills_red": 3,
-   "map_seed": 55,
+   "map_seed": 64,
    "preset_name": "Classic 5v5",
-   "excitement_score": 149.59
+   "excitement_score": 107.26,
+   "has_commentary": true,
+   "commentary_lines": 8,
+   "commentary_model": "deepseek/deepseek-v4.1-flash-1017",
+   "facts_hash": "b3c16f2fc7120d2e529eb3ed99179976706f3a72586335c67769f0575208c41e"
   }
  ],
  "best_model": {
@@ -101,17 +126,17 @@
   }
  },
  "opponent_model": {
-  "checkpoint": "r3_ego_65m_s42_latest.pt",
+  "checkpoint": "aim_c1a_s42_latest.pt",
   "eval": {
-   "eval_file": "eval_map0_bal_s23.json",
-   "train_step": 15114240,
-   "mean_win_rate_pct": 60.9,
+   "eval_file": "eval_s23_latest.json",
+   "train_step": 4055040,
+   "mean_win_rate_pct": 61.2,
    "vs_bots_pct": {
-    "rush": 70.3,
-    "hold": 54.7,
-    "tactical": 57.8
+    "rush": 68.0,
+    "hold": 48.4,
+    "tactical": 67.2
    },
-   "snag_4t_rate": 0.004951
+   "snag_4t_rate": 6.8e-05
   }
  }
 }

@@ -30,13 +30,13 @@ export const PALETTE = {
   // Architecture: graphite concrete, values chosen so baked AO/shadow have room to work.
   wallSide: 0x3a3f47,
   wallCap: 0x8d949c,
-  wallTrim: 0xb4bcc6,
-  floorOutdoor: 0x262a31,
-  floorIndoor: 0x2e3036,
+  wallTrim: 0xc2cbd6,
+  floorOutdoor: 0x272c34,
+  floorIndoor: 0x373a43,
   coverWood: 0x8b6a45,
   coverConcrete: 0x6b7079,
-  background: 0x0b0c0f, // clear colour / void around the table
-  tableTop: 0x141518,
+  background: 0x090b10, // clear colour / void around the table
+  tableTop: 0x181c24,
   keyLight: 0xffe6c4, // ~3800 K
   skyFill: 0x9cc4ff, // ~9000 K
   groundBounce: 0x2a2622,

@@ -1,0 +1,136 @@
+{
+  "version": 1,
+  "teams": {
+    "red": [
+      "Torque",
+      "Cinder",
+      "Kestrel",
+      "Gristle",
+      "Ember",
+      "Rivet",
+      "Piston",
+      "Brunt",
+      "Zinc",
+      "Harrow",
+      "Mire",
+      "Latch"
+    ],
+    "blue": [
+      "Anvil",
+      "Murk",
+      "Quill",
+      "Bulwark",
+      "Tamsin",
+      "Sable",
+      "Granite",
+      "Nimbus",
+      "Vane",
+      "Hearth",
+      "Picket",
+      "Roost"
+    ]
+  },
+  "human_drop_in": "Wildcard",
+  "lexicon": {
+    "Torque": {
+      "ipa": "tɔːrk",
+      "respelling": "TORK"
+    },
+    "Cinder": {
+      "ipa": "ˈsɪn.dər",
+      "respelling": "SIN-der"
+    },
+    "Kestrel": {
+      "ipa": "ˈkɛs.trəl",
+      "respelling": "KES-trul"
+    },
+    "Gristle": {
+      "ipa": "ˈɡrɪs.əl",
+      "respelling": "GRIS-ul"
+    },
+    "Ember": {
+      "ipa": "ˈɛmbər",
+      "respelling": "EM-ber"
+    },
+    "Rivet": {
+      "ipa": "ˈrɪv.ɪt",
+      "respelling": "RIV-it"
+    },
+    "Piston": {
+      "ipa": "ˈpɪs.tən",
+      "respelling": "PIS-tun"
+    },
+    "Brunt": {
+      "ipa": "brʌnt",
+      "respelling": "BRUNT"
+    },
+    "Zinc": {
+      "ipa": "zɪŋk",
+      "respelling": "ZINK"
+    },
+    "Harrow": {
+      "ipa": "ˈhær.oʊ",
+      "respelling": "HAIR-oh"
+    },
+    "Mire": {
+      "ipa": "maɪər",
+      "respelling": "MY-er"
+    },
+    "Latch": {
+      "ipa": "lætʃ",
+      "respelling": "LATCH"
+    },
+    "Anvil": {
+      "ipa": "ˈæn.vɪl",
+      "respelling": "AN-vil"
+    },
+    "Murk": {
+      "ipa": "mɜːrk",
+      "respelling": "MURK"
+    },
+    "Quill": {
+      "ipa": "kwɪl",
+      "respelling": "KWIL"
+    },
+    "Bulwark": {
+      "ipa": "ˈbʊl.wɜːrk",
+      "respelling": "BUL-werk"
+    },
+    "Tamsin": {
+      "ipa": "ˈtæm.zɪn",
+      "respelling": "TAM-zin"
+    },
+    "Sable": {
+      "ipa": "ˈseɪ.bəl",
+      "respelling": "SAY-bul"
+    },
+    "Granite": {
+      "ipa": "ˈɡræn.ɪt",
+      "respelling": "GRAN-it"
+    },
+    "Nimbus": {
+      "ipa": "ˈnɪm.bəs",
+      "respelling": "NIM-bus"
+    },
+    "Vane": {
+      "ipa": "veɪn",
+      "respelling": "VAYN"
+    },
+    "Hearth": {
+      "ipa": "hɑːrθ",
+      "respelling": "HARTH"
+    },
+    "Picket": {
+      "ipa": "ˈpɪk.ɪt",
+      "respelling": "PIK-it"
+    },
+    "Roost": {
+      "ipa": "ruːst",
+      "respelling": "ROOST"
+    },
+    "Wildcard": {
+      "ipa": "ˈwaɪld.kɑːrd",
+      "respelling": "WILD-kard"
+    }
+  }
+}

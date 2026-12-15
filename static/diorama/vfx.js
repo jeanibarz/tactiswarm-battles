@@ -18,7 +18,8 @@
  * Coordinates: sim (x, y) -> three (x, height, y).
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, SUN_DIR, HDR, setOverlay } from './common.js?v=9';
+import { PALETTE, SUN_DIR, HDR, setOverlay } from './common.js?v=10';
+import { buildVisibleNameplates, resolveNameplateLayout, resolveLabelTier, planQuietLabel } from '../broadcast/nameplates.js';
 
 // ---- Particle kinds (per-instance float, branched on in the shader).
 const K_GLOW = 0; // camera-facing soft disc
@@ -40,13 +41,20 @@ const LEGACY_FUSE_TICKS = 240;
 
 const MAX_SMOKES = 12;
 const MAX_FLASH_CANISTERS = 8;
+const MAX_MAGS = 16;
+const MAX_HULLS = 24;
+const MAX_PLANKS = 24;
 const MAX_HEAL_TETHERS = 6;
 const MAX_DROPS = 24;
 const MAX_GHOSTS = 16;
 const MAX_FRAME_RINGS = 20;
 const MAX_SOUND_RINGS = 6;
-const MAX_RADIO_BUBBLES = 6;
+const MAX_NAMEPLATES = 28;
 const MAX_DECALS = 768;
+const RADIO_COS_PITCH = Math.cos((48 * Math.PI) / 180);
+const RADIO_SIN_PITCH = Math.sin((48 * Math.PI) / 180);
+const NAMEPLATE_CANVAS_W = 512;
+const NAMEPLATE_CANVAS_H = 64;
 
 const GLSL_NOISE = /* glsl */ `
 float hash21(vec2 p) {
@@ -307,10 +315,10 @@ void main() {
 const SMOKE_VERT = /* glsl */ `
 attribute vec4 sP; // xyz centre, w radius
 attribute vec4 sQ; // seed, opacity, erosion, shade
-attribute vec4 sR; // mode (0 billboard puff, 1 ground haze, 2 ground shadow), rotation, -, -
+attribute vec4 sR; // mode (0 billboard puff, 1 ground haze, 2 ground shadow, 3 ground tactical ring), rotation, ttlFrac, worldRadius
 varying vec2 vUv;
 varying vec4 vQ;
-varying vec2 vMode;
+varying vec4 vMode;
 varying vec3 vW;
 void main() {
   vec3 camR = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
@@ -327,7 +335,7 @@ void main() {
   }
   vUv = q;
   vQ = sQ;
-  vMode = sR.xy;
+  vMode = sR;
   vW = wp;
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
 }
@@ -336,13 +344,15 @@ void main() {
 const SMOKE_FRAG = /* glsl */ `
 uniform float uTime;
 uniform float uDensity;
+uniform float uPx;
+uniform vec2 uArena;
 uniform vec3 uSun;
 uniform vec3 uKeyCol;
 uniform vec3 uSkyCol;
 uniform vec3 uAlbedo;
 varying vec2 vUv;
 varying vec4 vQ;
-varying vec2 vMode;
+varying vec4 vMode;
 varying vec3 vW;
 ${GLSL_NOISE}
 void main() {
@@ -355,7 +365,50 @@ void main() {
   float tt = uTime * 0.07;
   float a;
   vec3 col;
-  if (vMode.x > 1.5) {
+  if (vMode.x > 2.5) {
+    // Ground-level tactical LOS occlusion perimeter ring: 24 crisp dashes + 4 cardinal micro-ticks.
+    if (vW.x < 0.0 || vW.z < 0.0 || vW.x > uArena.x || vW.z > uArena.y) discard;
+    float worldR = max(vMode.w, 0.5);
+    float px = clamp(uPx, 0.02, 0.22);
+    float aa = clamp(px * 1.15, 0.03, 0.14) / worldR;
+    float band = clamp(px * 2.5, 0.10, 0.24) / worldR;
+    float haloPad = clamp(px * 1.5, 0.06, 0.15) / worldR;
+    float rOuter = 1.0 - haloPad;
+    float rInner = rOuter - band;
+    float tickLen = clamp(0.42 / worldR, 0.07, 0.14);
+    float tickHalf = band * 0.52;
+
+    float ang = atan(uv.y, uv.x);
+    float seg = fract((ang / 6.2831853 + 1.0) * 24.0);
+    float segAa = clamp((px / worldR) * 3.82, 0.02, 0.10);
+    float dash = smoothstep(0.18 - segAa, 0.18 + segAa, seg) * (1.0 - smoothstep(0.82 - segAa, 0.82 + segAa, seg));
+    float ringBand = smoothstep(rInner - aa, rInner + aa * 0.5, r) * (1.0 - smoothstep(rOuter - aa * 0.5, rOuter + aa, r));
+
+    vec2 p2 = uv * 2.0;
+    float cardDist = min(abs(p2.x), abs(p2.y));
+    float tickW = 1.0 - smoothstep(max(0.0, tickHalf - aa * 0.5), tickHalf + aa, cardDist);
+    float tickR = smoothstep(rInner - tickLen - aa, rInner - tickLen + aa * 0.5, r) * (1.0 - smoothstep(rOuter - aa * 0.5, rOuter + aa, r));
+    float ticks = tickW * tickR;
+
+    float haloOuter = 1.0 - smoothstep(rOuter + haloPad * 0.1, 1.0, r);
+    float haloRing = smoothstep(rInner - haloPad - aa, rInner - haloPad * 0.2, r) * haloOuter;
+    float haloTick = (1.0 - smoothstep(tickHalf + haloPad * 0.2, tickHalf + haloPad + aa, cardDist))
+      * smoothstep(rInner - tickLen - haloPad - aa, rInner - tickLen - haloPad * 0.2, r)
+      * haloOuter;
+    float halo = max(haloRing, haloTick);
+    float fg = clamp(max(ringBand * dash, ticks), 0.0, 1.0);
+
+    float ttlFrac = vMode.z;
+    float lowPulse = ttlFrac < 0.22 ? (0.62 + 0.38 * sin(uTime * 11.0)) : 1.0;
+    float ttlFade = mix(0.42, 1.0, clamp(ttlFrac / 0.22, 0.0, 1.0));
+    float vis = vQ.y * ttlFade * lowPulse;
+    float aBg = halo * 0.56 * vis;
+    float aFg = fg * 0.90 * vis;
+    a = aFg + aBg * (1.0 - aFg);
+    vec3 bgCol = vec3(0.02, 0.03, 0.05);
+    vec3 fgCol = vec3(0.58, 0.72, 0.88);
+    col = a > 1e-4 ? (fgCol * aFg + bgCol * aBg * (1.0 - aFg)) / a : fgCol;
+  } else if (vMode.x > 1.5) {
     // Contact shadow the cloud casts on the floor.
     float n = fbm(uv * 2.6 + sv + vec2(tt, 0.0));
     a = smoothstep(0.0, 0.7, (1.0 - r) + (n - 0.5) * 0.5 - erosion * 0.6) * smoothstep(1.0, 0.8, r) * vQ.y;
@@ -365,7 +418,7 @@ void main() {
     float n2 = fbm(uv * 4.6 - sv * 1.3 + vec2(-tt * 1.3, -tt * 2.3) + n1 * 0.9);
     float n = mix(n1, n2, 0.55);
     float dens = (1.0 - r * r) + (n - 0.5) * 1.15 - erosion;
-    a = smoothstep(0.04, 0.6, dens) * smoothstep(1.0, 0.78, r);
+    a = smoothstep(0.08, 0.46, dens) * smoothstep(1.0, 0.84, r);
     vec3 nw;
     if (vMode.x < 0.5) {
       vec3 camR = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
@@ -464,7 +517,91 @@ void main() {
 }
 `;
 
+const GHOST_HOLO_VERT = /* glsl */ `
+varying vec3 vViewNormal;
+varying vec3 vViewDir;
+varying float vLocalY;
+void main() {
+  vLocalY = position.y;
+  vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+  vViewNormal = normalize(normalMatrix * normal);
+  vViewDir = (projectionMatrix[3][3] > 0.5) ? vec3(0.0, 0.0, 1.0) : normalize(-mvPos.xyz);
+  gl_Position = projectionMatrix * mvPos;
+}
+`;
+
+const GHOST_HOLO_FRAG = /* glsl */ `
+uniform float uTime;
+uniform vec3 uColor;
+uniform float uOpacity;
+varying vec3 vViewNormal;
+varying vec3 vViewDir;
+varying float vLocalY;
+void main() {
+  vec3 n = normalize(vViewNormal);
+  if (!gl_FrontFacing) n = -n;
+  float ndv = abs(dot(n, normalize(vViewDir)));
+  // Tight grazing Fresnel rim so ortho side faces stay clean while silhouettes glow.
+  float rim = smoothstep(0.42, 0.96, 1.0 - ndv);
+  float scan = 0.74 + 0.26 * sin(vLocalY * 44.0 - uTime * 5.5);
+  float fine = 0.88 + 0.12 * sin(vLocalY * 115.0 + uTime * 2.2);
+  float baseFade = smoothstep(0.24, 0.40, vLocalY);
+  float holo = (0.38 + 1.35 * rim) * scan * fine * baseFade;
+  vec3 col = uColor * (0.95 + 0.85 * rim);
+  float a = clamp(uOpacity * holo, 0.0, 0.92);
+  if (a < 0.004) discard;
+  gl_FragColor = vec4(col, a);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+const HEAL_TETHER_VERT = /* glsl */ `
+varying vec2 vUv;
+varying vec3 vViewNormal;
+varying vec3 vViewDir;
+void main() {
+  vUv = uv;
+  vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+  vViewNormal = normalize(normalMatrix * normal);
+  vViewDir = (projectionMatrix[3][3] > 0.5) ? vec3(0.0, 0.0, 1.0) : normalize(-mvPos.xyz);
+  gl_Position = projectionMatrix * mvPos;
+}
+`;
+
+const HEAL_TETHER_FRAG = /* glsl */ `
+uniform float uTime;
+uniform vec3 uColor;
+varying vec2 vUv;
+varying vec3 vViewNormal;
+varying vec3 vViewDir;
+void main() {
+  float endFade = smoothstep(0.0, 0.12, vUv.y) * smoothstep(1.0, 0.88, vUv.y);
+  float ndv = abs(dot(normalize(vViewNormal), normalize(vViewDir)));
+  float core = pow(ndv, 3.0);
+  float aura = pow(ndv, 0.85);
+  float flow = vUv.y - uTime * 2.6;
+  float waveA = pow(0.5 + 0.5 * sin(flow * 12.56637), 3.0);
+  float waveB = pow(0.5 + 0.5 * sin(flow * 25.13274 + 1.1), 4.0);
+  float peak = max(max(uColor.r, uColor.g), uColor.b);
+  vec3 coreCol = mix(uColor, vec3(0.86, 1.0, 0.94) * peak, 0.55);
+  vec3 col = uColor * aura * (0.42 + 0.78 * waveA) + coreCol * core * (0.68 + 1.25 * waveA + 0.42 * waveB);
+  float a = endFade * (0.36 * aura + 0.64 * core) * (0.58 + 0.42 * waveA);
+  if (a < 0.004) discard;
+  gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
 const _col = new THREE.Color();
+const _bakeM4 = new THREE.Matrix4();
+const _bakeQ = new THREE.Quaternion();
+const _bakeE = new THREE.Euler();
+const _bakeP = new THREE.Vector3();
+const _bakeS = new THREE.Vector3();
+const _bakeCol = new THREE.Color();
+const _magDummy = new THREE.Object3D();
 function lin(hex, gain = 1) {
   _col.setHex(hex);
   return [_col.r * gain, _col.g * gain, _col.b * gain];
@@ -521,24 +658,263 @@ function createCornerBracketGeometry(halfSize, legLen) {
   geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   return geom;
 }
+
+function mergePropParts(parts, withColorGlow) {
+  let nVerts = 0;
+  let nIdx = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    _bakeE.set(p.rx || 0, p.ry || 0, p.rz || 0);
+    _bakeQ.setFromEuler(_bakeE);
+    _bakeP.set(p.px || 0, p.py || 0, p.pz || 0);
+    _bakeS.set(p.sx ?? 1, p.sy ?? 1, p.sz ?? 1);
+    _bakeM4.compose(_bakeP, _bakeQ, _bakeS);
+    p.g.applyMatrix4(_bakeM4);
+    if (!p.g.attributes.normal) p.g.computeVertexNormals();
+    nVerts += p.g.attributes.position.count;
+    nIdx += p.g.index ? p.g.index.count : p.g.attributes.position.count;
+  }
+  const index = nVerts > 65535 ? new Uint32Array(nIdx) : new Uint16Array(nIdx);
+  const pos = new Float32Array(nVerts * 3);
+  const nor = new Float32Array(nVerts * 3);
+  const col = withColorGlow ? new Float32Array(nVerts * 3) : null;
+  const glow = withColorGlow ? new Float32Array(nVerts) : null;
+  let vo = 0;
+  let io = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    const g = p.g;
+    const pa = g.attributes.position;
+    const na = g.attributes.normal;
+    let cr = 0;
+    let cg = 0;
+    let cb = 0;
+    const gl = p.glow || 0;
+    if (withColorGlow) {
+      _bakeCol.setHex(p.hex ?? 0x9aa4b2);
+      // Keep non-emissive linear vertex colors strictly < 0.74 for low-tier & bloom parity.
+      const cap = gl > 0 ? 1.0 : 0.73;
+      cr = Math.min(_bakeCol.r, cap);
+      cg = Math.min(_bakeCol.g, cap);
+      cb = Math.min(_bakeCol.b, cap);
+    }
+    for (let v = 0; v < pa.count; v++) {
+      const k = (vo + v) * 3;
+      pos[k] = pa.getX(v);
+      pos[k + 1] = pa.getY(v);
+      pos[k + 2] = pa.getZ(v);
+      nor[k] = na.getX(v);
+      nor[k + 1] = na.getY(v);
+      nor[k + 2] = na.getZ(v);
+      if (withColorGlow) {
+        col[k] = cr;
+        col[k + 1] = cg;
+        col[k + 2] = cb;
+        glow[vo + v] = gl;
+      }
+    }
+    const ia = g.index;
+    const cnt = ia ? ia.count : pa.count;
+    for (let j = 0; j < cnt; j++) index[io + j] = vo + (ia ? ia.getX(j) : j);
+    io += cnt;
+    vo += pa.count;
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setIndex(new THREE.BufferAttribute(index, 1));
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  if (withColorGlow) {
+    out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    out.setAttribute('glow', new THREE.BufferAttribute(glow, 1));
+  }
+  out.computeBoundingSphere();
+  return out;
+}
+
+// Consolidated M84 flashbang / M18 smoke / M67 HE tactical canister (212 tris <= 220, 1 draw call).
+function buildCanisterGeometry(kind) {
+  const mode = kind === true ? 'smoke' : (kind === false ? 'flash' : kind);
+  const bodyHex = mode === 'he' ? 0x4d7c0f : (mode === 'smoke' ? 0x5a646e : 0x9aa4b2);
+  const bandHex = mode === 'he' ? 0xef4444 : (mode === 'smoke' ? 0x10b981 : 0x38bdf8);
+  return mergePropParts([
+    // Octagonal ribbed metallic canister body
+    { g: new THREE.CylinderGeometry(0.105, 0.105, 0.32, 8), hex: bodyHex, glow: 0 },
+    // Upper & lower reinforcement crimp rings
+    { g: new THREE.CylinderGeometry(0.114, 0.114, 0.032, 8), hex: 0x3a414c, glow: 0, py: 0.136 },
+    { g: new THREE.CylinderGeometry(0.114, 0.114, 0.032, 8), hex: 0x3a414c, glow: 0, py: -0.136 },
+    // Tactical identification band
+    { g: new THREE.CylinderGeometry(0.112, 0.112, 0.095, 8, 1, true), hex: bandHex, glow: 0 },
+    // Top metallic fuze collar
+    { g: new THREE.CylinderGeometry(0.054, 0.068, 0.056, 6), hex: 0x3a414c, glow: 0, py: 0.182 },
+    // Safety spoon hinge cap & angled side striker lever
+    { g: new THREE.BoxGeometry(0.092, 0.022, 0.044), hex: 0x323842, glow: 0, px: 0.042, py: 0.198 },
+    { g: new THREE.BoxGeometry(0.022, 0.24, 0.044), hex: 0x323842, glow: 0, px: 0.122, py: 0.062, rz: -0.14 },
+    // Compact pull-ring pin loop
+    { g: new THREE.TorusGeometry(0.042, 0.01, 3, 6), hex: 0x9aa4b2, glow: 0, px: -0.074, py: 0.186, ry: 0.28 },
+    // Top glowing fuze ignition spark crown (y = 0.20, glow = 1.0)
+    { g: new THREE.OctahedronGeometry(0.066, 0), hex: 0xffffff, glow: 1.0, py: 0.20 },
+    { g: new THREE.OctahedronGeometry(0.054, 0), hex: 0xffffff, glow: 1.0, py: 0.20, rx: 0.785, ry: 0.785 },
+  ], true);
+}
+
+// Spent STANAG rifle magazine drop (48 tris, glow = 0, ~0.16m x 0.06m x 0.22m).
+function buildSpentMagGeometry() {
+  return mergePropParts([
+    // Upper dark gunmetal magazine spine
+    { g: new THREE.BoxGeometry(0.11, 0.056, 0.104), hex: 0x2d333d, glow: 0, px: 0.0, py: 0, pz: -0.034 },
+    // Lower curved STANAG body segment
+    { g: new THREE.BoxGeometry(0.11, 0.054, 0.104), hex: 0x262c35, glow: 0, px: 0.02, py: 0, pz: 0.038, ry: -0.24 },
+    // Slightly lighter steel feed-lip collar
+    { g: new THREE.BoxGeometry(0.098, 0.048, 0.026), hex: 0x6a7482, glow: 0, px: -0.004, py: 0, pz: -0.093 },
+    // Dark rubber baseplate & pull-tab
+    { g: new THREE.BoxGeometry(0.126, 0.06, 0.03), hex: 0x1b1f26, glow: 0, px: 0.033, py: 0, pz: 0.087, ry: -0.24 },
+  ], true);
+}
+
+// Spent 12-gauge shotgun hull (36 tris <= 48, glow = 0).
+function buildShotgunHullGeometry() {
+  return mergePropParts([
+    // Crimson ribbed plastic hull
+    { g: new THREE.CylinderGeometry(0.024, 0.024, 0.105, 6, 1, true), hex: 0xb5482f, glow: 0 },
+    // Flanged brass head
+    { g: new THREE.CylinderGeometry(0.026, 0.026, 0.036, 6), hex: 0xd4a437, glow: 0, py: -0.056 },
+  ], true);
+}
+
+// Splintered timber door-breach plank with iron hinge strap (36 tris <= 48, glow = 0).
+function buildDoorPlankGeometry() {
+  return mergePropParts([
+    // Beveled splintered timber board
+    { g: new THREE.BoxGeometry(0.42, 0.042, 0.12), hex: 0x8c6642, glow: 0 },
+    // Dark charred splinter end
+    { g: new THREE.BoxGeometry(0.11, 0.036, 0.095), hex: 0x4d3826, glow: 0, px: 0.24, ry: 0.18 },
+    // Iron hinge strap band
+    { g: new THREE.BoxGeometry(0.08, 0.048, 0.126), hex: 0x363d47, glow: 0, px: -0.14 },
+  ], true);
+}
+
+// Tactical weapon-drop floor cradle laid flat in XZ at y = 0 (104 tris: 4 outer arcs + 4 chevrons + inner pad ring).
+function buildDropCradleGeometry() {
+  const arcSegs = 5;
+  const innerSegs = 24;
+  const nVerts = 4 * (arcSegs + 1) * 2 + 4 * 6 + innerSegs * 2; // 48 + 24 + 48 = 120
+  const nTris = 4 * arcSegs * 2 + 4 * 4 + innerSegs * 2; // 40 + 16 + 48 = 104
+  const pos = new Float32Array(nVerts * 3);
+  const idx = new Uint16Array(nTris * 3);
+  let vo = 0;
+  let io = 0;
+  const pushV = (x, z) => {
+    const k = vo * 3;
+    pos[k] = x;
+    pos[k + 1] = 0;
+    pos[k + 2] = z;
+    return vo++;
+  };
+  const pushQuad = (a, b, c, d) => {
+    idx[io++] = a; idx[io++] = b; idx[io++] = c;
+    idx[io++] = a; idx[io++] = c; idx[io++] = d;
+  };
+
+  // 1. 4 segmented outer tactical arc bands (r = 0.56..0.64) centered at 45/135/225/315 deg.
+  const halfArc = (31 * Math.PI) / 180;
+  for (let q = 0; q < 4; q++) {
+    const baseV = vo;
+    const centerA = (q + 0.5) * Math.PI * 0.5;
+    for (let s = 0; s <= arcSegs; s++) {
+      const a = centerA - halfArc + (s / arcSegs) * halfArc * 2;
+      const cs = Math.cos(a);
+      const sn = Math.sin(a);
+      pushV(cs * 0.56, sn * 0.56);
+      pushV(cs * 0.64, sn * 0.64);
+    }
+    for (let s = 0; s < arcSegs; s++) {
+      const v0 = baseV + s * 2;
+      pushQuad(v0, v0 + 1, v0 + 3, v0 + 2);
+    }
+  }
+
+  // 2. 4 protruding cardinal tick chevrons at 0/90/180/270 deg.
+  for (let q = 0; q < 4; q++) {
+    const a = q * Math.PI * 0.5;
+    const ux = Math.cos(a);
+    const uz = Math.sin(a);
+    const tx = -uz;
+    const tz = ux;
+    const iC = pushV(ux * 0.635, uz * 0.635);
+    const oC = pushV(ux * 0.725, uz * 0.725);
+    const iL = pushV(ux * 0.555 - tx * 0.105, uz * 0.555 - tz * 0.105);
+    const oL = pushV(ux * 0.635 - tx * 0.105, uz * 0.635 - tz * 0.105);
+    const iR = pushV(ux * 0.555 + tx * 0.105, uz * 0.555 + tz * 0.105);
+    const oR = pushV(ux * 0.635 + tx * 0.105, uz * 0.635 + tz * 0.105);
+    pushQuad(iC, oC, oL, iL);
+    pushQuad(iC, iR, oR, oC);
+  }
+
+  // 3. Thin inner pad ring (r = 0.34..0.38).
+  const ringBase = vo;
+  for (let s = 0; s < innerSegs; s++) {
+    const a = (s / innerSegs) * Math.PI * 2;
+    const cs = Math.cos(a);
+    const sn = Math.sin(a);
+    pushV(cs * 0.34, sn * 0.34);
+    pushV(cs * 0.38, sn * 0.38);
+  }
+  for (let s = 0; s < innerSegs; s++) {
+    const n = (s + 1) % innerSegs;
+    const v0 = ringBase + s * 2;
+    const v2 = ringBase + n * 2;
+    pushQuad(v0, v0 + 1, v2 + 1, v2);
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setIndex(new THREE.BufferAttribute(idx, 1));
+  geom.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geom.computeBoundingSphere();
+  return geom;
+}
+
+// Sculpted upright 3D holographic tactical operator silhouette (144 tris <= 160).
+function buildGhostGeometry() {
+  return mergePropParts([
+    // Lower torso / tactical waist taper
+    { g: new THREE.CylinderGeometry(0.18, 0.14, 0.24, 6), py: 0.42, sx: 1.18, sz: 0.84 },
+    // Armored chest / plate-carrier core
+    { g: new THREE.CylinderGeometry(0.22, 0.185, 0.44, 6), py: 0.76, sx: 1.26, sz: 0.86 },
+    // Ballistic plate-carrier rig
+    { g: new THREE.BoxGeometry(0.36, 0.30, 0.30), py: 0.77 },
+    // Beveled left & right shoulder pauldrons (spanning +-X facing the south camera)
+    { g: new THREE.BoxGeometry(0.14, 0.18, 0.18), px: -0.265, py: 0.89, rz: 0.26 },
+    { g: new THREE.BoxGeometry(0.14, 0.18, 0.18), px: 0.265, py: 0.89, rz: -0.26 },
+    // Neck collar
+    { g: new THREE.CylinderGeometry(0.085, 0.115, 0.09, 6, 1, true), py: 1.02 },
+    // Tactical helmet dome
+    { g: new THREE.SphereGeometry(0.185, 8, 3), py: 1.24, sx: 0.98, sy: 1.04, sz: 1.02 },
+    // Tactical helmet NVG / visor rim band
+    { g: new THREE.CylinderGeometry(0.194, 0.194, 0.056, 8, 1, true), py: 1.22 },
+  ], false);
+}
 function createWeaponTagTexture(label) {
   const c = document.createElement('canvas');
-  c.width = 96;
-  c.height = 40;
+  c.width = 128;
+  c.height = 64;
   const g = c.getContext('2d');
-  traceRoundedRect(g, 10, 6, 76, 28, 5);
-  g.fillStyle = 'rgba(9, 10, 13, 0.88)';
+  traceRoundedRect(g, 10, 10, 108, 44, 8);
+  g.fillStyle = 'rgba(9, 12, 18, 0.92)';
   g.fill();
-  g.strokeStyle = 'rgba(180, 188, 198, 0.75)';
-  g.lineWidth = 1.6;
+  g.strokeStyle = 'rgba(226, 232, 240, 0.85)';
+  g.lineWidth = 2.5;
   g.stroke();
-  g.fillStyle = '#e5e9ee';
-  g.font = '900 18px ui-monospace, Menlo, monospace';
+  g.fillStyle = '#f8fafc';
+  g.font = '900 30px ui-monospace, "JetBrains Mono", Menlo, monospace';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText(label, 48, 21);
+  g.fillText(label, 64, 33);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   return tex;
 }
 
@@ -735,7 +1111,7 @@ export function createVfx(deps) {
 
   // ---------- Smoke ----------
   const PUFFS = low ? 7 : 14;
-  const SMOKE_INST = MAX_SMOKES * (PUFFS + 2);
+  const SMOKE_INST = MAX_SMOKES * (PUFFS + 3);
   const smokeP = new Float32Array(SMOKE_INST * 4);
   const smokeQ = new Float32Array(SMOKE_INST * 4);
   const smokeR = new Float32Array(SMOKE_INST * 4);
@@ -751,7 +1127,7 @@ export function createVfx(deps) {
   smokeGeom.instanceCount = 0;
   const uDensity = { value: 0.7 };
   const smokeMat = tm(new THREE.ShaderMaterial({
-    uniforms: { uTime, uDensity, uSun, uKeyCol, uSkyCol, uAlbedo: { value: new THREE.Color(0x8e9bb0) } },
+    uniforms: { uTime, uDensity, uPx, uArena, uSun, uKeyCol, uSkyCol, uAlbedo: { value: new THREE.Color(0x8e9bb0) } },
     defines: { OCTAVES: low ? 2 : 4 },
     vertexShader: SMOKE_VERT,
     fragmentShader: SMOKE_FRAG,
@@ -766,6 +1142,7 @@ export function createVfx(deps) {
   }));
   const smokeMesh = new THREE.Mesh(smokeGeom, smokeMat);
   smokeMesh.frustumCulled = false;
+  smokeMesh.visible = false;
   smokeMesh.renderOrder = 8;
   scene.add(smokeMesh);
   // Per-cloud smoothed state, keyed by position (frame smoke ids are list indices and get reused).
@@ -798,6 +1175,7 @@ export function createVfx(deps) {
   function updateSmoke(frame, dt, honest) {
     const smokes = frame.smokes || [];
     const nSm = Math.min(smokes.length, MAX_SMOKES);
+    smokeMesh.visible = nSm > 0;
     if (nSm === 0) {
       smokeGeom.instanceCount = 0;
       return;
@@ -823,6 +1201,7 @@ export function createVfx(deps) {
       const seed = hash01(sm.x * 3.1 + sm.y * 7.7);
       const base = i * 8;
       puffTmp[base] = g; puffTmp[base + 1] = erosion; puffTmp[base + 2] = fadeIn; puffTmp[base + 3] = seed; puffTmp[base + 4] = R;
+      puffTmp[base + 5] = clamp(ttl / SMOKE_TTL_TICKS, 0, 1); puffTmp[base + 6] = clamp(ttl / 10, 0, 1);
 
       // shadow, pushed away from the sun
       let o = (flat++) * 4;
@@ -897,6 +1276,23 @@ export function createVfx(deps) {
       smokeQ[o] = puffScratch[s + 4]; smokeQ[o + 1] = puffScratch[s + 5]; smokeQ[o + 2] = puffScratch[s + 6]; smokeQ[o + 3] = puffScratch[s + 7];
       smokeR[o] = 0; smokeR[o + 1] = puffScratch[s + 4] * 6.28; smokeR[o + 2] = 0; smokeR[o + 3] = 0;
     }
+    // Pass 3: ground-level tactical LOS occlusion perimeter rings (mode 3, drawn after puffs so
+    // clouds do not obscure the crisp perimeter while depthTest: true lets walls occlude it).
+    for (let i = 0; i < nSm; i++) {
+      const sm = smokes[i];
+      const base = i * 8;
+      const g = puffTmp[base];
+      const fadeIn = puffTmp[base + 2];
+      const seed = puffTmp[base + 3];
+      const R = puffTmp[base + 4];
+      const ttlFrac = puffTmp[base + 5];
+      const ringEnd = puffTmp[base + 6];
+      const ringR = R * (0.25 + 0.75 * g);
+      const o = (count++) * 4;
+      smokeP[o] = sm.x; smokeP[o + 1] = 0.10; smokeP[o + 2] = sm.y; smokeP[o + 3] = ringR;
+      smokeQ[o] = seed; smokeQ[o + 1] = fadeIn * ringEnd; smokeQ[o + 2] = 0; smokeQ[o + 3] = 1;
+      smokeR[o] = 3; smokeR[o + 1] = 0; smokeR[o + 2] = ttlFrac; smokeR[o + 3] = ringR;
+    }
     smokeGeom.instanceCount = count;
     smokeAttrP.needsUpdate = true;
     smokeAttrQ.needsUpdate = true;
@@ -919,10 +1315,14 @@ export function createVfx(deps) {
     emit(layerAdd, K_POOL, mx, 0.045, mz, 0, 0, 0, 0.12, C.fireEdge, 0.5, 1, 2.6 * big, 3.0 * big, 0, 0, 0, 0, 0, 0);
     // powder wisp
     emit(layerAlpha, K_PUFF, mx, my, mz, ux * 1.2, 0.5, uz * 1.2, 0.55, C.powder, 0.8, 0.22, 0.12, 0.5, 0, 2.5, Math.random(), rnd(-1, 1), 0, 0.02);
-    // ejected casing: right-hand port, perpendicular to the barrel
-    const side = rnd(1.5, 2.6);
-    emit(layerAlpha, K_CHIP, mx - ux * 0.6, my, mz - uz * 0.6, -uz * side + ux * rnd(-0.4, 0.4), rnd(2.2, 3.4), ux * side + uz * rnd(-0.4, 0.4),
-      2.4, weapon === 0 ? C.crimson : C.brass, weapon === 0 ? 0.55 : 0.85, 1, 0.04, 0.04, 15, 0, Math.random(), rnd(18, 34), weapon === 0 ? 2.6 : 2.2, 0);
+    // ejected casing: 3D tumbling crimson/brass hull for shotgun, 2D brass chip for AR/DMR
+    if (weapon === 0) {
+      spawnShotgunHull(mx, my, mz, ux, uz);
+    } else {
+      const side = rnd(1.5, 2.6);
+      emit(layerAlpha, K_CHIP, mx - ux * 0.6, my, mz - uz * 0.6, -uz * side + ux * rnd(-0.4, 0.4), rnd(2.2, 3.4), ux * side + uz * rnd(-0.4, 0.4),
+        2.4, C.brass, 0.85, 1, 0.04, 0.04, 15, 0, Math.random(), rnd(18, 34), 2.2, 0);
+    }
   }
 
   function sparks(x, y, z, nx, nz, count, cA, cB, gain, speed, delay) {
@@ -1077,8 +1477,34 @@ export function createVfx(deps) {
     addDecal(1, x, 0.03, z, 0.8, C.soot, 1, 0.5);
   }
 
+  function heExplosionBurst(x, z) {
+    // Fiery amber-orange frag blast sphere + shockwave + ember shower + floor scorch (distinct from white flashBurst).
+    emit(layerAdd, K_GLOW, x, 0.85, z, 0, 0, 0, 0.34, C.fireCore, HDR.fire * 0.9, 1, 1.1, 4.8, 0, 0, 0, 0, 0, 0);
+    emit(layerAdd, K_GLOW, x, 0.85, z, 0, 0, 0, 0.62, C.fireEdge, HDR.fire * 0.55, 1, 1.0, 3.8, 0, 0, 0, 0, 0, 0);
+    emit(layerAdd, K_STAR, x, 0.85, z, 0, 0, 0, 0.20, C.fireEdge, HDR.fire * 0.85, 1, 1.0, 4.2, 0, 0, Math.random(), 0.7, 8, 0);
+    emit(layerAdd, K_POOL, x, 0.045, z, 0, 0, 0, 0.75, C.fireEdge, 0.75, 1, 5.5, 9.5, 0, 0, 0, 0, 0, 0);
+    ring(x, 0.09, z, C.fireEdge, 1.4, 0.8, 0.55, 5.5, 0.48, 0.045, 0);
+    for (let k = 0; k < n(12); k++) {
+      const ang = Math.random() * 6.2832;
+      const spd = rnd(1.4, 6.2);
+      emit(layerAdd, K_GLOW, x, rnd(0.35, 1.0), z, Math.cos(ang) * spd, rnd(1.2, 5.0), Math.sin(ang) * spd,
+        rnd(0.30, 0.65), k % 3 === 0 ? C.fireCore : C.fireEdge, HDR.fire * rnd(0.28, 0.55), 1, rnd(0.35, 0.7), rnd(0.9, 1.7), -2, 2.4, 0, 0, 0, rnd(0, 0.05));
+    }
+    for (let k = 0; k < n(8); k++) {
+      const ang = Math.random() * 6.2832;
+      const spd = rnd(0.6, 3.4);
+      emit(layerAlpha, K_PUFF, x + Math.cos(ang) * rnd(0, 0.8), rnd(0.4, 1.2), z + Math.sin(ang) * rnd(0, 0.8),
+        Math.cos(ang) * spd, rnd(0.8, 2.4), Math.sin(ang) * spd,
+        rnd(1.4, 2.6), C.soot, rnd(0.7, 1.3), 0.78, rnd(0.5, 0.9), rnd(1.4, 2.4), -0.4, 1.4, Math.random(), rnd(-0.4, 0.4), 0, rnd(0.04, 0.2));
+    }
+    sparks(x, 0.85, z, 0, 0, n(28), C.fireCore, C.fireEdge, HDR.spark, 14, 0);
+    chips(x, 0.75, z, 0, 0, n(14), C.concrete, 0.45, 0.028, 0.065, 1.4, 9.5, 6, 0.01);
+    addDecal(1, x, 0.03, z, 2.4, C.soot, 1, 0.72);
+  }
+
   function doorBreach(x, z) {
-    // Planks and splinters that bounce once and stay on the floor for a while.
+    // 3D tumbling timber planks plus fine wood splinters that bounce once and stay on the floor.
+    spawnDoorPlanks(x, z);
     for (let k = 0; k < n(9); k++) {
       const ang = Math.random() * 6.2832;
       const spd = rnd(1.8, 6.0);
@@ -1098,7 +1524,7 @@ export function createVfx(deps) {
   function bombBeep(x, z, urgency) {
     // Lives shrink with the beep period so late, fast beeps do not pile up into a solid disc.
     const life = 0.09 + 0.17 * (1 - urgency);
-    emit(layerAdd, K_GLOW, x, 0.55, z, 0, 0, 0, life, C.objectiveHot, HDR.objective * (1.2 + 0.8 * urgency), 1, 0.2, 0.42 + 0.2 * urgency, 0, 0, 0, 0, 0, 0);
+    emit(layerAdd, K_GLOW, x, 0.39, z, 0, 0, 0, life, C.objectiveHot, HDR.objective * (0.65 + 0.45 * urgency), 1, 0.2, 0.42 + 0.2 * urgency, 0, 0, 0, 0, 0, 0);
     emit(layerAdd, K_POOL, x, 0.045, z, 0, 0, 0, life * 1.2, C.objective, 0.16 + 0.12 * urgency, 1, 2.0, 2.8 + urgency, 0, 0, 0, 0, 0, 0);
     ring(x, 0.08, z, C.objective, 1.2, 0.7, 0.3, 2.4 + 1.6 * urgency, 0.14 + 0.36 * (1 - urgency), 0.045, 0);
   }
@@ -1130,36 +1556,285 @@ export function createVfx(deps) {
     addDecal(2, x, 0.032, z, 6.5, C.concreteDust, 0.4, 0.8);
   }
 
-  // ---------- Flashbang canisters (in flight) ----------
-  const flashCanGeom = tg(new THREE.CylinderGeometry(0.11, 0.11, 0.34, 8));
-  const flashBandGeom = tg(new THREE.CylinderGeometry(0.118, 0.118, 0.1, 8));
-  const flashSparkGeom = tg(new THREE.SphereGeometry(0.08, 6, 6));
-  const flashCanMat = tm(new THREE.MeshStandardMaterial({ color: 0xd7dbe0, roughness: 0.3, metalness: 0.7 }));
-  const flashBandMat = tm(new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.5, metalness: 0.3 }));
-  const smokeBandMat = tm(new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.5, metalness: 0.3 }));
-  const flashSparkMat = tm(new THREE.MeshBasicMaterial({ color: new THREE.Color(PALETTE.fireCore).multiplyScalar(HDR.spark) }));
-  const smokeSparkMat = tm(new THREE.MeshBasicMaterial({ color: new THREE.Color(0x10b981).multiplyScalar(HDR.teamGlow) }));
-  const flashCanPool = [];
-  for (let i = 0; i < MAX_FLASH_CANISTERS; i++) {
-    const group = new THREE.Group();
-    group.visible = false;
-    const body = new THREE.Mesh(flashCanGeom, flashCanMat);
-    const band = new THREE.Mesh(flashBandGeom, flashBandMat);
-    const spark = new THREE.Mesh(flashSparkGeom, flashSparkMat);
-    spark.position.y = 0.21;
-    group.add(body, band, spark);
-    scene.add(group);
-    flashCanPool.push({ group, band, spark });
+  // ---------- Flashbang, smoke & HE canisters (in flight, consolidated 1 DC per active type; 0 DC idle) ----------
+  const flashCanGeom = tg(buildCanisterGeometry('flash'));
+  const smokeCanGeom = tg(buildCanisterGeometry('smoke'));
+  const heCanGeom = tg(buildCanisterGeometry('he'));
+  const uSparkPulse = { value: 1.0 };
+  function makeCanisterMaterial(sparkCol) {
+    const uSparkCol = { value: sparkCol };
+    const mat = tm(new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.42,
+      metalness: 0.35,
+    }));
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uSparkCol = uSparkCol;
+      sh.uniforms.uSparkPulse = uSparkPulse;
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uSparkPulse;\nattribute float glow;\nvarying float vGlow;')
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvGlow = glow;\nif (glow > 0.5) {\n  vec3 spC = vec3(0.0, 0.20, 0.0);\n  transformed = spC + (transformed - spC) * (0.65 + 0.40 * uSparkPulse);\n}'
+        );
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uSparkCol;\nuniform float uSparkPulse;\nvarying float vGlow;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uSparkCol * vGlow * uSparkPulse;')
+        .replace(
+          '#include <lights_fragment_maps>',
+          [
+            '#include <lights_fragment_maps>',
+            '#ifndef USE_ENVMAP',
+            '  vec3 canRefl = reflect(-geometryViewDir, geometryNormal);',
+            '  vec3 canSky = mix(vec3(0.08, 0.08, 0.10), vec3(0.38, 0.48, 0.64), smoothstep(-0.35, 0.85, canRefl.y));',
+            '  canSky += vec3(0.72, 0.62, 0.48) * pow(saturate(dot(canRefl, normalize(vec3(-0.55, 0.72, 0.42)))), 10.0);',
+            '  radiance += canSky * (1.0 - 0.55 * roughnessFactor);',
+            '#endif',
+          ].join('\n')
+        );
+    };
+    mat.customProgramCacheKey = () => 'canisterPropV1';
+    return mat;
+  }
+  const flashCanMat = makeCanisterMaterial(new THREE.Color(PALETTE.fireCore).multiplyScalar(HDR.spark));
+  const smokeCanMat = makeCanisterMaterial(new THREE.Color(0x10b981).multiplyScalar(HDR.teamGlow));
+  const heCanMat = makeCanisterMaterial(new THREE.Color(0xef4444).multiplyScalar(HDR.spark));
+  const flashCanInst = new THREE.InstancedMesh(flashCanGeom, flashCanMat, MAX_FLASH_CANISTERS);
+  flashCanInst.count = 0;
+  flashCanInst.visible = false;
+  flashCanInst.frustumCulled = false;
+  flashCanInst.castShadow = false;
+  flashCanInst.receiveShadow = !low;
+  scene.add(flashCanInst);
+  const smokeCanInst = new THREE.InstancedMesh(smokeCanGeom, smokeCanMat, MAX_SMOKES + MAX_FLASH_CANISTERS);
+  smokeCanInst.count = 0;
+  smokeCanInst.visible = false;
+  smokeCanInst.frustumCulled = false;
+  smokeCanInst.castShadow = false;
+  smokeCanInst.receiveShadow = !low;
+  scene.add(smokeCanInst);
+  const heCanInst = new THREE.InstancedMesh(heCanGeom, heCanMat, MAX_FLASH_CANISTERS);
+  heCanInst.count = 0;
+  heCanInst.visible = false;
+  heCanInst.frustumCulled = false;
+  heCanInst.castShadow = false;
+  heCanInst.receiveShadow = !low;
+  scene.add(heCanInst);
+
+  // ---------- Spent STANAG magazines, 12-ga shotgun hulls & door-breach planks (0 DC idle, shared canisterPropV1) ----------
+  function makeDebrisState(maxCount, defaultMaxAge) {
+    const arr = [];
+    for (let i = 0; i < maxCount; i++) {
+      arr.push({
+        active: false, bounced: false,
+        x: 0, y: 0, z: 0,
+        vx: 0, vy: 0, vz: 0,
+        rx: 0, ry: 0, rz: 0,
+        vrx: 0, vry: 0, vrz: 0,
+        age: 0, maxAge: defaultMaxAge,
+      });
+    }
+    return arr;
+  }
+  function stepDebrisPool(state, maxCount, inst, dt, floorY, grav, bounceRest, restRz, fadeSec) {
+    let activeCount = 0;
+    for (let i = 0; i < maxCount; i++) {
+      const m = state[i];
+      if (!m.active) continue;
+      m.age += dt;
+      if (m.age >= m.maxAge) {
+        m.active = false;
+        continue;
+      }
+      if (m.y > floorY || m.vy > 0) {
+        m.vy -= grav * dt;
+        m.x += m.vx * dt;
+        m.y += m.vy * dt;
+        m.z += m.vz * dt;
+        m.rx += m.vrx * dt;
+        m.ry += m.vry * dt;
+        m.rz += m.vrz * dt;
+        if (m.y <= floorY) {
+          m.y = floorY;
+          if (!m.bounced) {
+            m.bounced = true;
+            m.vy = Math.abs(m.vy) * bounceRest;
+            m.vx *= 0.42;
+            m.vz *= 0.42;
+            m.vrx *= 0.4;
+            m.vry *= 0.45;
+            m.vrz *= 0.4;
+            if (m.vy < 0.2) {
+              m.vx = 0; m.vy = 0; m.vz = 0;
+              m.vrx = 0; m.vry = 0; m.vrz = 0;
+              m.rx = 0; m.rz = restRz;
+            }
+          } else {
+            m.vx = 0; m.vy = 0; m.vz = 0;
+            m.vrx = 0; m.vry = 0; m.vrz = 0;
+            m.rx = 0; m.rz = restRz;
+          }
+        }
+      }
+      const rem = m.maxAge - m.age;
+      const sc = rem < fadeSec ? clamp(rem / fadeSec, 0, 1) : 1.0;
+      _magDummy.position.set(m.x, m.y, m.z);
+      _magDummy.rotation.set(m.rx, m.ry, m.rz);
+      _magDummy.scale.setScalar(sc);
+      _magDummy.updateMatrix();
+      inst.setMatrixAt(activeCount++, _magDummy.matrix);
+    }
+    inst.count = activeCount;
+    inst.visible = activeCount > 0;
+    if (activeCount > 0) inst.instanceMatrix.needsUpdate = true;
+  }
+
+  const spentMagGeom = tg(buildSpentMagGeometry());
+  const spentMagInst = new THREE.InstancedMesh(spentMagGeom, flashCanMat, MAX_MAGS);
+  spentMagInst.count = 0;
+  spentMagInst.visible = false;
+  spentMagInst.frustumCulled = false;
+  spentMagInst.castShadow = false;
+  spentMagInst.receiveShadow = !low;
+  scene.add(spentMagInst);
+  const magState = makeDebrisState(MAX_MAGS, 7.0);
+  let magCursor = 0;
+
+  function spawnSpentMag(x, z, aim) {
+    const m = magState[magCursor];
+    magCursor = (magCursor + 1) % MAX_MAGS;
+    const fx = Math.cos(aim);
+    const fz = Math.sin(aim);
+    const lx = fz;
+    const lz = -fx;
+    const fwdSpd = rnd(0.55, 1.15);
+    const leftSpd = rnd(0.65, 1.35);
+    m.active = true;
+    m.bounced = false;
+    m.x = x + fx * 0.28 + lx * 0.14;
+    m.y = 0.95;
+    m.z = z + fz * 0.28 + lz * 0.14;
+    m.vx = fx * fwdSpd + lx * leftSpd;
+    m.vy = rnd(0.6, 1.3);
+    m.vz = fz * fwdSpd + lz * leftSpd;
+    m.rx = rnd(-0.6, 0.6);
+    m.ry = -aim + rnd(-0.4, 0.4);
+    m.rz = rnd(-0.6, 0.6);
+    m.vrx = rnd(-10, 10);
+    m.vry = rnd(-6, 6);
+    m.vrz = rnd(-10, 10);
+    m.age = 0;
+    m.maxAge = 7.0;
+  }
+
+  function clearSpentMags() {
+    for (let i = 0; i < MAX_MAGS; i++) magState[i].active = false;
+    magCursor = 0;
+    spentMagInst.count = 0;
+    spentMagInst.visible = false;
+  }
+
+  const shotgunHullGeom = tg(buildShotgunHullGeometry());
+  const shotgunHullInst = new THREE.InstancedMesh(shotgunHullGeom, flashCanMat, MAX_HULLS);
+  shotgunHullInst.count = 0;
+  shotgunHullInst.visible = false;
+  shotgunHullInst.frustumCulled = false;
+  shotgunHullInst.castShadow = false;
+  shotgunHullInst.receiveShadow = !low;
+  scene.add(shotgunHullInst);
+  const hullState = makeDebrisState(MAX_HULLS, 5.5);
+  let hullCursor = 0;
+
+  function spawnShotgunHull(mx, my, mz, ux, uz) {
+    const h = hullState[hullCursor];
+    hullCursor = (hullCursor + 1) % MAX_HULLS;
+    const side = rnd(1.6, 2.8);
+    h.active = true;
+    h.bounced = false;
+    h.x = mx - ux * 0.55;
+    h.y = Math.max(my, 0.35);
+    h.z = mz - uz * 0.55;
+    h.vx = -uz * side + ux * rnd(-0.45, 0.35);
+    h.vy = rnd(2.0, 3.2);
+    h.vz = ux * side + uz * rnd(-0.45, 0.35);
+    h.rx = rnd(0, 6.2832);
+    h.ry = rnd(0, 6.2832);
+    h.rz = rnd(0, 6.2832);
+    h.vrx = rnd(-18, 18);
+    h.vry = rnd(-12, 12);
+    h.vrz = rnd(-18, 18);
+    h.age = 0;
+    h.maxAge = 5.5;
+  }
+
+  function clearShotgunHulls() {
+    for (let i = 0; i < MAX_HULLS; i++) hullState[i].active = false;
+    hullCursor = 0;
+    shotgunHullInst.count = 0;
+    shotgunHullInst.visible = false;
+  }
+
+  const doorPlankGeom = tg(buildDoorPlankGeometry());
+  const doorPlankInst = new THREE.InstancedMesh(doorPlankGeom, flashCanMat, MAX_PLANKS);
+  doorPlankInst.count = 0;
+  doorPlankInst.visible = false;
+  doorPlankInst.frustumCulled = false;
+  doorPlankInst.castShadow = false;
+  doorPlankInst.receiveShadow = !low;
+  scene.add(doorPlankInst);
+  const plankState = makeDebrisState(MAX_PLANKS, 7.5);
+  let plankCursor = 0;
+
+  function spawnDoorPlanks(x, z) {
+    for (let k = 0; k < 5; k++) {
+      const p = plankState[plankCursor];
+      plankCursor = (plankCursor + 1) % MAX_PLANKS;
+      const ang = (k / 5) * Math.PI * 2 + rnd(-0.45, 0.45);
+      const spd = rnd(2.2, 5.4);
+      p.active = true;
+      p.bounced = false;
+      p.x = x + rnd(-0.32, 0.32);
+      p.y = rnd(0.55, 1.55);
+      p.z = z + rnd(-0.24, 0.24);
+      p.vx = Math.cos(ang) * spd;
+      p.vy = rnd(1.8, 4.6);
+      p.vz = Math.sin(ang) * spd;
+      p.rx = rnd(-1.2, 1.2);
+      p.ry = rnd(0, Math.PI * 2);
+      p.rz = rnd(-1.2, 1.2);
+      p.vrx = rnd(-11, 11);
+      p.vry = rnd(-8, 8);
+      p.vrz = rnd(-11, 11);
+      p.age = 0;
+      p.maxAge = 7.5;
+    }
+  }
+
+  function clearDoorPlanks() {
+    for (let i = 0; i < MAX_PLANKS; i++) plankState[i].active = false;
+    plankCursor = 0;
+    doorPlankInst.count = 0;
+    doorPlankInst.visible = false;
   }
 
   // ---------- Heal tethers ----------
-  const tetherGeom = tg(new THREE.CylinderGeometry(0.05, 0.05, 1.0, 8));
+  const tetherGeom = tg(new THREE.CylinderGeometry(0.055, 0.055, 1.0, 8, 1, true));
   tetherGeom.rotateZ(-Math.PI / 2);
   const healRingGeom = tg(new THREE.RingGeometry(0.76, 0.86, 32));
   const healColor = new THREE.Color(PALETTE.heal).multiplyScalar(HDR.teamGlow);
   const healPool = [];
   for (let i = 0; i < MAX_HEAL_TETHERS; i++) {
-    const mat = tm(new THREE.MeshBasicMaterial({ color: healColor.clone(), transparent: true, opacity: 1, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const uColor = { value: healColor.clone() };
+    const mat = tm(new THREE.ShaderMaterial({
+      uniforms: { uTime, uColor },
+      vertexShader: HEAL_TETHER_VERT,
+      fragmentShader: HEAL_TETHER_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      toneMapped: true,
+    }));
     const beam = new THREE.Mesh(tetherGeom, mat);
     beam.visible = false;
     beam.renderOrder = 11;
@@ -1169,50 +1844,65 @@ export function createVfx(deps) {
     hring.position.y = 0.06;
     hring.visible = false;
     scene.add(beam, hring);
-    healPool.push({ beam, mat, ring: hring, ringMat, acc: 0 });
+    healPool.push({ beam, mat, uColor, ring: hring, ringMat, acc: 0 });
   }
 
   // ---------- Weapon drops ----------
+  const DROP_CLASS_HEX = [0xf59e0b, 0x38bdf8, 0x34d399];
   const dropTagTex = [tt(createWeaponTagTexture('SG')), tt(createWeaponTagTexture('AR')), tt(createWeaponTagTexture('DMR'))];
-  const dropRingGeom = tg(new THREE.RingGeometry(0.6, 0.68, 32));
-  const dropGeoms = [
-    tg(new THREE.BoxGeometry(0.62, 0.13, 0.13)),
-    tg(new THREE.BoxGeometry(0.84, 0.11, 0.1)),
-    tg(new THREE.BoxGeometry(1.12, 0.09, 0.08)),
-  ];
-  const dropGunMat = tm(new THREE.MeshStandardMaterial({ color: 0xaab2bd, roughness: 0.38, metalness: 0.6 }));
+  const dropCradleGeom = tg(buildDropCradleGeometry());
+  const dropCradleMat = tm(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide }));
+  const dropCradleInst = new THREE.InstancedMesh(dropCradleGeom, dropCradleMat, MAX_DROPS);
+  dropCradleInst.count = 0;
+  dropCradleInst.visible = false;
+  dropCradleInst.frustumCulled = false;
+  dropCradleInst.castShadow = false;
+  dropCradleInst.receiveShadow = !low;
+  _col.setHex(0xffffff);
+  for (let i = 0; i < MAX_DROPS; i++) dropCradleInst.setColorAt(i, _col);
+  dropCradleInst.instanceColor.needsUpdate = true;
+  scene.add(dropCradleInst);
+  const useDetailedDrops = Array.isArray(deps.dropWeaponGeoms) && deps.dropWeaponGeoms.length === 3 && deps.dropWeaponMat;
+  const dropGeoms = useDetailedDrops
+    ? deps.dropWeaponGeoms
+    : [
+      tg(new THREE.BoxGeometry(0.62, 0.13, 0.13)),
+      tg(new THREE.BoxGeometry(0.84, 0.11, 0.1)),
+      tg(new THREE.BoxGeometry(1.12, 0.09, 0.08)),
+    ];
+  const dropGunMat = useDetailedDrops
+    ? deps.dropWeaponMat
+    : tm(new THREE.MeshStandardMaterial({ color: 0xaab2bd, roughness: 0.38, metalness: 0.6 }));
+  const dropCenterX = useDetailedDrops ? [-0.18, -0.22, -0.34] : [0, 0, 0];
+  const dropScale = useDetailedDrops ? 0.95 : 1.0;
   const dropPool = [];
   for (let i = 0; i < MAX_DROPS; i++) {
     const root = new THREE.Group();
     root.visible = false;
-    const ringMat = tm(new THREE.MeshBasicMaterial({ color: PALETTE.wallTrim, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide }));
-    const dring = new THREE.Mesh(dropRingGeom, ringMat);
-    dring.rotation.x = -Math.PI / 2;
-    dring.position.y = 0.055;
-    root.add(dring);
     const wHolder = new THREE.Group();
-    const meshes = dropGeoms.map((g) => new THREE.Mesh(g, dropGunMat));
+    if (useDetailedDrops) wHolder.rotation.z = 0.20;
+    const meshes = dropGeoms.map((g, w) => {
+      const m = new THREE.Mesh(g, dropGunMat);
+      m.position.x = dropCenterX[w];
+      m.scale.setScalar(dropScale);
+      return m;
+    });
     wHolder.add(meshes[0], meshes[1], meshes[2]);
     root.add(wHolder);
-    const tagMat = tm(new THREE.SpriteMaterial({ map: dropTagTex[1], transparent: true, depthTest: false, depthWrite: false }));
+    const tagMat = tm(new THREE.SpriteMaterial({ map: dropTagTex[1], transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
     const tag = new THREE.Sprite(tagMat);
     tag.position.set(0, 1.05, 0);
-    tag.scale.set(1.25, 0.52, 1);
-    tag.renderOrder = 14;
+    tag.scale.set(1.25, 0.625, 1);
+    tag.renderOrder = 18;
     setOverlay(tag);
     root.add(tag);
     scene.add(root);
-    dropPool.push({ root, ring: dring, ringMat, wHolder, meshes, tagMat });
+    dropPool.push({ root, wHolder, meshes, tag, tagMat });
   }
 
-  // ---------- Belief ghosts ----------
-  const _tmpTorso = new THREE.BoxGeometry(0.46, 0.62, 0.34);
-  const ghostTorsoEdgesGeom = tg(new THREE.EdgesGeometry(_tmpTorso, 25));
-  _tmpTorso.dispose();
-  const _tmpHead = new THREE.OctahedronGeometry(0.2, 0);
-  const ghostHeadEdgesGeom = tg(new THREE.EdgesGeometry(_tmpHead, 25));
-  _tmpHead.dispose();
-  const ghostCoreGeom = tg(new THREE.BoxGeometry(0.42, 0.58, 0.3));
+  // ---------- Belief ghosts (sculpted 3D hologram, 1 wireframe + 1 core DC per ghost) ----------
+  const ghostCoreGeom = tg(buildGhostGeometry());
+  const ghostWireGeom = tg(new THREE.EdgesGeometry(ghostCoreGeom, 24));
   const ghostHexRingGeom = tg(new THREE.RingGeometry(0.54, 0.64, 6));
   const ghostBracketGeom = tg(createCornerBracketGeometry(0.62, 0.24));
   const ghostPool = [];
@@ -1220,15 +1910,23 @@ export function createVfx(deps) {
     const root = new THREE.Group();
     root.visible = false;
     const edgeMat = tm(new THREE.LineBasicMaterial({ color: PALETTE.teamBlue, transparent: true, opacity: 0.78, depthWrite: false }));
-    const torso = new THREE.LineSegments(ghostTorsoEdgesGeom, edgeMat);
-    torso.position.y = 0.65;
-    torso.renderOrder = 20;
-    const head = new THREE.LineSegments(ghostHeadEdgesGeom, edgeMat);
-    head.position.y = 1.22;
-    head.renderOrder = 20;
-    const coreMat = tm(new THREE.MeshBasicMaterial({ color: PALETTE.teamBlue, transparent: true, opacity: 0.14, depthWrite: false }));
+    const wire = new THREE.LineSegments(ghostWireGeom, edgeMat);
+    wire.renderOrder = 20;
+    const coreU = {
+      uTime,
+      uColor: { value: new THREE.Color(PALETTE.teamBlue) },
+      uOpacity: { value: 0.28 },
+    };
+    const coreMat = tm(new THREE.ShaderMaterial({
+      uniforms: coreU,
+      vertexShader: GHOST_HOLO_VERT,
+      fragmentShader: GHOST_HOLO_FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: true,
+    }));
     const core = new THREE.Mesh(ghostCoreGeom, coreMat);
-    core.position.y = 0.65;
     core.renderOrder = 19;
     const hexRingMat = tm(new THREE.MeshBasicMaterial({ color: PALETTE.teamBlue, transparent: true, opacity: 0.72, depthWrite: false, side: THREE.DoubleSide }));
     const hexRing = new THREE.Mesh(ghostHexRingGeom, hexRingMat);
@@ -1242,93 +1940,141 @@ export function createVfx(deps) {
     bracket.renderOrder = 20;
     const tagCanvas = document.createElement('canvas');
     tagCanvas.width = 128;
-    tagCanvas.height = 36;
+    tagCanvas.height = 64;
     const tagCtx = tagCanvas.getContext('2d');
     const tagTex = tt(new THREE.CanvasTexture(tagCanvas));
     tagTex.colorSpace = THREE.SRGBColorSpace;
-    const tagMat = tm(new THREE.SpriteMaterial({ map: tagTex, transparent: true, depthTest: false, depthWrite: false }));
+    tagTex.generateMipmaps = true;
+    tagTex.minFilter = THREE.LinearMipmapLinearFilter;
+    tagTex.magFilter = THREE.LinearFilter;
+    const tagMat = tm(new THREE.SpriteMaterial({ map: tagTex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
     const tagSprite = new THREE.Sprite(tagMat);
     tagSprite.position.set(0, 1.86, 0);
-    tagSprite.scale.set(2.05, 0.56, 1);
+    tagSprite.scale.set(2.0, 1.0, 1);
     tagSprite.renderOrder = 21;
     setOverlay(tagSprite);
-    root.add(core, torso, head, hexRing, bracket, tagSprite);
+    root.add(core, wire, hexRing, bracket, tagSprite);
     scene.add(root);
-    ghostPool.push({ root, core, coreMat, torso, head, edgeMat, hexRing, hexRingMat, bracket, bracketMat, tagCtx, tagTex, lastKey: '' });
+    ghostPool.push({ root, core, coreMat, coreU, wire, edgeMat, hexRing, hexRingMat, bracket, bracketMat, tagCtx, tagTex, lastKey: '' });
   }
 
-  // ---------- Radio bubbles (overlay) ----------
-  const RADIO_CSS = hexCss(PALETTE.radio);
-  const radioBubblePool = [];
-  for (let i = 0; i < MAX_RADIO_BUBBLES; i++) {
-    const rCanvas = document.createElement('canvas');
-    rCanvas.width = 176;
-    rCanvas.height = 44;
-    const rCtx = rCanvas.getContext('2d');
-    const rTex = tt(new THREE.CanvasTexture(rCanvas));
-    rTex.colorSpace = THREE.SRGBColorSpace;
-    const rMat = tm(new THREE.SpriteMaterial({ map: rTex, transparent: true, depthTest: false, depthWrite: false }));
-    const sprite = new THREE.Sprite(rMat);
+  // ---------- Unified Operator Nameplates + Radio Status Tags (overlay) ----------
+  const nameplatePool = [];
+  for (let i = 0; i < MAX_NAMEPLATES; i++) {
+    const pCanvas = document.createElement('canvas');
+    pCanvas.width = NAMEPLATE_CANVAS_W;
+    pCanvas.height = NAMEPLATE_CANVAS_H;
+    const pCtx = pCanvas.getContext('2d');
+    const pTex = tt(new THREE.CanvasTexture(pCanvas));
+    pTex.colorSpace = THREE.SRGBColorSpace;
+    pTex.generateMipmaps = true;
+    pTex.minFilter = THREE.LinearMipmapLinearFilter;
+    pTex.magFilter = THREE.LinearFilter;
+    const pMat = tm(new THREE.SpriteMaterial({ map: pTex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
+    const sprite = new THREE.Sprite(pMat);
     sprite.visible = false;
-    sprite.scale.set(5.4, 1.35, 1);
-    sprite.renderOrder = 24;
+    sprite.scale.set(8.0, 1.0, 1);
+    sprite.renderOrder = 36;
     setOverlay(sprite);
     scene.add(sprite);
-    radioBubblePool.push({ ctx: rCtx, tex: rTex, mat: rMat, sprite, lastKey: '' });
+    nameplatePool.push({ ctx: pCtx, tex: pTex, mat: pMat, sprite, lastKey: '' });
   }
 
-  function redrawRadioBubble(slot, team, label, emergent) {
-    const key = `${team}|${label}|${emergent ? 1 : 0}`;
+  // Pooled leader stems connecting nudged nameplates back to their operator anchor
+  const leaderPosArr = new Float32Array(MAX_NAMEPLATES * 2 * 3);
+  const leaderGeom = tg(new THREE.BufferGeometry());
+  const leaderPosAttr = new THREE.BufferAttribute(leaderPosArr, 3);
+  leaderPosAttr.setUsage(THREE.DynamicDrawUsage);
+  leaderGeom.setAttribute('position', leaderPosAttr);
+  leaderGeom.setDrawRange(0, 0);
+  const leaderMat = tm(new THREE.LineBasicMaterial({
+    color: 0xcbd5e1,
+    transparent: true,
+    opacity: 0.46,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  }));
+  const leaderLines = new THREE.LineSegments(leaderGeom, leaderMat);
+  leaderLines.visible = false;
+  leaderLines.frustumCulled = false;
+  leaderLines.renderOrder = 35;
+  setOverlay(leaderLines);
+  scene.add(leaderLines);
+
+  let activeNameplateCount = 0;
+  let activeLabelTier = '';
+
+  const RADIO_CAT_CSS = {
+    combat: '#fda4af',
+    utility: '#fcd34d',
+    medical: '#6ee7b7',
+    move: '#bae6fd',
+    emergent: '#ddd6fe',
+  };
+
+  // Quiet style: boxless outlined call-sign text whose idle detail follows zoom
+  // (dot -> initials -> full name); events bring the full name forward.
+  const QUIET_NAME_FONT = '700 26px Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
+  const QUIET_INITIALS_FONT = '800 23px ui-monospace, "JetBrains Mono", Menlo, monospace';
+  const QUIET_STATUS_FONT = '800 18px ui-monospace, "JetBrains Mono", Menlo, monospace';
+
+  function quietFont(label, tier) {
+    return label.emphasized || tier === 'full' ? QUIET_NAME_FONT : QUIET_INITIALS_FONT;
+  }
+
+  function measureNameplateWidthPx(g, label, tier) {
+    const W = NAMEPLATE_CANVAS_W;
+    g.font = quietFont(label, tier);
+    const nameW = label.text ? g.measureText(label.text).width : 0;
+    g.font = QUIET_STATUS_FONT;
+    const statusW = label.statusText ? g.measureText(label.statusText).width : 0;
+    return clamp(Math.ceil(Math.max(nameW, statusW) + 16), 24, W - 16);
+  }
+
+  function redrawNameplate(slot, plate, pulsed, label, tier) {
+    const key = `${plate.kind}|${plate.team}|${label.text}|${label.statusText}|${tier}|${label.emphasized ? 1 : 0}|${plate.isHuman ? 1 : 0}|${plate.statusCategory}|${plate.statusEmergent ? 1 : 0}|${pulsed ? 1 : 0}`;
     if (key === slot.lastKey) return;
     slot.lastKey = key;
+
     const g = slot.ctx;
-    const W = 176;
-    const H = 44;
+    const W = NAMEPLATE_CANVAS_W;
+    const H = NAMEPLATE_CANVAS_H;
     g.clearRect(0, 0, W, H);
-    const px = 6;
-    const py = 4;
-    const pw = W - 12;
-    const ph = 30;
-    const teamCol = hexCss(team === 1 ? PALETTE.teamBlue : PALETTE.teamRed);
 
-    // Dark-glass pill + downward caret. Violet means "radio"; the left bar says whose.
-    traceRoundedRect(g, px, py, pw, ph, 6);
-    g.fillStyle = 'rgba(11, 12, 15, 0.92)';
-    g.fill();
-    g.beginPath();
-    g.moveTo(W * 0.5 - 6, py + ph - 0.5);
-    g.lineTo(W * 0.5, py + ph + 6.5);
-    g.lineTo(W * 0.5 + 6, py + ph - 0.5);
-    g.closePath();
-    g.fill();
-    traceRoundedRect(g, px, py, pw, ph, 6);
-    if (emergent) g.setLineDash([7, 4]);
-    g.strokeStyle = RADIO_CSS;
-    g.lineWidth = 2;
-    g.stroke();
-    g.setLineDash([]);
-    g.lineWidth = 1.6;
-    g.beginPath();
-    g.moveTo(W * 0.5 - 5.5, py + ph);
-    g.lineTo(W * 0.5, py + ph + 6.2);
-    g.lineTo(W * 0.5 + 5.5, py + ph);
-    g.stroke();
-    g.fillStyle = teamCol;
-    traceRoundedRect(g, px + 4, py + 4, 4.5, ph - 8, 2);
-    g.fill();
+    const isBlue = plate.team === 'blue';
+    const isHuman = Boolean(plate.isHuman);
+    const nameCol = pulsed || isHuman ? '#fef08a' : (isBlue ? '#7dd3fc' : '#fda4af');
+    const deadCol = isBlue ? '#bae6fd' : '#fecdd3';
 
-    const maxTextW = pw - 22;
-    let fontSize = 17;
-    g.font = `800 ${fontSize}px ui-monospace, "JetBrains Mono", Menlo, monospace`;
-    const measured = g.measureText(label).width;
-    if (measured > maxTextW && measured > 0) {
-      fontSize = Math.max(11, Math.floor((fontSize * maxTextW) / measured));
-      g.font = `800 ${fontSize}px ui-monospace, "JetBrains Mono", Menlo, monospace`;
-    }
-    g.fillStyle = emergent ? '#ede9fe' : '#f8fafc';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText(label, px + 11 + (pw - 14) * 0.5, py + ph * 0.52);
+    g.lineJoin = 'round';
+    g.strokeStyle = 'rgba(6, 10, 16, 0.9)';
+    const hasStatus = Boolean(label.statusText);
+    const hasName = Boolean(label.text);
+    const statusY = hasName ? H * 0.24 : H * 0.5;
+    const nameY = hasStatus ? H * 0.68 : H * 0.5;
+
+    if (hasStatus) {
+      g.font = QUIET_STATUS_FONT;
+      g.lineWidth = 5;
+      g.strokeText(label.statusText, W * 0.5, statusY);
+      g.fillStyle = plate.statusEmergent ? '#ddd6fe' : (RADIO_CAT_CSS[plate.statusCategory] || '#c4b5fd');
+      g.fillText(label.statusText, W * 0.5, statusY);
+    }
+    if (hasName) {
+      g.font = quietFont(label, tier);
+      g.lineWidth = 6;
+      if (pulsed) {
+        g.shadowColor = 'rgba(250, 204, 21, 0.7)';
+        g.shadowBlur = 10;
+      }
+      g.strokeText(label.text, W * 0.5, nameY);
+      g.shadowBlur = 0;
+      g.fillStyle = plate.kind === 'dead' && !pulsed ? deadCol : nameCol;
+      g.fillText(label.text, W * 0.5, nameY);
+    }
     slot.tex.needsUpdate = true;
   }
 
@@ -1345,8 +2091,12 @@ export function createVfx(deps) {
   }
   const topSoundIdx = new Int32Array(MAX_SOUND_RINGS);
   const topSoundTtl = new Float32Array(MAX_SOUND_RINGS);
-  // Sound kinds: 0 footstep (neutral), 1 gunfire (warm), 2/5 sharp metallic (white), 3 objective, 4 door/wood, 6 radio callout (violet), 7 site_channel (emerald).
-  const SOUND_HEX = [PALETTE.wallTrim, PALETTE.fireEdge, 0xe5e9ee, PALETTE.objective, PALETTE.coverWood, 0xf8fafc, 0xa78bfa, 0x10b981];
+  // Sound kinds: 0 footstep (neutral), 1 gunfire (warm), 2/5 sharp metallic (white), 3 objective, 4 door/wood, 6 radio callout (violet), 7 site_channel (emerald), 12 HE blast (amber).
+  const SOUND_HEX = [
+    PALETTE.wallTrim, PALETTE.fireEdge, 0xe5e9ee, PALETTE.objective,
+    PALETTE.coverWood, 0xf8fafc, 0xa78bfa, 0x10b981,
+    PALETTE.wallTrim, PALETTE.wallTrim, PALETTE.wallTrim, 0xef4444, 0xf59e0b,
+  ];
 
   // ---------- Frame-driven state ----------
   const _rgb = [0, 0, 0];
@@ -1355,6 +2105,7 @@ export function createVfx(deps) {
   const _xAxis = new THREE.Vector3(1, 0, 0);
   const prevAlive = new Int8Array(32).fill(-1);
   const prevBlind = new Int16Array(32);
+  const prevReload = new Uint8Array(32);
   let curTick = -1;
   let prevTick = -1;
   let prevDone = false;
@@ -1368,6 +2119,7 @@ export function createVfx(deps) {
   let defuseAcc = 0;
   let honestTeam = -1;
   const breachXZ = new Float32Array(8);
+  const heBlastXZ = new Float32Array(16);
 
   function clearTransient() {
     // Kill every particle, including delayed impacts queued by tracers of an earlier tick.
@@ -1430,8 +2182,15 @@ export function createVfx(deps) {
     uPx.value = 2 / (camera.projectionMatrix.elements[5] * viewH);
 
     // ---- Wipe policy ----
-    if (prevTick >= 0 && !smallStep) clearTransient();
-    else if (clearRequested && step === 0 && ctx.isReplay) clearTransient(); // entering replay
+    if (prevTick >= 0 && !smallStep) {
+      clearTransient();
+      clearSpentMags();
+      clearShotgunHulls();
+      clearDoorPlanks();
+      prevReload.fill(0);
+    } else if (clearRequested && step === 0 && ctx.isReplay) {
+      clearTransient(); // entering replay
+    }
     clearRequested = false;
 
     // ---- Decal clock: marks are keyed by round and tick ----
@@ -1440,6 +2199,10 @@ export function createVfx(deps) {
     if (newRound || viewMode !== prevView) {
       // New round, or the fog-of-war view changed: marks seen in one view must not leak into another.
       clearDecals();
+      clearSpentMags();
+      clearShotgunHulls();
+      clearDoorPlanks();
+      if (newRound) prevReload.fill(0);
     }
     prevRound = round;
     prevView = viewMode;
@@ -1461,63 +2224,131 @@ export function createVfx(deps) {
       }
     }
 
-    // ---- Door breaches: read from the frame's own event list (scrub playback has no host
-    // events). A double door reports one event per tile: merge neighbours into one burst.
+    // ---- Door breaches & HE frag detonations: read from the frame's own event list (scrub
+    // playback has no host events). A double door reports one event per tile: merge neighbours into one burst.
     if (ctx.newTick && smallStep) {
       const fEvents = frame.events || [];
       let nBreach = 0;
-      for (let i = 0; i < fEvents.length && nBreach < 4; i++) {
+      let nHeBlast = 0;
+      for (let i = 0; i < fEvents.length; i++) {
         const ev = fEvents[i];
-        if (ev.kind !== 'door_breach') continue;
-        const bx = Number(ev.x) || 0;
-        const bz = Number(ev.y) || 0;
-        let merged = false;
-        for (let k = 0; k < nBreach; k++) {
-          if (Math.abs(breachXZ[k * 2] - bx) < 1.6 && Math.abs(breachXZ[k * 2 + 1] - bz) < 1.6) {
-            breachXZ[k * 2] = (breachXZ[k * 2] + bx) * 0.5;
-            breachXZ[k * 2 + 1] = (breachXZ[k * 2 + 1] + bz) * 0.5;
-            merged = true;
-            break;
+        if (ev.kind === 'door_breach' && nBreach < 4) {
+          const bx = Number(ev.x) || 0;
+          const bz = Number(ev.y) || 0;
+          let merged = false;
+          for (let k = 0; k < nBreach; k++) {
+            if (Math.abs(breachXZ[k * 2] - bx) < 1.6 && Math.abs(breachXZ[k * 2 + 1] - bz) < 1.6) {
+              breachXZ[k * 2] = (breachXZ[k * 2] + bx) * 0.5;
+              breachXZ[k * 2 + 1] = (breachXZ[k * 2 + 1] + bz) * 0.5;
+              merged = true;
+              break;
+            }
           }
-        }
-        if (!merged) {
-          breachXZ[nBreach * 2] = bx;
-          breachXZ[nBreach * 2 + 1] = bz;
-          nBreach++;
+          if (!merged) {
+            breachXZ[nBreach * 2] = bx;
+            breachXZ[nBreach * 2 + 1] = bz;
+            nBreach++;
+          }
+        } else if (ev.kind === 'he_detonate' && nHeBlast < 8) {
+          const hx = Number(ev.x) || 0;
+          const hz = Number(ev.y) || 0;
+          let dup = false;
+          for (let k = 0; k < nHeBlast; k++) {
+            if (Math.abs(heBlastXZ[k * 2] - hx) < 1.0 && Math.abs(heBlastXZ[k * 2 + 1] - hz) < 1.0) {
+              dup = true;
+              break;
+            }
+          }
+          if (!dup) {
+            heBlastXZ[nHeBlast * 2] = hx;
+            heBlastXZ[nHeBlast * 2 + 1] = hz;
+            nHeBlast++;
+          }
         }
       }
       for (let k = 0; k < nBreach; k++) {
         if (isVisibleInView(breachXZ[k * 2], breachXZ[k * 2 + 1], -1)) doorBreach(breachXZ[k * 2], breachXZ[k * 2 + 1]);
       }
+      for (let k = 0; k < nHeBlast; k++) {
+        if (isVisibleInView(heBlastXZ[k * 2], heBlastXZ[k * 2 + 1], -1)) heExplosionBurst(heBlastXZ[k * 2], heBlastXZ[k * 2 + 1]);
+      }
     }
 
-    // ---- Flashbang & B3 Smoke canisters in flight, burst on the frame that reports the pop ----
+    // ---- Flashbang, M18 smoke & M67 HE canisters (airborne + grounded active smoke canisters, instanced) ----
+    uSparkPulse.value = 0.75 + 0.55 * Math.sin(ctx.nowSec * 45);
     const flashes = frame.flashes || [];
     let flUsed = 0;
+    let smCanUsed = 0;
+    let heUsed = 0;
+    const maxSmokeCans = MAX_SMOKES + MAX_FLASH_CANISTERS;
     for (let i = 0; i < flashes.length; i++) {
       const fl = flashes[i];
       if (!isVisibleInView(fl.x, fl.y, fl.team)) continue;
       const isSmokeCan = fl.kind === 'smoke';
+      const isHeCan = fl.kind === 'he';
       if (fl.popped) {
-        if (ctx.newTick && !isSmokeCan) flashBurst(fl.x, fl.y);
+        if (ctx.newTick && !isSmokeCan && !isHeCan) flashBurst(fl.x, fl.y);
         continue;
       }
-      if (flUsed >= MAX_FLASH_CANISTERS) continue;
-      const slot = flashCanPool[flUsed++];
       const phase = ctx.nowSec * 12 + (fl.id ?? i) * 2.1;
-      const canH = 0.22 + Math.abs(Math.sin(phase * 0.65)) * (isSmokeCan ? 0.52 : 0.65);
-      slot.group.visible = true;
-      slot.group.position.set(fl.x, canH, fl.y);
-      slot.group.rotation.set(phase, phase * 0.7, phase * 0.5);
-      const sp = 0.75 + 0.45 * Math.sin(ctx.nowSec * 45);
-      slot.spark.scale.set(sp, sp, sp);
-      slot.spark.material = isSmokeCan ? smokeSparkMat : flashSparkMat;
-      slot.band.material = isSmokeCan ? smokeBandMat : flashBandMat;
-      if (isSmokeCan && ctx.newTick) {
-        dust(fl.x, canH, fl.y, 0, 0.35, 1, C.concreteDust, 0.35, 0.28, 0.18, 0.65, 0.7, 0.03);
+      const canH = 0.22 + Math.abs(Math.sin(phase * 0.65)) * (isSmokeCan ? 0.52 : (isHeCan ? 0.48 : 0.65));
+      if (isSmokeCan) {
+        if (smCanUsed < MAX_FLASH_CANISTERS) {
+          _magDummy.position.set(fl.x, canH, fl.y);
+          _magDummy.rotation.set(phase, phase * 0.7, phase * 0.5);
+          _magDummy.scale.setScalar(1);
+          _magDummy.updateMatrix();
+          smokeCanInst.setMatrixAt(smCanUsed++, _magDummy.matrix);
+        }
+        if (ctx.newTick) {
+          dust(fl.x, canH, fl.y, 0, 0.35, 1, C.concreteDust, 0.35, 0.28, 0.18, 0.65, 0.7, 0.03);
+        }
+      } else if (isHeCan) {
+        if (heUsed < MAX_FLASH_CANISTERS) {
+          _magDummy.position.set(fl.x, canH, fl.y);
+          _magDummy.rotation.set(phase, phase * 0.7, phase * 0.5);
+          _magDummy.scale.setScalar(1);
+          _magDummy.updateMatrix();
+          heCanInst.setMatrixAt(heUsed++, _magDummy.matrix);
+        }
+      } else if (flUsed < MAX_FLASH_CANISTERS) {
+        _magDummy.position.set(fl.x, canH, fl.y);
+        _magDummy.rotation.set(phase, phase * 0.7, phase * 0.5);
+        _magDummy.scale.setScalar(1);
+        _magDummy.updateMatrix();
+        flashCanInst.setMatrixAt(flUsed++, _magDummy.matrix);
       }
     }
-    for (let i = flUsed; i < MAX_FLASH_CANISTERS; i++) flashCanPool[i].group.visible = false;
+    const activeSmokes = frame.smokes || [];
+    const nSmCan = Math.min(activeSmokes.length, MAX_SMOKES);
+    for (let i = 0; i < nSmCan && smCanUsed < maxSmokeCans; i++) {
+      const sm = activeSmokes[i];
+      if (!isVisibleInView(sm.x, sm.y, -1)) continue;
+      const ttl = sm.ttl ?? 140;
+      const sc = clamp(ttl / 10, 0, 1);
+      if (sc <= 0.001) continue;
+      const seed = hash01(sm.x * 3.1 + sm.y * 7.7);
+      const ageSec = Math.max(0, (SMOKE_TTL_TICKS - ttl) / TICKS_PER_SEC);
+      const baseYaw = seed * Math.PI * 2 + Math.exp(-ageSec * 2.4) * 1.8 * (seed > 0.5 ? 1 : -1);
+      const rx = ttl > 20 ? Math.sin(now * 28 + seed * 19) * 0.045 : 0;
+      const offX = (seed - 0.5) * 0.65;
+      const offZ = 0.52;
+      const canScale = sc * 1.25;
+      _magDummy.position.set(sm.x + offX, 0.105 * canScale, sm.y + offZ);
+      _magDummy.rotation.set(rx, baseYaw, Math.PI * 0.5);
+      _magDummy.scale.setScalar(canScale);
+      _magDummy.updateMatrix();
+      smokeCanInst.setMatrixAt(smCanUsed++, _magDummy.matrix);
+    }
+    flashCanInst.count = flUsed;
+    flashCanInst.visible = flUsed > 0;
+    if (flUsed > 0) flashCanInst.instanceMatrix.needsUpdate = true;
+    smokeCanInst.count = smCanUsed;
+    smokeCanInst.visible = smCanUsed > 0;
+    if (smCanUsed > 0) smokeCanInst.instanceMatrix.needsUpdate = true;
+    heCanInst.count = heUsed;
+    heCanInst.visible = heUsed > 0;
+    if (heUsed > 0) heCanInst.instanceMatrix.needsUpdate = true;
 
     // ---- Per-agent transitions (frame data, so scrub playback gets them too) ----
     for (let i = 0; i < nAgents; i++) {
@@ -1526,6 +2357,7 @@ export function createVfx(deps) {
       if (id < 0 || id >= 32) continue;
       const alive = ag.alive && !ag.downed ? 1 : 0;
       const blind = ag.blind_ticks || 0;
+      const reloading = (Boolean(ag.reloading) || (ag.reload_frac ?? ag.reload_prog ?? 0) > 0.01) ? 1 : 0;
       if (ctx.newTick && smallStep && step > 0) {
         if (prevAlive[id] === 1 && alive === 0 && isVisibleInView(ag.x, ag.y, ag.team)) {
           ring(ag.x, 0.1, ag.y, ag.team === 1 ? C.blue : C.red, 1.5, 0.9, 0.35, 2.3, 0.45, 0.07, 0);
@@ -1534,10 +2366,19 @@ export function createVfx(deps) {
         if (prevBlind[id] === 0 && blind > 0 && alive && isVisibleInView(ag.x, ag.y, ag.team)) {
           emit(layerAdd, K_STAR, ag.x, 1.5, ag.y, 0, 0, 0, 0.3, C.white, HDR.spark, 1, 0.15, 0.6, 0, 0, Math.random(), 2.0, 4, 0);
         }
+        if ((ag.weapon === 1 || ag.weapon === 2) && reloading === 1 && prevReload[id] === 0 && alive && isVisibleInView(ag.x, ag.y, ag.team)) {
+          spawnSpentMag(ag.x, ag.y, ag.aim || 0);
+        }
       }
       prevAlive[id] = alive;
       prevBlind[id] = blind;
+      prevReload[id] = reloading;
     }
+
+    // ---- Spent magazine, shotgun hull & door-breach plank physics (zero allocs, 0 DC idle) ----
+    stepDebrisPool(magState, MAX_MAGS, spentMagInst, dt, 0.04, 14, 0.32, 0, 0.8);
+    stepDebrisPool(hullState, MAX_HULLS, shotgunHullInst, dt, 0.032, 15, 0.38, Math.PI * 0.5, 0.7);
+    stepDebrisPool(plankState, MAX_PLANKS, doorPlankInst, dt, 0.032, 16, 0.34, 0, 0.9);
 
     // ---- Bomb drama ----
     const armed = frame.armed_site === 1 ? 1 : frame.armed_site === 2 ? 2 : frame.site_a_armed ? 1 : frame.site_b_armed ? 2 : 0;
@@ -1609,7 +2450,7 @@ export function createVfx(deps) {
       _q0.setFromUnitVectors(_xAxis, _v0);
       slot.beam.quaternion.copy(_q0);
       slot.beam.scale.set(len, 0.85 + 0.35 * pulse, 0.85 + 0.35 * pulse);
-      slot.mat.color.copy(healColor).multiplyScalar(0.6 * pulse);
+      slot.uColor.value.copy(healColor).multiplyScalar(0.6 * pulse);
       slot.beam.visible = true;
       slot.ring.position.set(target.x, 0.06, target.y);
       slot.ring.scale.set(1.0 + 0.14 * pulse, 1.0 + 0.14 * pulse, 1);
@@ -1631,25 +2472,42 @@ export function createVfx(deps) {
     // ---- Weapon drops ----
     const drops = frame.drops || [];
     let dropUsed = 0;
+    const dropTagH = clamp(16 * uPx.value, 0.62, 1.25);
+    const dropTagW = dropTagH * 2.0;
     for (let i = 0; i < drops.length && dropUsed < MAX_DROPS; i++) {
       const dr = drops[i];
       // team -1 never matches the honest team, so honest views only show drops in sight
       if (!isVisibleInView(dr.x, dr.y, -1)) continue;
-      const slot = dropPool[dropUsed++];
+      const dIdx = dropUsed++;
+      const slot = dropPool[dIdx];
       const wIdx = (dr.weapon === 0 || dr.weapon === 2) ? dr.weapon : 1;
       const pulse = 0.55 + 0.45 * Math.sin(ctx.nowSec * 5.0 + (dr.id ?? i) * 1.3);
       slot.root.visible = true;
       slot.root.position.set(dr.x, 0, dr.y);
-      slot.ringMat.opacity = 0.3 + 0.3 * pulse;
-      slot.ring.scale.set(0.95 + 0.1 * pulse, 0.95 + 0.1 * pulse, 1);
-      slot.wHolder.position.y = 0.36 + 0.08 * Math.sin(ctx.nowSec * 3.8 + i);
-      slot.wHolder.rotation.y = ctx.nowSec * 1.4 + i;
+      const cScale = 0.96 + 0.07 * pulse;
+      _magDummy.position.set(dr.x, 0.055, dr.y);
+      _magDummy.rotation.set(0, -ctx.nowSec * 0.35 + i * 0.7, 0);
+      _magDummy.scale.set(cScale, 1, cScale);
+      _magDummy.updateMatrix();
+      dropCradleInst.setMatrixAt(dIdx, _magDummy.matrix);
+      _col.setHex(DROP_CLASS_HEX[wIdx]).multiplyScalar(0.76 + 0.32 * pulse);
+      dropCradleInst.setColorAt(dIdx, _col);
+      slot.wHolder.position.y = 0.24 + 0.04 * Math.sin(ctx.nowSec * 3.2 + i);
+      slot.wHolder.rotation.y = ctx.nowSec * 0.85 + i;
+      slot.wHolder.rotation.x = 0.09 * Math.sin(ctx.nowSec * 2.1 + i);
       slot.meshes[0].visible = wIdx === 0;
       slot.meshes[1].visible = wIdx === 1;
       slot.meshes[2].visible = wIdx === 2;
       slot.tagMat.map = dropTagTex[wIdx];
+      slot.tag.scale.set(dropTagW, dropTagH, 1);
     }
     for (let i = dropUsed; i < MAX_DROPS; i++) dropPool[i].root.visible = false;
+    dropCradleInst.count = dropUsed;
+    dropCradleInst.visible = dropUsed > 0;
+    if (dropUsed > 0) {
+      dropCradleInst.instanceMatrix.needsUpdate = true;
+      dropCradleInst.instanceColor.needsUpdate = true;
+    }
 
     // ---- Belief ghosts (with overlap suppression) ----
     const ghosts = frame.ghosts || [];
@@ -1700,11 +2558,10 @@ export function createVfx(deps) {
           const bob = 0.055 * Math.sin(ctx.nowSec * 3.5 + i);
           slot.edgeMat.color.setHex(hex);
           slot.edgeMat.opacity = (0.5 + 0.36 * conf) * pulse;
-          slot.coreMat.color.setHex(hex);
-          slot.coreMat.opacity = 0.14 * conf;
-          slot.torso.position.y = 0.65 + bob;
-          slot.core.position.y = 0.65 + bob;
-          slot.head.position.y = 1.22 + bob;
+          slot.coreU.uColor.value.setHex(hex);
+          slot.coreU.uOpacity.value = (0.28 + 0.22 * conf) * pulse;
+          slot.wire.position.y = bob;
+          slot.core.position.y = bob;
           slot.hexRing.visible = true;
           slot.bracket.visible = false;
           slot.hexRingMat.color.setHex(hex);
@@ -1715,11 +2572,10 @@ export function createVfx(deps) {
           const hex = isBlueTarget ? PALETTE.teamBlueEdge : PALETTE.teamRedEdge;
           slot.edgeMat.color.setHex(hex);
           slot.edgeMat.opacity = 0.38 * conf;
-          slot.coreMat.color.setHex(hex);
-          slot.coreMat.opacity = 0.08 * conf;
-          slot.torso.position.y = 0.65;
-          slot.core.position.y = 0.65;
-          slot.head.position.y = 1.22;
+          slot.coreU.uColor.value.setHex(hex);
+          slot.coreU.uOpacity.value = 0.18 * conf;
+          slot.wire.position.y = 0;
+          slot.core.position.y = 0;
           slot.hexRing.visible = false;
           slot.bracket.visible = true;
           slot.bracketMat.color.setHex(hex);
@@ -1733,50 +2589,173 @@ export function createVfx(deps) {
           const g = slot.tagCtx;
           const strong = hexCss(isBlueTarget ? PALETTE.teamBlue : PALETTE.teamRed);
           const soft = hexCss(isBlueTarget ? PALETTE.teamBlueEdge : PALETTE.teamRedEdge);
-          g.clearRect(0, 0, 128, 36);
-          traceRoundedRect(g, 8, 4, 112, 28, 4);
-          g.fillStyle = isJepa ? 'rgba(11, 12, 15, 0.88)' : 'rgba(11, 12, 15, 0.72)';
+          g.clearRect(0, 0, 128, 64);
+          traceRoundedRect(g, 6, 14, 116, 36, 6);
+          g.fillStyle = isJepa ? 'rgba(11, 12, 15, 0.90)' : 'rgba(11, 12, 15, 0.74)';
           g.fill();
           g.globalAlpha = isJepa ? 1 : 0.65;
           g.strokeStyle = isJepa ? strong : soft;
-          g.lineWidth = 1.6;
+          g.lineWidth = 2.0;
           g.stroke();
           g.globalAlpha = 1;
           g.fillStyle = soft;
-          g.font = '800 15px ui-monospace, Menlo, monospace';
+          g.font = '800 16px ui-monospace, Menlo, monospace';
           g.textAlign = 'center';
           g.textBaseline = 'middle';
-          g.fillText(`${srcTag} ${pct}%`, 64, 19);
+          g.fillText(`${srcTag} ${pct}%`, 64, 33);
           slot.tagTex.needsUpdate = true;
         }
       }
     }
     for (let i = ghostUsed; i < MAX_GHOSTS; i++) ghostPool[i].root.visible = false;
 
-    // ---- Radio bubbles (team-encrypted in honest views) ----
-    let radioUsed = 0;
-    const radioCallouts = frame.radio_callouts;
-    if (ctx.showRadio && Array.isArray(radioCallouts) && radioCallouts.length > 0) {
-      const allowed = ctx.humanActive ? 0 : (viewMode === 'blue' ? 1 : (viewMode === 'red' ? 0 : -1));
-      for (let i = 0; i < radioCallouts.length && radioUsed < MAX_RADIO_BUBBLES; i++) {
-        const c = radioCallouts[i];
-        if (!c || !(c.ttl > 0)) continue;
-        if (allowed >= 0 && c.team !== allowed) continue;
-        const aid = c.agent_id;
-        const ag = (aid >= 0 && aid < 32) ? ctx.agentById[aid] : null;
-        if (!ag || !ag.alive || ag.downed) continue;
-        if (!isVisibleInView(ag.x, ag.y, ag.team)) continue;
-        const slot = radioBubblePool[radioUsed++];
-        const label = (c.label !== undefined && c.label !== null && String(c.label).trim())
-          ? String(c.label).trim()
-          : (`C${c.code ?? 0}`);
-        redrawRadioBubble(slot, c.team || 0, label, Boolean(c.emergent));
-        slot.sprite.position.set(ag.x, deps.getBubbleBaseY(aid) + 1.25, ag.y);
-        slot.mat.opacity = clamp(c.ttl / 8, 0, 1);
-        slot.sprite.visible = true;
+    // ---- Unified Operator Nameplates + Radio Status Tags (strictly Honest-View gated) ----
+    const showNameplates = ctx.showNameplates !== false;
+    const showRadio = ctx.showRadio !== false;
+    let plateUsed = 0;
+    let leaderSegs = 0;
+    if (showNameplates || showRadio) {
+      const plates = buildVisibleNameplates({
+        agents: ctx.agents || [],
+        radioCallouts: frame.radio_callouts || [],
+        killEntries: ctx.killEntries || [],
+        deadMarkers: ctx.deadMarkers || null,
+        currentTick: tick,
+        teamSize: frame.team_size,
+        humanSeat: ctx.humanSeat ?? frame.human_seat ?? -1,
+        humanAgentId: ctx.humanAgentId ?? -1,
+        humanActive: Boolean(ctx.humanActive),
+        viewMode,
+        isVisibleInView,
+        registry: ctx.callsignRegistry || null,
+        showNameplates,
+        showRadio,
+        pulsedAgents: ctx.pulsedAgents || null,
+      });
+
+      const tier = resolveLabelTier(1 / Math.max(1e-4, uPx.value));
+      activeLabelTier = tier;
+      const labelled = [];
+      for (let i = 0; i < plates.length; i++) {
+        const label = planQuietLabel(plates[i], tier);
+        if (label.visible && label.alpha > 0.005) labelled.push({ plate: plates[i], label });
+      }
+      const nPlates = Math.min(labelled.length, MAX_NAMEPLATES);
+      if (nPlates > 0) {
+        // Screen-consistent zoom-damped world scale matching existing 2.5D overlays
+        const zBoost = Math.pow(clamp(ctx.camZoom || 1, 0.85, 4.0), 0.12);
+        const bh = clamp(24 * uPx.value * zBoost, 0.48, 2.25);
+        const bw = bh * (NAMEPLATE_CANVAS_W / NAMEPLATE_CANVAS_H);
+        const pillHWorld = bh * (46 / NAMEPLATE_CANVAS_H);
+
+        // Keep-out obstacles for visible living operator bodies + Site A/B chips
+        // so nudged plates never cover operators or bomb-site badges
+        const obstacles = [];
+        const opsList = ctx.agents || [];
+        for (let i = 0; i < opsList.length; i++) {
+          const ag = opsList[i];
+          if (!ag || !ag.alive || ag.downed) continue;
+          if (!isVisibleInView(ag.x, ag.y, ag.team)) continue;
+          const bodySy = 0.88 * RADIO_COS_PITCH - ag.y * RADIO_SIN_PITCH;
+          obstacles.push({
+            x: ag.x,
+            y: bodySy,
+            halfW: Math.max(0.75, 11 * uPx.value),
+            halfH: Math.max(0.78 * RADIO_COS_PITCH, 13 * uPx.value),
+          });
+        }
+        const siteChips = [frame.site_a, frame.site_b];
+        for (let i = 0; i < siteChips.length; i++) {
+          const sc = siteChips[i];
+          if (!Array.isArray(sc) || sc.length < 2) continue;
+          obstacles.push({
+            x: sc[0],
+            y: 2.95 * RADIO_COS_PITCH - sc[1] * RADIO_SIN_PITCH,
+            halfW: Math.max(1.25, 15 * uPx.value),
+            halfH: Math.max(0.72, 11 * uPx.value),
+          });
+        }
+
+        const layoutInputs = new Array(nPlates);
+        const anchorYWorlds = new Float32Array(nPlates);
+        for (let i = 0; i < nPlates; i++) {
+          const { plate, label } = labelled[i];
+          const slot = nameplatePool[i];
+          // Measure tight label width without painting so nudged plates never thrash texture uploads
+          const contentFrac = measureNameplateWidthPx(slot.ctx, label, tier) / NAMEPLATE_CANVAS_W;
+          const pillWWorld = bw * contentFrac;
+          const isHumanCaller = Boolean(ctx.humanActive && plate.isHuman && plate.kind === 'living');
+          let baseY;
+          if (plate.kind === 'dead') {
+            baseY = 0.72 + (12 * uPx.value + pillHWorld * 0.5) / RADIO_COS_PITCH;
+          } else {
+            baseY = deps.getBubbleBaseY(plate.agentId) + ((18 + (isHumanCaller ? 22 : 0)) * uPx.value + pillHWorld * 0.52) / RADIO_COS_PITCH;
+          }
+          anchorYWorlds[i] = baseY;
+          const anchorSy = baseY * RADIO_COS_PITCH - plate.y * RADIO_SIN_PITCH;
+          layoutInputs[i] = {
+            id: `${plate.kind}:${plate.id}`,
+            anchorX: plate.x,
+            anchorY: anchorSy,
+            width: pillWWorld,
+            height: bh * ((label.text && label.statusText ? 54 : 30) / NAMEPLATE_CANVAS_H),
+            priority: plate.priority,
+          };
+        }
+
+        const hasBounds = Number.isFinite(ctx.camHalfW) && Number.isFinite(ctx.camHalfH) && ctx.camHalfW > 0 && ctx.camHalfH > 0;
+        const padMargin = Math.max(0.4, 8 * uPx.value);
+        const placed = resolveNameplateLayout(layoutInputs, {
+          upDir: 1,
+          padX: Math.max(0.28, 5 * uPx.value),
+          padY: Math.max(0.20, 4 * uPx.value),
+          minX: hasBounds ? (ctx.camTargetX - ctx.camHalfW + padMargin) : -Infinity,
+          maxX: hasBounds ? (ctx.camTargetX + ctx.camHalfW - padMargin) : Infinity,
+          minY: hasBounds ? (-ctx.camTargetZ * RADIO_SIN_PITCH - ctx.camHalfH + padMargin) : -Infinity,
+          maxY: hasBounds ? (-ctx.camTargetZ * RADIO_SIN_PITCH + ctx.camHalfH - padMargin) : Infinity,
+          obstacles,
+        });
+
+        for (let i = 0; i < nPlates; i++) {
+          const { plate, label } = labelled[i];
+          const slot = nameplatePool[i];
+          const pos = placed[i];
+          const pulsed = plate.pulseStrength > 0.02;
+          redrawNameplate(slot, plate, pulsed, label, tier);
+
+          const pulseMul = pulsed
+            ? (1.0 + 0.12 * plate.pulseStrength * (0.58 + 0.42 * Math.sin(ctx.nowSec * 14)))
+            : 1.0;
+          const worldY = (pos.y + plate.y * RADIO_SIN_PITCH) / RADIO_COS_PITCH;
+          slot.sprite.scale.set(bw * pulseMul, bh * pulseMul, 1);
+          slot.sprite.position.set(pos.x, worldY, plate.y);
+          slot.mat.opacity = clamp(label.alpha, 0, 1);
+          slot.sprite.renderOrder = pulsed ? 42 : (plate.kind === 'dead' ? 34 : 36);
+          slot.sprite.visible = true;
+          plateUsed++;
+
+          if (pos.nudged) {
+            const o6 = leaderSegs * 6;
+            leaderPosArr[o6] = pos.x;
+            leaderPosArr[o6 + 1] = worldY - (pillHWorld * 0.48) / RADIO_COS_PITCH;
+            leaderPosArr[o6 + 2] = plate.y;
+            leaderPosArr[o6 + 3] = plate.x;
+            leaderPosArr[o6 + 4] = anchorYWorlds[i] - (pillHWorld * 0.48) / RADIO_COS_PITCH;
+            leaderPosArr[o6 + 5] = plate.y;
+            leaderSegs++;
+          }
+        }
       }
     }
-    for (let i = radioUsed; i < MAX_RADIO_BUBBLES; i++) radioBubblePool[i].sprite.visible = false;
+    activeNameplateCount = plateUsed;
+    for (let i = plateUsed; i < MAX_NAMEPLATES; i++) nameplatePool[i].sprite.visible = false;
+    if (leaderSegs > 0) {
+      leaderGeom.setDrawRange(0, leaderSegs * 2);
+      leaderPosAttr.needsUpdate = true;
+      leaderLines.visible = true;
+    } else {
+      leaderLines.visible = false;
+    }
 
     // ---- Sound rings (top 6 by ttl) and tactical pings ----
     let fRingUsed = 0;
@@ -1804,7 +2783,7 @@ export function createVfx(deps) {
     for (let j = 0; j < topCount && fRingUsed < MAX_FRAME_RINGS; j++) {
       const snd = sounds[topSoundIdx[j]];
       const slot = frameRingPool[fRingUsed++];
-      const lifeFrac = clamp((snd.ttl || 1) / 14, 0, 1);
+      const lifeFrac = clamp((snd.ttl || 1) / (snd.kind === 12 ? 16 : 14), 0, 1);
       const curR = soundVisualRadius(snd.r || 4.0) * (0.28 + (1 - lifeFrac) * 0.72);
       slot.mat.color.setHex(SOUND_HEX[snd.kind] ?? SOUND_HEX[0]);
       slot.mat.opacity = Math.pow(lifeFrac, 1.4) * 0.4;
@@ -1844,10 +2823,17 @@ export function createVfx(deps) {
   }
 
   function dispose() {
+    spentMagInst.dispose();
+    shotgunHullInst.dispose();
+    doorPlankInst.dispose();
+    flashCanInst.dispose();
+    smokeCanInst.dispose();
+    heCanInst.dispose();
+    dropCradleInst.dispose();
     for (let i = 0; i < geoms.length; i++) geoms[i].dispose();
     for (let i = 0; i < mats.length; i++) mats[i].dispose();
     for (let i = 0; i < texs.length; i++) texs[i].dispose();
   }
 
-  return { update, onEvent, requestClear, dispose };
+  return { update, onEvent, requestClear, dispose, getNameplateCount: () => activeNameplateCount, getLabelTier: () => activeLabelTier };
 }

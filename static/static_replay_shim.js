@@ -106,6 +106,9 @@
           initMap: currentInitMap(),
           mapVersionBase: player.shimMapVersionBase,
           origInitMapVersion: player.origInitMapVersion,
+          schemaVersion: player.battle.schema_version || 1,
+          commentary: player.battle.commentary || null,
+          battleId: m && m.file ? String(m.file) : `battle_${player.pos}`,
         },
       })
     );
@@ -127,7 +130,10 @@
     const bundle = await loadJson(`battles/${meta.file}`);
     player.shimMapVersionBase += 100;
     player.origInitMapVersion = Number(bundle.init_map && bundle.init_map.map_version) || 0;
-    player.battle = { ...bundle, meta };
+    // Backward-compatible with unversioned v1 bundles (victim-only events) and v2+ shooter-aware bundles.
+    const schemaVersion =
+      Number(bundle.schema_version) || Number(player.manifest && player.manifest.schema_version) || 1;
+    player.battle = { ...bundle, schema_version: schemaVersion, meta };
     player.idx = 0;
     updateBanner();
   }

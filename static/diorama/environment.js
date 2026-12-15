@@ -16,17 +16,17 @@
  * clearStaticMapMeshes(), syncDoors() on breaches and update() / updateSite() per frame.
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, SUN_DIR, HDR, setOverlay, makeRng } from './common.js?v=9';
+import { PALETTE, SUN_DIR, HDR, setOverlay, makeRng } from './common.js?v=10';
 import {
   TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR, THIN_H, LOW_H, WALL_H,
   buildTileField, makeSunSampler, shadowTintFor, bakeFloor, createFloorDetailMaps,
   valueNoiseCanvas, cssHex,
-} from './env_bake.js?v=9';
+} from './env_bake.js?v=10';
 import {
   GeoBuilder, buildWallGeometry, doorIsHorizontal,
   createBoardConcreteTexture, createPlainConcreteTexture, createPlywoodTexture, createDoorLeafTexture,
-  createThinCoverGeometry, createJerseyGeometry, createCrateStackGeometry,
-} from './env_walls.js?v=9';
+  createDoorLeafGeometry, createThinCoverGeometry, createJerseyGeometry, createCrateStackGeometry,
+} from './env_walls.js?v=10';
 
 const POLICY_HZ = 20;
 const FRAME_W = 1.6; // flat engraved rim around the map
@@ -34,8 +34,295 @@ const FRAME_BEVEL = 0.32;
 const PLINTH_H = 1.5;
 const ARC_SEGMENTS = 48;
 
+const _tmpM4 = new THREE.Matrix4();
+const _tmpQ = new THREE.Quaternion();
+const _tmpE = new THREE.Euler();
+const _tmpP = new THREE.Vector3();
+const _tmpS = new THREE.Vector3();
+const _tmpCol = new THREE.Color();
+const _upAxis = new THREE.Vector3(0, 1, 0);
+
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+/** Merge primitive parts into one indexed BufferGeometry with position, normal, color and glow. */
+function bakeSiteProp(parts) {
+  let n = 0;
+  let ni = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    _tmpE.set(p.rx || 0, p.ry || 0, p.rz || 0);
+    _tmpQ.setFromEuler(_tmpE);
+    _tmpP.set(p.px || 0, p.py || 0, p.pz || 0);
+    _tmpS.set(p.sx ?? 1, p.sy ?? 1, p.sz ?? 1);
+    _tmpM4.compose(_tmpP, _tmpQ, _tmpS);
+    p.g.applyMatrix4(_tmpM4);
+    const pa = p.g.attributes.position;
+    const ia = p.g.index;
+    n += pa.count;
+    ni += ia ? ia.count : pa.count;
+  }
+  const index = n > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+  const pos = new Float32Array(n * 3);
+  const nor = new Float32Array(n * 3);
+  const col = new Float32Array(n * 3);
+  const glow = new Float32Array(n);
+  let o = 0;
+  let io = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const { g, hex, glow: gl = 0 } = parts[i];
+    const pa = g.attributes.position;
+    const na = g.attributes.normal;
+    _tmpCol.setHex(hex);
+    for (let v = 0; v < pa.count; v++) {
+      const vo = (o + v) * 3;
+      pos[vo] = pa.getX(v);
+      pos[vo + 1] = pa.getY(v);
+      pos[vo + 2] = pa.getZ(v);
+      nor[vo] = na.getX(v);
+      nor[vo + 1] = na.getY(v);
+      nor[vo + 2] = na.getZ(v);
+      col[vo] = _tmpCol.r;
+      col[vo + 1] = _tmpCol.g;
+      col[vo + 2] = _tmpCol.b;
+      glow[o + v] = gl;
+    }
+    const ia = g.index;
+    const nIdx = ia ? ia.count : pa.count;
+    for (let k = 0; k < nIdx; k++) index[io + k] = o + (ia ? ia.getX(k) : k);
+    io += nIdx;
+    o += pa.count;
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setIndex(new THREE.BufferAttribute(index, 1));
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  out.setAttribute('glow', new THREE.BufferAttribute(glow, 1));
+  out.computeBoundingSphere();
+  return out;
+}
+
+function pushPropTube(parts, ax, ay, az, bx, by, bz, rTop, rBot, hex, radialSegs = 5, openEnded = false) {
+  _tmpP.set(bx - ax, by - ay, bz - az);
+  const len = _tmpP.length();
+  _tmpP.divideScalar(len || 1);
+  _tmpQ.setFromUnitVectors(_upAxis, _tmpP);
+  _tmpE.setFromQuaternion(_tmpQ);
+  parts.push({
+    g: new THREE.CylinderGeometry(rTop, rBot, len, radialSegs, 1, openEnded),
+    hex,
+    glow: 0,
+    px: (ax + bx) * 0.5,
+    py: (ay + by) * 0.5,
+    pz: (az + bz) * 0.5,
+    rx: _tmpE.x,
+    ry: _tmpE.y,
+    rz: _tmpE.z,
+  });
+}
+
+export function buildC4PropGeometry() {
+  const parts = [
+    // Ballistic carrying tray, side rails & front carry bail.
+    { g: new THREE.BoxGeometry(0.56, 0.05, 0.40), hex: 0x262a31, py: 0.025 },
+    { g: new THREE.BoxGeometry(0.036, 0.048, 0.40), hex: 0x1c2026, px: -0.265, py: 0.056 },
+    { g: new THREE.BoxGeometry(0.036, 0.048, 0.40), hex: 0x1c2026, px: 0.265, py: 0.056 },
+    { g: new THREE.BoxGeometry(0.24, 0.018, 0.018), hex: 0x525b68, py: 0.036, pz: 0.224 },
+    { g: new THREE.BoxGeometry(0.018, 0.018, 0.030), hex: 0x525b68, px: -0.111, py: 0.036, pz: 0.212 },
+    { g: new THREE.BoxGeometry(0.018, 0.018, 0.030), hex: 0x525b68, px: 0.111, py: 0.036, pz: 0.212 },
+    // Two strapped olive-drab C4 explosive bricks.
+    { g: new THREE.BoxGeometry(0.22, 0.11, 0.32), hex: 0x5c644b, px: -0.125, py: 0.105 },
+    { g: new THREE.BoxGeometry(0.22, 0.11, 0.32), hex: 0x5c644b, px: 0.125, py: 0.105 },
+    // Two taut dark-grey retaining straps.
+    { g: new THREE.BoxGeometry(0.50, 0.132, 0.042), hex: 0x1e2228, py: 0.106, pz: 0.095 },
+    { g: new THREE.BoxGeometry(0.50, 0.132, 0.042), hex: 0x1e2228, py: 0.106, pz: -0.095 },
+    // Angled metallic keypad housing, recessed dark LCD bezel, glowing status strip & key block.
+    { g: new THREE.BoxGeometry(0.26, 0.06, 0.20), hex: 0x464e59, px: -0.02, py: 0.186, pz: 0.015, rx: 0.24 },
+    { g: new THREE.BoxGeometry(0.19, 0.016, 0.076), hex: 0x14171c, px: -0.02, py: 0.222, pz: -0.026, rx: 0.24 },
+    { g: new THREE.BoxGeometry(0.16, 0.012, 0.042), hex: 0xffffff, glow: 0.55, px: -0.02, py: 0.228, pz: -0.024, rx: 0.24 },
+    { g: new THREE.BoxGeometry(0.18, 0.014, 0.058), hex: 0x262a31, px: -0.02, py: 0.206, pz: 0.048, rx: 0.24 },
+    // Ribbed side battery pack (dark cell + 2 steel retaining ribs).
+    { g: new THREE.BoxGeometry(0.092, 0.044, 0.125), hex: 0x303640, px: 0.185, py: 0.175, pz: 0.065 },
+    { g: new THREE.BoxGeometry(0.100, 0.048, 0.016), hex: 0x76808e, px: 0.185, py: 0.176, pz: 0.032 },
+    { g: new THREE.BoxGeometry(0.100, 0.048, 0.016), hex: 0x76808e, px: 0.185, py: 0.176, pz: 0.098 },
+    // Twin ribbed 5-seg steel collars seated into the brick tops for blasting-cap prongs.
+    { g: new THREE.CylinderGeometry(0.018, 0.022, 0.026, 5, 1, true), hex: 0x7c8694, px: -0.125, py: 0.171, pz: -0.105 },
+    { g: new THREE.CylinderGeometry(0.018, 0.022, 0.026, 5, 1, true), hex: 0x7c8694, px: 0.125, py: 0.171, pz: -0.105 },
+    // Whip antenna mount block.
+    { g: new THREE.BoxGeometry(0.05, 0.036, 0.05), hex: 0x262a31, px: -0.20, py: 0.175, pz: -0.12 },
+    // Prominent top domed status LED + turret collar (white vertex color tinted dynamically by uGlowCol).
+    { g: new THREE.CylinderGeometry(0.052, 0.06, 0.036, 6, 1, true), hex: 0x1e2228, px: 0.155, py: 0.178, pz: -0.085 },
+    { g: new THREE.SphereGeometry(0.052, 8, 3, 0, Math.PI * 2, 0, Math.PI * 0.5), hex: 0xffffff, glow: 1.0, px: 0.155, py: 0.195, pz: -0.085 },
+  ];
+  // Twin angled brass/copper blasting-cap prongs emerging from the collars.
+  pushPropTube(parts, -0.125, 0.174, -0.105, -0.104, 0.218, -0.112, 0.011, 0.013, 0xa87e48, 5, true);
+  pushPropTube(parts, 0.125, 0.174, -0.105, 0.104, 0.218, -0.112, 0.011, 0.013, 0xa87e48, 5, true);
+  // Color-coded arched detonator wire leads (dark crimson & khaki-yellow) into keypad housing.
+  pushPropTube(parts, -0.105, 0.214, -0.112, -0.095, 0.248, -0.096, 0.0085, 0.0085, 0x8e323a, 4, true);
+  pushPropTube(parts, -0.095, 0.248, -0.096, -0.082, 0.204, -0.072, 0.0085, 0.0085, 0x8e323a, 4, true);
+  pushPropTube(parts, 0.105, 0.214, -0.112, 0.082, 0.246, -0.096, 0.0085, 0.0085, 0x9c823c, 4, true);
+  pushPropTube(parts, 0.082, 0.246, -0.096, 0.056, 0.204, -0.072, 0.0085, 0.0085, 0x9c823c, 4, true);
+  // Short bent metallic whip antenna.
+  pushPropTube(parts, -0.20, 0.19, -0.12, -0.215, 0.34, -0.125, 0.009, 0.012, 0x6f7884, 5, true);
+  pushPropTube(parts, -0.215, 0.34, -0.125, -0.275, 0.44, -0.145, 0.005, 0.009, 0x6f7884, 5, false);
+  return bakeSiteProp(parts);
+}
+
+export function buildDefusePropGeometry() {
+  const parts = [
+    // Compact rugged CT blue-graphite relay case with muted CT-cyan accent trim & grip bar.
+    { g: new THREE.BoxGeometry(0.36, 0.12, 0.26), hex: 0x2b3a4a, py: 0.06 },
+    { g: new THREE.BoxGeometry(0.33, 0.03, 0.23), hex: 0x202c38, py: 0.135, pz: -0.005 },
+    { g: new THREE.BoxGeometry(0.03, 0.132, 0.27), hex: 0x2d8bb8, px: -0.185, py: 0.066 },
+    { g: new THREE.BoxGeometry(0.03, 0.132, 0.27), hex: 0x2d8bb8, px: 0.185, py: 0.066 },
+    { g: new THREE.BoxGeometry(0.16, 0.024, 0.028), hex: 0x1d2228, py: 0.055, pz: 0.15 },
+    // Angled glowing cyan telemetry screen & housing bezel.
+    { g: new THREE.BoxGeometry(0.24, 0.028, 0.145), hex: 0x151c24, px: -0.025, py: 0.166, pz: -0.005, rx: 0.30 },
+    { g: new THREE.BoxGeometry(0.20, 0.012, 0.105), hex: 0xd8f3ff, glow: 0.85, px: -0.025, py: 0.181, pz: -0.003, rx: 0.30 },
+    // Blinking sync LED + collar.
+    { g: new THREE.CylinderGeometry(0.034, 0.04, 0.022, 6, 1, true), hex: 0x151c24, px: 0.125, py: 0.16, pz: -0.06 },
+    { g: new THREE.SphereGeometry(0.034, 8, 3, 0, Math.PI * 2, 0, Math.PI * 0.5), hex: 0xffffff, glow: 1.0, px: 0.125, py: 0.17, pz: -0.06 },
+    // Top toggle-switch bank (base + 2 brushed-steel toggle levers).
+    { g: new THREE.BoxGeometry(0.056, 0.016, 0.068), hex: 0x5c6674, px: 0.12, py: 0.156, pz: 0.045 },
+    { g: new THREE.BoxGeometry(0.010, 0.026, 0.010), hex: 0x8c96a4, px: 0.12, py: 0.172, pz: 0.030, rx: -0.25 },
+    { g: new THREE.BoxGeometry(0.010, 0.026, 0.010), hex: 0x8c96a4, px: 0.12, py: 0.172, pz: 0.060, rx: 0.22 },
+    // Stubby telemetry antenna + collar on rear-left deck.
+    { g: new THREE.CylinderGeometry(0.014, 0.018, 0.022, 5, 1, true), hex: 0x3b4450, px: -0.145, py: 0.160, pz: -0.10 },
+    { g: new THREE.CylinderGeometry(0.007, 0.011, 0.115, 5, 1, false), hex: 0x7c8694, px: -0.145, py: 0.224, pz: -0.10 },
+    // Relay-case side cable grommet collar.
+    { g: new THREE.CylinderGeometry(0.022, 0.028, 0.036, 5, 1, true), hex: 0x3b4450, px: 0.185, py: 0.098, pz: 0.032, rz: -Math.PI * 0.5 },
+    // Sculpted diagnostic pincer clamp around contact (0.585, 0.10, 0.105): body, twin jaws & top sync pin LED.
+    { g: new THREE.BoxGeometry(0.055, 0.04, 0.055), hex: 0x464e59, px: 0.585, py: 0.10, pz: 0.105 },
+    { g: new THREE.BoxGeometry(0.058, 0.014, 0.036), hex: 0x8c96a4, px: 0.624, py: 0.114, pz: 0.105, rz: -0.26 },
+    { g: new THREE.BoxGeometry(0.058, 0.014, 0.036), hex: 0x8c96a4, px: 0.624, py: 0.086, pz: 0.105, rz: 0.26 },
+    { g: new THREE.BoxGeometry(0.022, 0.012, 0.022), hex: 0xd8f3ff, glow: 0.75, px: 0.585, py: 0.125, pz: 0.105 },
+  ];
+  // Muted CT-cyan strain-relief sleeve entering rear of clamp.
+  pushPropTube(parts, 0.525, 0.125, 0.098, 0.562, 0.105, 0.105, 0.023, 0.018, 0x2d8bb8, 5, true);
+  // 2-segment dark jumper cable arching from the relay case toward the C4 satchel.
+  pushPropTube(parts, 0.18, 0.095, 0.03, 0.38, 0.215, 0.07, 0.017, 0.017, 0x1d2228, 5, false);
+  pushPropTube(parts, 0.38, 0.215, 0.07, 0.58, 0.105, 0.105, 0.017, 0.017, 0x1d2228, 5, false);
+  // Parallel CT-blue sense lead arching below the main black jumper cable.
+  pushPropTube(parts, 0.185, 0.082, 0.042, 0.38, 0.165, 0.082, 0.010, 0.010, 0x2d8bb8, 4, true);
+  pushPropTube(parts, 0.38, 0.165, 0.082, 0.562, 0.094, 0.105, 0.010, 0.010, 0x2d8bb8, 4, true);
+  return bakeSiteProp(parts);
+}
+
+/** Armored bomb-site relay pedestal built from y=0 with roll-cage struts and glowing LED fins. */
+export function buildBeaconBaseGeometry() {
+  const parts = [];
+  const octYaw = Math.PI / 8;
+
+  // 1. Chamfered octagonal gunmetal bolted plinth (r=0.44->0.39, h=0.10, open wall + top cap).
+  parts.push({
+    g: new THREE.CylinderGeometry(0.39, 0.44, 0.10, 8, 1, true),
+    hex: 0x3f4652, py: 0.05, ry: octYaw,
+  });
+  const plinthCap = new THREE.CircleGeometry(0.39, 8);
+  plinthCap.rotateX(-Math.PI / 2);
+  parts.push({ g: plinthCap, hex: 0x4b5362, py: 0.10, ry: octYaw });
+
+  // 8 outer perimeter steel anchor lugs seated flush around the octagonal plinth.
+  for (let k = 0; k < 8; k++) {
+    const ang = (k * Math.PI) / 4;
+    const lug = new THREE.BoxGeometry(0.088, 0.066, 0.084);
+    lug.rotateY(ang);
+    parts.push({
+      g: lug, hex: 0x5b6472,
+      px: Math.sin(ang) * 0.41, py: 0.033, pz: Math.cos(ang) * 0.41,
+    });
+  }
+
+  // 2. Stepped armored emitter collar (r=0.31->0.27, h=0.075) + sloped inner lens socket bevel ring.
+  parts.push({
+    g: new THREE.CylinderGeometry(0.27, 0.31, 0.075, 8, 1, true),
+    hex: 0x343a44, py: 0.1375, ry: octYaw,
+  });
+  parts.push({
+    g: new THREE.CylinderGeometry(0.212, 0.27, 0.018, 8, 1, true),
+    hex: 0x242a34, py: 0.184, ry: octYaw,
+  });
+
+  // 3. Four arched steel protective roll-cage guard struts on the diagonals meeting a top tie-ring.
+  const rBase = 0.305, yBase = 0.145;
+  const rMid = 0.258, yMid = 0.295;
+  const rTop = 0.140, yTop = 0.368;
+  for (let k = 0; k < 4; k++) {
+    const ang = Math.PI / 4 + (k * Math.PI) / 2;
+    const sx = Math.sin(ang), cz = Math.cos(ang);
+    pushPropTube(parts, sx * rBase, yBase, cz * rBase, sx * rMid, yMid, cz * rMid, 0.016, 0.019, 0x646e7c, 5, true);
+    pushPropTube(parts, sx * rMid, yMid, cz * rMid, sx * rTop, yTop, cz * rTop, 0.014, 0.016, 0x646e7c, 5, true);
+  }
+  // Slim octagonal top protective tie-ring (r=0.14, clears dome apex and keeps lens prominently visible).
+  const tieRing = new THREE.TorusGeometry(rTop, 0.015, 3, 8);
+  tieRing.rotateX(Math.PI / 2);
+  parts.push({ g: tieRing, hex: 0x646e7c, py: yTop });
+
+  // 4. Four angled side status indicator fin brackets with glowing LED chips (tinted by uGlowCol).
+  const finTilt = 0.42;
+  const finR = 0.325;
+  const finY = 0.125;
+  for (let k = 0; k < 4; k++) {
+    const ang = (k * Math.PI) / 2;
+    const px = Math.sin(ang) * finR;
+    const pz = Math.cos(ang) * finR;
+    const fin = new THREE.BoxGeometry(0.095, 0.034, 0.068);
+    fin.rotateX(finTilt);
+    fin.rotateY(ang);
+    parts.push({ g: fin, hex: 0x454d5a, px, py: finY, pz });
+
+    const led = new THREE.PlaneGeometry(0.066, 0.028);
+    led.rotateX(-Math.PI / 2);
+    led.translate(0, 0.019, 0);
+    led.rotateX(finTilt);
+    led.rotateY(ang);
+    parts.push({ g: led, hex: 0xffffff, glow: 0.9, px, py: finY, pz });
+  }
+
+  // 5. Two grounded armored power-conduit elbows with hex floor flanges at WNW/ENE (clear of C4 SE & Defuse SSW).
+  for (let side = -1; side <= 1; side += 2) {
+    const ang = side * 0.62 * Math.PI;
+    const sx = Math.sin(ang);
+    const cz = Math.cos(ang);
+    // Angled exit from plinth (r=0.42) + downward elbow into floor flange (r=0.54).
+    pushPropTube(parts, sx * 0.39, 0.074, cz * 0.39, sx * 0.51, 0.088, cz * 0.51, 0.024, 0.026, 0x454e5a, 5, true);
+    pushPropTube(parts, sx * 0.502, 0.092, cz * 0.502, sx * 0.54, 0.016, cz * 0.54, 0.024, 0.024, 0x454e5a, 5, true);
+    // Bolted 6-seg floor flange base + brushed-steel compression collar.
+    parts.push({
+      g: new THREE.CylinderGeometry(0.044, 0.052, 0.022, 6),
+      hex: 0x343a44, px: sx * 0.54, py: 0.011, pz: cz * 0.54, ry: ang,
+    });
+    parts.push({
+      g: new THREE.CylinderGeometry(0.030, 0.034, 0.016, 6, 1, true),
+      hex: 0x6c7686, px: sx * 0.54, py: 0.028, pz: cz * 0.54, ry: ang,
+    });
+  }
+
+  // 6. Twin asymmetric steel transponder antennas at NW/NE collar lugs (behind dome lens, zero south-camera occlusion).
+  for (let side = -1; side <= 1; side += 2) {
+    const ang = side * 0.78 * Math.PI;
+    const sx = Math.sin(ang);
+    const cz = Math.cos(ang);
+    const tipY = side < 0 ? 0.54 : 0.44;
+    const ax = sx * 0.31;
+    const az = cz * 0.31;
+    parts.push({
+      g: new THREE.BoxGeometry(0.044, 0.052, 0.044),
+      hex: 0x303640, px: ax, py: 0.126, pz: az, ry: ang,
+    });
+    pushPropTube(parts, ax, 0.15, az, ax, tipY, az, 0.0055, 0.011, 0x7e8896, 5, true);
+    if (side < 0) {
+      parts.push({
+        g: new THREE.SphereGeometry(0.018, 6, 3),
+        hex: 0xffffff, glow: 0.65, px: ax, py: tipY, pz: az,
+      });
+    }
+  }
+
+  return bakeSiteProp(parts);
 }
 
 export function createEnvironment(opts) {
@@ -142,7 +429,7 @@ export function createEnvironment(opts) {
     color: 0xffffff, map: plainTex, vertexColors: true, roughness: 0.9, metalness: 0.0,
   }));
   const doorMat = keep(new THREE.MeshStandardMaterial({
-    color: 0xffffff, map: doorTex, roughness: 0.7, metalness: 0.15,
+    color: 0xffffff, map: doorTex, vertexColors: true, roughness: 0.58, metalness: 0.28,
   }));
   const rimMat = keep(new THREE.MeshStandardMaterial({
     color: 0xffffff, vertexColors: true, roughness: 0.5, metalness: 0.35,
@@ -152,7 +439,7 @@ export function createEnvironment(opts) {
   const thinCoverGeom = keep(createThinCoverGeometry(THIN_H));
   const jerseyGeom = keep(createJerseyGeometry(LOW_H));
   const crateGeom = keep(createCrateStackGeometry(LOW_H));
-  const doorLeafGeom = keep(new THREE.BoxGeometry(0.8, WALL_H - 0.24, 0.1));
+  const doorLeafGeom = keep(createDoorLeafGeometry(WALL_H - 0.24));
 
   let floorDetail = null;
   if (highTier) {
@@ -173,6 +460,7 @@ export function createEnvironment(opts) {
   let perMap = []; // meshes/geometries/textures of the current map
   let doorInst = null;
   let doorRecords = [];
+  let lastEnvNowSec = -1;
   let curW = 64;
   let curH = 64;
   let lastBakeMs = 0;
@@ -204,6 +492,7 @@ export function createEnvironment(opts) {
     tableTex = null;
     doorInst = null;
     doorRecords = [];
+    lastEnvNowSec = -1;
   }
 
   function buildRimTexture(mapW, mapH, mapName = '') {
@@ -337,11 +626,11 @@ export function createEnvironment(opts) {
     const g = c.getContext('2d');
     const cx = (mapW * 0.5 + off) * ppm;
     const cy = (mapH * 0.5 + off) * ppm;
-    // Pool of light on the table top, falling off with distance.
-    const grad = g.createRadialGradient(cx, cy, mapW * 0.3 * ppm, cx, cy, size * 0.5);
-    grad.addColorStop(0, 'rgba(62,64,71,1)');
-    grad.addColorStop(0.3, cssHex(PALETTE.tableTop, 1));
-    grad.addColorStop(0.62, cssHex(PALETTE.tableTop, 0.55));
+    // Pool of studio light on the tactical war table, falling off smoothly into dark slate.
+    const grad = g.createRadialGradient(cx, cy, mapW * 0.28 * ppm, cx, cy, size * 0.5);
+    grad.addColorStop(0, 'rgba(72,78,90,1)');
+    grad.addColorStop(0.32, 'rgba(28,33,44,1)');
+    grad.addColorStop(0.62, cssHex(PALETTE.tableTop, 0.62));
     grad.addColorStop(1, cssHex(PALETTE.tableTop, 0));
     g.fillStyle = grad;
     g.fillRect(0, 0, size, size);
@@ -463,14 +752,41 @@ export function createEnvironment(opts) {
           }
         } else if (t === TILE_DOOR) {
           const horiz = doorIsHorizontal(tiles, w, h, tx, ty);
+          const baseYaw = horiz ? 0 : Math.PI / 2;
           _dummy.position.set(wx, (WALL_H - 0.24) * 0.5, wz);
-          _dummy.rotation.set(0, horiz ? 0 : Math.PI / 2, 0);
+          _dummy.rotation.order = 'XYZ';
+          _dummy.rotation.set(0, baseYaw, 0);
           _dummy.scale.set(1, 1, 1);
           _dummy.updateMatrix();
-          doorInst.setMatrixAt(iDoor, _dummy.matrix);
+          const mat4 = new THREE.Matrix4().copy(_dummy.matrix);
+          doorInst.setMatrixAt(iDoor, mat4);
+
+          const isOpen = (x, y) => x >= 0 && y >= 0 && x < w && y < h && tiles[y * w + x] === 0;
+          const openPos = horiz ? isOpen(tx, ty + 1) : isOpen(tx + 1, ty);
+          const openNeg = horiz ? isOpen(tx, ty - 1) : isOpen(tx - 1, ty);
+          let dir = ((tx + ty) & 1) ? 1 : -1;
+          if (openPos && !openNeg) dir = 1;
+          else if (openNeg && !openPos) dir = -1;
+          const nx = horiz ? 0 : dir;
+          const nz = horiz ? dir : 0;
+          const lx = horiz ? 1 : 0;
+          const lz = horiz ? 0 : 1;
+          const hash = ((((tx * 73856093) ^ (ty * 19349663)) >>> 0) % 100) / 100;
+          const breachYaw = baseYaw + dir * (0.28 + 0.22 * hash);
+          const breachLat = 0.14 * (hash - 0.5);
+          _dummy.position.set(wx + nx * 1.18 + lx * breachLat, 0.085, wz + nz * 1.18 + lz * breachLat);
+          _dummy.rotation.order = 'YXZ';
+          _dummy.rotation.set(dir * Math.PI * 0.5, breachYaw, 0);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          const breachMat4 = new THREE.Matrix4().copy(_dummy.matrix);
+          _dummy.rotation.order = 'XYZ';
+
           doorRecords.push({
             tileIdx: ty * w + tx, tx, ty, instIdx: iDoor, intact: true,
-            mat4: new THREE.Matrix4().copy(_dummy.matrix),
+            horiz, baseYaw,
+            animating: false, animT: 0, dir,
+            mat4, breachMat4, breachYaw, breachLat,
           });
           iDoor++;
         }
@@ -554,25 +870,39 @@ export function createEnvironment(opts) {
    * change. Never re-meshes walls or re-bakes the floor; jambs and lintels stay.
    * onBreach(tx, ty) is called for each door that just opened.
    */
-  function syncDoors(tiles, onBreach) {
+  function syncDoors(tiles, onBreach, animate = false) {
     if (!doorInst || !doorRecords.length) return;
     let changed = false;
     for (let i = 0; i < doorRecords.length; i++) {
       const rec = doorRecords[i];
       const shouldBeIntact = (tiles[rec.tileIdx] || 0) === TILE_DOOR;
-      if (shouldBeIntact === rec.intact) continue;
+      if (shouldBeIntact === rec.intact) {
+        if (!shouldBeIntact && !animate && rec.animating) {
+          rec.animating = false;
+          rec.animT = 0;
+          doorInst.setMatrixAt(rec.instIdx, rec.breachMat4);
+          changed = true;
+        }
+        continue;
+      }
       rec.intact = shouldBeIntact;
       if (shouldBeIntact) {
+        rec.animating = false;
+        rec.animT = 0;
         doorInst.setMatrixAt(rec.instIdx, rec.mat4);
+        changed = true;
       } else {
-        _dummy.position.set(rec.tx + 0.5, -10, rec.ty + 0.5);
-        _dummy.rotation.set(0, 0, 0);
-        _dummy.scale.set(0, 0, 0);
-        _dummy.updateMatrix();
-        doorInst.setMatrixAt(rec.instIdx, _dummy.matrix);
+        if (animate && !testMode) {
+          rec.animating = true;
+          rec.animT = 0;
+        } else {
+          rec.animating = false;
+          rec.animT = 0;
+          doorInst.setMatrixAt(rec.instIdx, rec.breachMat4);
+          changed = true;
+        }
         if (onBreach) onBreach(rec.tx, rec.ty);
       }
-      changed = true;
     }
     if (changed) doorInst.instanceMatrix.needsUpdate = true;
   }
@@ -583,23 +913,56 @@ export function createEnvironment(opts) {
   glowCanvas.height = 128;
   {
     const g = glowCanvas.getContext('2d');
-    const grad = g.createRadialGradient(64, 64, 2, 64, 64, 64);
-    grad.addColorStop(0, 'rgba(255,255,255,1)');
-    grad.addColorStop(0.25, 'rgba(255,255,255,0.45)');
-    grad.addColorStop(0.6, 'rgba(255,255,255,0.12)');
+    const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    grad.addColorStop(0, 'rgba(255,255,255,0.08)');
+    grad.addColorStop(0.14, 'rgba(255,255,255,0.08)');
+    grad.addColorStop(0.28, 'rgba(255,255,255,0.44)');
+    grad.addColorStop(0.54, 'rgba(255,255,255,0.24)');
     grad.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = grad;
     g.fillRect(0, 0, 128, 128);
   }
   const glowTex = keep(new THREE.CanvasTexture(glowCanvas));
   const sitePlaneGeom = keep(new THREE.PlaneGeometry(2, 2));
-  const siteRingGeom = keep(new THREE.RingGeometry(0.93, 1.0, 64));
-  const beaconBaseGeom = keep(new THREE.CylinderGeometry(0.3, 0.38, 0.16, 20));
-  const beaconLensGeom = keep(new THREE.SphereGeometry(0.21, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.5));
-  const beaconBeamGeom = keep(new THREE.CylinderGeometry(0.05, 0.3, 1, 16, 1, true));
-  const beaconBaseMat = keep(new THREE.MeshStandardMaterial({ color: 0x2b2e34, roughness: 0.45, metalness: 0.7 }));
+  const siteRingGeom = keep(new THREE.RingGeometry(0.82, 1.0, 64));
+  const beaconBaseGeom = keep(buildBeaconBaseGeometry());
+  const beaconLensGeom = keep(new THREE.SphereGeometry(0.20, 14, 7, 0, Math.PI * 2, 0, Math.PI * 0.5));
+  const beaconBeamGeom = keep(new THREE.CylinderGeometry(0.04, 0.17, 1, 16, 1, true));
+  const c4PropGeom = keep(buildC4PropGeometry());
+  const defusePropGeom = keep(buildDefusePropGeometry());
+  function makeSitePropMaterial() {
+    const uGlowCol = { value: new THREE.Color(0x000000) };
+    const mat = keep(new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.48, metalness: 0.25,
+    }));
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uGlowCol = uGlowCol;
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float glow;\nvarying float vGlow;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = glow;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uGlowCol;\nvarying float vGlow;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uGlowCol * vGlow;')
+        .replace(
+          '#include <lights_fragment_maps>',
+          [
+            '#include <lights_fragment_maps>',
+            '#ifndef USE_ENVMAP',
+            '  vec3 propRefl = reflect(-geometryViewDir, geometryNormal);',
+            '  vec3 propSky = mix(vec3(0.08, 0.08, 0.10), vec3(0.38, 0.48, 0.64), smoothstep(-0.35, 0.85, propRefl.y));',
+            '  propSky += vec3(0.72, 0.62, 0.48) * pow(saturate(dot(propRefl, normalize(vec3(-0.55, 0.72, 0.42)))), 10.0);',
+            '  radiance += propSky * (1.0 - 0.55 * roughnessFactor);',
+            '#endif',
+          ].join('\n')
+        );
+    };
+    mat.customProgramCacheKey = () => 'sitePropV1';
+    return { mat, uGlowCol };
+  }
   const cAmber = new THREE.Color(PALETTE.objective);
   const cHot = new THREE.Color(PALETTE.objectiveHot);
+  const cCrit = new THREE.Color(0xf43f5e);
+  const cDefuse = new THREE.Color(PALETTE.teamBlue);
 
   function createSite(label) {
     const group = new THREE.Group();
@@ -618,70 +981,99 @@ export function createEnvironment(opts) {
     const glowDisc = flat(sitePlaneGeom, glowMat, 0.03);
     const waveMat = additive({});
     const waveRing = flat(siteRingGeom, waveMat, 0.05);
+    waveRing.visible = false;
 
     const armGeom = keep(createArcGeometry(ARC_SEGMENTS, 0.8, 0.9));
-    const armArc = new THREE.Mesh(armGeom, keep(new THREE.MeshBasicMaterial({
-      color: cHot.clone().multiplyScalar(1.3), transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide,
-    })));
+    const armMat = keep(new THREE.MeshBasicMaterial({
+      color: cHot.clone().multiplyScalar(lowTier ? 1.0 : 1.3), transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide,
+    }));
+    const armArc = new THREE.Mesh(armGeom, armMat);
     armArc.position.y = 0.06;
+    armArc.visible = false;
     group.add(armArc);
     const defuseGeom = keep(createArcGeometry(ARC_SEGMENTS, 0.68, 0.78));
-    const defuseArc = new THREE.Mesh(defuseGeom, keep(new THREE.MeshBasicMaterial({
-      color: 0xf1f5f9, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide,
-    })));
+    const defuseMat = keep(new THREE.MeshBasicMaterial({
+      color: cDefuse.clone().multiplyScalar(lowTier ? 1.0 : 1.25), transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide,
+    }));
+    const defuseArc = new THREE.Mesh(defuseGeom, defuseMat);
     defuseArc.position.y = 0.065;
+    defuseArc.visible = false;
     group.add(defuseArc);
 
-    // The beacon: a physical lamp in the middle of the pad.
+    // The beacon: an armored relay pedestal with glowing dome lens in the middle of the pad.
+    const { mat: beaconBaseMat, uGlowCol: beaconGlowU } = makeSitePropMaterial();
     const base = new THREE.Mesh(beaconBaseGeom, beaconBaseMat);
-    base.position.y = 0.08;
+    base.position.y = 0;
     base.receiveShadow = !lowTier;
     group.add(base);
     const lensMat = keep(new THREE.MeshBasicMaterial({ color: PALETTE.objective }));
     const lens = new THREE.Mesh(beaconLensGeom, lensMat);
-    lens.position.y = 0.16;
+    lens.position.y = 0.155;
     group.add(lens);
     const beamMat = additive({});
     const beam = new THREE.Mesh(beaconBeamGeom, beamMat);
-    beam.scale.set(1, 3.2, 1);
-    beam.position.y = 0.3 + 1.6;
+    beam.scale.set(1, 2.9, 1);
+    beam.position.y = 0.37 + 1.45;
+    beam.renderOrder = 12;
+    beam.visible = false;
     group.add(beam);
 
-    // Label: crisp UI-in-world, drawn after post on the overlay layer.
+    // 3D C4 satchel & Defuse Kit props (1 draw call each only while visible).
+    const { mat: c4PropMat, uGlowCol: c4GlowU } = makeSitePropMaterial();
+    const c4Mesh = new THREE.Mesh(c4PropGeom, c4PropMat);
+    c4Mesh.position.set(0.56, 0, 0.34);
+    c4Mesh.rotation.y = -0.45;
+    c4Mesh.visible = false;
+    c4Mesh.renderOrder = 3;
+    c4Mesh.castShadow = false;
+    c4Mesh.receiveShadow = !lowTier;
+    group.add(c4Mesh);
+
+    const { mat: defusePropMat, uGlowCol: defuseGlowU } = makeSitePropMaterial();
+    const defuseMesh = new THREE.Mesh(defusePropGeom, defusePropMat);
+    defuseMesh.position.set(-0.22, 0, 0.42);
+    defuseMesh.rotation.y = 0.28;
+    defuseMesh.visible = false;
+    defuseMesh.renderOrder = 3;
+    defuseMesh.castShadow = false;
+    defuseMesh.receiveShadow = !lowTier;
+    group.add(defuseMesh);
+
+    // Label: crisp UI-in-world, drawn after post on the overlay layer (POT 256x128 with mipmaps).
     const labelCanvas = document.createElement('canvas');
-    labelCanvas.width = 192;
-    labelCanvas.height = 64;
+    labelCanvas.width = 256;
+    labelCanvas.height = 128;
     const labelTex = keep(new THREE.CanvasTexture(labelCanvas));
     labelTex.colorSpace = THREE.SRGBColorSpace;
+    labelTex.generateMipmaps = true;
+    labelTex.minFilter = THREE.LinearMipmapLinearFilter;
+    labelTex.magFilter = THREE.LinearFilter;
     const sprite = new THREE.Sprite(keep(new THREE.SpriteMaterial({
       map: labelTex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
     })));
-    sprite.position.set(0, 2.1, 0);
-    sprite.scale.set(3.6, 1.2, 1);
-    sprite.renderOrder = 10;
+    sprite.position.set(0, 2.95, 0);
+    sprite.scale.set(4.0, 2.0, 1);
+    sprite.renderOrder = 40;
     setOverlay(sprite);
     group.add(sprite);
 
     group.visible = false;
     scene.add(group);
     return {
-      label, group, glowMat, glowDisc, waveMat, waveRing, armGeom, armArc, defuseGeom, defuseArc,
-      lensMat, beamMat, labelCanvas, labelCtx: labelCanvas.getContext('2d'), labelTex, sprite, lastKey: '',
+      label, group, glowMat, glowDisc, waveMat, waveRing, armGeom, armMat, armArc, defuseGeom, defuseMat, defuseArc,
+      lensMat, beamMat, beam, beaconGlowU, c4Mesh, c4GlowU, defuseMesh, defuseGlowU,
+      labelCanvas, labelCtx: labelCanvas.getContext('2d'), labelTex, sprite, lastKey: '', isUrgent: false,
     };
   }
 
   const sites = [createSite('A'), createSite('B')];
 
-  function drawSiteLabel(sv, isArmed, fuseTenths) {
+  function drawSiteLabel(sv, isArmed, fuseTenths, prog, defuseProg, urgencyBand, fuseFrac = 1) {
     const g = sv.labelCtx;
-    g.clearRect(0, 0, 192, 64);
+    g.clearRect(0, 0, 256, 128);
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    const chip = (x, w, stroke) => {
-      g.fillStyle = 'rgba(11,12,15,0.82)';
-      g.strokeStyle = stroke;
-      g.lineWidth = 3;
-      const y = 10, h = 44, rr = 9;
+    const roundRect = (x, y, w, h, rr) => {
       g.beginPath();
       g.moveTo(x + rr, y);
       g.arcTo(x + w, y, x + w, y + h, rr);
@@ -689,19 +1081,86 @@ export function createEnvironment(opts) {
       g.arcTo(x, y + h, x, y, rr);
       g.arcTo(x, y, x + w, y, rr);
       g.closePath();
+    };
+    const roundRectWithCaret = (x, y, w, h, rr, caretHalf, caretH) => {
+      const cx = x + w * 0.5;
+      g.beginPath();
+      g.moveTo(x + rr, y);
+      g.arcTo(x + w, y, x + w, y + h, rr);
+      g.arcTo(x + w, y + h, cx + caretHalf, y + h, rr);
+      g.lineTo(cx + caretHalf, y + h);
+      g.lineTo(cx, y + h + caretH);
+      g.lineTo(cx - caretHalf, y + h);
+      g.arcTo(x, y + h, x, y, rr);
+      g.arcTo(x, y, x + w, y, rr);
+      g.closePath();
+    };
+    const chip = (x, w, stroke, y = 10, h = 90, withCaret = false, fill = 'rgba(11,13,18,0.93)') => {
+      g.lineJoin = 'round';
+      if (withCaret) {
+        roundRectWithCaret(x, y, w, h, 14, 10, 15);
+      } else {
+        roundRect(x, y, w, h, 14);
+      }
+      // Thick dark contrast halo behind chip border so labels stay crisp over bright concrete.
+      g.strokeStyle = 'rgba(4,6,11,0.95)';
+      g.lineWidth = 9;
+      g.stroke();
+      g.fillStyle = fill;
       g.fill();
+      g.strokeStyle = stroke;
+      g.lineWidth = 4;
       g.stroke();
     };
-    if (isArmed) {
-      chip(18, 156, cssHex(PALETTE.objectiveHot, 1));
-      g.font = '900 30px ui-monospace, Menlo, monospace';
-      g.fillStyle = cssHex(PALETTE.objectiveHot, 1);
-      g.fillText(`${sv.label} ${(fuseTenths / 10).toFixed(1)}s`, 96, 34);
+    const strokeFillText = (text, x, y, fill) => {
+      g.lineJoin = 'round';
+      g.strokeStyle = '#04060b';
+      g.lineWidth = 5;
+      g.strokeText(text, x, y);
+      g.fillStyle = fill;
+      g.fillText(text, x, y);
+    };
+    const progressBar = (x, y, w, h, frac, col, track) => {
+      g.fillStyle = track;
+      roundRect(x, y, w, h, 4);
+      g.fill();
+      const fw = w * clamp(frac, 0, 1);
+      if (fw > 1) {
+        g.fillStyle = col;
+        roundRect(x, y, fw, h, 4);
+        g.fill();
+      }
+    };
+    if (isArmed && defuseProg > 0.01) {
+      chip(6, 244, '#38bdf8', 10, 90, true, 'rgba(7,16,28,0.95)');
+      g.font = '900 38px ui-monospace, "JetBrains Mono", Menlo, monospace';
+      strokeFillText(`${sv.label} ${(fuseTenths / 10).toFixed(1)}s`, 92, 42, '#e0f2fe');
+      g.fillStyle = 'rgba(56,189,248,0.22)';
+      g.strokeStyle = '#38bdf8';
+      g.lineWidth = 2.5;
+      roundRect(176, 22, 66, 38, 8);
+      g.fill();
+      g.stroke();
+      g.font = '900 24px ui-monospace, "JetBrains Mono", Menlo, monospace';
+      strokeFillText('DEF', 209, 42, '#38bdf8');
+      progressBar(20, 76, 216, 12, defuseProg, '#38bdf8', 'rgba(56,189,248,0.24)');
+    } else if (isArmed) {
+      const col = urgencyBand === 2 ? '#fb7185' : cssHex(PALETTE.objectiveHot, 1);
+      const fill = urgencyBand === 2 ? 'rgba(34,7,14,0.96)' : 'rgba(18,12,6,0.95)';
+      chip(8, 240, col, 10, 90, true, fill);
+      g.font = '900 46px ui-monospace, "JetBrains Mono", Menlo, monospace';
+      strokeFillText(`${sv.label} ${(fuseTenths / 10).toFixed(1)}s`, 128, 44, '#fff7ed');
+      progressBar(24, 76, 208, 12, fuseFrac, col, 'rgba(255,255,255,0.16)');
+    } else if (prog > 0.01) {
+      const col = cssHex(PALETTE.objective, 1);
+      chip(48, 160, col, 10, 90, true);
+      g.font = '900 46px ui-monospace, "JetBrains Mono", Menlo, monospace';
+      strokeFillText(sv.label, 128, 44, col);
+      progressBar(66, 76, 124, 12, prog, col, 'rgba(255,255,255,0.16)');
     } else {
-      chip(72, 48, cssHex(PALETTE.objective, 0.9));
-      g.font = '900 30px ui-monospace, Menlo, monospace';
-      g.fillStyle = cssHex(PALETTE.objective, 1);
-      g.fillText(sv.label, 96, 34);
+      chip(84, 88, cssHex(PALETTE.objective, 0.92), 20, 88, false);
+      g.font = '900 54px ui-monospace, "JetBrains Mono", Menlo, monospace';
+      strokeFillText(sv.label, 128, 65, cssHex(PALETTE.objective, 1));
     }
     sv.labelTex.needsUpdate = true;
   }
@@ -721,46 +1180,120 @@ export function createEnvironment(opts) {
     sv.group.position.set(siteArr[0], 0, siteArr[1]);
     sv.armArc.scale.set(r, 1, r);
     sv.defuseArc.scale.set(r, 1, r);
+    // Offset site chip toward the north rim so operators fighting on-site do not collide with it.
+    sv.isUrgent = isArmed || (prog > 0.01);
+    if (sv.isUrgent) {
+      sv.sprite.position.set(0, 2.85, -r * 0.68);
+    } else {
+      sv.sprite.position.set(0, 2.2, -r * 0.42);
+    }
+
+    let urgencyBand = 0;
+    let fuseFrac = 0;
+
+    // Strictly FOW-honest: driven only by already FOW-masked isArmed / prog / defuseProg.
+    sv.c4Mesh.visible = Boolean(isArmed || prog > 0.01);
 
     if (isArmed) {
       // Beep faster as the fuse runs down (scaled by actual per-episode fuse length).
       const total = fuseTotal > 0 ? fuseTotal : 240;
-      const fuseFrac = clamp((fuseRem || 0) / total, 0, 1);
+      fuseFrac = clamp((fuseRem || 0) / total, 0, 1);
+      const isDefusing = defuseProg > 0.01;
+      urgencyBand = fuseFrac <= 0.25 ? 2 : (fuseFrac <= 0.5 ? 1 : 0);
       const rate = fuseFrac <= 0.25 ? 0.02 : fuseFrac <= 0.5 ? 0.012 : 0.007;
       const pulse = 0.5 + 0.5 * Math.sin(nowMs * rate);
       const sharp = pulse * pulse;
-      sv.lensMat.color.copy(cHot).multiplyScalar(HDR.objective * (0.75 + 1.25 * sharp));
-      sv.beamMat.color.copy(cHot).multiplyScalar(HDR.objective * 0.5);
-      sv.beamMat.opacity = 0.16 + 0.22 * sharp;
-      sv.glowMat.color.copy(cAmber).lerp(cHot, sharp).multiplyScalar(1.2);
-      sv.glowMat.opacity = 0.3 + 0.3 * sharp;
-      sv.glowDisc.scale.set(r * 1.35, r * 1.35, 1);
+      sv.c4Mesh.scale.setScalar(1.0);
+      sv.c4GlowU.value.copy(urgencyBand === 2 ? cCrit : cHot);
+      if (isDefusing) sv.c4GlowU.value.lerp(cDefuse, 0.72);
+      sv.c4GlowU.value.multiplyScalar(HDR.objective * (0.55 + 1.45 * sharp));
+      sv.beaconGlowU.value.copy(urgencyBand === 2 ? cCrit : cHot);
+      if (isDefusing) sv.beaconGlowU.value.lerp(cDefuse, 0.72);
+      sv.beaconGlowU.value.multiplyScalar(HDR.objective * (0.45 + 1.15 * sharp));
+      sv.defuseMesh.visible = isDefusing;
+      if (isDefusing) {
+        sv.defuseMesh.scale.setScalar(0.7 + 0.3 * clamp(defuseProg * 2.5, 0, 1));
+        sv.defuseGlowU.value.copy(cDefuse).multiplyScalar(HDR.teamGlow * (0.7 + 0.55 * (0.5 + 0.5 * Math.sin(nowMs * 0.018))));
+      }
+      sv.glowDisc.renderOrder = 1;
+      sv.glowDisc.position.y = 0.035;
+      sv.beam.visible = true;
+      sv.waveRing.visible = true;
+      sv.waveRing.renderOrder = 12;
+      sv.waveRing.position.y = 0.11;
+      sv.lensMat.color.copy(cHot);
+      if (isDefusing) sv.lensMat.color.lerp(cDefuse, 0.72);
+      sv.lensMat.color.multiplyScalar(HDR.objective * (0.72 + 0.68 * sharp));
+      sv.beamMat.color.copy(cHot);
+      if (isDefusing) sv.beamMat.color.lerp(cDefuse, 0.85);
+      sv.beamMat.color.multiplyScalar(HDR.objective * 0.35);
+      sv.beamMat.opacity = lowTier ? (0.16 + 0.14 * sharp) : (0.12 + 0.14 * sharp);
+      sv.glowMat.color.copy(cAmber).lerp(cHot, sharp);
+      if (isDefusing) sv.glowMat.color.lerp(cDefuse, 0.65);
+      sv.glowMat.color.multiplyScalar(0.85);
+      sv.glowMat.opacity = lowTier ? (0.28 + 0.18 * sharp) : (0.22 + 0.18 * sharp);
+      sv.glowDisc.scale.set(r * 1.25, r * 1.25, 1);
       const wave = (nowMs * 0.0011) % 1;
-      const wr = r * (0.12 + wave * 0.95);
+      const wr = isDefusing ? r * (1.15 - wave * 0.95) : r * (0.16 + wave * 1.15);
       sv.waveRing.scale.set(wr, wr, 1);
-      sv.waveMat.color.copy(cHot).multiplyScalar(1.4);
-      sv.waveMat.opacity = (1 - wave) * 0.7;
+      sv.waveMat.color.copy(cHot);
+      if (isDefusing) sv.waveMat.color.lerp(cDefuse, 0.88);
+      sv.waveMat.color.multiplyScalar(1.65);
+      sv.waveMat.opacity = (1 - wave) * (lowTier ? 0.92 : 0.85);
+
+      // Repurpose armArc as live draining outer perimeter fuse ring while armed.
+      if (fuseFrac < 0.35) {
+        const critT = clamp((0.35 - fuseFrac) / 0.35, 0, 1);
+        sv.armMat.color.copy(cHot).lerp(cCrit, critT).multiplyScalar(lowTier ? 1.0 : 1.2);
+      } else {
+        const warmT = clamp((1.0 - fuseFrac) / 0.65, 0, 1);
+        sv.armMat.color.copy(cAmber).lerp(cHot, warmT).multiplyScalar(lowTier ? 1.0 : 1.2);
+      }
+      const fuseSegs = Math.round(fuseFrac * ARC_SEGMENTS);
+      sv.armGeom.setDrawRange(0, fuseSegs * 6);
+      sv.armArc.visible = fuseSegs > 0;
+      sv.defuseMat.color.copy(cDefuse).multiplyScalar(lowTier ? 1.0 : 1.25);
+      const defSegs = isDefusing ? Math.round(clamp(defuseProg, 0, 1) * ARC_SEGMENTS) : 0;
+      sv.defuseGeom.setDrawRange(0, defSegs * 6);
+      sv.defuseArc.visible = defSegs > 0;
     } else {
       const planting = prog > 0.01;
       const blink = planting ? 0.5 + 0.5 * Math.sin(nowMs * 0.012) : 0;
+      if (planting) {
+        const ps = 0.55 + 0.45 * clamp(prog, 0, 1);
+        sv.c4Mesh.scale.setScalar(ps);
+        sv.c4GlowU.value.copy(cAmber).multiplyScalar(0.9 + 1.1 * blink);
+        sv.beaconGlowU.value.copy(cAmber).multiplyScalar(HDR.objective * (0.45 + 0.55 * blink));
+      } else {
+        sv.beaconGlowU.value.copy(cAmber).multiplyScalar(0.45);
+      }
+      sv.defuseMesh.visible = false;
+      sv.glowDisc.renderOrder = 0;
+      sv.glowDisc.position.y = 0.03;
+      sv.beam.visible = false;
+      sv.waveRing.visible = false;
+      sv.waveRing.renderOrder = 0;
+      sv.waveRing.position.y = 0.05;
       sv.lensMat.color.copy(cAmber).multiplyScalar(planting ? 1.0 + 0.8 * blink : 0.85);
       sv.beamMat.opacity = 0;
       sv.glowMat.color.copy(cAmber);
       sv.glowMat.opacity = planting ? 0.14 + 0.1 * blink : 0.07;
       sv.glowDisc.scale.set(r * 0.5, r * 0.5, 1);
       sv.waveMat.opacity = 0;
+
+      sv.armMat.color.copy(cHot).multiplyScalar(lowTier ? 1.0 : 1.3);
+      const armSegs = planting ? Math.round(clamp(prog, 0, 1) * ARC_SEGMENTS) : 0;
+      sv.armGeom.setDrawRange(0, armSegs * 6);
+      sv.armArc.visible = armSegs > 0;
+      sv.defuseGeom.setDrawRange(0, 0);
+      sv.defuseArc.visible = false;
     }
 
-    const armSegs = !isArmed && prog > 0.01 ? Math.round(clamp(prog, 0, 1) * ARC_SEGMENTS) : 0;
-    sv.armGeom.setDrawRange(0, armSegs * 6);
-    const defSegs = isArmed && defuseProg > 0.01 ? Math.round(clamp(defuseProg, 0, 1) * ARC_SEGMENTS) : 0;
-    sv.defuseGeom.setDrawRange(0, defSegs * 6);
-
     const fuseTenths = isArmed ? Math.max(0, Math.round((fuseRem || 0) * 10 / POLICY_HZ)) : -1;
-    const key = `${isArmed ? 1 : 0}_${fuseTenths}`;
+    const key = `${isArmed ? 1 : 0}_${fuseTenths}_${Math.round(clamp(prog || 0, 0, 1) * 20)}_${Math.round(clamp(defuseProg || 0, 0, 1) * 20)}_${urgencyBand}`;
     if (key !== sv.lastKey) {
       sv.lastKey = key;
-      drawSiteLabel(sv, isArmed, fuseTenths);
+      drawSiteLabel(sv, isArmed, fuseTenths, prog || 0, defuseProg || 0, urgencyBand, fuseFrac);
     }
   }
 
@@ -826,8 +1359,62 @@ export function createEnvironment(opts) {
     scene.add(motes);
   }
 
-  /** Per frame: only uniforms change. Time is frozen in test mode for stable captures. */
-  function update(nowSec, camZoom) {
+  /** Per frame: only uniforms, breached-door tumble and sprite scale change. Time is frozen in test mode for stable captures. */
+  function update(nowSec, camZoom, worldPerPx) {
+    const zBoost = Math.pow(clamp(camZoom || 1, 0.85, 4.0), 0.16);
+    const wpp = worldPerPx > 0 ? worldPerPx : 0.07;
+    for (let i = 0; i < sites.length; i++) {
+      const sv = sites[i];
+      if (!sv.group.visible) continue;
+      const sh = sv.isUrgent
+        ? clamp(30 * zBoost * wpp, 0.72, 3.10)
+        : clamp(22 * zBoost * wpp, 0.55, 2.30);
+      sv.sprite.scale.set(sh * 2.0, sh, 1);
+    }
+    const dt = lastEnvNowSec >= 0 ? clamp(nowSec - lastEnvNowSec, 0, 0.1) : 0;
+    lastEnvNowSec = nowSec;
+    if (doorInst && doorRecords.length && dt > 0) {
+      const hh = (WALL_H - 0.24) * 0.5;
+      let dirty = false;
+      for (let i = 0; i < doorRecords.length; i++) {
+        const rec = doorRecords[i];
+        if (!rec.animating) continue;
+        rec.animT += dt;
+        const t = rec.animT;
+        const nx = rec.horiz ? 0 : rec.dir;
+        const nz = rec.horiz ? rec.dir : 0;
+        const lx = rec.horiz ? 1 : 0;
+        const lz = rec.horiz ? 0 : 1;
+        if (t < 0.55) {
+          const u = clamp(t / 0.55, 0, 1);
+          const e = u * u * (3 - 2 * u);
+          const travel = 1.18 * e;
+          const lat = rec.breachLat * e;
+          const y = hh * (1 - e) + 0.085 * e + 0.26 * Math.sin(Math.PI * Math.min(1, u * 1.1));
+          _dummy.position.set(rec.tx + 0.5 + nx * travel + lx * lat, y, rec.ty + 0.5 + nz * travel + lz * lat);
+          _dummy.rotation.order = 'YXZ';
+          _dummy.rotation.set(rec.dir * (Math.PI * 0.5) * e, rec.baseYaw + (rec.breachYaw - rec.baseYaw) * u, 0);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          doorInst.setMatrixAt(rec.instIdx, _dummy.matrix);
+        } else if (t < 0.72) {
+          const bu = clamp((t - 0.55) / 0.17, 0, 1);
+          const y = 0.085 + 0.045 * Math.sin(Math.PI * bu);
+          _dummy.position.set(rec.tx + 0.5 + nx * 1.18 + lx * rec.breachLat, y, rec.ty + 0.5 + nz * 1.18 + lz * rec.breachLat);
+          _dummy.rotation.order = 'YXZ';
+          _dummy.rotation.set(rec.dir * Math.PI * 0.5, rec.breachYaw, 0);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          doorInst.setMatrixAt(rec.instIdx, _dummy.matrix);
+        } else {
+          doorInst.setMatrixAt(rec.instIdx, rec.breachMat4);
+          rec.animating = false;
+        }
+        dirty = true;
+      }
+      _dummy.rotation.order = 'XYZ';
+      if (dirty) doorInst.instanceMatrix.needsUpdate = true;
+    }
     if (!motes) return;
     motes.material.uniforms.uTime.value = testMode ? 0 : nowSec;
     motes.material.uniforms.uSize.value = renderer.getPixelRatio() * 2.6 * Math.sqrt(Math.max(0.5, camZoom));
