@@ -8,6 +8,7 @@
  */
 
 import { MAX_SEATS_PER_TEAM, ROLE_NAMES, ROLE_SHORTS, normalizeTeam } from "./callsigns.js";
+import { renderTitlesSummary } from "./moments.js";
 import {
   TICK_HZ,
   extractStateSummary,
@@ -175,6 +176,40 @@ function agentEffHp(ag) {
 }
 
 /**
+ * Resolve a Monte Carlo win probability at `tick` via causal step-hold from
+ * either a `win_prob_mc` metadata block (`{ samples: [...] }`) or a raw sample array.
+ */
+export function lookupWinProbMc(winProbMc, tick) {
+  const samples = Array.isArray(winProbMc)
+    ? winProbMc
+    : winProbMc && Array.isArray(winProbMc.samples)
+      ? winProbMc.samples
+      : null;
+  if (!samples || samples.length === 0) return null;
+  let best = null;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    if (!s || typeof s !== "object") continue;
+    const st = Number(s.tick);
+    if (!Number.isFinite(st)) continue;
+    if (st <= tick) {
+      best = s;
+    } else {
+      break;
+    }
+  }
+  const chosen = best || samples[0];
+  if (!chosen || typeof chosen !== "object") return null;
+  const val =
+    typeof chosen.wp_mc === "number" && Number.isFinite(chosen.wp_mc)
+      ? chosen.wp_mc
+      : typeof chosen.wp_mc_raw === "number" && Number.isFinite(chosen.wp_mc_raw)
+        ? chosen.wp_mc_raw
+        : null;
+  return val === null ? null : clamp(val, 0, 1);
+}
+
+/**
  * Build a full per-round win-probability timeline, swing markers, and
  * end-of-round summary (MVP by WPA, team damage/kills, curve).
  *
@@ -189,6 +224,16 @@ export function buildRoundAnalytics(rawFrames, options = {}) {
   const model = options.model || null;
   const initMap = options.initMap || null;
   const registry = options.registry || null;
+  const winProbMc = options.winProbMc || null;
+  const hasValidWinProbMc = lookupWinProbMc(winProbMc, 0) !== null;
+  const wpMcK =
+    hasValidWinProbMc &&
+    winProbMc &&
+    typeof winProbMc === "object" &&
+    Number.isInteger(winProbMc.k_rollouts) &&
+    winProbMc.k_rollouts > 0
+      ? winProbMc.k_rollouts
+      : null;
   const swingThreshold =
     typeof options.swingThreshold === "number" && options.swingThreshold > 0
       ? options.swingThreshold
@@ -197,6 +242,7 @@ export function buildRoundAnalytics(rawFrames, options = {}) {
   const points = []; // [{ tick, wpRed, source, armed }]
   const swings = []; // [{ tick, wpRed, deltaRed, team, kind, label }]
   const opStats = new Map(); // agentId -> { info, wpa, kills, damage, objectives }
+  let usedMc = false;
 
   let teamSize = 5;
   let humanSeat = -1;
@@ -245,12 +291,30 @@ export function buildRoundAnalytics(rawFrames, options = {}) {
     lastFrame = fr;
     if (tick > maxTickSeen) maxTickSeen = tick;
 
-    // Prefer Monte Carlo wp_mc if present on frame; otherwise heuristic model.
+    // Prefer Monte Carlo wp_mc if present on frame or bundle winProbMc; otherwise heuristic model.
     let wpRed;
     let source = "heuristic";
     if (typeof fr.wp_mc === "number" && Number.isFinite(fr.wp_mc)) {
       wpRed = clamp(fr.wp_mc, 0, 1);
       source = "mc";
+      usedMc = true;
+    } else if (hasValidWinProbMc) {
+      if (summary.done) {
+        wpRed = summary.winner === 0 ? 1.0 : summary.winner === 1 ? 0.0 : 0.5;
+        source = "mc";
+        usedMc = true;
+      } else {
+        const mcVal = lookupWinProbMc(winProbMc, tick);
+        if (mcVal !== null) {
+          wpRed = mcVal;
+          source = "mc";
+          usedMc = true;
+        } else if (typeof fr.wp_heur === "number" && Number.isFinite(fr.wp_heur)) {
+          wpRed = clamp(fr.wp_heur, 0, 1);
+        } else {
+          wpRed = predictFrameWinProb(fr, { initMap, model });
+        }
+      }
     } else if (typeof fr.wp_heur === "number" && Number.isFinite(fr.wp_heur)) {
       wpRed = clamp(fr.wp_heur, 0, 1);
     } else {
@@ -510,6 +574,8 @@ export function buildRoundAnalytics(rawFrames, options = {}) {
         curve: points,
         swings,
         maxTick: Math.max(1, maxTickSeen),
+        wpSource: usedMc ? "mc" : "heuristic",
+        wpMcK,
       }
     : null;
 
@@ -518,6 +584,8 @@ export function buildRoundAnalytics(rawFrames, options = {}) {
     swings,
     endSummary,
     maxTick: Math.max(1, maxTickSeen),
+    wpSource: usedMc ? "mc" : "heuristic",
+    wpMcK,
   };
 }
 
@@ -559,6 +627,7 @@ export function buildWinProbCurveSvg(
   {
     points = [],
     swings = [],
+    moments = [],
     currentTick = null,
     maxTick = 1,
     width = 240,
@@ -687,6 +756,74 @@ export function buildWinProbCurveSvg(
     }
   }
 
+  // Moment markers on the WP curve (for highlights navigation & visual payoff)
+  if (Array.isArray(moments) && moments.length > 0) {
+    for (let i = 0; i < moments.length; i++) {
+      const mo = moments[i];
+      if (!mo || typeof mo.tick !== "number") continue;
+      if (typeof currentTick === "number" && mo.tick > currentTick) continue;
+      const tier = mo.tier === 3 ? 3 : mo.tier === 2 ? 2 : 1;
+      const teamCls = mo.team === "red" ? "team-red" : mo.team === "blue" ? "team-blue" : "team-neutral";
+      const cx = xOf(mo.tick);
+      const cy = yOf(typeof mo.wpRed === "number" && Number.isFinite(mo.wpRed) ? mo.wpRed : 0.5);
+      const g = createSvgEl(doc, "g", {
+        class: `wp-moment-marker tier-${tier} ${teamCls}`,
+        "data-moment-id": mo.id || "",
+        "data-moment-tick": String(mo.tick),
+        "data-moment-tier": String(tier),
+        "data-moment-title": mo.title || "",
+      });
+      if (tier === 3) {
+        g.appendChild(
+          createSvgEl(doc, "circle", {
+            cx: cx.toFixed(1),
+            cy: cy.toFixed(1),
+            r: "6.0",
+            class: "wp-moment-halo",
+          })
+        );
+        const rO = 4.6;
+        const rI = 1.9;
+        const starPts = [
+          `${cx.toFixed(1)},${(cy - rO).toFixed(1)}`,
+          `${(cx + rI).toFixed(1)},${(cy - rI).toFixed(1)}`,
+          `${(cx + rO).toFixed(1)},${cy.toFixed(1)}`,
+          `${(cx + rI).toFixed(1)},${(cy + rI).toFixed(1)}`,
+          `${cx.toFixed(1)},${(cy + rO).toFixed(1)}`,
+          `${(cx - rI).toFixed(1)},${(cy + rI).toFixed(1)}`,
+          `${(cx - rO).toFixed(1)},${cy.toFixed(1)}`,
+          `${(cx - rI).toFixed(1)},${(cy - rI).toFixed(1)}`,
+        ].join(" ");
+        g.appendChild(
+          createSvgEl(doc, "polygon", {
+            points: starPts,
+            class: "wp-moment-shape",
+          })
+        );
+      } else {
+        const r = tier === 2 ? 3.8 : 2.7;
+        const diaPts = [
+          `${cx.toFixed(1)},${(cy - r).toFixed(1)}`,
+          `${(cx + r).toFixed(1)},${cy.toFixed(1)}`,
+          `${cx.toFixed(1)},${(cy + r).toFixed(1)}`,
+          `${(cx - r).toFixed(1)},${cy.toFixed(1)}`,
+        ].join(" ");
+        g.appendChild(
+          createSvgEl(doc, "polygon", {
+            points: diaPts,
+            class: "wp-moment-shape",
+          })
+        );
+      }
+      if (mo.label || mo.title) {
+        const titleEl = createSvgEl(doc, "title");
+        titleEl.textContent = mo.label || mo.title;
+        g.appendChild(titleEl);
+      }
+      svg.appendChild(g);
+    }
+  }
+
   // Playhead cursor at current tick
   if (showPlayhead && drawPts.length > 0) {
     const last = drawPts[drawPts.length - 1];
@@ -808,6 +945,7 @@ export function renderGaugesHud(els, state) {
     const svg = buildWinProbCurveSvg(els.curveWrap.ownerDocument, {
       points: state.points || [],
       swings: state.swings || [],
+      moments: state.momentMarkers || [],
       currentTick: s.tick,
       maxTick: Math.max(s.max_ticks || 700, state.maxTick || 1, s.tick || 1),
       width: 240,
@@ -925,15 +1063,25 @@ export function renderEndOfRoundCard(container, summary) {
   statsGrid.appendChild(makeTeamCol("red", "RED (T)", summary.teams.red));
   frag.appendChild(statsGrid);
 
-  // 4. Full Round Win-Probability Curve with Swing Markers
+  // 4. Full Round Win-Probability Curve with Swing & Moment Markers
   const curveBox = doc.createElement("div");
   curveBox.className = "eor-curve-box";
   const curveHdr = doc.createElement("div");
   curveHdr.className = "eor-curve-hdr";
   const lblL = doc.createElement("span");
-  lblL.textContent = "WIN PROBABILITY CURVE";
+  lblL.textContent =
+    summary.wpSource === "mc"
+      ? summary.wpMcK
+        ? `WIN PROBABILITY · MC (K=${summary.wpMcK})`
+        : "WIN PROBABILITY · MC"
+      : "WIN PROBABILITY CURVE";
   const lblR = doc.createElement("span");
-  lblR.textContent = `${summary.durationS.toFixed(1)}s · ${summary.swings.length} SWING${summary.swings.length === 1 ? "" : "S"}`;
+  const momentMarkers = Array.isArray(summary.momentMarkers) ? summary.momentMarkers : [];
+  const momentPart =
+    momentMarkers.length > 0
+      ? ` · ${momentMarkers.length} MOMENT${momentMarkers.length === 1 ? "" : "S"}`
+      : "";
+  lblR.textContent = `${summary.durationS.toFixed(1)}s · ${summary.swings.length} SWING${summary.swings.length === 1 ? "" : "S"}${momentPart}`;
   curveHdr.appendChild(lblL);
   curveHdr.appendChild(lblR);
   curveBox.appendChild(curveHdr);
@@ -941,6 +1089,7 @@ export function renderEndOfRoundCard(container, summary) {
   const svg = buildWinProbCurveSvg(doc, {
     points: summary.curve || [],
     swings: summary.swings || [],
+    moments: momentMarkers,
     currentTick: null,
     maxTick: summary.maxTick || 1,
     width: 300,
@@ -950,6 +1099,26 @@ export function renderEndOfRoundCard(container, summary) {
   });
   curveBox.appendChild(svg);
   frag.appendChild(curveBox);
+
+  // 5. Round Titles Summary per Operator (if any moments earned)
+  if (
+    summary.titlesSummary &&
+    ((Array.isArray(summary.titlesSummary.operators) && summary.titlesSummary.operators.length > 0) ||
+      (Array.isArray(summary.titlesSummary.teamTitles) && summary.titlesSummary.teamTitles.length > 0))
+  ) {
+    const titlesBox = doc.createElement("div");
+    titlesBox.className = "eor-titles-box";
+    const titlesHdr = doc.createElement("div");
+    titlesHdr.className = "eor-titles-hdr";
+    titlesHdr.textContent = "TITLES EARNED";
+    titlesBox.appendChild(titlesHdr);
+
+    const titlesBody = doc.createElement("div");
+    titlesBody.className = "eor-titles-body";
+    renderTitlesSummary(titlesBody, summary.titlesSummary, { compact: true });
+    titlesBox.appendChild(titlesBody);
+    frag.appendChild(titlesBox);
+  }
 
   container.replaceChildren(frag);
 }

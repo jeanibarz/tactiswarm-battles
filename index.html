@@ -104,6 +104,9 @@
           <button type="button" class="popover-item on" id="gaugesToggle" title="Toggle Broadcast Gauges &amp; Win Probability HUD [G]" aria-pressed="true">
             <span>Broadcast Gauges</span><span class="item-right"><kbd class="item-key">G</kbd><span class="item-state" data-state>ON</span></span>
           </button>
+          <button type="button" class="popover-item" id="quietModeToggle" title="Quiet Mode: hide moment banners and stingers [Q]" aria-pressed="false">
+            <span>Quiet Banners</span><span class="item-right"><kbd class="item-key">Q</kbd><span class="item-state" data-state>OFF</span></span>
+          </button>
           <button type="button" class="popover-item shake-on" id="shakeToggle" title="Toggle Damped Micro-Shake" aria-pressed="true">
             <span>Camera Shake</span><span class="item-state" data-state>ON</span>
           </button>
@@ -146,6 +149,11 @@
             <input type="range" id="sfxVolume" min="0" max="100" step="1" value="100" aria-label="Volume of all sounds">
             <output id="sfxVolumeVal" for="sfxVolume">100%</output>
           </label>
+          <div class="popover-sep"></div>
+          <button type="button" class="popover-item on" id="voiceToggle" title="Toggle Broadcast Caster Voice [Shift+M]" aria-pressed="true">
+            <span>Caster Voice</span><span class="item-right"><kbd class="item-key">⇧M</kbd><span class="item-state" data-state>ON</span></span>
+          </button>
+          <div class="audio-status-line" id="voiceStatusLine">No voice track</div>
           <div class="audio-status-line" id="audioStatusLine">Click speaker to enable sound</div>
         </div>
       </div>
@@ -254,6 +262,8 @@
         <div class="kill-feed" id="killFeed" role="log" aria-live="off" aria-label="Kill feed"></div>
         <div class="event-ticker" id="eventTicker"></div>
       </div>
+
+      <div class="moment-banner" id="momentBanner" role="status" aria-live="polite" aria-label="Broadcast moment banner" hidden></div>
 
       <div class="round-banner" id="roundBanner" aria-live="polite">
         <div class="round-banner-title" id="roundBannerTitle">BLUE VICTORY</div>
@@ -431,6 +441,15 @@
               <span class="prog-val" id="pctDefuse">0%</span>
             </div>
           </div>
+        </div>
+
+        <!-- Post-Battle / Match Operator Titles Summary -->
+        <div class="section titles-section" id="titlesSection">
+          <div class="section-head">
+            <span>BATTLE TITLES</span>
+            <span id="titlesCountBadge" style="color:var(--text-dim)">0 EARNED</span>
+          </div>
+          <div class="titles-summary-body" id="titlesSummaryBody"></div>
         </div>
 
         <!-- Live Event Feed -->
@@ -634,6 +653,7 @@
           <li><span>2D Radar ↔ 2.5D Diorama</span><span class="kbd">V</span></li>
           <li><span>Toggle Inspector Panel</span><span class="kbd">I</span></li>
           <li><span>Mute / Enable Audio</span><span class="kbd">M</span></li>
+          <li><span>Mute / Unmute Caster Voice</span><span><span class="kbd">Shift</span>+<span class="kbd">M</span></span></li>
           <li><span>Fog-of-War (X-Ray / Blue / Red)</span><span><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span></span></li>
           <li><span>Operator Nameplates</span><span class="kbd">N</span></li>
           <li><span>Commentary Captions</span><span class="kbd">C</span></li>
@@ -671,7 +691,7 @@
 
 <script type="module">
 import { initChrome } from "./static/ui/chrome.js";
-import { loadCallsigns } from "./static/broadcast/callsigns.js";
+import { MAX_SEATS_PER_TEAM, loadCallsigns } from "./static/broadcast/callsigns.js";
 import {
   buildKillFeedEntries,
   extractKillFeedEventsFromFrames,
@@ -694,6 +714,7 @@ import {
 } from "./static/broadcast/win_prob.js";
 import {
   buildRoundAnalytics,
+  lookupWinProbMc,
   renderEndOfRoundCard,
   renderGaugesHud,
 } from "./static/broadcast/gauges.js";
@@ -709,6 +730,26 @@ import {
   setLineRating,
   summarizeRatings,
 } from "./static/broadcast/captions.js";
+import {
+  extractRoundMoments,
+  normalizeMoment,
+  planMomentBanners,
+  renderMomentBanner,
+  renderTitlesSummary,
+  selectActiveBanner,
+  selectCurveMomentMarkers,
+  summarizeOperatorTitles,
+} from "./static/broadcast/moments.js";
+import {
+  createVoiceScheduler,
+  loadVoiceMuted,
+  mergeVoiceDurationsIntoCommentary,
+  saveVoiceMuted,
+} from "./static/broadcast/voice.js";
+import {
+  formatRosterRowLabel,
+  resolveRosterRowHighlight,
+} from "./static/broadcast/roster.js";
 (() => {
   "use strict";
 
@@ -773,6 +814,7 @@ import {
     ringsToggle: document.getElementById("ringsToggle"),
     radioToggle: document.getElementById("radioToggle"),
     gaugesToggle: document.getElementById("gaugesToggle"),
+    quietModeToggle: document.getElementById("quietModeToggle"),
     shakeToggle: document.getElementById("shakeToggle"),
     pipToggle: document.getElementById("pipToggle"),
     perfHudToggle: document.getElementById("perfHudToggle"),
@@ -790,6 +832,8 @@ import {
     sfxToggle: document.getElementById("sfxToggle"),
     sfxVolume: document.getElementById("sfxVolume"),
     sfxVolumeVal: document.getElementById("sfxVolumeVal"),
+    voiceToggle: document.getElementById("voiceToggle"),
+    voiceStatusLine: document.getElementById("voiceStatusLine"),
     audioStatusLine: document.getElementById("audioStatusLine"),
     matchBreadcrumb: document.getElementById("matchBreadcrumb"),
     dropInTopPill: document.getElementById("dropInTopPill"),
@@ -809,6 +853,10 @@ import {
     seedChip: document.getElementById("seedChip"),
     ruleChip: document.getElementById("ruleChip"),
     killFeed: document.getElementById("killFeed"),
+    momentBanner: document.getElementById("momentBanner"),
+    titlesSection: document.getElementById("titlesSection"),
+    titlesCountBadge: document.getElementById("titlesCountBadge"),
+    titlesSummaryBody: document.getElementById("titlesSummaryBody"),
     captionOverlay: document.getElementById("captionOverlay"),
     commentaryLinesBadge: document.getElementById("commentaryLinesBadge"),
     commentaryRatingsSummary: document.getElementById("commentaryRatingsSummary"),
@@ -995,6 +1043,11 @@ import {
   let showRadio = true;
   const rawGaugesParam = urlParams.get("gauges");
   let showGauges = rawGaugesParam === null ? true : !["0", "false", "off", "no"].includes(rawGaugesParam.toLowerCase());
+  const rawQuietParam = urlParams.get("quiet");
+  let quietMode =
+    rawQuietParam !== null
+      ? !["0", "false", "off", "no"].includes(rawQuietParam.toLowerCase())
+      : viewDefaults.quiet === true;
   let showPip = true;
   let showPerfHud = overlayDefault("perf", false);
   const urlQualityParam = (urlParams.get("quality") || "").toLowerCase();
@@ -1019,9 +1072,13 @@ import {
   let toastTimer = null;
 
   // Damped Micro-Shake state (ON by default unless prefers-reduced-motion)
-  const prefersReducedMotion = Boolean(
-    window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
+  const reducedMotionMq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  let prefersReducedMotion = Boolean(reducedMotionMq && reducedMotionMq.matches);
+  if (reducedMotionMq && typeof reducedMotionMq.addEventListener === "function") {
+    reducedMotionMq.addEventListener("change", (ev) => {
+      prefersReducedMotion = Boolean(ev && ev.matches);
+    });
+  }
   let shakeEnabled = !prefersReducedMotion;
   const shakeState = { amp: 0, x3d: 0, y3d: 0, x2d: 0, y2d: 0, seed: 1.73 };
   if (ui.shakeToggle) {
@@ -1080,6 +1137,7 @@ import {
   };
   let winProbModel = null;
   let liveGaugeFrames = [];
+  let showcaseWinProbMc = null;
   let liveGaugeVersion = 0;
   let liveGaugesAnalytics = null;
   let liveGaugesAnalyticsVersion = -1;
@@ -1228,6 +1286,11 @@ import {
       if (Number.isFinite(saved)) volume = Math.min(1, Math.max(0, saved));
     } catch (_) { /* storage unavailable: keep full volume */ }
     let master = null;
+    let sfxDuck = null;       // ducks tactical SFX under active broadcast caster speech
+    let speechDuckActive = false;
+    const SPEECH_DUCK_GAIN = 0.32;
+    const SPEECH_DUCK_ATTACK_S = 0.045;
+    const SPEECH_DUCK_RELEASE_S = 0.22;
     let worldFilter = null;   // lowpass on world mix; wide open (20 kHz) unless flash-blinded
     let flashRingOsc = null;
     let flashRingGain = null;
@@ -1311,11 +1374,14 @@ import {
         master = ac.createGain();
         master.gain.value = effectiveGain();
         master.connect(ac.destination);
+        sfxDuck = ac.createGain();
+        sfxDuck.gain.value = speechDuckActive ? SPEECH_DUCK_GAIN : 1;
+        sfxDuck.connect(master);
         worldFilter = ac.createBiquadFilter();
         worldFilter.type = "lowpass";
         worldFilter.frequency.value = 20000;
         worldFilter.Q.value = 0.7;
-        worldFilter.connect(master);
+        worldFilter.connect(sfxDuck);
         if (!outputMuted) loadSamples(ac);
       }
       // "suspended" before the first gesture; Safari also uses "interrupted" (calls, other apps).
@@ -1343,6 +1409,36 @@ import {
     // True once the browser actually lets us play sound (after a click or key press).
     function isRunning() {
       return !!ac && ac.state === "running";
+    }
+
+    function setSpeechDuck(active) {
+      speechDuckActive = Boolean(active);
+      const target = speechDuckActive ? SPEECH_DUCK_GAIN : 1;
+      if (sfxDuck && ac && ac.state !== "closed") {
+        const tc = speechDuckActive ? SPEECH_DUCK_ATTACK_S : SPEECH_DUCK_RELEASE_S;
+        try {
+          sfxDuck.gain.setTargetAtTime(target, ac.currentTime, tc);
+        } catch (_) {
+          sfxDuck.gain.value = target;
+        }
+      }
+    }
+
+    function getSpeechDuckState() {
+      const targetGain = speechDuckActive ? SPEECH_DUCK_GAIN : 1;
+      return {
+        active: speechDuckActive,
+        gain: sfxDuck ? sfxDuck.gain.value : targetGain,
+        targetGain,
+      };
+    }
+
+    function getAudioContext() {
+      return ac;
+    }
+
+    function getMasterNode() {
+      return master;
     }
 
     function isSupported() {
@@ -2068,7 +2164,7 @@ import {
         const g = a.createGain();
         g.gain.setValueAtTime(0.065, t + idx * 0.09);
         g.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.09 + 0.28);
-        osc.connect(g).connect(master);
+        osc.connect(g).connect(sfxDuck || master);
         osc.start(t + idx * 0.09);
         osc.stop(t + idx * 0.09 + 0.3);
       });
@@ -2092,9 +2188,184 @@ import {
         const g = a.createGain();
         g.gain.setValueAtTime(0.055, t + i * 0.08);
         g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.08 + 0.16);
-        osc.connect(g).connect(master);
+        osc.connect(g).connect(sfxDuck || master);
         osc.start(t + i * 0.08);
         osc.stop(t + i * 0.08 + 0.18);
+      }
+      return true;
+    }
+
+    // ---- Broadcast Moment Stingers (t1 subtle, t2 bold, t3 stadium fanfare + crowd swell) ----
+    let lastMomentStingerMs = 0;
+    let crowdNoiseBuf = null;
+    function getCrowdNoiseBuffer(a) {
+      if (crowdNoiseBuf) return crowdNoiseBuf;
+      const sr = a.sampleRate || 44100;
+      const len = Math.floor(sr * 2.2);
+      const buf = a.createBuffer(1, len, sr);
+      const ch = buf.getChannelData(0);
+      // Warm pink-ish procedural noise (Paul Kellet 3-pole approximation) for organic crowd roar
+      let b0 = 0;
+      let b1 = 0;
+      let b2 = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.997 * b0 + white * 0.029;
+        b1 = 0.985 * b1 + white * 0.032;
+        b2 = 0.950 * b2 + white * 0.048;
+        ch[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.04) * 1.4));
+      }
+      crowdNoiseBuf = buf;
+      return buf;
+    }
+
+    function playMomentStinger(tier = 1, opts = {}) {
+      const a = ready();
+      if (!a) return false;
+      const lvl = tier === 3 ? 3 : tier === 2 ? 2 : 1;
+      const upgraded = Boolean(opts && opts.upgraded);
+      const nowMs = performance.now();
+      if (!upgraded && nowMs - lastMomentStingerMs < 180) return false;
+      lastMomentStingerMs = nowMs;
+      const t = a.currentTime;
+
+      if (lvl === 1) {
+        // Tier 1: crisp subtle two-note tactical accent
+        const notes = upgraded ? [659.25, 987.77] : [587.33, 880.0];
+        for (let i = 0; i < notes.length; i++) {
+          const osc = a.createOscillator();
+          osc.type = i === 0 ? "sine" : "triangle";
+          osc.frequency.setValueAtTime(notes[i], t + i * 0.065);
+          const g = a.createGain();
+          g.gain.setValueAtTime(0.042, t + i * 0.065);
+          g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.065 + 0.19);
+          osc.connect(g).connect(master);
+          osc.start(t + i * 0.065);
+          osc.stop(t + i * 0.065 + 0.21);
+        }
+        return true;
+      }
+
+      if (lvl === 2) {
+        // Tier 2: bold esports brass/chord stab + tight sub thump + shimmer
+        duckRoomTone(ROOM_TONE_DUCK_SHOT, 600);
+        const sub = a.createOscillator();
+        sub.type = "sine";
+        sub.frequency.setValueAtTime(118, t);
+        sub.frequency.exponentialRampToValueAtTime(52, t + 0.17);
+        const sg = a.createGain();
+        sg.gain.setValueAtTime(0.11, t);
+        sg.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+        sub.connect(sg).connect(master);
+        sub.start(t);
+        sub.stop(t + 0.22);
+
+        const filt = a.createBiquadFilter();
+        filt.type = "lowpass";
+        filt.frequency.setValueAtTime(950, t);
+        filt.frequency.exponentialRampToValueAtTime(2800, t + 0.07);
+        filt.frequency.exponentialRampToValueAtTime(1100, t + 0.45);
+        filt.Q.value = 1.2;
+        filt.connect(master);
+
+        const chord = upgraded ? [329.63, 493.88, 659.25] : [293.66, 440.0, 587.33];
+        for (let i = 0; i < chord.length; i++) {
+          const osc = a.createOscillator();
+          osc.type = i === 0 ? "sawtooth" : "triangle";
+          osc.frequency.setValueAtTime(chord[i], t);
+          const g = a.createGain();
+          g.gain.setValueAtTime(0.001, t);
+          g.gain.linearRampToValueAtTime(0.042, t + 0.035);
+          g.gain.exponentialRampToValueAtTime(0.001, t + 0.48);
+          osc.connect(g).connect(filt);
+          osc.start(t);
+          osc.stop(t + 0.5);
+        }
+
+        const ping = a.createOscillator();
+        ping.type = "sine";
+        ping.frequency.setValueAtTime(upgraded ? 1318.5 : 1174.66, t + 0.06);
+        const pg = a.createGain();
+        pg.gain.setValueAtTime(0.036, t + 0.06);
+        pg.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+        ping.connect(pg).connect(master);
+        ping.start(t + 0.06);
+        ping.stop(t + 0.44);
+        return true;
+      }
+
+      // Tier 3: legendary stadium fanfare + sub impact + procedural crowd swell
+      duckRoomTone(ROOM_TONE_DUCK_HEAVY, 1500);
+      const sub = a.createOscillator();
+      sub.type = "sine";
+      sub.frequency.setValueAtTime(98, t);
+      sub.frequency.exponentialRampToValueAtTime(36, t + 0.34);
+      const sg = a.createGain();
+      sg.gain.setValueAtTime(0.15, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+      sub.connect(sg).connect(master);
+      sub.start(t);
+      sub.stop(t + 0.45);
+
+      const brassFilt = a.createBiquadFilter();
+      brassFilt.type = "lowpass";
+      brassFilt.frequency.setValueAtTime(1100, t);
+      brassFilt.frequency.exponentialRampToValueAtTime(3600, t + 0.18);
+      brassFilt.frequency.exponentialRampToValueAtTime(1400, t + 1.15);
+      brassFilt.Q.value = 1.1;
+      brassFilt.connect(master);
+
+      const step1 = [293.66, 440.0, 587.33]; // D4-A4-D5
+      const step2 = [329.63, 493.88, 659.25, 880.0]; // E4-B4-E5-A5 lift
+      for (let i = 0; i < step1.length; i++) {
+        const osc = a.createOscillator();
+        osc.type = i === 0 ? "sawtooth" : "triangle";
+        osc.frequency.setValueAtTime(step1[i], t);
+        const g = a.createGain();
+        g.gain.setValueAtTime(0.001, t);
+        g.gain.linearRampToValueAtTime(0.044, t + 0.04);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+        osc.connect(g).connect(brassFilt);
+        osc.start(t);
+        osc.stop(t + 0.38);
+      }
+      for (let i = 0; i < step2.length; i++) {
+        const osc = a.createOscillator();
+        osc.type = i % 2 === 0 ? "sawtooth" : "triangle";
+        osc.frequency.setValueAtTime(step2[i], t + 0.17);
+        const g = a.createGain();
+        g.gain.setValueAtTime(0.001, t + 0.17);
+        g.gain.linearRampToValueAtTime(0.042, t + 0.23);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 1.15);
+        osc.connect(g).connect(brassFilt);
+        osc.start(t + 0.17);
+        osc.stop(t + 1.18);
+      }
+
+      // Procedural stadium crowd swell (dual formant bandpass-filtered pink noise)
+      const cBuf = getCrowdNoiseBuffer(a);
+      const bands = [
+        { freq: 540, endFreq: 760, q: 1.1, peak: 0.075 },
+        { freq: 1220, endFreq: 1680, q: 1.4, peak: 0.055 },
+      ];
+      for (let b = 0; b < bands.length; b++) {
+        const bd = bands[b];
+        const src = a.createBufferSource();
+        src.buffer = cBuf;
+        const bp = a.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime(bd.freq, t + 0.04);
+        bp.frequency.exponentialRampToValueAtTime(bd.endFreq, t + 0.65);
+        bp.frequency.exponentialRampToValueAtTime(bd.freq * 0.85, t + 2.05);
+        bp.Q.value = bd.q;
+        const cg = a.createGain();
+        cg.gain.setValueAtTime(0.001, t + 0.04);
+        cg.gain.linearRampToValueAtTime(bd.peak, t + 0.48);
+        cg.gain.setValueAtTime(bd.peak * 0.92, t + 0.85);
+        cg.gain.exponentialRampToValueAtTime(0.001, t + 2.1);
+        src.connect(bp).connect(cg).connect(master);
+        src.start(t + 0.04);
+        src.stop(t + 2.15);
       }
       return true;
     }
@@ -3471,6 +3742,7 @@ import {
 
     return {
       unlock, isRunning, isSupported, setVolume, getVolume, setOutputMuted, isOutputMuted,
+      setSpeechDuck, getSpeechDuckState, getAudioContext, getMasterNode,
       setListener, getListener, clearDropIn, computeSpatial, getDropInAudioState,
       updateDropIn, setFlashBlind, stopFlashRing, playHitConfirm, playDryClick, playHeartbeat, maybeHeartbeat,
       playShot, playReload, playShotgunShell, playShotgunRack, trackShotgunReloads,
@@ -3479,7 +3751,7 @@ import {
       playGrenadePin, playGrenadeBounce, trackGrenades,
       setRoomToneActive, duckRoomTone, previewRoomTone, getRoomToneState, trackRoundAudio,
       playRicochet, playFlankHit, playHit, playSurfaceHit, playBodyFall,
-      playSmoke, playPing, playBombBeep, playArmed, playRoundStinger, playRoundStart, maybeFuseBeep,
+      playSmoke, playPing, playBombBeep, playArmed, playRoundStinger, playRoundStart, playMomentStinger, maybeFuseBeep,
       playDink, playShieldClang, playDoorBreach, playFlashPop, playHeal,
       playExplosion, playHeExplosion, playDefuse,
     };
@@ -3488,6 +3760,7 @@ import {
     isRunning: SFX.isRunning(),
     isOutputMuted: SFX.isOutputMuted(),
     sfxEnabled,
+    speechDuck: SFX.getSpeechDuckState(),
   });
 
   // Every gesture retries the unlock until audio actually runs: on iOS Safari a
@@ -3502,6 +3775,66 @@ import {
       if (e.target && typeof e.target.closest === "function" && (e.target.closest("#sfxToggle") || e.target.closest("#mobileAudioBtn"))) return;
       if (sfxEnabled && !SFX.isRunning()) SFX.unlock();
     }, { passive: true });
+  }
+
+  // Broadcast caster voice mute preference (persisted in localStorage, bypassed in ?test=1).
+  const rawVoiceParam = urlParams.get("voice");
+  const savedVoiceMuted = testMode ? null : loadVoiceMuted();
+  let voiceMuted =
+    rawVoiceParam === "0" || rawVoiceParam === "false"
+      ? true
+      : rawVoiceParam === "1" || rawVoiceParam === "true"
+        ? false
+        : savedVoiceMuted === true;
+  let voiceScheduler = null;
+
+  function refreshVoiceUI() {
+    const vState = voiceScheduler ? voiceScheduler.getDebugState() : null;
+    const hasVoice = Boolean(vState && vState.hasVoice);
+    const voiceOn = !voiceMuted;
+    const running = SFX.isRunning();
+    const suspended = sfxEnabled && !muteMode && voiceOn && hasVoice && SFX.isSupported() && !running;
+    if (ui.voiceToggle) {
+      ui.voiceToggle.classList.toggle("on", voiceOn);
+      ui.voiceToggle.setAttribute("aria-pressed", String(voiceOn));
+      const st = ui.voiceToggle.querySelector("[data-state]");
+      if (st) st.textContent = voiceOn ? "ON" : "MUTED";
+      ui.voiceToggle.title = voiceOn
+        ? "Caster voice on — click or press [Shift+M] to mute"
+        : "Caster voice muted — click or press [Shift+M] to unmute";
+    }
+    if (ui.voiceStatusLine) {
+      ui.voiceStatusLine.classList.toggle("muted", !voiceOn || !sfxEnabled || muteMode);
+      ui.voiceStatusLine.classList.toggle("suspended", suspended);
+      if (!hasVoice) {
+        ui.voiceStatusLine.textContent = "No voice track in this battle";
+      } else if (!sfxEnabled || muteMode) {
+        ui.voiceStatusLine.textContent = "Voice silenced (master audio muted)";
+      } else if (voiceMuted) {
+        ui.voiceStatusLine.textContent = "Caster voice muted";
+      } else if (suspended) {
+        ui.voiceStatusLine.textContent = "Voice ready — click anywhere to start";
+      } else if (vState && vState.activeId) {
+        ui.voiceStatusLine.textContent = "Caster speaking (SFX ducked)";
+      } else {
+        ui.voiceStatusLine.textContent = `Caster voice active (${vState.cueCount} cues)`;
+      }
+    }
+  }
+
+  function handleVoiceToggle({ isTrusted = false } = {}) {
+    voiceMuted = !voiceMuted;
+    if (voiceScheduler) {
+      voiceScheduler.setMuted(voiceMuted);
+    }
+    if (!testMode) {
+      saveVoiceMuted(voiceMuted);
+    }
+    if (!voiceMuted && isTrusted && !testMode && !muteMode && sfxEnabled && SFX.isSupported() && !SFX.isRunning()) {
+      SFX.unlock();
+      setTimeout(refreshAudioUI, 80);
+    }
+    refreshVoiceUI();
   }
 
   // Unified Audio Control status & 0px-delta suspended indicator on #sfxToggle.
@@ -3539,6 +3872,7 @@ import {
           ? "Sound waiting for gesture — tap to enable"
           : "Sound on — tap to mute";
     }
+    refreshVoiceUI();
   }
   refreshAudioUI();
   if (SFX.isSupported()) setInterval(refreshAudioUI, 500);
@@ -3559,6 +3893,8 @@ import {
     if (!sfxEnabled) {
       SFX.stopFlashRing();
       SFX.setRoomToneActive(false);
+      if (voiceScheduler) voiceScheduler.stop();
+      SFX.setSpeechDuck(false);
     } else if (isTrusted && !testMode && !muteMode) {
       SFX.unlock();
       setTimeout(refreshAudioUI, 80);
@@ -3607,12 +3943,36 @@ import {
   if (urlParams.get("captions") === null && typeof savedUiPrefs.showCaptions === "boolean") {
     showCaptions = savedUiPrefs.showCaptions;
   }
+  if (rawQuietParam === null && typeof savedUiPrefs.quietMode === "boolean") {
+    quietMode = savedUiPrefs.quietMode;
+  }
 
   // Broadcast commentary captions & locally stored thumbs up/down ratings
   let commentaryTimeline = null;
   let activeCaptionId = null;
   let showcaseHoldOffset = 0;
   let commentaryRatings = testMode ? {} : loadRatings();
+
+  voiceScheduler = createVoiceScheduler({
+    getAudioContext: () => SFX.getAudioContext(),
+    getDestination: () => SFX.getMasterNode(),
+    isAudioUnlocked: () => SFX.isRunning(),
+    isMasterEnabled: () => sfxEnabled && !muteMode,
+    onDuckChange: (ducked) => {
+      SFX.setSpeechDuck(ducked);
+      refreshVoiceUI();
+    },
+    onStateChange: () => {
+      refreshVoiceUI();
+    },
+    initialMuted: voiceMuted,
+  });
+  window.__viewerVoiceDebug = () => ({
+    ...voiceScheduler.getDebugState(),
+    sfxDuck: SFX.getSpeechDuckState(),
+    activeCaptionId,
+  });
+  refreshVoiceUI();
 
   function updateCommentaryRatingsUI() {
     if (ui.commentaryLinesBadge) {
@@ -3643,18 +4003,26 @@ import {
     refreshCaptionOverlay(getDisplayFrame(), performance.now());
   }
 
-  function hydrateCommentary(doc, { battleId = "", factsHash = "" } = {}) {
-    commentaryTimeline = doc ? normalizeCommentaryDoc(doc, { battleId, factsHash }) : null;
+  function hydrateCommentary(doc, { battleId = "", factsHash = "", voice = null } = {}) {
+    const mergedDoc = doc ? mergeVoiceDurationsIntoCommentary(doc, voice) : null;
+    commentaryTimeline = mergedDoc ? normalizeCommentaryDoc(mergedDoc, { battleId, factsHash }) : null;
     activeCaptionId = null;
+    if (voiceScheduler) {
+      voiceScheduler.loadCues(voice || null, commentaryTimeline);
+    }
     updateCommentaryRatingsUI();
+    refreshVoiceUI();
     refreshCaptionOverlay(getDisplayFrame(), performance.now());
   }
 
   function refreshCaptionOverlay(frame, nowMs) {
-    if (!ui.captionOverlay) return;
-    if (!showCaptions || !commentaryTimeline || !commentaryTimeline.lines.length || !frame) {
+    if (!frame) {
       activeCaptionId = null;
-      renderCaptionOverlay(ui.captionOverlay, null, { enabled: false });
+      if (voiceScheduler) voiceScheduler.update({ simTimeS: -1, paused: true, speed: 1.0 });
+      if (ui.captionOverlay) {
+        ui.captionOverlay.dataset.speaking = "false";
+        renderCaptionOverlay(ui.captionOverlay, null, { enabled: false });
+      }
       return;
     }
     const buf = replayState.active ? replayState.frozenBuf : liveReplayBuf;
@@ -3679,8 +4047,28 @@ import {
         : typeof frame.speed === "number" && Number.isFinite(frame.speed) && frame.speed > 0
           ? frame.speed
           : 1.0;
-    const active = selectActiveCaption(commentaryTimeline, simTimeS, { speed: effSpeed });
+
+    // Drive WebAudio voice scheduler on the exact replay clock even when visual captions are hidden.
+    if (voiceScheduler) {
+      voiceScheduler.update({ simTimeS, paused, speed: effSpeed });
+    }
+    const activeSpeech = voiceScheduler ? voiceScheduler.getActiveSpeech() : null;
+
+    if (!ui.captionOverlay) return;
+    if (!showCaptions || !commentaryTimeline || !commentaryTimeline.lines.length) {
+      activeCaptionId = null;
+      ui.captionOverlay.dataset.speaking = activeSpeech ? "true" : "false";
+      renderCaptionOverlay(ui.captionOverlay, null, { enabled: false });
+      return;
+    }
+    const active = selectActiveCaption(commentaryTimeline, simTimeS, {
+      speed: effSpeed,
+      activeVoiceId: activeSpeech ? activeSpeech.id : null,
+      activeVoiceProgress: activeSpeech ? activeSpeech.progress : null,
+    });
     activeCaptionId = active && active.line ? active.line.id : null;
+    ui.captionOverlay.dataset.speaking =
+      activeSpeech && active && active.line && activeSpeech.id === active.line.id ? "true" : "false";
     const activeVote =
       active && active.line
         ? (commentaryRatings[ratingKey(active.line.battle_id, active.line.id)]?.vote ?? null)
@@ -3758,6 +4146,7 @@ import {
     updateLayerButtonState(ui.ringsToggle, showSoundRings, "on");
     updateLayerButtonState(ui.radioToggle, showRadio, "on");
     updateLayerButtonState(ui.gaugesToggle, showGauges, "on");
+    updateLayerButtonState(ui.quietModeToggle, quietMode, "on");
     updateLayerButtonState(ui.shakeToggle, shakeEnabled, "shake-on");
     updateLayerButtonState(ui.pipToggle, showPip, "on");
     updateLayerButtonState(ui.perfHudToggle, showPerfHud, "on");
@@ -3770,7 +4159,7 @@ import {
     canvasFrame.classList.toggle("pip-hidden", !showPip);
     chrome.sync({
       viewMode,
-      layers: { nameplates: showNameplates, captions: showCaptions, ghosts: showGhosts, rings: showSoundRings, radio: showRadio, gauges: showGauges, shake: shakeEnabled, pip: showPip, perf: showPerfHud },
+      layers: { nameplates: showNameplates, captions: showCaptions, ghosts: showGhosts, rings: showSoundRings, radio: showRadio, gauges: showGauges, moments: !quietMode, shake: shakeEnabled, pip: showPip, perf: showPerfHud },
       mapName: serverState?.map?.name || "Outpost",
       presetName: serverState?.preset?.name || "Classic 5v5",
       mapSeed: serverState?.map_seed,
@@ -4050,6 +4439,10 @@ import {
       showRadio,
       captionLineCount: commentaryTimeline && Array.isArray(commentaryTimeline.lines) ? commentaryTimeline.lines.length : 0,
       activeCaptionId,
+      voiceCueCount: voiceScheduler ? voiceScheduler.getDebugState().cueCount : 0,
+      voiceMuted,
+      voiceActiveId: voiceScheduler ? voiceScheduler.getDebugState().activeId : null,
+      voiceDucked: SFX.getSpeechDuckState().active,
       ratingsSummary: summarizeRatings(commentaryRatings),
       activeNameplateCount: renderMode === "2.5d" ? (dStats?.nameplateCount ?? 0) : last2DNameplateCount,
       labelTier: renderMode === "2.5d" ? (dStats?.labelTier ?? "") : last2DLabelTier,
@@ -4922,12 +5315,17 @@ import {
       const target = e.target && e.target.closest ? e.target : null;
       const row = target ? target.closest(".kf-row") : null;
       kfHoverAgentIds.clear();
-      if (!row) return;
+      if (!row) {
+        syncRosterHighlights(getDisplayFrame(), performance.now());
+        return;
+      }
       const ids = resolveKillFeedTargetAgentIds(row, target);
       for (let i = 0; i < ids.length; i++) kfHoverAgentIds.add(ids[i]);
+      syncRosterHighlights(getDisplayFrame(), performance.now());
     });
     ui.killFeed.addEventListener("pointerleave", () => {
       kfHoverAgentIds.clear();
+      syncRosterHighlights(getDisplayFrame(), performance.now());
     });
     ui.killFeed.addEventListener("click", (e) => {
       if (humanState.active) return;
@@ -4940,12 +5338,18 @@ import {
       for (let i = 0; i < ids.length; i++) kfTapPulses.set(ids[i], exp);
       row.classList.add("kf-pulse-active");
       window.setTimeout(() => row.classList.remove("kf-pulse-active"), 550);
+      syncRosterHighlights(getDisplayFrame(), performance.now());
     });
+  }
+
+  function hydrateShowcaseWinProbMc(wpMc) {
+    showcaseWinProbMc = wpMc && typeof wpMc === "object" ? wpMc : null;
   }
 
   function invalidateGaugesAnalytics(resetFrames = false) {
     if (resetFrames) {
       liveGaugeFrames = [];
+      showcaseWinProbMc = null;
     }
     liveGaugeVersion++;
     liveGaugesAnalytics = null;
@@ -4953,6 +5357,9 @@ import {
     replayState.frozenGaugesAnalytics = null;
     lastGaugesRenderKey = "";
     lastRoundEndCardKey = "";
+    if (typeof invalidateMomentState === "function") {
+      invalidateMomentState(resetFrames);
+    }
   }
 
   function recordLiveGaugeFrame(msg) {
@@ -4985,6 +5392,7 @@ import {
           model: winProbModel,
           initMap: activeMap,
           registry: callsignRegistry,
+          winProbMc: showcaseWinProbMc,
         });
       }
       return replayState.frozenGaugesAnalytics;
@@ -4995,6 +5403,7 @@ import {
         model: winProbModel,
         initMap: activeMap,
         registry: callsignRegistry,
+        winProbMc: showcaseWinProbMc,
       });
       liveGaugesAnalyticsVersion = liveGaugeVersion;
     }
@@ -5029,6 +5438,21 @@ import {
     if (typeof frame.wp_mc === "number" && Number.isFinite(frame.wp_mc)) {
       wpRed = frame.wp_mc;
       wpSource = "mc";
+    } else if (showcaseWinProbMc && typeof lookupWinProbMc === "function" && lookupWinProbMc(showcaseWinProbMc, 0) !== null) {
+      if (frame.done) {
+        wpRed = frame.winner === 0 ? 1.0 : frame.winner === 1 ? 0.0 : 0.5;
+        wpSource = "mc";
+      } else {
+        const mcVal = lookupWinProbMc(showcaseWinProbMc, tick);
+        if (mcVal !== null) {
+          wpRed = mcVal;
+          wpSource = "mc";
+        } else if (typeof frame.wp_heur === "number" && Number.isFinite(frame.wp_heur)) {
+          wpRed = frame.wp_heur;
+        } else {
+          wpRed = predictFrameWinProb(frame, { initMap: activeMap, model: winProbModel });
+        }
+      }
     } else if (typeof frame.wp_heur === "number" && Number.isFinite(frame.wp_heur)) {
       wpRed = frame.wp_heur;
     } else {
@@ -5040,6 +5464,8 @@ import {
         : [{ tick, wpRed, source: wpSource, armed: summary.armed }];
     const swings = analytics ? analytics.swings : [];
     const maxTick = Math.max(summary.max_ticks || 700, analytics ? analytics.maxTick : 1, tick || 1);
+    const momentBundle = getActiveMomentTimeline(analytics);
+    const momentMarkers = momentBundle ? momentBundle.curveMarkers : [];
 
     renderGaugesHud(ui.gauges, {
       visible: true,
@@ -5048,6 +5474,7 @@ import {
       wpSource,
       points,
       swings,
+      momentMarkers,
       maxTick,
       honestMasked: Boolean(effectiveHonest),
       honestSide: effectiveHonest,
@@ -5055,10 +5482,14 @@ import {
 
     if (ui.roundEndCard) {
       if (frame.done && analytics && analytics.endSummary) {
-        const cardKey = `${renderKey}:${analytics.endSummary.winner}:${analytics.endSummary.ticks}`;
+        const cardKey = `${renderKey}:${analytics.endSummary.winner}:${analytics.endSummary.ticks}:${momentMarkers.length}`;
         if (cardKey !== lastRoundEndCardKey) {
           lastRoundEndCardKey = cardKey;
-          renderEndOfRoundCard(ui.roundEndCard, analytics.endSummary);
+          renderEndOfRoundCard(ui.roundEndCard, {
+            ...analytics.endSummary,
+            momentMarkers,
+            titlesSummary: momentBundle ? momentBundle.titlesSummary : null,
+          });
         }
       } else {
         ui.roundEndCard.hidden = true;
@@ -5066,6 +5497,301 @@ import {
       }
     }
   }
+
+  // ================= BROADCAST MOMENT BANNERS, STINGERS & TITLES =================
+  let prebakedShowcaseMoments = null; // normalized array from static bundle (if pre-baked offline)
+  let momentTimelineCache = null;
+  let momentTimelineCacheKey = "";
+  let lastTriggeredBannerKey = "";
+  let lastBannerSimTimeS = -1;
+  let previewMomentOverride = null; // optional debug/audit override for deterministic screenshots
+  let activeMomentBanner = null; // active moment banner exposed to Squad Roster highlights
+  let lastTitlesUiKey = "";
+  const triggeredBannerKeysInRound = new Set();
+
+  function invalidateMomentState(resetRound = false) {
+    momentTimelineCache = null;
+    momentTimelineCacheKey = "";
+    lastTitlesUiKey = "";
+    if (resetRound) {
+      lastTriggeredBannerKey = "";
+      lastBannerSimTimeS = -1;
+      activeMomentBanner = null;
+      triggeredBannerKeysInRound.clear();
+      if (ui.momentBanner) {
+        renderMomentBanner(ui.momentBanner, null, { quiet: true });
+      }
+    }
+  }
+
+  function hydrateShowcaseMoments(rawMoments) {
+    if (Array.isArray(rawMoments) && rawMoments.length > 0) {
+      const cleaned = rawMoments.map((m, i) => normalizeMoment(m, i)).filter(Boolean);
+      prebakedShowcaseMoments = cleaned.length > 0 ? cleaned : null;
+    } else {
+      prebakedShowcaseMoments = null;
+    }
+    invalidateMomentState(true);
+    const cur = getDisplayFrame();
+    if (cur) {
+      refreshBroadcastGauges(cur);
+      refreshMomentBanner(cur, performance.now());
+    }
+  }
+
+  function getActiveMomentTimeline(analyticsOverride = null) {
+    const analytics = analyticsOverride || getActiveGaugesAnalytics();
+    const isReplay = replayState.active === true;
+    const versionKey = isReplay ? replayState.frozenBuf.length : liveGaugeVersion;
+    const prebakedCount = Array.isArray(prebakedShowcaseMoments) ? prebakedShowcaseMoments.length : 0;
+    const key = `${isReplay ? "R" : "L"}:${versionKey}:${prebakedCount}:${callsignRegistry ? 1 : 0}:${winProbModel ? 1 : 0}`;
+    if (momentTimelineCache && momentTimelineCacheKey === key) {
+      return momentTimelineCache;
+    }
+
+    const activeMap = isReplay ? mapData : (latestLiveMap || mapData);
+    const srcFrames = isReplay
+      ? (replayState.frozenGaugeFrames && replayState.frozenGaugeFrames.length > 0
+          ? replayState.frozenGaugeFrames
+          : replayState.frozenBuf)
+      : (liveGaugeFrames.length > 0 ? liveGaugeFrames : liveReplayBuf);
+    const wpPoints = analytics && Array.isArray(analytics.points) ? analytics.points : [];
+
+    // Use pre-baked offline moments (from facts.py) when present on showcase bundles;
+    // otherwise derive identical moments deterministically client-side.
+    const moments =
+      Array.isArray(prebakedShowcaseMoments) && prebakedShowcaseMoments.length > 0
+        ? prebakedShowcaseMoments
+        : extractRoundMoments(srcFrames, {
+            initMap: activeMap,
+            registry: callsignRegistry,
+            wpPoints,
+            progressiveMultikill: true,
+          });
+
+    const banners = planMomentBanners(moments);
+    const curveMarkers = selectCurveMomentMarkers(moments, wpPoints);
+    const titlesSummary = summarizeOperatorTitles(moments);
+    momentTimelineCache = { moments, banners, curveMarkers, titlesSummary };
+    momentTimelineCacheKey = key;
+    return momentTimelineCache;
+  }
+
+  function jumpToHighlightTick(targetTick) {
+    if (humanState.active || !Number.isFinite(targetTick)) return;
+    const buf = replayState.active ? replayState.frozenBuf : liveReplayBuf;
+    if (!Array.isArray(buf) || buf.length === 0) return;
+    let bestIdx = 0;
+    for (let i = 0; i < buf.length; i++) {
+      const f = buf[i] && buf[i].frame;
+      if (f && typeof f.tick === "number" && f.tick >= targetTick) {
+        bestIdx = i;
+        break;
+      }
+      bestIdx = i;
+    }
+    if (!replayState.active) {
+      enterReplayMode(bestIdx);
+    } else {
+      replayState.idx = bestIdx;
+      applyReplayFrame();
+    }
+  }
+
+  function refreshBattleTitlesUi(bundleOverride = null, frameOverride = null) {
+    if (!ui.titlesSummaryBody) return;
+    const frame = frameOverride || getDisplayFrame();
+    const effectiveHonest = humanState.active
+      ? "red"
+      : (viewMode === "blue" || viewMode === "red" ? viewMode : null);
+    const done = Boolean(frame && frame.done);
+
+    if (effectiveHonest && !done) {
+      const fogKey = `FOG:${effectiveHonest}`;
+      if (fogKey === lastTitlesUiKey) return;
+      lastTitlesUiKey = fogKey;
+      if (ui.titlesCountBadge) ui.titlesCountBadge.textContent = "FOG";
+      renderTitlesSummary(ui.titlesSummaryBody, null, {
+        compact: false,
+        emptyText: "Hidden in Honest View until round end.",
+      });
+      return;
+    }
+
+    const bundle = bundleOverride || getActiveMomentTimeline();
+    const allMoments = bundle && Array.isArray(bundle.moments) ? bundle.moments : [];
+    const curTick =
+      frame && typeof frame.tick === "number" && Number.isFinite(frame.tick)
+        ? Math.trunc(frame.tick)
+        : 0;
+    // Spoiler-free: only display titles earned up to the current playback tick (all once round done)
+    const revealed = done ? allMoments : allMoments.filter((m) => (m.tick || 0) <= curTick);
+    const sum = summarizeOperatorTitles(revealed);
+    const uiKey = `${momentTimelineCacheKey}:${done ? "D" : curTick}:${sum.totalMoments}:${sum.operators.length}:${sum.teamTitles.length}`;
+    if (uiKey === lastTitlesUiKey) return;
+    lastTitlesUiKey = uiKey;
+    if (ui.titlesCountBadge) {
+      ui.titlesCountBadge.textContent = `${sum.totalMoments} EARNED`;
+    }
+    renderTitlesSummary(ui.titlesSummaryBody, sum, {
+      compact: false,
+      emptyText: "No titles earned yet.",
+      onJumpTick: jumpToHighlightTick,
+    });
+  }
+
+  function refreshMomentBanner(frame, nowMs) {
+    if (!ui.momentBanner) return;
+    const roundBannerVisible = Boolean(ui.roundBanner && ui.roundBanner.classList.contains("visible"));
+
+    if (quietMode) {
+      activeMomentBanner = null;
+      renderMomentBanner(ui.momentBanner, null, { quiet: true, reducedMotion: prefersReducedMotion, roundBannerVisible });
+      return;
+    }
+
+    if (previewMomentOverride) {
+      activeMomentBanner = previewMomentOverride;
+      renderMomentBanner(ui.momentBanner, previewMomentOverride, {
+        quiet: false,
+        reducedMotion: prefersReducedMotion,
+        roundBannerVisible,
+      });
+      return;
+    }
+
+    if (!frame || !Array.isArray(frame.agents)) {
+      activeMomentBanner = null;
+      renderMomentBanner(ui.momentBanner, null, { quiet: false, reducedMotion: prefersReducedMotion, roundBannerVisible });
+      return;
+    }
+
+    // Strict Fog-of-War isolation: suppress banners & stingers in Honest View / Human Drop-In
+    // so enemy positions, ninja defuse distances, or hidden streaks never leak mid-round.
+    const effectiveHonest = humanState.active
+      ? "red"
+      : (viewMode === "blue" || viewMode === "red" ? viewMode : null);
+    if (effectiveHonest && !frame.done) {
+      activeMomentBanner = null;
+      renderMomentBanner(ui.momentBanner, null, { quiet: true, reducedMotion: prefersReducedMotion, roundBannerVisible });
+      return;
+    }
+
+    const bundle = getActiveMomentTimeline();
+    const banners = bundle ? bundle.banners : [];
+    if (!banners || banners.length === 0) {
+      activeMomentBanner = null;
+      renderMomentBanner(ui.momentBanner, null, { quiet: false, reducedMotion: prefersReducedMotion, roundBannerVisible });
+      return;
+    }
+
+    const buf = replayState.active ? replayState.frozenBuf : liveReplayBuf;
+    const activeIdx = replayState.active
+      ? replayState.idx
+      : showcasePrehydrated
+        ? Math.min(Math.max(0, buf.length - 1), liveDisplayIdx + showcaseHoldOffset)
+        : buf.length - 1;
+    const paused = Boolean(replayState.active ? !replayState.playing : ((serverState && serverState.paused) || frame.paused));
+    const interpAlpha = paused ? 0 : clamp((nowMs - frameRecvMs) / Math.max(16, tickMs), 0, 1);
+    const simTimeS = computeReplayClockSeconds({
+      frame,
+      buffer: buf,
+      activeIdx,
+      interpAlpha,
+      paused,
+      policyHz: POLICY_HZ,
+    });
+
+    // Reset edge-trigger set on backward seek / new round
+    if (lastBannerSimTimeS >= 0 && simTimeS < lastBannerSimTimeS - 0.5) {
+      triggeredBannerKeysInRound.clear();
+      lastTriggeredBannerKey = "";
+    }
+    const isAdvancing = !paused && (lastBannerSimTimeS < 0 || simTimeS >= lastBannerSimTimeS - 0.05);
+    lastBannerSimTimeS = simTimeS;
+
+    const active = selectActiveBanner(banners, simTimeS);
+    activeMomentBanner = active || null;
+    renderMomentBanner(ui.momentBanner, active, {
+      quiet: false,
+      reducedMotion: prefersReducedMotion,
+      roundBannerVisible,
+    });
+
+    if (active && active.stage && isAdvancing) {
+      const trigKey = active.triggerKey;
+      if (trigKey && trigKey !== lastTriggeredBannerKey && !triggeredBannerKeysInRound.has(trigKey)) {
+        lastTriggeredBannerKey = trigKey;
+        triggeredBannerKeysInRound.add(trigKey);
+        SFX.playMomentStinger(active.stage.tier, { upgraded: active.upgraded });
+        // Legendary moments (tier 3) may trigger existing spectator clutch slow-mo ONLY if user enabled it
+        if (active.stage.tier === 3 && clutchSlowMoEnabled && !humanState.active && !replayState.active) {
+          triggerClutchSlowMo();
+        }
+      }
+    } else if (!active) {
+      lastTriggeredBannerKey = "";
+    }
+  }
+
+  window.__broadcastMomentsDebug = {
+    getState: () => {
+      const bundle = getActiveMomentTimeline();
+      return {
+        quietMode,
+        prefersReducedMotion,
+        clutchSlowMoEnabled,
+        momentsCount: bundle ? bundle.moments.length : 0,
+        bannersCount: bundle ? bundle.banners.length : 0,
+        curveMarkersCount: bundle ? bundle.curveMarkers.length : 0,
+        titlesSummary: bundle ? bundle.titlesSummary : null,
+        bannerVisible: Boolean(ui.momentBanner && !ui.momentBanner.hidden),
+        bannerTier: ui.momentBanner ? Number(ui.momentBanner.dataset.tier || 0) : 0,
+        bannerTitle: ui.momentBanner ? ui.momentBanner.dataset.title || "" : "",
+      };
+    },
+    previewMoment: (rawMoment, opts = {}) => {
+      if (!rawMoment) {
+        previewMomentOverride = null;
+        const now = performance.now();
+        const cur = getDisplayFrame();
+        refreshMomentBanner(cur, now);
+        syncRosterHighlights(cur, now);
+        return null;
+      }
+      const norm = normalizeMoment(rawMoment, 0);
+      if (!norm) return null;
+      const sched = planMomentBanners([norm]);
+      if (sched.length === 0) return null;
+      const active = selectActiveBanner(sched, sched[0].startS);
+      if (opts && opts.upgradeFrom && active && active.stage) {
+        active.upgraded = true;
+        active.stage.upgradeFrom = opts.upgradeFrom;
+        active.stage.display.upgradeFrom = opts.upgradeFrom;
+        active.stage.display.upgradeLabel = `${opts.upgradeFrom} → ${active.stage.display.headline}`;
+        active.stage.display.kicker = active.stage.display.upgradeLabel;
+        active.triggerKey = `${active.triggerKey}:up:${opts.upgradeFrom}`;
+      }
+      previewMomentOverride = active;
+      const now = performance.now();
+      const cur = getDisplayFrame();
+      refreshMomentBanner(cur, now);
+      syncRosterHighlights(cur, now);
+      return active;
+    },
+    setQuiet: (val) => {
+      quietMode = Boolean(val);
+      syncChrome();
+      const now = performance.now();
+      const cur = getDisplayFrame();
+      refreshMomentBanner(cur, now);
+      syncRosterHighlights(cur, now);
+    },
+    playStinger: (tier = 1, opts = {}) => {
+      if (quietMode) return false;
+      return SFX.playMomentStinger(tier, opts);
+    },
+  };
 
   loadCallsigns()
     .then((reg) => {
@@ -5077,6 +5803,8 @@ import {
       if (cur) {
         refreshKillFeed(cur);
         refreshBroadcastGauges(cur);
+        updateSquadRoster(cur);
+        if (followAgentId !== null) updateFollowChip();
       }
     })
     .catch((err) => {
@@ -5570,24 +6298,37 @@ import {
       }
     }
 
-    // Squad roster rows (8 per team, zero innerHTML during ticks)
+    // Squad roster rows (up to MAX_SEATS_PER_TEAM per team, zero innerHTML during ticks)
     const buildTeamCol = (container, team, targetArr) => {
       if (!container || targetArr.length > 0) return;
       container.textContent = "";
-      for (let i = 0; i < MAX_ROSTER_PER_TEAM; i++) {
+      for (let i = 0; i < MAX_SEATS_PER_TEAM; i++) {
         const row = document.createElement("div");
         row.className = `roster-row ${team === 1 ? "team-blue" : "team-red"}`;
         row.style.display = "none";
 
-        const slotEl = document.createElement("span");
-        slotEl.className = "roster-slot";
-        slotEl.textContent = String(i + 1);
+        const topRow = document.createElement("div");
+        topRow.className = "roster-row-top";
+
+        const callsignEl = document.createElement("span");
+        callsignEl.className = "roster-callsign";
+
+        const metaEl = document.createElement("span");
+        metaEl.className = "roster-meta";
 
         const roleEl = document.createElement("span");
         roleEl.className = "roster-role";
 
         const weapEl = document.createElement("span");
         weapEl.className = "roster-weap";
+
+        metaEl.appendChild(roleEl);
+        metaEl.appendChild(weapEl);
+        topRow.appendChild(callsignEl);
+        topRow.appendChild(metaEl);
+
+        const botRow = document.createElement("div");
+        botRow.className = "roster-row-bot";
 
         const barWrap = document.createElement("div");
         barWrap.className = "roster-bar-wrap";
@@ -5621,20 +6362,23 @@ import {
         statusEl.appendChild(stateBadgeEl);
         statusEl.appendChild(hpNumEl);
 
-        row.appendChild(slotEl);
-        row.appendChild(roleEl);
-        row.appendChild(weapEl);
-        row.appendChild(barWrap);
-        row.appendChild(statusEl);
+        botRow.appendChild(barWrap);
+        botRow.appendChild(statusEl);
+
+        row.appendChild(topRow);
+        row.appendChild(botRow);
         container.appendChild(row);
 
         const slot = {
-          row, slotEl, roleEl, weapEl, barWrap, armTrack, shdTrack, hpEl, armEl, shdEl,
+          row, callsignEl, roleEl, weapEl, barWrap, armTrack, shdTrack, hpEl, armEl, shdEl,
           statusEl, stateBadgeEl, hpNumEl,
           team,
           slotIndex: i,
           agentId: null,
           visible: false,
+          masked: false,
+          callsignText: "",
+          tooltipText: "",
           roleText: "",
           weapText: "",
           hpPct: -1,
@@ -5651,6 +6395,7 @@ import {
           lowHp: false,
           followed: false,
           isHuman: false,
+          hlKind: "",
         };
         row.addEventListener("click", () => {
           if (humanState.active || slot.agentId === null || slot.masked) return;
@@ -6184,6 +6929,9 @@ import {
     if (typeof hydrateShowcaseKillFeed === "function") {
       hydrateShowcaseKillFeed(detail.steps);
     }
+    if (typeof hydrateShowcaseWinProbMc === "function") {
+      hydrateShowcaseWinProbMc(detail.winProbMc || null);
+    }
     if (typeof invalidateGaugesAnalytics === "function") {
       if (Array.isArray(liveGaugeFrames)) {
         liveGaugeFrames = liveReplayBuf.map((e) => e.frame);
@@ -6194,7 +6942,11 @@ import {
       hydrateCommentary(detail.commentary || null, {
         battleId: detail.battleId || (detail.meta && detail.meta.file) || "",
         factsHash: (detail.commentary && detail.commentary.facts_hash) || (detail.meta && detail.meta.facts_hash) || "",
+        voice: detail.voice || null,
       });
+    }
+    if (typeof hydrateShowcaseMoments === "function") {
+      hydrateShowcaseMoments(detail.moments || null);
     }
     refreshReplayTicks();
     updateReplayBarUI();
@@ -6203,20 +6955,35 @@ import {
   // ================= SQUAD ROSTER & CLICK-TO-FOLLOW =================
   function getAgentCallsign(agentId, frame) {
     const f = frame || getDisplayFrame();
-    if (!f || !f.agents) return `#${agentId}`;
-    let bIdx = 0;
-    let rIdx = 0;
+    if (!f || !Array.isArray(f.agents)) return `#${agentId}`;
+    let bCount = 0;
+    let rCount = 0;
+    let found = null;
+    let foundSeat = -1;
     for (let i = 0; i < f.agents.length; i++) {
       const ag = f.agents[i];
       if (ag.team === 1) {
-        bIdx++;
-        if (ag.id === agentId) return `B${bIdx}`;
+        if (ag.id === agentId) { found = ag; foundSeat = bCount; }
+        bCount++;
       } else {
-        rIdx++;
-        if (ag.id === agentId) return `R${rIdx}`;
+        if (ag.id === agentId) { found = ag; foundSeat = rCount; }
+        rCount++;
       }
     }
-    return `#${agentId}`;
+    if (!found) return `#${agentId}`;
+    const teamSize = Math.max(1, Number.isInteger(f.team_size) ? f.team_size : Math.max(bCount, rCount));
+    const frameHumanSeat = Number.isInteger(f.human_seat) ? f.human_seat : -1;
+    const lbl = formatRosterRowLabel({
+      agentId: found.id,
+      seat: foundSeat,
+      team: found.team,
+      role: found.role,
+      weapon: found.weapon,
+      teamSize,
+      humanSeat: frameHumanSeat,
+      registry: callsignRegistry,
+    });
+    return lbl.callsign;
   }
 
   function updateFollowChip() {
@@ -6259,6 +7026,40 @@ import {
     }
   }
 
+  function syncRosterHighlights(frame, nowMs = performance.now(), pulsedAgentsOverride = null) {
+    const pulsedAgents = pulsedAgentsOverride !== null
+      ? pulsedAgentsOverride
+      : (frame ? getActivePulsedAgents(frame, nowMs) : null);
+    const applyTeam = (slots) => {
+      for (let i = 0; i < slots.length; i++) {
+        const slot = slots[i];
+        if (!slot.visible) {
+          if (slot.hlKind !== "") {
+            slot.hlKind = "";
+            slot.row.classList.remove("hl-kill", "hl-banner");
+          }
+          continue;
+        }
+        const hl = resolveRosterRowHighlight({
+          agentId: slot.agentId,
+          callsign: slot.callsignText,
+          team: slot.team === 1 ? "blue" : "red",
+          hiddenByFog: slot.masked,
+          pulsedAgents,
+          activeBanner: activeMomentBanner,
+        });
+        const nextKind = hl ? hl.kind : "";
+        if (slot.hlKind !== nextKind) {
+          slot.hlKind = nextKind;
+          slot.row.classList.toggle("hl-kill", nextKind === "kill");
+          slot.row.classList.toggle("hl-banner", nextKind === "banner");
+        }
+      }
+    };
+    applyTeam(rosterBlueSlots);
+    applyTeam(rosterRedSlots);
+  }
+
   function updateSquadRoster(frame) {
     if (!frame || !frame.agents) return;
     const blues = [];
@@ -6269,8 +7070,14 @@ import {
       if (ag.team === 1) blues.push(ag);
       else reds.push(ag);
     }
-    const humanId = (humanState.active && frame.human_seat >= 0 && frame.human_seat < reds.length)
-      ? reds[frame.human_seat].id : -1;
+    const frameHumanSeat = Number.isInteger(frame.human_seat) ? frame.human_seat : -1;
+    const humanSeat = frameHumanSeat >= 0 ? frameHumanSeat : -1;
+    const humanId = (humanSeat >= 0 && humanSeat < reds.length)
+      ? reds[humanSeat].id : -1;
+    const teamSize = Math.max(
+      1,
+      Number.isInteger(frame.team_size) ? frame.team_size : Math.max(blues.length, reds.length)
+    );
     const effectiveHonest = humanState.active ? "red" : viewMode;
     const honestObservers = effectiveHonest === "blue" ? blues : effectiveHonest === "red" ? reds : null;
     const fovDeg = frame.fov_deg || 100;
@@ -6285,13 +7092,18 @@ import {
             slot.visible = false;
             slot.agentId = null;
             slot.masked = false;
+            slot.callsignText = "";
+            if (slot.hlKind !== "") {
+              slot.hlKind = "";
+              slot.row.classList.remove("hl-kill", "hl-banner");
+            }
           }
           continue;
         }
         const ag = teamAgents[i];
         slot.agentId = ag.id;
         if (!slot.visible) {
-          slot.row.style.display = "grid";
+          slot.row.style.display = "flex";
           slot.visible = true;
         }
 
@@ -6307,13 +7119,35 @@ import {
         );
         slot.masked = hiddenByFog;
 
-        const roleText = hiddenByFog ? "?" : (ROLE_GLYPH[ag.role] || "?");
+        const isHum = ag.id === humanId;
+        const rowLabel = formatRosterRowLabel({
+          agentId: ag.id,
+          seat: i,
+          team: ag.team,
+          role: ag.role,
+          weapon: ag.weapon,
+          teamSize,
+          humanSeat,
+          humanAgentId: humanId,
+          isHuman: isHum,
+          hiddenByFog,
+          registry: callsignRegistry,
+        });
+
+        if (slot.callsignText !== rowLabel.callsign) {
+          slot.callsignText = rowLabel.callsign;
+          slot.callsignEl.textContent = rowLabel.callsign;
+        }
+        if (slot.tooltipText !== rowLabel.tooltip) {
+          slot.tooltipText = rowLabel.tooltip;
+          slot.row.title = rowLabel.tooltip;
+        }
+        const roleText = rowLabel.roleBadge;
         if (slot.roleText !== roleText) {
           slot.roleText = roleText;
           slot.roleEl.textContent = roleText;
         }
-        const w = ag.weapon ?? ag.role ?? 1;
-        const weapText = hiddenByFog ? "---" : (WEAPON_SHORT[w] || "AR");
+        const weapText = rowLabel.weaponBadge;
         if (slot.weapText !== weapText) {
           slot.weapText = weapText;
           slot.weapEl.textContent = weapText;
@@ -6424,7 +7258,6 @@ import {
           slot.followed = isFol;
           slot.row.classList.toggle("followed", isFol);
         }
-        const isHum = ag.id === humanId;
         if (slot.isHuman !== isHum) {
           slot.isHuman = isHum;
           slot.row.classList.toggle("is-human", isHum);
@@ -6434,6 +7267,7 @@ import {
 
     patchTeam(rosterBlueSlots, blues);
     patchTeam(rosterRedSlots, reds);
+    syncRosterHighlights(frame, performance.now());
   }
 
   function hitTestOperatorAtWorld(wx, wy, maxDist = 2.0) {
@@ -6625,6 +7459,11 @@ import {
     if (typeof refreshCaptionOverlay === "function") {
       refreshCaptionOverlay(displayFrame, now);
     }
+    if (typeof refreshMomentBanner === "function") {
+      refreshMomentBanner(displayFrame, now);
+    }
+    const framePulsedAgents = displayFrame ? getActivePulsedAgents(displayFrame, now) : null;
+    syncRosterHighlights(displayFrame, now, framePulsedAgents);
 
     // Sync follow chip if diorama unlocked follow internally (e.g. pan/Home)
     if (renderMode === "2.5d" && diorama && followAgentId !== null && typeof diorama.getCameraState === "function") {
@@ -6683,7 +7522,7 @@ import {
           site_b: displayFrame.site_b || (mapData && mapData.site_b) || [48, 48, 4.5],
         };
         const activeKillEntries = getActiveKillEntries();
-        const pulsedAgents = getActivePulsedAgents(displayFrame, now);
+        const pulsedAgents = framePulsedAgents || getActivePulsedAgents(displayFrame, now);
         const renderState = {
           dt,
           now,
@@ -9040,6 +9879,9 @@ import {
     if (!f) return;
     refreshKillFeed(f);
     refreshBroadcastGauges(f);
+    if (typeof refreshBattleTitlesUi === "function") {
+      refreshBattleTitlesUi(null, f);
+    }
 
     const sb = f.scoreboard || {};
     ui.blueScore.textContent = sb.red_rounds ?? 0;
@@ -9696,6 +10538,12 @@ import {
     if (cur) refreshBroadcastGauges(cur);
     else if (ui.gauges) renderGaugesHud(ui.gauges, { visible: false });
   }
+  function toggleQuietMode() {
+    quietMode = !quietMode;
+    chrome.saveUiPrefs({ quietMode });
+    syncChrome();
+    refreshMomentBanner(getDisplayFrame(), performance.now());
+  }
   async function postControl(body) {
     try {
       const res = await fetch("/api/control", {
@@ -9875,6 +10723,8 @@ import {
     if (df) {
       updateSquadRoster(df);
       refreshBroadcastGauges(df);
+      refreshBattleTitlesUi(null, df);
+      refreshMomentBanner(df, performance.now());
     }
     pipForceRedraw = true;
   }
@@ -9948,10 +10798,14 @@ import {
       chrome.toggleDrawer();
       return;
     }
-    // Global [M] Mute / Unlock Audio
+    // Global [Shift+M] Mute / Unmute Caster Voice; [M] Mute / Unlock Audio
     if (e.code === "KeyM" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
-      handleAudioToggle({ isTrusted: e.isTrusted });
+      if (e.shiftKey) {
+        handleVoiceToggle({ isTrusted: e.isTrusted });
+      } else {
+        handleAudioToggle({ isTrusted: e.isTrusted });
+      }
       return;
     }
     // Global [Home] resets 2.5D camera framing and unlocks follow
@@ -10009,6 +10863,11 @@ import {
       if (e.code === "KeyC" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         toggleCaptions();
+        return;
+      }
+      if (e.code === "KeyQ" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        toggleQuietMode();
         return;
       }
       if (e.code === "KeyL" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -10254,6 +11113,12 @@ import {
     });
   }
 
+  if (ui.voiceToggle) {
+    ui.voiceToggle.addEventListener("click", (e) => {
+      handleVoiceToggle({ isTrusted: Boolean(e && e.isTrusted) });
+    });
+  }
+
   if (ui.loadCommentaryBtn && ui.commentaryFileInput) {
     ui.loadCommentaryBtn.addEventListener("click", () => {
       ui.commentaryFileInput.click();
@@ -10266,7 +11131,8 @@ import {
         const text = await file.text();
         const parsed = JSON.parse(text);
         const doc = parsed && typeof parsed === "object" && parsed.commentary ? parsed.commentary : parsed;
-        hydrateCommentary(doc, { battleId: file.name || "local" });
+        const voiceDoc = parsed && typeof parsed === "object" && parsed.voice ? parsed.voice : null;
+        hydrateCommentary(doc, { battleId: file.name || "local", voice: voiceDoc });
         if (ui.commentaryRatingsStatus) {
           const n = commentaryTimeline ? commentaryTimeline.lines.length : 0;
           ui.commentaryRatingsStatus.textContent = `Loaded ${n} caption lines from ${file.name}`;
@@ -10319,6 +11185,11 @@ import {
   if (ui.gaugesToggle) {
     ui.gaugesToggle.addEventListener("click", () => {
       toggleGauges();
+    });
+  }
+  if (ui.quietModeToggle) {
+    ui.quietModeToggle.addEventListener("click", () => {
+      toggleQuietMode();
     });
   }
   if (ui.gauges && ui.gauges.hideBtn) {
@@ -10680,10 +11551,11 @@ import {
         fetch("/api/commentary")
           .then((r) => (r.ok ? r.json() : null))
           .then((payload) => {
-            if (payload && payload.commentary) {
-              hydrateCommentary(payload.commentary, {
+            if (payload && (payload.commentary || payload.voice)) {
+              hydrateCommentary(payload.commentary || null, {
                 battleId: payload.battle_id || "live",
-                factsHash: payload.commentary.facts_hash || "",
+                factsHash: (payload.commentary && payload.commentary.facts_hash) || "",
+                voice: payload.voice || null,
               });
             }
           })

@@ -108,6 +108,9 @@
           origInitMapVersion: player.origInitMapVersion,
           schemaVersion: player.battle.schema_version || 1,
           commentary: player.battle.commentary || null,
+          moments: Array.isArray(player.battle.moments) ? player.battle.moments : null,
+          voice: player.battle.voice || null,
+          winProbMc: player.battle.win_prob_mc || null,
           battleId: m && m.file ? String(m.file) : `battle_${player.pos}`,
         },
       })
@@ -124,16 +127,62 @@
     return m ? { ...m, map_version: player.shimMapVersionBase } : m;
   }
 
+  function isSafeRelativePath(rel) {
+    if (typeof rel !== "string" || !rel || rel.startsWith("/") || rel.includes("\\")) return false;
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rel)) return false;
+    let decoded = rel;
+    try {
+      decoded = decodeURIComponent(rel);
+    } catch (_) {
+      return false;
+    }
+    return !decoded.startsWith("/") && !decoded.includes("\\") && !/(^|\/)\.\.(\/|$)/.test(decoded);
+  }
+
+  async function loadBattleVoice(meta, bundle) {
+    const fallback = bundle && bundle.voice && typeof bundle.voice === "object" ? bundle.voice : null;
+    const cuesRel =
+      (meta && typeof meta.voice_cues === "string" && meta.voice_cues) ||
+      (fallback && typeof fallback.cues_file === "string" && fallback.cues_file) ||
+      "";
+    const safeCuesRel = isSafeRelativePath(cuesRel) ? cuesRel : "";
+    let doc = fallback;
+    if (safeCuesRel) {
+      try {
+        const init =
+          typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+            ? { signal: AbortSignal.timeout(4000) }
+            : undefined;
+        const res = await realFetch(new URL(`battles/${safeCuesRel}`, BASE), init);
+        if (res.ok) {
+          const fetched = await res.json();
+          if (fetched && typeof fetched === "object" && Array.isArray(fetched.cues)) {
+            doc = fetched;
+          }
+        }
+      } catch (_) {
+        // Best-effort: missing, unreachable, or slow voice cue file never blocks battle playback.
+      }
+    }
+    if (!doc || !Array.isArray(doc.cues) || doc.cues.length === 0) return null;
+    const baseDir =
+      (typeof doc.base_dir === "string" && isSafeRelativePath(doc.base_dir) && doc.base_dir) ||
+      (safeCuesRel.includes("/") ? safeCuesRel.slice(0, safeCuesRel.lastIndexOf("/")) : "");
+    const baseUrl = baseDir ? new URL(`battles/${baseDir}/`, BASE).href : new URL("battles/", BASE).href;
+    return { ...doc, baseUrl };
+  }
+
   async function loadBattle(pos) {
     player.pos = ((pos % player.order.length) + player.order.length) % player.order.length;
     const meta = player.manifest.battles[player.order[player.pos]];
     const bundle = await loadJson(`battles/${meta.file}`);
+    const voice = await loadBattleVoice(meta, bundle);
     player.shimMapVersionBase += 100;
     player.origInitMapVersion = Number(bundle.init_map && bundle.init_map.map_version) || 0;
     // Backward-compatible with unversioned v1 bundles (victim-only events) and v2+ shooter-aware bundles.
     const schemaVersion =
       Number(bundle.schema_version) || Number(player.manifest && player.manifest.schema_version) || 1;
-    player.battle = { ...bundle, schema_version: schemaVersion, meta };
+    player.battle = { ...bundle, voice, schema_version: schemaVersion, meta };
     player.idx = 0;
     updateBanner();
   }

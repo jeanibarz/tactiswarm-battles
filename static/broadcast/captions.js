@@ -17,6 +17,7 @@ export const WORDS_PER_SECOND = 2.6;
 export const MIN_CAPTION_DURATION_S = 2.0;
 export const CAPTION_HOLD_PAD_S = 0.65;
 export const MAX_CAPTION_DURATION_S = 8.0;
+export const MAX_EXPLICIT_CAPTION_DURATION_S = 18.0;
 
 export const RATINGS_STORAGE_KEY = "tactiswarm.commentary_ratings.v1";
 export const RATING_SCHEMA_ID = "tactiswarm.broadcast.rating.v1";
@@ -106,7 +107,7 @@ export function normalizeCommentaryDoc(doc, { battleId = "", factsHash = "" } = 
     const words = countWords(text);
     const rawDur =
       Number.isFinite(explicitDur) && explicitDur > 0
-        ? clamp(explicitDur, 0.5, MAX_CAPTION_DURATION_S)
+        ? clamp(explicitDur, 0.5, MAX_EXPLICIT_CAPTION_DURATION_S)
         : clamp(words / WORDS_PER_SECOND + CAPTION_HOLD_PAD_S, MIN_CAPTION_DURATION_S, MAX_CAPTION_DURATION_S);
 
     parsed.push({
@@ -217,10 +218,14 @@ export function computeReplayClockSeconds({
  *
  * @param {{ lines?: Array<object> } | null | undefined} timeline
  * @param {number} simTimeS
- * @param {{ speed?: number, round?: number | null }} [opts]
+ * @param {{ speed?: number, round?: number | null, activeVoiceId?: string | null, activeVoiceProgress?: number | null }} [opts]
  * @returns {{ line: object, progress: number, remainingS: number, isSlowMo: boolean, effectiveSpeed: number } | null}
  */
-export function selectActiveCaption(timeline, simTimeS, { speed = 1.0, round = null } = {}) {
+export function selectActiveCaption(
+  timeline,
+  simTimeS,
+  { speed = 1.0, round = null, activeVoiceId = null, activeVoiceProgress = null } = {}
+) {
   if (!timeline || !Array.isArray(timeline.lines) || timeline.lines.length === 0) return null;
   if (typeof simTimeS !== "number" || !Number.isFinite(simTimeS) || simTimeS < 0) return null;
 
@@ -233,6 +238,25 @@ export function selectActiveCaption(timeline, simTimeS, { speed = 1.0, round = n
       ? timeline.lines.filter((l) => l.round === round)
       : timeline.lines;
   if (lines.length === 0) return null;
+
+  // Keep captions locked to active caster speech when WebAudio voice is speaking.
+  if (typeof activeVoiceId === "string" && activeVoiceId) {
+    const speaking = lines.find((l) => l.id === activeVoiceId);
+    if (speaking) {
+      const span = Math.max(0.05, speaking.t_end - speaking.t_start);
+      const prog =
+        typeof activeVoiceProgress === "number" && Number.isFinite(activeVoiceProgress)
+          ? clamp(activeVoiceProgress, 0, 1)
+          : clamp((simTimeS - speaking.t_start) / span, 0, 1);
+      return {
+        line: speaking,
+        progress: prog,
+        remainingS: Math.max(0, (1 - prog) * span),
+        isSlowMo,
+        effectiveSpeed: effSpeed,
+      };
+    }
+  }
 
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];

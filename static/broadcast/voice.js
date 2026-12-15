@@ -1,0 +1,887 @@
+/**
+ * Broadcast commentary WebAudio voice scheduler & local mute persistence.
+ *
+ * Pure ES module (zero bundler, runs in browsers and Node.js with injectable
+ * WebAudio / fetch / Storage stubs).
+ *
+ * Responsibilities:
+ * - Normalize and merge exported `cues.json` entries with the commentary timeline.
+ * - Prefetch and decode upcoming voice audio clips ahead of their cue times.
+ * - Schedule `AudioBufferSourceNode` playback locked to the replay clock
+ *   (`simTimeS`), respecting pause/resume, playback speed, clutch slow-mo,
+ *   scrubbing, and stale-line skipping.
+ * - Notify the SFX engine to duck game audio while caster speech is active.
+ * - Persist the user's voice mute preference in `localStorage` (bypassed in `?test=1`).
+ * - Respect browser autoplay policy (never plays a stale backlog when unlocked).
+ */
+
+export const VOICE_MUTED_STORAGE_KEY = "tactiswarm.voice_muted.v1";
+
+export const DEFAULT_STALE_THRESHOLD_S = 0.75;
+export const DEFAULT_LOOKAHEAD_S = 0.14;
+export const DEFAULT_PREFETCH_LOOKAHEAD_S = 8.0;
+export const DEFAULT_MAX_SPEED_FOR_VOICE = 2.5;
+export const VOICE_CLIP_VOLUME = 1.05;
+
+const SAFE_AUDIO_FILE_RE = /^[A-Za-z0-9._-]+\.(?:mp3|ogg)$/;
+const MAX_HISTORY_ENTRIES = 120;
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function defaultStorage() {
+  try {
+    return typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * Load persisted voice mute preference from Web Storage.
+ *
+ * @param {Storage | null | undefined} [storage]
+ * @returns {boolean | null} true = muted, false = unmuted, null = unset
+ */
+export function loadVoiceMuted(storage) {
+  const store = storage !== undefined ? storage : defaultStorage();
+  if (!store || typeof store.getItem !== "function") return null;
+  try {
+    const raw = store.getItem(VOICE_MUTED_STORAGE_KEY);
+    if (raw === "1" || raw === "true") return true;
+    if (raw === "0" || raw === "false") return false;
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * Persist voice mute preference in Web Storage.
+ *
+ * @param {boolean} muted
+ * @param {Storage | null | undefined} [storage]
+ * @returns {boolean}
+ */
+export function saveVoiceMuted(muted, storage) {
+  const store = storage !== undefined ? storage : defaultStorage();
+  if (!store || typeof store.setItem !== "function") return false;
+  try {
+    store.setItem(VOICE_MUTED_STORAGE_KEY, muted ? "true" : "false");
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * Merge rendered audio durations from `voiceDoc` into a commentary document
+ * so caption display windows match the actual spoken clip lengths.
+ *
+ * @param {object | null | undefined} commentaryDoc
+ * @param {object | null | undefined} voiceDoc
+ * @returns {object | null}
+ */
+export function mergeVoiceDurationsIntoCommentary(commentaryDoc, voiceDoc) {
+  if (!commentaryDoc || typeof commentaryDoc !== "object") return null;
+  const rawCues = voiceDoc && Array.isArray(voiceDoc.cues) ? voiceDoc.cues : [];
+  if (!rawCues.length || !Array.isArray(commentaryDoc.lines)) return commentaryDoc;
+
+  const durById = new Map();
+  for (const cue of rawCues) {
+    if (!cue || typeof cue !== "object") continue;
+    const id = typeof cue.id === "string" ? cue.id.trim() : "";
+    const dur = Number(cue.duration_s);
+    if (id && Number.isFinite(dur) && dur > 0) {
+      durById.set(id, dur);
+    }
+  }
+  if (durById.size === 0) return commentaryDoc;
+
+  return {
+    ...commentaryDoc,
+    lines: commentaryDoc.lines.map((line) => {
+      if (!line || typeof line !== "object") return line;
+      const id = typeof line.id === "string" ? line.id.trim() : "";
+      const dur = id ? durById.get(id) : undefined;
+      if (dur === undefined) return line;
+      return { ...line, duration_s: dur };
+    }),
+  };
+}
+
+/**
+ * Resolve a safe same-origin / relative cue URL from `baseUrl` and a validated audio filename.
+ *
+ * Rejects cross-origin, protocol-relative (`//`), or traversal-containing bases.
+ *
+ * @param {string} baseUrl
+ * @param {string} filename
+ * @returns {string}
+ */
+export function resolveCueUrl(baseUrl, filename) {
+  if (!filename || !SAFE_AUDIO_FILE_RE.test(filename)) return "";
+  const base = typeof baseUrl === "string" ? baseUrl.trim() : "";
+  if (!base) return filename;
+  if (base.startsWith("//") || /[\r\n\0\\]/.test(base)) return "";
+  let decodedBase = base;
+  try {
+    decodedBase = decodeURIComponent(base);
+  } catch (_) {
+    return "";
+  }
+  if (/(^|\/)\.\.(\/|$)/.test(decodedBase)) return "";
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(base)) {
+    try {
+      const parsed = new URL(base);
+      const loc = typeof globalThis.location !== "undefined" ? globalThis.location : null;
+      if (!loc || !loc.origin || parsed.origin !== loc.origin) return "";
+    } catch (_) {
+      return "";
+    }
+  }
+  if (base.endsWith("/")) return `${base}${filename}`;
+  return `${base}/${filename}`;
+}
+
+/**
+ * Normalize a `voiceDoc` (`cues.json`) against an optional normalized commentary timeline.
+ *
+ * @param {object | null | undefined} voiceDoc
+ * @param {{ lines?: Array<object> } | null | undefined} [commentaryTimeline]
+ * @returns {Array<object>}
+ */
+export function normalizeVoiceCues(voiceDoc, commentaryTimeline = null) {
+  if (!voiceDoc || typeof voiceDoc !== "object") return [];
+  const rawCues = Array.isArray(voiceDoc.cues) ? voiceDoc.cues : [];
+  if (rawCues.length === 0) return [];
+
+  const lineById = new Map();
+  if (commentaryTimeline && Array.isArray(commentaryTimeline.lines)) {
+    for (const line of commentaryTimeline.lines) {
+      if (line && typeof line.id === "string" && line.id) {
+        lineById.set(line.id, line);
+      }
+    }
+  }
+
+  const baseUrl =
+    typeof voiceDoc.baseUrl === "string"
+      ? voiceDoc.baseUrl
+      : typeof voiceDoc.base_url === "string"
+        ? voiceDoc.base_url
+        : "";
+
+  const normalized = [];
+  const seen = new Set();
+  for (let i = 0; i < rawCues.length; i++) {
+    const raw = rawCues[i];
+    if (!raw || typeof raw !== "object") continue;
+    const id = typeof raw.id === "string" ? raw.id.trim() : "";
+    const file = typeof raw.file === "string" ? raw.file.trim() : "";
+    if (!id || seen.has(id) || !SAFE_AUDIO_FILE_RE.test(file)) continue;
+    const url = resolveCueUrl(baseUrl, file);
+    if (!url) continue;
+
+    const matchedLine = lineById.get(id) || null;
+    const tStartRaw =
+      matchedLine && Number.isFinite(Number(matchedLine.t_start))
+        ? Number(matchedLine.t_start)
+        : Number(raw.t_start);
+    if (!Number.isFinite(tStartRaw) || tStartRaw < 0) continue;
+
+    const durRaw = Number(raw.duration_s);
+    const durationS =
+      Number.isFinite(durRaw) && durRaw > 0
+        ? Math.round(durRaw * 1000) / 1000
+        : matchedLine && Number.isFinite(Number(matchedLine.duration_s)) && matchedLine.duration_s > 0
+          ? Math.round(Number(matchedLine.duration_s) * 1000) / 1000
+          : 2.5;
+
+    seen.add(id);
+    const tStart = Math.round(tStartRaw * 1000) / 1000;
+    normalized.push({
+      id,
+      file,
+      url,
+      t_start: tStart,
+      duration_s: durationS,
+      t_end: Math.round((tStart + durationS) * 1000) / 1000,
+      speaker: (matchedLine && matchedLine.speaker) || String(raw.speaker || "pbp"),
+      emotion: (matchedLine && matchedLine.emotion) || String(raw.emotion || "calm"),
+      round: (matchedLine && matchedLine.round) || (Number.isInteger(raw.round) ? raw.round : 1),
+      _ord: i,
+    });
+  }
+
+  normalized.sort((a, b) => a.round - b.round || a.t_start - b.t_start || a._ord - b._ord);
+  return normalized.map(({ _ord, ...rest }) => rest);
+}
+
+/**
+ * Compute natural voice playbackRate for a given replay speed.
+ *
+ * Slow-mo (`< 1.0x`) keeps natural `1.0x` pitch so casters never sound
+ * distorted; modest fast-forward (`1.15x–2.0x`) applies a subtle brisk cadence
+ * capped at `1.25x`.
+ *
+ * @param {number} speed
+ * @returns {number}
+ */
+export function computeVoicePlaybackRate(speed) {
+  const s = Number.isFinite(speed) && speed > 0 ? speed : 1.0;
+  if (s <= 1.15) return 1.0;
+  if (s <= 1.75) return Math.round(clamp(1.0 + (s - 1.0) * 0.25, 1.0, 1.2) * 1000) / 1000;
+  return 1.25;
+}
+
+/**
+ * Create a WebAudio broadcast voice scheduler instance.
+ *
+ * @param {{
+ *   getAudioContext?: () => AudioContext | null,
+ *   getDestination?: () => AudioNode | null,
+ *   isAudioUnlocked?: () => boolean,
+ *   isMasterEnabled?: () => boolean,
+ *   fetchFn?: typeof fetch,
+ *   onDuckChange?: (ducked: boolean) => void,
+ *   onStateChange?: (snapshot: object) => void,
+ *   initialMuted?: boolean,
+ *   staleThresholdS?: number,
+ *   lookaheadS?: number,
+ *   prefetchLookaheadS?: number,
+ *   maxSpeedForVoice?: number,
+ * }} [opts]
+ */
+export function createVoiceScheduler({
+  getAudioContext = () => null,
+  getDestination = () => null,
+  isAudioUnlocked = () => {
+    const ac = getAudioContext();
+    return Boolean(ac && ac.state === "running");
+  },
+  isMasterEnabled = () => true,
+  fetchFn = typeof globalThis.fetch === "function" ? (...args) => globalThis.fetch(...args) : null,
+  onDuckChange = () => {},
+  onStateChange = () => {},
+  initialMuted = false,
+  staleThresholdS = DEFAULT_STALE_THRESHOLD_S,
+  lookaheadS = DEFAULT_LOOKAHEAD_S,
+  prefetchLookaheadS = DEFAULT_PREFETCH_LOOKAHEAD_S,
+  maxSpeedForVoice = DEFAULT_MAX_SPEED_FOR_VOICE,
+} = {}) {
+  let cues = [];
+  let muted = Boolean(initialMuted);
+  let battleGen = 0;
+  let lastSimTimeS = null;
+  let lastSpeed = 1.0;
+  let highestStartedIdx = -1;
+  let rewindAccumS = 0;
+  let ducked = false;
+  let voiceBus = null;
+  let voiceBusAc = null;
+
+  /** @type {Map<string, AudioBuffer>} */
+  const buffers = new Map();
+  /** @type {Map<string, Promise<AudioBuffer | null>>} */
+  const pendingFetches = new Map();
+  /** @type {Map<string, string>} */
+  const handled = new Map();
+  /** @type {Set<string>} */
+  const deferredBehindActive = new Set();
+  /** @type {Array<object>} */
+  const history = [];
+
+  /** @type {{ cue: object, source: AudioBufferSourceNode, clipGain: GainNode, startedAtAcTime: number, startedAtSimTime: number, clipOffsetS: number, playbackRate: number, ac: AudioContext } | null} */
+  let active = null;
+  /** @type {{ cue: object, offsetS: number, pausedAtSimTime: number } | null} */
+  let pausedClip = null;
+
+  function recordEvent(ev) {
+    history.push(ev);
+    if (history.length > MAX_HISTORY_ENTRIES) {
+      history.shift();
+    }
+  }
+
+  function setDuck(nextDucked) {
+    const flag = Boolean(nextDucked);
+    if (flag === ducked) return;
+    ducked = flag;
+    try {
+      onDuckChange(ducked);
+    } catch (_) {
+      // Never let a listener error break scheduling.
+    }
+  }
+
+  function ensureVoiceBus(ac) {
+    if (!ac) return null;
+    if (voiceBus && voiceBusAc === ac) return voiceBus;
+    const dst = getDestination();
+    if (!dst || typeof ac.createGain !== "function") return null;
+    const bus = ac.createGain();
+    bus.gain.value = VOICE_CLIP_VOLUME;
+    bus.connect(dst);
+    voiceBus = bus;
+    voiceBusAc = ac;
+    return voiceBus;
+  }
+
+  function stopActiveSource({ fadeOutS = 0, releaseDuck = true } = {}) {
+    if (!active) {
+      if (releaseDuck) setDuck(false);
+      return;
+    }
+    const cur = active;
+    active = null;
+    try {
+      cur.source.onended = null;
+    } catch (_) {}
+    try {
+      if (fadeOutS > 0 && cur.clipGain && cur.clipGain.gain && cur.ac) {
+        const now = Number(cur.ac.currentTime) || 0;
+        if (typeof cur.clipGain.gain.cancelScheduledValues === "function") {
+          cur.clipGain.gain.cancelScheduledValues(now);
+        }
+        if (typeof cur.clipGain.gain.setValueAtTime === "function") {
+          cur.clipGain.gain.setValueAtTime(cur.clipGain.gain.value ?? 1, now);
+        }
+        if (typeof cur.clipGain.gain.linearRampToValueAtTime === "function") {
+          cur.clipGain.gain.linearRampToValueAtTime(0.0001, now + fadeOutS);
+        }
+        cur.source.stop(now + fadeOutS + 0.005);
+      } else {
+        cur.source.stop();
+      }
+    } catch (_) {
+      // Already stopped or never started.
+    }
+    if (releaseDuck) setDuck(false);
+  }
+
+  function prefetchCue(cue) {
+    if (!cue || !cue.url || !fetchFn) return null;
+    if (buffers.has(cue.url)) return Promise.resolve(buffers.get(cue.url));
+    if (pendingFetches.has(cue.url)) return pendingFetches.get(cue.url);
+    const ac = getAudioContext();
+    if (!ac || typeof ac.decodeAudioData !== "function") return null;
+
+    const myGen = battleGen;
+    const fetchAndDecodeOnce = () =>
+      Promise.resolve()
+        .then(() => fetchFn(cue.url))
+        .then((res) => {
+          if (!res || !res.ok) throw new Error(`HTTP ${res ? res.status : "ERR"}`);
+          return res.arrayBuffer();
+        })
+        .then((arrBuf) => {
+          if (myGen !== battleGen) return null;
+          const activeAc = getAudioContext();
+          if (!activeAc || activeAc.state === "closed") return null;
+          return new Promise((resolve, reject) => {
+            try {
+              const ret = activeAc.decodeAudioData(
+                arrBuf.slice ? arrBuf.slice(0) : arrBuf,
+                (decoded) => resolve(decoded),
+                (err) => reject(err || new Error("decodeAudioData failed"))
+              );
+              if (ret && typeof ret.then === "function") {
+                ret.then(resolve, reject);
+              }
+            } catch (err) {
+              reject(err);
+            }
+          });
+        });
+
+    // Keep the entry in `pendingFetches` across the single 150 ms retry delay so
+    // concurrent animation-frame updates never spawn duplicate fetch loops.
+    const p = fetchAndDecodeOnce()
+      .catch(() => {
+        if (myGen !== battleGen) return null;
+        return new Promise((resolve, reject) => {
+          setTimeout(() => {
+            if (myGen !== battleGen) {
+              resolve(null);
+              return;
+            }
+            fetchAndDecodeOnce().then(resolve, reject);
+          }, 150);
+        });
+      })
+      .then((decoded) => {
+        if (myGen !== battleGen || !decoded) return null;
+        buffers.set(cue.url, decoded);
+        return decoded;
+      })
+      .catch((err) => {
+        if (myGen === battleGen) {
+          handled.set(cue.id, "decode_error");
+          recordEvent({
+            type: "decode_error",
+            id: cue.id,
+            url: cue.url,
+            error: String(err && err.message ? err.message : err),
+          });
+        }
+        return null;
+      })
+      .finally(() => {
+        if (pendingFetches.get(cue.url) === p) {
+          pendingFetches.delete(cue.url);
+        }
+      });
+
+    pendingFetches.set(cue.url, p);
+    return p;
+  }
+
+  function startCuePlayback(cue, buffer, { simTimeS, speed, offsetS = 0, delayWallS = 0, resumed = false }) {
+    const ac = getAudioContext();
+    if (!ac || ac.state === "closed") return false;
+    const bus = ensureVoiceBus(ac);
+    if (!bus) return false;
+
+    const clipDur =
+      Number.isFinite(buffer.duration) && buffer.duration > 0 ? buffer.duration : cue.duration_s;
+    const safeOffset = clamp(offsetS, 0, Math.max(0, clipDur - 0.05));
+    if (clipDur - safeOffset < 0.05) {
+      handled.set(cue.id, "played");
+      return false;
+    }
+
+    // Never overlap two caster utterances; keep SFX smoothly ducked across back-to-back lines.
+    if (active) {
+      stopActiveSource({ fadeOutS: 0.03, releaseDuck: false });
+    }
+
+    const source = ac.createBufferSource();
+    source.buffer = buffer;
+    const rate = computeVoicePlaybackRate(speed);
+    if (source.playbackRate && typeof source.playbackRate.value === "number") {
+      source.playbackRate.value = rate;
+    }
+
+    const clipGain = ac.createGain();
+    clipGain.gain.value = 1.0;
+    source.connect(clipGain);
+    clipGain.connect(bus);
+
+    const nowAc = Number(ac.currentTime) || 0;
+    const startAtAc = nowAc + Math.max(0, delayWallS);
+
+    const entry = {
+      cue,
+      source,
+      clipGain,
+      startedAtAcTime: startAtAc,
+      startedAtSimTime: simTimeS,
+      clipOffsetS: safeOffset,
+      playbackRate: rate,
+      ac,
+    };
+    active = entry;
+    handled.set(cue.id, "scheduled");
+    setDuck(true);
+
+    source.onended = () => {
+      if (active !== entry) return;
+      active = null;
+      handled.set(cue.id, "played");
+      setDuck(false);
+      recordEvent({
+        type: "ended",
+        id: cue.id,
+        simTimeS: lastSimTimeS,
+        acTime: Number(ac.currentTime) || 0,
+      });
+      onStateChange(getDebugState());
+    };
+
+    try {
+      source.start(startAtAc, safeOffset);
+    } catch (err) {
+      if (active === entry) {
+        active = null;
+        setDuck(false);
+      }
+      handled.set(cue.id, "decode_error");
+      recordEvent({
+        type: "start_error",
+        id: cue.id,
+        error: String(err && err.message ? err.message : err),
+      });
+      return false;
+    }
+
+    recordEvent({
+      type: resumed ? "resumed" : "scheduled",
+      id: cue.id,
+      simTimeS: Math.round(simTimeS * 1000) / 1000,
+      cueStartS: cue.t_start,
+      acTime: Math.round(startAtAc * 1000) / 1000,
+      delayWallS: Math.round(Math.max(0, delayWallS) * 1000) / 1000,
+      offsetS: Math.round(safeOffset * 1000) / 1000,
+      playbackRate: rate,
+      speed,
+    });
+    onStateChange(getDebugState());
+    return true;
+  }
+
+  function loadCues(voiceDoc, commentaryTimeline = null) {
+    battleGen += 1;
+    stopActiveSource({ fadeOutS: 0 });
+    pausedClip = null;
+    buffers.clear();
+    pendingFetches.clear();
+    handled.clear();
+    deferredBehindActive.clear();
+    history.length = 0;
+    lastSimTimeS = null;
+    highestStartedIdx = -1;
+    rewindAccumS = 0;
+    cues = normalizeVoiceCues(voiceDoc, commentaryTimeline);
+    onStateChange(getDebugState());
+    return cues.length;
+  }
+
+  function resetPlayback() {
+    stopActiveSource({ fadeOutS: 0 });
+    pausedClip = null;
+    handled.clear();
+    deferredBehindActive.clear();
+    lastSimTimeS = null;
+    highestStartedIdx = -1;
+    rewindAccumS = 0;
+    onStateChange(getDebugState());
+  }
+
+  function setMuted(flag) {
+    const next = Boolean(flag);
+    if (next === muted) return muted;
+    muted = next;
+    if (muted) {
+      stopActiveSource({ fadeOutS: 0.02 });
+      pausedClip = null;
+    }
+    onStateChange(getDebugState());
+    return muted;
+  }
+
+  function isMuted() {
+    return muted;
+  }
+
+  function getActiveSpeech() {
+    if (!active) return null;
+    const ac = active.ac || getAudioContext();
+    const nowAc = ac && Number.isFinite(ac.currentTime) ? ac.currentTime : active.startedAtAcTime;
+    const elapsedWall = Math.max(0, nowAc - active.startedAtAcTime);
+    const clipPos = active.clipOffsetS + elapsedWall * active.playbackRate;
+    const dur = Math.max(0.1, active.cue.duration_s);
+    if (clipPos > dur + 0.15) return null;
+    return {
+      id: active.cue.id,
+      cue: active.cue,
+      positionS: Math.min(dur, clipPos),
+      progress: clamp(clipPos / dur, 0, 1),
+      remainingS: Math.max(0, dur - clipPos),
+    };
+  }
+
+  function update({ simTimeS, paused = false, speed = 1.0 } = {}) {
+    if (!cues.length || typeof simTimeS !== "number" || !Number.isFinite(simTimeS) || simTimeS < 0) {
+      if (active) stopActiveSource({ fadeOutS: 0 });
+      return;
+    }
+
+    const effSpeed = Number.isFinite(speed) && speed > 0 ? speed : 1.0;
+
+    // Detect backwards scrub (including slow multi-frame drags) or battle loop restart.
+    if (lastSimTimeS !== null && simTimeS < lastSimTimeS) {
+      rewindAccumS += lastSimTimeS - simTimeS;
+    } else if (lastSimTimeS !== null && simTimeS > lastSimTimeS) {
+      rewindAccumS = 0;
+    }
+    if (lastSimTimeS !== null && rewindAccumS >= 0.08) {
+      rewindAccumS = 0;
+      stopActiveSource({ fadeOutS: 0 });
+      pausedClip = null;
+      highestStartedIdx = -1;
+      deferredBehindActive.clear();
+      for (const cue of cues) {
+        if (cue.t_start >= simTimeS - 0.1) {
+          handled.delete(cue.id);
+        }
+      }
+      recordEvent({
+        type: "seek_back",
+        fromSimTimeS: Math.round(lastSimTimeS * 1000) / 1000,
+        toSimTimeS: Math.round(simTimeS * 1000) / 1000,
+      });
+    } else if (lastSimTimeS !== null && simTimeS > lastSimTimeS + 1.5) {
+      // Forward scrub: stop any speech that belongs to an earlier timestamp.
+      if (active && (simTimeS > active.cue.t_end + 0.25 || simTimeS < active.cue.t_start - 0.1)) {
+        stopActiveSource({ fadeOutS: 0.02 });
+      }
+      pausedClip = null;
+      recordEvent({
+        type: "seek_forward",
+        fromSimTimeS: Math.round(lastSimTimeS * 1000) / 1000,
+        toSimTimeS: Math.round(simTimeS * 1000) / 1000,
+      });
+    }
+
+    lastSimTimeS = simTimeS;
+    lastSpeed = effSpeed;
+
+    // Global audio mute or voice mute stops active speech cleanly.
+    const masterOn = Boolean(isMasterEnabled());
+    if (!masterOn || muted) {
+      if (active) stopActiveSource({ fadeOutS: 0.02 });
+      pausedClip = null;
+      // Mark lines that have already passed as skipped so unmuting later never blasts stale lines.
+      for (const cue of cues) {
+        if (handled.has(cue.id)) continue;
+        if (simTimeS - cue.t_start > staleThresholdS) {
+          handled.set(cue.id, "muted_skipped");
+          recordEvent({
+            type: "skipped",
+            id: cue.id,
+            reason: !masterOn ? "master_muted" : "voice_muted",
+            simTimeS: Math.round(simTimeS * 1000) / 1000,
+            cueStartS: cue.t_start,
+          });
+        }
+      }
+      return;
+    }
+
+    // Pause / replay-scrub freeze: pause active clip and remember exact offset.
+    if (paused) {
+      if (active) {
+        const ac = active.ac || getAudioContext();
+        const nowAc = ac && Number.isFinite(ac.currentTime) ? ac.currentTime : active.startedAtAcTime;
+        const elapsedWall = Math.max(0, nowAc - active.startedAtAcTime);
+        const pausedOffset = active.clipOffsetS + elapsedWall * active.playbackRate;
+        const pausedCue = active.cue;
+        stopActiveSource({ fadeOutS: 0 });
+        if (pausedOffset < Math.max(0, pausedCue.duration_s - 0.12)) {
+          pausedClip = { cue: pausedCue, offsetS: pausedOffset, pausedAtSimTime: simTimeS };
+          recordEvent({
+            type: "paused",
+            id: pausedCue.id,
+            simTimeS: Math.round(simTimeS * 1000) / 1000,
+            offsetS: Math.round(pausedOffset * 1000) / 1000,
+          });
+        }
+      }
+      return;
+    }
+
+    // Autoplay policy gate: until user interacts and AudioContext runs, skip passing lines
+    // so unlocking mid-battle starts cleanly on the next live cue instead of a stale burst.
+    if (!isAudioUnlocked()) {
+      for (const cue of cues) {
+        if (handled.has(cue.id)) continue;
+        if (simTimeS - cue.t_start > staleThresholdS) {
+          handled.set(cue.id, "gesture_skipped");
+          recordEvent({
+            type: "skipped",
+            id: cue.id,
+            reason: "waiting_for_gesture",
+            simTimeS: Math.round(simTimeS * 1000) / 1000,
+            cueStartS: cue.t_start,
+          });
+        }
+      }
+      return;
+    }
+
+    // Update active playbackRate if speed changed mid-utterance.
+    if (active) {
+      const desiredRate = computeVoicePlaybackRate(effSpeed);
+      if (Math.abs(desiredRate - active.playbackRate) > 1e-3) {
+        const ac = active.ac || getAudioContext();
+        const nowAc = ac && Number.isFinite(ac.currentTime) ? ac.currentTime : active.startedAtAcTime;
+        if (nowAc > active.startedAtAcTime) {
+          active.clipOffsetS += (nowAc - active.startedAtAcTime) * active.playbackRate;
+          active.startedAtAcTime = nowAc;
+        }
+        active.playbackRate = desiredRate;
+        try {
+          if (active.source.playbackRate) {
+            if (typeof active.source.playbackRate.setValueAtTime === "function") {
+              active.source.playbackRate.setValueAtTime(desiredRate, nowAc);
+            } else {
+              active.source.playbackRate.value = desiredRate;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    // Resume a paused clip if playback resumed near where it paused.
+    if (pausedClip) {
+      const pc = pausedClip;
+      pausedClip = null;
+      if (Math.abs(simTimeS - pc.pausedAtSimTime) <= 0.75 && effSpeed <= maxSpeedForVoice) {
+        const buf = buffers.get(pc.cue.url);
+        if (buf) {
+          startCuePlayback(pc.cue, buf, {
+            simTimeS,
+            speed: effSpeed,
+            offsetS: pc.offsetS,
+            delayWallS: 0,
+            resumed: true,
+          });
+        }
+      }
+    }
+
+    // Skip lines cleanly BEFORE prefetching when fast-forwarding faster than intelligible speech.
+    if (effSpeed > maxSpeedForVoice) {
+      if (active) stopActiveSource({ fadeOutS: 0.02 });
+      for (const cue of cues) {
+        if (handled.has(cue.id)) continue;
+        if (simTimeS >= cue.t_start) {
+          handled.set(cue.id, "speed_skipped");
+          recordEvent({
+            type: "skipped",
+            id: cue.id,
+            reason: "speed_too_high",
+            speed: effSpeed,
+            simTimeS: Math.round(simTimeS * 1000) / 1000,
+            cueStartS: cue.t_start,
+          });
+        }
+      }
+      return;
+    }
+
+    // Prefetch upcoming clips ahead of cue time so buffers are decoded before playback.
+    const prefetchHorizon = simTimeS + prefetchLookaheadS * Math.max(1, effSpeed);
+    for (let i = 0; i < cues.length; i++) {
+      const cue = cues[i];
+      if (handled.has(cue.id) || i <= highestStartedIdx) continue;
+      if (cue.t_start >= simTimeS - staleThresholdS && cue.t_start <= prefetchHorizon) {
+        prefetchCue(cue);
+      }
+    }
+
+    // Walk unhandled cues in chronological order: skip stale/superseded lines; never cut off
+    // an active utterance mid-sentence (let it finish, then play the next non-stale cue).
+    const effectiveLookahead = lookaheadS * Math.max(1, effSpeed);
+    for (let i = 0; i < cues.length; i++) {
+      const cue = cues[i];
+      if (handled.has(cue.id)) continue;
+      if (i <= highestStartedIdx) {
+        handled.set(cue.id, "stale_skipped");
+        recordEvent({
+          type: "skipped",
+          id: cue.id,
+          reason: "superseded",
+          simTimeS: Math.round(simTimeS * 1000) / 1000,
+          cueStartS: cue.t_start,
+        });
+        continue;
+      }
+      const ageS = simTimeS - cue.t_start;
+      if (ageS > staleThresholdS) {
+        handled.set(cue.id, "stale_skipped");
+        recordEvent({
+          type: "skipped",
+          id: cue.id,
+          reason: "stale",
+          simTimeS: Math.round(simTimeS * 1000) / 1000,
+          cueStartS: cue.t_start,
+        });
+        continue;
+      }
+      if (cue.t_start > simTimeS + effectiveLookahead) {
+        // Cues are sorted by t_start; later cues are even further in the future.
+        break;
+      }
+      // Do not interrupt an actively speaking caster mid-sentence; hold the due cue
+      // so when the active line ends it starts cleanly from offset 0 (no clipped opening).
+      if (active) {
+        deferredBehindActive.add(cue.id);
+        break;
+      }
+
+      const buf = buffers.get(cue.url);
+      if (!buf) {
+        prefetchCue(cue);
+        continue;
+      }
+
+      const wasDeferred = deferredBehindActive.has(cue.id);
+      const deltaSimS = cue.t_start - simTimeS;
+      const delayWallS = deltaSimS > 0 ? deltaSimS / Math.max(0.1, effSpeed) : 0;
+      const offsetS = wasDeferred
+        ? 0
+        : ageS > 0.15
+          ? Math.min(ageS, Math.max(0, cue.duration_s - 0.25))
+          : 0;
+      if (
+        startCuePlayback(cue, buf, {
+          simTimeS,
+          speed: effSpeed,
+          offsetS,
+          delayWallS,
+          resumed: false,
+        })
+      ) {
+        deferredBehindActive.delete(cue.id);
+        highestStartedIdx = Math.max(highestStartedIdx, i);
+      }
+      // Schedule at most one cue per tick so overlapping timestamps don't stomp each other.
+      break;
+    }
+  }
+
+  function getDebugState() {
+    const scheduledIds = [];
+    const playedIds = [];
+    const skippedIds = [];
+    for (const [id, status] of handled.entries()) {
+      if (status === "scheduled") scheduledIds.push(id);
+      else if (status === "played") playedIds.push(id);
+      else skippedIds.push({ id, reason: status });
+    }
+    return {
+      hasVoice: cues.length > 0,
+      cueCount: cues.length,
+      decodedCount: buffers.size,
+      muted,
+      ducked,
+      unlocked: Boolean(isAudioUnlocked()),
+      masterEnabled: Boolean(isMasterEnabled()),
+      activeId: active ? active.cue.id : null,
+      pausedId: pausedClip ? pausedClip.cue.id : null,
+      lastSimTimeS,
+      lastSpeed,
+      scheduledIds,
+      playedIds,
+      skippedIds,
+      history: history.slice(),
+    };
+  }
+
+  return {
+    loadCues,
+    resetPlayback,
+    setMuted,
+    isMuted,
+    update,
+    getActiveSpeech,
+    getDebugState,
+    stop: () => {
+      stopActiveSource({ fadeOutS: 0 });
+      pausedClip = null;
+    },
+  };
+}

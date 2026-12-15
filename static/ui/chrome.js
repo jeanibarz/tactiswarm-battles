@@ -382,7 +382,7 @@ export function initChrome({ onAction = () => {} } = {}) {
     const mobileLayersCount = document.getElementById("mobileLayersCount");
     if (snapshot.layers) {
       const { nameplates, ghosts, rings, radio, shake, pip, perf } = snapshot.layers;
-      const count = [nameplates, ghosts, rings, radio, shake, pip, perf].filter(Boolean).length + (snapshot.layers.gauges ? 1 : 0) + (snapshot.layers.captions ? 1 : 0);
+      const count = [nameplates, ghosts, rings, radio, shake, pip, perf].filter(Boolean).length + (snapshot.layers.gauges ? 1 : 0) + (snapshot.layers.captions ? 1 : 0) + (snapshot.layers.moments ? 1 : 0);
       if (layersCount) layersCount.textContent = String(count);
       if (mobileLayersCount) mobileLayersCount.textContent = String(count);
     }
