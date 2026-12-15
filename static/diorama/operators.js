@@ -26,16 +26,18 @@
  * "R" the +Z side (trigger hand).
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, HDR, setOverlay } from './common.js?v=10';
+import { PALETTE, HDR, setOverlay } from './common.js?v=13';
 
 const TAU = Math.PI * 2;
 const HUD_TOP_PX = 9 + 13 * 0.5; // uOffset.y + uSize.y / 2: top of the bars above the anchor, css px
 const BODY_SCALE = 1.1;
-const WEAPON_MUZZLE = [0.66, 0.78, 1.17]; // grip-relative, before weapon scale
+const WEAPON_MUZZLE = [0.66, 0.78, 1.17, 0.34, 0.35]; // grip-relative, before weapon scale
 const WEAPON_BORE_Y = 0.05; // bore axis above the grip, before weapon scale
-const WEAPON_SUPPORT = [0.4, 0.37, 0.43]; // support-hand position along the barrel, before weapon scale
+const WEAPON_SUPPORT = [0.4, 0.37, 0.43, 0.025, 0.0]; // support-hand position along the barrel, before weapon scale
 const WEAPON_SCALE = 1.08;
-const RECOIL_AMP = [1.0, 0.42, 0.78];
+const RECOIL_AMP = [1.0, 0.42, 0.78, 0.34, 0.0];
+const DRAW_TICKS = [8, 8, 8, 5, 4];
+const MELEE_TICKS = 6;
 // Tunables that depend on the light rig / post owned by other slices.
 const RIM_GAIN = 0.9; // team rim (grazing band only), x team colour
 const CONE_Y = 0.03;
@@ -80,6 +82,25 @@ const PRONE_DOWN_S = 0.4; // sim: 8 ticks to drop prone
 const PRONE_UP_S = 0.5; // sim: 10 ticks to get back up
 const STANCE_REACH = 0.72; // ground distance a planted foot covers under the hip (longer strides fly)
 
+// Role-differentiated standing ready stances (0 = Breacher, 1 = Smoker, 2 = Scout) & calm idle
+const IDLE_IN_TAU = 0.7; // slow calm-idle ease-in time constant (s)
+const IDLE_OUT_TAU = 0.035; // fast ease-out time constant (s): <0.05 within ~0.11 s (<0.2 s w/ 20 Hz tick latency)
+const ROLE_FOOT_HALF_W = [0.035, 0.0, -0.02]; // standing half-width delta (world units, added to 0.12)
+const ROLE_FOOT_STAGGER = [-0.02, 0.0, 0.025]; // standing fore/aft stagger delta (world units)
+const ROLE_BLADE_DELTA = [-0.14, 0.0, 0.14]; // standing torso blade angle delta (rad, added to 0.42)
+const ROLE_HIP_SHIFT = [0.012, 0.026, 0.016]; // per-id lateral pelvis weight-shift amplitude (body units)
+const ROLE_WEAP_X = [-0.012, 0.0, 0.015]; // standing ready weapon fore/aft offset (body units)
+const ROLE_WEAP_Y = [-0.038, 0.0, 0.024]; // standing ready weapon vertical offset (body units)
+const ROLE_WEAP_PITCH = [-0.045, 0.0, 0.028]; // standing ready weapon pitch offset (rad)
+const ROLE_WEAP_ROLL = [0.035, 0.0, -0.025]; // standing ready weapon cant offset (rad)
+const IDLE_SWAY_Z = [0.024, 0.032, 0.028]; // calm-idle pelvis lateral sway amplitude (body units)
+const IDLE_HEAD_YAW = [0.28, 0.34, 0.4]; // calm-idle head-check yaw amplitude (rad, capped <= 0.45)
+const IDLE_WEAP_PITCH_BASE = [-0.068, -0.055, -0.04]; // calm-idle low-ready weapon pitch centre (rad)
+const IDLE_HEAD_YAW_CAP = 0.45;
+const IDLE_WEAP_YAW_CAP = 0.16;
+const IDLE_WEAP_PITCH_MIN = -0.16;
+const IDLE_WEAP_PITCH_MAX = 0.06;
+
 const COL = {
   fatigue: 0x68717e,
   vest: 0x464e59,
@@ -111,6 +132,8 @@ const COL = {
   ifakWhite: 0xe5e7eb,
   tBoot: 0x483d32,
   tGlove: 0x3b352d,
+  brightSteel: 0xd4dbe3,
+  scoutDrab: 0x252b32,
 };
 
 // Per-vertex PBR pairs: [roughness, metalness]
@@ -143,6 +166,68 @@ function wrapPi(a) {
 }
 function approachAngle(cur, target, k) {
   return cur + wrapPi(target - cur) * k;
+}
+// Pure deterministic integer hash -> [0, 1) for per-agent stance and calm-idle variation.
+function idHash(aid, salt) {
+  let h = (Math.imul((aid | 0) + 1, 0x9e3779b1) ^ Math.imul((salt | 0) + 1, 0x85ebca6b)) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+// Pre-allocated scratch for calm-idle evaluation (pure function of nowSec, aid, role; zero per-frame allocs).
+// Layout: [0] pz, [1] py, [2] pYaw, [3] pRoll, [4] cYaw, [5] cRoll,
+//         [6] hYaw, [7] hPitch, [8] hRoll, [9] wYaw, [10] wPitch, [11] wRoll, [12] gy, [13] gz.
+const _idle = new Float64Array(14);
+function evalCalmIdle(tNow, aid, role, out) {
+  const r = clamp(role | 0, 0, 2);
+  // 1. Slow asymmetric weight shift (period 5.5..9.0 s)
+  const swayT = 5.5 + idHash(aid, 10) * 3.5;
+  const swayPh = idHash(aid, 11) * TAU;
+  const swSign = idHash(aid, 12) < 0.5 ? -1 : 1;
+  const swA = (TAU / swayT) * tNow + swayPh;
+  const sw = (Math.sin(swA) + 0.28 * Math.sin(2 * swA + 0.7 * swSign)) / 1.28;
+
+  // 2. Desynchronised head checks (period 4.0..7.0 s, smooth glance left/right, |yaw| <= 0.45 rad)
+  const headT = 4.0 + idHash(aid, 20) * 3.0;
+  const headPh = idHash(aid, 21) * TAU;
+  const headModPh = idHash(aid, 22) * TAU;
+  const headScale = 0.88 + 0.12 * idHash(aid, 23);
+  const hA = (TAU / headT) * tNow + headPh;
+  const hSin = Math.sin(hA);
+  const hShape = hSin * (0.45 + 0.55 * Math.abs(hSin));
+  const hMod = 0.82 + 0.18 * Math.sin(hA * 0.5 + headModPh);
+  const hYaw = clamp(hShape * hMod * IDLE_HEAD_YAW[r] * headScale, -IDLE_HEAD_YAW_CAP, IDLE_HEAD_YAW_CAP);
+  const hPitch = 0.025 * Math.abs(hShape) - 0.012 * Math.sin(swA * 0.7);
+  const hRoll = hYaw * 0.18;
+
+  // 3. Weapon low-ready drift (hard-capped: |yaw| <= 0.16 rad, pitch in [-0.16, +0.06] rad)
+  const weapT = 4.8 + idHash(aid, 30) * 3.2;
+  const weapPh = idHash(aid, 31) * TAU;
+  const wA = (TAU / weapT) * tNow + weapPh;
+  const wYaw = clamp(hYaw * 0.22 + 0.035 * Math.sin(wA * 0.85 + 1.1), -IDLE_WEAP_YAW_CAP, IDLE_WEAP_YAW_CAP);
+  const wPitch = clamp(
+    IDLE_WEAP_PITCH_BASE[r] + 0.02 * Math.sin(wA) + 0.008 * Math.cos(swA),
+    IDLE_WEAP_PITCH_MIN,
+    IDLE_WEAP_PITCH_MAX,
+  );
+  const wRoll = 0.045 * Math.sin(wA + 0.5) - 0.03 * sw;
+  const gy = -0.016 * (0.55 + 0.45 * Math.sin(wA));
+  const gz = 0.012 * sw;
+
+  out[0] = sw * IDLE_SWAY_Z[r];
+  out[1] = -0.006 * sw * sw;
+  out[2] = sw * 0.035;
+  out[3] = sw * 0.042;
+  out[4] = -sw * 0.022;
+  out[5] = -sw * 0.026;
+  out[6] = hYaw;
+  out[7] = hPitch;
+  out[8] = hRoll;
+  out[9] = wYaw;
+  out[10] = wPitch;
+  out[11] = wRoll;
+  out[12] = gy;
+  out[13] = gz;
 }
 
 // ---------------- Geometry baking (merged, vertex coloured, skinned, `pbr` attribute) ----------------
@@ -310,12 +395,15 @@ function buildBodyGeometry(team, role, helmet, backShield) {
   mp(B_CHEST, new THREE.BoxGeometry(0.24, 0.032, 0.016), COL.pad, 0, MAT_RUBBER, 0.02, 0.07, -0.198 * bulk, 0, 0, -0.18);
   mp(B_CHEST, new THREE.BoxGeometry(0.014, 0.28, 0.032), COL.pad, 0, MAT_RUBBER, -0.176, 0.18, 0, 0.72, 0, -0.12);
   mp(B_CHEST, new THREE.BoxGeometry(0.024, 0.044, 0.042), COL.steel, 0, MAT_STEEL, 0.196, 0.215, 0.032 * bulk, 0.74, 0, 0.14);
-  // shoulder straps + rear-shoulder IFF patches + hemisphere deltoid pauldrons (team colour, top-visible)
-  const shR = heavy ? 0.118 : slim ? 0.092 : 0.102;
+  // shoulder straps + rear-shoulder IFF patches (top-visible team read); Smoker keeps compact team domes
   for (const sz of [-1, 1]) {
     mp(B_CHEST, new THREE.BoxGeometry(0.205, 0.034, 0.062), colVest, 0, MAT_ARMOR, 0, 0.302, sz * 0.105);
-    mp(B_CHEST, new THREE.BoxGeometry(0.068, 0.014, 0.052), teamHex, 0, MAT_KEVLAR, -0.055, 0.32, sz * 0.105);
-    mp(B_CHEST, new THREE.SphereGeometry(shR, 8, 4, 0, TAU, 0, Math.PI * 0.58), teamHex, 0, MAT_KEVLAR, -0.005, SHOULDER_Y + 0.028, sz * (SHOULDER_W + 0.012), 0, 0, 0, 1.08, 0.74, 1.05);
+    if (!slim) {
+      mp(B_CHEST, new THREE.BoxGeometry(0.082, 0.016, 0.062), teamHex, 0, MAT_KEVLAR, -0.058, 0.322, sz * 0.11);
+    }
+    if (role === 1) {
+      mp(B_CHEST, new THREE.SphereGeometry(0.086, 8, 4, 0, TAU, 0, Math.PI * 0.58), teamHex, 0, MAT_KEVLAR, -0.005, SHOULDER_Y + 0.024, sz * (SHOULDER_W + 0.007), 0, 0, 0, 1.02, 0.76, 1.0);
+    }
   }
   mp(B_CHEST, new THREE.CylinderGeometry(0.062, 0.075, 0.09, 6, 1, true), COL.head, 0, MAT_SKIN, 0.005, NECK_Y - 0.035, 0);
 
@@ -444,25 +532,22 @@ function buildBodyGeometry(team, role, helmet, backShield) {
     mp(B_CHEST, new THREE.CylinderGeometry(0.105, 0.112, 0.075, 8, 1, true), colVest, 0, MAT_ARMOR, 0.005, NECK_Y - 0.045, 0);
     mp(B_CHEST, new THREE.CylinderGeometry(0.109, 0.112, 0.016, 8, 1, true), COL.steel, 0, MAT_STEEL, 0.005, NECK_Y - 0.008, 0);
     if (backShield) {
-      mp(B_CHEST, new THREE.BoxGeometry(0.058, 0.52, 0.43), COL.shieldSteel, 0, MAT_STEEL, -0.215, 0.14, 0);
-      mp(B_CHEST, new THREE.BoxGeometry(0.066, 0.072, 0.436), teamHex, 0, MAT_KEVLAR, -0.217, 0.315, 0);
-      mp(B_CHEST, new THREE.BoxGeometry(0.064, 0.095, 0.21), COL.gunDark, 0, MAT_GUN, -0.218, 0.205, 0); // viewport recess
-      for (const sy of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          mp(B_CHEST, new THREE.BoxGeometry(0.068, 0.075, 0.075), COL.gunDark, 0, MAT_GUN, -0.216, 0.14 + sy * 0.22, sz * 0.18);
-        }
-      }
-      // vertical spine ribs + top grab handle on slung back shield
-      for (const sz of [-1, 1]) {
-        mp(B_CHEST, new THREE.BoxGeometry(0.018, 0.48, 0.028), COL.gunDark, 0, MAT_GUN, -0.248, 0.14, sz * 0.085);
-      }
-      mp(B_CHEST, new THREE.BoxGeometry(0.032, 0.026, 0.16), COL.steel, 0, MAT_STEEL, -0.218, 0.415, 0);
+      // aft-canted slung back shield: bottom tucked against back SAPI plate, bright steel top rim clear of posed helmet
+      const rz = 0.34;
+      const sx = -Math.sin(rz);
+      const cy = Math.cos(rz);
+      const bx = -0.232;
+      const by = 0.172;
+      mp(B_CHEST, new THREE.BoxGeometry(0.058, 0.48, 0.44), COL.shieldSteel, 0, MAT_STEEL, bx, by, 0, 0, 0, rz);
+      mp(B_CHEST, new THREE.BoxGeometry(0.068, 0.044, 0.46), COL.brightSteel, 0, MAT_STEEL, bx + sx * 0.252, by + cy * 0.252, 0, 0, 0, rz);
+      mp(B_CHEST, new THREE.BoxGeometry(0.068, 0.078, 0.448), teamHex, 0, MAT_KEVLAR, bx + sx * 0.165, by + cy * 0.165, 0, 0, 0, rz);
+      mp(B_CHEST, new THREE.BoxGeometry(0.066, 0.092, 0.22), COL.gunDark, 0, MAT_GUN, bx + sx * 0.06, by + cy * 0.06, 0, 0, 0, rz); // viewport recess
     } else {
-      // diagonal back halligan bar + lower-back breaching charge satchel when ballistic shield is deployed
-      limb(L, B_CHEST, -0.195, -0.02, -0.13, -0.195, 0.42, 0.14, 0.016, 0.016, COL.steel, 6, MAT_STEEL[0], MAT_STEEL[1], true);
-      limb(L, B_CHEST, -0.195, 0.08, -0.07, -0.195, 0.22, 0.015, 0.021, 0.021, COL.gunDark, 6, MAT_STEEL[0], MAT_STEEL[1], true);
-      mp(B_CHEST, new THREE.BoxGeometry(0.042, 0.042, 0.14), COL.steel, 0, MAT_STEEL, -0.205, 0.41, 0.135, 0.55, 0, 0);
-      mp(B_CHEST, new THREE.BoxGeometry(0.036, 0.07, 0.048), COL.steel, 0, MAT_STEEL, -0.202, -0.02, -0.13, 0.55, 0, 0);
+      // diagonal back halligan bar (head angled outward/lowered to clear posed helmet) + lower-back breaching charge satchel
+      limb(L, B_CHEST, -0.185, -0.01, -0.135, -0.23, 0.34, 0.195, 0.016, 0.016, COL.steel, 6, MAT_STEEL[0], MAT_STEEL[1], true);
+      limb(L, B_CHEST, -0.198, 0.09, -0.04, -0.214, 0.22, 0.08, 0.021, 0.021, COL.gunDark, 6, MAT_STEEL[0], MAT_STEEL[1], true);
+      mp(B_CHEST, new THREE.BoxGeometry(0.042, 0.042, 0.13), COL.steel, 0, MAT_STEEL, -0.235, 0.335, 0.2, 0.55, 0, 0);
+      mp(B_CHEST, new THREE.BoxGeometry(0.036, 0.07, 0.048), COL.steel, 0, MAT_STEEL, -0.192, -0.01, -0.135, 0.55, 0, 0);
       mp(B_CHEST, new THREE.BoxGeometry(0.072, 0.11, 0.15), COL.pouch, 0, MAT_FATIGUE, -0.195, 0.06, 0.075);
       mp(B_CHEST, new THREE.BoxGeometry(0.016, 0.032, 0.042), COL.steel, 0, MAT_STEEL, -0.234, 0.075, 0.075);
     }
@@ -478,10 +563,12 @@ function buildBodyGeometry(team, role, helmet, backShield) {
       mp(sh, new THREE.BoxGeometry(0.022, 0.19, 0.022), COL.steel, 0, MAT_STEEL, 0.082, -0.195, 0, 0, 0, 0.04);
       mp(sh, new THREE.CylinderGeometry(0.074, 0.074, 0.026, 6, 1, true), COL.pad, 0, MAT_RUBBER, 0, -0.205, 0);
     }
-    // layered deltoid blast-pauldron armor slabs + steel rivets
+    // broad squared blast pauldrons: dark armour slab + steel top plate with a team band + outer blast skirt
     for (const sz of [-1, 1]) {
-      mp(B_CHEST, new THREE.BoxGeometry(0.155, 0.092, 0.034), colVest, 0, MAT_ARMOR, -0.005, SHOULDER_Y + 0.012, sz * (SHOULDER_W + 0.115), sz * 0.22, 0, 0);
-      mp(B_CHEST, new THREE.BoxGeometry(0.022, 0.022, 0.018), COL.steel, 0, MAT_STEEL, 0.032, SHOULDER_Y + 0.022, sz * (SHOULDER_W + 0.134), sz * 0.22, 0, 0);
+      mp(B_CHEST, new THREE.BoxGeometry(0.22, 0.084, 0.205), colVest, 0, MAT_ARMOR, -0.032, SHOULDER_Y + 0.074, sz * 0.315, sz * 0.12, 0, 0);
+      mp(B_CHEST, new THREE.BoxGeometry(0.18, 0.022, 0.165), COL.steel, 0, MAT_STEEL, -0.032, SHOULDER_Y + 0.12, sz * 0.318, sz * 0.12, 0, 0);
+      mp(B_CHEST, new THREE.BoxGeometry(0.184, 0.026, 0.06), teamHex, 0, MAT_KEVLAR, -0.032, SHOULDER_Y + 0.121, sz * 0.318, sz * 0.12, 0, 0); // team band across the plate
+      mp(B_CHEST, new THREE.BoxGeometry(0.19, 0.1, 0.036), colVest, 0, MAT_ARMOR, -0.032, SHOULDER_Y + 0.002, sz * 0.405, sz * 0.16, 0, 0);
     }
     // lower-right breaching C4 brick + glowing amber det-cap
     mp(B_CHEST, new THREE.BoxGeometry(0.068, 0.072, 0.095), COL.fde, 0, MAT_FDE, 0.125, 0.065, 0.175 * bulk, 0, -0.35, 0);
@@ -492,25 +579,30 @@ function buildBodyGeometry(team, role, helmet, backShield) {
       mp(B_HEAD, new THREE.BoxGeometry(0.026, 0.022, 0.022), PALETTE.objective, 0.55, MAT_OPTIC, 0.045, HEAD_C + 0.155, 0.184);
     }
   } else if (role === 1) {
-    // Smoker: 3 collared chest smoke canisters with team bands + twin vertical back tanks + over-shoulder hoses + manifold gauge + dual respirator gas-mask
+    // Smoker: 3 collared chest smoke canisters with team bands + twin raised silver back tanks with bright metallic caps + over-shoulder hoses + manifold + dual respirator gas-mask
     for (let k = 0; k < 3; k++) {
       const z = -0.095 + k * 0.095;
-      mp(B_CHEST, new THREE.CylinderGeometry(0.035, 0.035, 0.115, 8), COL.canister, 0, MAT_STEEL, 0.196, 0.195, z);
+      mp(B_CHEST, new THREE.CylinderGeometry(0.035, 0.035, 0.115, 6), COL.canister, 0, MAT_STEEL, 0.196, 0.195, z);
       mp(B_CHEST, new THREE.CylinderGeometry(0.038, 0.038, 0.024, 6, 1, true), teamHex, 0, MAT_KEVLAR, 0.196, 0.185, z);
       mp(B_CHEST, new THREE.CylinderGeometry(0.039, 0.039, 0.022, 6, 1, true), COL.gunDark, 0, MAT_GUN, 0.196, 0.242, z);
-      mp(B_CHEST, new THREE.BoxGeometry(0.016, 0.088, 0.016), COL.gunDark, 0, MAT_GUN, 0.228, 0.212, z); // spoon lever
     }
+    const tankRz = 0.34;
+    const tSx = -Math.sin(tankRz);
+    const tCy = Math.cos(tankRz);
+    const tx = -0.19;
+    const ty = 0.25;
+    const tz = 0.206;
     for (const sz of [-1, 1]) {
-      mp(B_CHEST, new THREE.CylinderGeometry(0.068, 0.068, 0.3, 8), COL.canister, 0, MAT_STEEL, -0.205, 0.165, sz * 0.09);
-      mp(B_CHEST, new THREE.CylinderGeometry(0.072, 0.072, 0.045, 8, 1, true), teamHex, 0, MAT_KEVLAR, -0.205, 0.225, sz * 0.09);
-      mp(B_CHEST, new THREE.CylinderGeometry(0.074, 0.074, 0.024, 6, 1, true), COL.steel, 0, MAT_STEEL, -0.205, 0.105, sz * 0.09); // tank retention clamp
-      mp(B_CHEST, new THREE.CylinderGeometry(0.024, 0.028, 0.042, 6), COL.gunDark, 0, MAT_GUN, -0.205, 0.33, sz * 0.09); // valve
-      limb(L, B_CHEST, -0.205, 0.33, sz * 0.09, 0.03, 0.34, sz * 0.115, 0.015, 0.014, COL.gunDark, 6, MAT_RUBBER[0], MAT_RUBBER[1], true);
-      limb(L, B_CHEST, 0.03, 0.34, sz * 0.115, 0.175, 0.245, sz * 0.095, 0.014, 0.013, COL.gunDark, 6, MAT_RUBBER[0], MAT_RUBBER[1], true);
+      mp(B_CHEST, new THREE.CylinderGeometry(0.075, 0.075, 0.34, 8, 1, false), COL.canister, 0, MAT_STEEL, tx, ty, sz * tz, 0, 0, tankRz);
+      mp(B_CHEST, new THREE.CylinderGeometry(0.078, 0.079, 0.026, 8), COL.brightSteel, 0, MAT_STEEL, tx + tSx * 0.18, ty + tCy * 0.18, sz * tz, 0, 0, tankRz); // bright metallic top cap disc
+      mp(B_CHEST, new THREE.CylinderGeometry(0.079, 0.079, 0.055, 8, 1, true), teamHex, 0, MAT_KEVLAR, tx + tSx * 0.08, ty + tCy * 0.08, sz * tz, 0, 0, tankRz);
+      mp(B_CHEST, new THREE.CylinderGeometry(0.081, 0.081, 0.026, 6, 1, true), COL.gunDark, 0, MAT_GUN, tx - tSx * 0.08, ty - tCy * 0.08, sz * tz, 0, 0, tankRz); // tank retention clamp
+      mp(B_CHEST, new THREE.CylinderGeometry(0.02, 0.024, 0.028, 6), COL.gunDark, 0, MAT_GUN, tx + tSx * 0.202, ty + tCy * 0.202, sz * tz, 0, 0, tankRz); // valve
+      limb(L, B_CHEST, tx + tSx * 0.196, ty + tCy * 0.196, sz * tz, 0.01, 0.335, sz * 0.225, 0.014, 0.013, COL.gunDark, 6, MAT_RUBBER[0], MAT_RUBBER[1], true);
+      limb(L, B_CHEST, 0.01, 0.335, sz * 0.225, 0.175, 0.245, sz * 0.095, 0.013, 0.012, COL.gunDark, 6, MAT_RUBBER[0], MAT_RUBBER[1], true);
     }
-    mp(B_CHEST, new THREE.BoxGeometry(0.036, 0.032, 0.21), COL.gunDark, 0, MAT_GUN, -0.205, 0.34, 0); // top manifold bar
-    mp(B_CHEST, new THREE.CylinderGeometry(0.026, 0.026, 0.022, 6), COL.brass, 0, MAT_OPTIC, -0.205, 0.365, 0);
-    mp(B_CHEST, new THREE.CylinderGeometry(0.018, 0.018, 0.01, 6), COL.opticCyan, 0.35, MAT_OPTIC, -0.205, 0.378, 0);
+    mp(B_CHEST, new THREE.BoxGeometry(0.048, 0.038, 0.405), COL.gunDark, 0, MAT_GUN, -0.186, 0.222, 0); // mid-tank manifold bar bridging tanks and seated against back plate
+    mp(B_CHEST, new THREE.CylinderGeometry(0.028, 0.028, 0.024, 6), COL.brass, 0, MAT_OPTIC, -0.186, 0.251, 0);
     // dual respirator / gas-mask on head (snout, steel exhale diaphragm, twin cheek canisters + team collars, 2-segment breather hose)
     mp(B_HEAD, new THREE.BoxGeometry(0.068, 0.064, 0.086), COL.gunDark, 0, MAT_RUBBER, 0.148, HEAD_C - 0.068, 0);
     mp(B_HEAD, new THREE.CylinderGeometry(0.022, 0.022, 0.014, 6), COL.steel, 0, MAT_STEEL, 0.184, HEAD_C - 0.072, 0, 0, 0, Math.PI / 2);
@@ -521,57 +613,58 @@ function buildBodyGeometry(team, role, helmet, backShield) {
     limb(L, B_HEAD, 0.142, HEAD_C - 0.092, -0.022, 0.105, HEAD_C - 0.14, -0.065, 0.014, 0.013, COL.gunDark, 6, MAT_RUBBER[0], MAT_RUBBER[1], true);
     limb(L, B_HEAD, 0.105, HEAD_C - 0.14, -0.065, 0.045, HEAD_C - 0.165, -0.062, 0.013, 0.013, COL.gunDark, 6, MAT_RUBBER[0], MAT_RUBBER[1], true);
   } else {
-    // Scout: recon hood-collar + draped capelet + ghillie pads/cuffs/scrim, compact rucksack + rangefinder pod, tall whip antenna, thermal monocular
-    mp(B_CHEST, new THREE.CylinderGeometry(0.112, 0.132, 0.072, 8, 1, true), teamDeep, 0, MAT_FATIGUE, -0.012, NECK_Y - 0.04, 0);
-    mp(B_CHEST, new THREE.CylinderGeometry(0.145, 0.245, 0.115, 8, 1, true, Math.PI * 0.5 + 0.55, TAU - 1.1), teamDeep, 0, MAT_FATIGUE, 0, NECK_Y - 0.072, 0, 0, 0, 0, 0.95, 1, 1.18);
-    mp(B_CHEST, new THREE.BoxGeometry(0.032, 0.16, 0.11), teamDeep, 0, MAT_FATIGUE, -0.185, 0.235, 0.115, 0.12, 0.18, 0.22); // asymmetric draped scrim tail
+    // Scout: slim dark draped hood-mantle, compact rucksack + rangefinder pod, thick bright steel whip mast + glowing team beacon tip, thermal monocular
+    mp(B_CHEST, new THREE.CylinderGeometry(0.112, 0.132, 0.072, 8, 1, true), COL.scoutDrab, 0, MAT_FATIGUE, -0.012, NECK_Y - 0.04, 0);
+    mp(B_CHEST, new THREE.CylinderGeometry(0.135, 0.225, 0.135, 8, 1, true, Math.PI * 0.5 + 0.42, TAU - 0.84), COL.scoutDrab, 0, MAT_FATIGUE, -0.015, NECK_Y - 0.058, 0, 0, 0, 0, 0.92, 1, 1.16);
+    mp(B_CHEST, new THREE.BoxGeometry(0.032, 0.16, 0.11), COL.scoutDrab, 0, MAT_FATIGUE, -0.185, 0.235, 0.115, 0.12, 0.18, 0.22); // asymmetric draped scrim tail
     for (const sz of [-1, 1]) {
-      mp(B_CHEST, new THREE.BoxGeometry(0.11, 0.024, 0.072), colFatigue, 0, MAT_FATIGUE, 0.025, SHOULDER_Y + 0.068, sz * (SHOULDER_W + 0.005), sz * 0.28, sz * 0.22, -0.18);
-      mp(B_CHEST, new THREE.BoxGeometry(0.095, 0.022, 0.068), teamDeep, 0, MAT_FATIGUE, -0.055, SHOULDER_Y + 0.055, sz * (SHOULDER_W + 0.022), sz * 0.42, -sz * 0.25, 0.22);
+      mp(B_CHEST, new THREE.BoxGeometry(0.165, 0.036, 0.095), COL.scoutDrab, 0, MAT_FATIGUE, -0.015, SHOULDER_Y + 0.055, sz * 0.205, sz * 0.36, 0, 0);
+      mp(B_CHEST, new THREE.BoxGeometry(0.09, 0.016, 0.064), teamHex, 0, MAT_KEVLAR, -0.015, SHOULDER_Y + 0.077, sz * 0.212, sz * 0.36, 0, 0);
     }
     for (const side of [0, 1]) {
       const ua = side ? B_UARM_R : B_UARM_L;
       const sgn = side ? 1 : -1;
-      mp(ua, new THREE.CylinderGeometry(0.082 * bulk, 0.086 * bulk, 0.048, 6, 1, true), teamDeep, 0, MAT_FATIGUE, 0, -0.065, 0);
+      mp(ua, new THREE.CylinderGeometry(0.082 * bulk, 0.086 * bulk, 0.048, 6, 1, true), COL.scoutDrab, 0, MAT_FATIGUE, 0, -0.065, 0);
       mp(ua, new THREE.BoxGeometry(0.052, 0.072, 0.024), colFatigue, 0, MAT_FATIGUE, -0.032, -0.095, sgn * 0.072, sgn * 0.25, 0, 0.2);
     }
     mp(B_CHEST, new THREE.BoxGeometry(0.115, 0.245, 0.25), colVest, 0, MAT_ARMOR, -0.19, 0.165, 0);
     mp(B_CHEST, new THREE.BoxGeometry(0.045, 0.11, 0.19), COL.pouch, 0, MAT_FATIGUE, -0.255, 0.11, 0);
-    mp(B_CHEST, new THREE.BoxGeometry(0.122, 0.048, 0.258), teamHex, 0, MAT_KEVLAR, -0.19, 0.248, 0);
+    mp(B_CHEST, new THREE.BoxGeometry(0.124, 0.05, 0.258), teamHex, 0, MAT_KEVLAR, -0.19, 0.256, 0);
     mp(B_CHEST, new THREE.BoxGeometry(0.056, 0.054, 0.088), COL.gunDark, 0, MAT_GUN, -0.228, 0.255, 0.085); // rucksack rangefinder pod
     mp(B_CHEST, new THREE.CylinderGeometry(0.018, 0.018, 0.018, 6), COL.opticCyan, 0.45, MAT_OPTIC, -0.258, 0.255, 0.085, 0, 0, Math.PI / 2);
-    // over-shoulder hydration hose + lower bedroll + twin steel D-rings
+    // over-shoulder hydration hose + lower bedroll
     limb(L, B_CHEST, -0.18, 0.28, 0.095, 0.03, 0.335, 0.115, 0.013, 0.013, COL.gunDark, 6, MAT_RUBBER[0], MAT_RUBBER[1], true);
     limb(L, B_CHEST, 0.03, 0.335, 0.115, 0.175, 0.22, 0.105, 0.013, 0.012, COL.gunDark, 6, MAT_RUBBER[0], MAT_RUBBER[1], true);
-    mp(B_CHEST, new THREE.CylinderGeometry(0.046, 0.046, 0.26, 8, 1, true), teamDeep, 0, MAT_FATIGUE, -0.21, 0.025, 0, Math.PI / 2, 0, 0);
-    for (const sz of [-1, 1]) {
-      mp(B_CHEST, new THREE.BoxGeometry(0.022, 0.03, 0.016), COL.steel, 0, MAT_STEEL, -0.23, 0.23, sz * 0.128);
-    }
-    mp(B_CHEST, new THREE.CylinderGeometry(0.02, 0.024, 0.045, 6), COL.gunDark, 0, MAT_GUN, -0.21, 0.295, -0.1);
-    limb(L, B_CHEST, -0.21, 0.3, -0.1, -0.27, 0.87, -0.13, 0.013, 0.008, COL.gunDark, 6, MAT_GUN[0], MAT_GUN[1], true);
-    mp(B_CHEST, new THREE.SphereGeometry(0.036, 6, 4), teamEdge, 1, MAT_OPTIC, -0.27, 0.89, -0.13);
+    mp(B_CHEST, new THREE.CylinderGeometry(0.046, 0.046, 0.26, 8, 1, true), COL.scoutDrab, 0, MAT_FATIGUE, -0.21, 0.025, 0, Math.PI / 2, 0, 0);
+    mp(B_CHEST, new THREE.CylinderGeometry(0.03, 0.034, 0.055, 6), COL.gunDark, 0, MAT_GUN, -0.236, 0.295, -0.118);
+    limb(L, B_CHEST, -0.236, 0.305, -0.118, -0.315, 0.62, -0.168, 0.024, 0.019, COL.brightSteel, 6, MAT_STEEL[0], MAT_STEEL[1], true);
+    limb(L, B_CHEST, -0.315, 0.62, -0.168, -0.365, 0.875, -0.198, 0.019, 0.014, COL.brightSteel, 6, MAT_STEEL[0], MAT_STEEL[1], true);
+    mp(B_CHEST, new THREE.SphereGeometry(0.052, 6, 4), teamEdge, 1, MAT_OPTIC, -0.365, 0.895, -0.198);
     mp(B_HEAD, new THREE.BoxGeometry(0.095, 0.056, 0.052), COL.gunDark, 0, MAT_GUN, 0.095, HEAD_C + 0.098, 0.155);
     mp(B_HEAD, new THREE.CylinderGeometry(0.02, 0.02, 0.024, 6), COL.opticCyan, 0.45, MAT_OPTIC, 0.152, HEAD_C + 0.098, 0.155, 0, 0, -Math.PI / 2);
     if (helmet) {
       for (const sz of [-1, 1]) {
-        mp(B_HEAD, new THREE.BoxGeometry(0.095, 0.11, 0.022), teamDeep, 0, MAT_FATIGUE, -0.125, HEAD_C + 0.02, sz * 0.165, sz * 0.18, -sz * 0.45, 0.24);
+        mp(B_HEAD, new THREE.BoxGeometry(0.095, 0.11, 0.022), COL.scoutDrab, 0, MAT_FATIGUE, -0.125, HEAD_C + 0.02, sz * 0.165, sz * 0.18, -sz * 0.45, 0.24);
       }
     }
   }
   return bake(L, true);
 }
 
-// Weapons: grip at origin, barrel along +X, butt at about x = -0.24.
-// 0 SG (pump shotgun), 1 AR (tactical carbine), 2 DMR (suppressed marksman rifle).
+// Weapons: grip at origin, barrel/blade along +X, butt at about x = -0.24 for rifles.
+// 0 SG (pump shotgun), 1 AR (tactical carbine), 2 DMR (suppressed marksman rifle),
+// 3 pistol (tactical sidearm), 4 knife (combat tanto).
 // team === -1 produces a neutral dropped-weapon variant with cyan optic glint.
 function buildWeaponGeometry(w, team) {
   const L = [];
   const glint = team === 1 ? PALETTE.teamBlueEdge : team === 0 ? PALETTE.teamRedEdge : COL.opticCyan;
   const P = (geom, hex, glow, mat, px, py, pz, rx = 0, ry = 0, rz = 0) =>
     part(L, 0, geom, hex, glow, px, py, pz, rx, ry, rz, 1, 1, 1, mat[0], mat[1]);
-  // pistol grip + trigger guard (all three)
-  P(new THREE.BoxGeometry(0.05, 0.11, 0.045), COL.gloves, 0, MAT_RUBBER, -0.01, -0.045, 0, 0, 0, 0.25);
-  P(new THREE.BoxGeometry(0.06, 0.016, 0.032), COL.gunDark, 0, MAT_GUN, 0.045, -0.04, 0);
+  if (w < 3) {
+    // pistol grip + trigger guard (all three rifles)
+    P(new THREE.BoxGeometry(0.05, 0.11, 0.045), COL.gloves, 0, MAT_RUBBER, -0.01, -0.045, 0, 0, 0, 0.25);
+    P(new THREE.BoxGeometry(0.06, 0.016, 0.032), COL.gunDark, 0, MAT_GUN, 0.045, -0.04, 0);
+  }
   if (w === 0) {
     // SG: chamfered receiver, bolt, heavy barrel + heat-shield shroud + standoff brake, mag tube, clamp, ribbed wood pump, light, CQB reflex, wood stock, shell strip
     P(new THREE.BoxGeometry(0.3, 0.11, 0.096), COL.gunDark, 0, MAT_GUN, 0.07, 0.036, 0);
@@ -648,7 +741,7 @@ function buildWeaponGeometry(w, team) {
     P(new THREE.BoxGeometry(0.09, 0.044, 0.012), COL.gunDark, 0, MAT_GUN, 0.1, 0.145, -0.024);
     P(new THREE.BoxGeometry(0.016, 0.036, 0.036), glint, 0.75, MAT_OPTIC, 0.142, 0.145, 0);
     P(new THREE.BoxGeometry(0.02, 0.048, 0.02), COL.gunDark, 0, MAT_GUN, 0.515, 0.122, 0);
-  } else {
+  } else if (w === 2) {
     // DMR: precision receiver + bolt handle + cheek-piece stock, fluted handguard, gas block, long barrel + FDE wrapped suppressor, scope + box turrets + canted micro-RDS, 20rd mag, bipod
     P(new THREE.BoxGeometry(0.38, 0.064, 0.078), COL.gun, 0, MAT_GUN, 0.09, 0.068, 0);
     P(new THREE.BoxGeometry(0.32, 0.054, 0.072), COL.gunDark, 0, MAT_GUN, 0.08, 0.016, 0);
@@ -687,6 +780,32 @@ function buildWeaponGeometry(w, team) {
     P(new THREE.BoxGeometry(0.084, 0.125, 0.054), COL.gunDark, 0, MAT_GUN, 0.16, -0.058, 0);
     P(new THREE.BoxGeometry(0.22, 0.022, 0.022), COL.steel, 0, MAT_STEEL, 0.6, -0.004, 0.042);
     P(new THREE.BoxGeometry(0.22, 0.022, 0.022), COL.steel, 0, MAT_STEEL, 0.6, -0.004, -0.042);
+  } else if (w === 3) {
+    // Pistol (heroic proportions, ~0.39 long, <= 200 tris): raked grip, FDE mag baseplate, trigger guard, frame, slide + bright steel top strip, short open barrel, under-rail light + warm lens, glowing team-glint 3-dot sights
+    P(new THREE.BoxGeometry(0.064, 0.135, 0.052), COL.gloves, 0, MAT_RUBBER, -0.004, -0.052, 0, 0, 0, 0.26);
+    P(new THREE.BoxGeometry(0.070, 0.022, 0.056), COL.fde, 0, MAT_FDE, -0.023, -0.122, 0, 0, 0, 0.26);
+    P(new THREE.BoxGeometry(0.082, 0.016, 0.034), COL.gunDark, 0, MAT_GUN, 0.060, -0.044, 0);
+    P(new THREE.BoxGeometry(0.016, 0.052, 0.034), COL.gunDark, 0, MAT_GUN, 0.096, -0.020, 0);
+    P(new THREE.BoxGeometry(0.305, 0.042, 0.058), COL.gunDark, 0, MAT_GUN, 0.128, 0.022, 0);
+    P(new THREE.BoxGeometry(0.325, 0.058, 0.064), COL.gun, 0, MAT_GUN, 0.132, 0.064, 0);
+    P(new THREE.BoxGeometry(0.300, 0.016, 0.052), COL.brightSteel, 0, MAT_STEEL, 0.134, 0.096, 0);
+    P(new THREE.CylinderGeometry(0.020, 0.020, 0.070, 6, 1, true), COL.steel, 0, MAT_STEEL, 0.300, 0.062, 0, 0, 0, -Math.PI / 2);
+    P(new THREE.BoxGeometry(0.115, 0.042, 0.046), COL.gunDark, 0, MAT_GUN, 0.218, -0.012, 0);
+    P(new THREE.BoxGeometry(0.014, 0.030, 0.034), 0xfff3d6, 0.35, MAT_OPTIC, 0.280, -0.012, 0);
+    P(new THREE.BoxGeometry(0.020, 0.022, 0.020), glint, 0.75, MAT_OPTIC, 0.276, 0.112, 0);
+    P(new THREE.BoxGeometry(0.018, 0.020, 0.014), glint, 0.65, MAT_OPTIC, -0.010, 0.110, -0.018);
+    P(new THREE.BoxGeometry(0.018, 0.020, 0.014), glint, 0.65, MAT_OPTIC, -0.010, 0.110, 0.018);
+  } else {
+    // Combat tanto knife (~0.45 long, blade ~0.29, <= 200 tris): steel pommel, dark handle + two FDE wraps, cross-guard, shieldSteel spine, brightSteel cutting edge & angled tanto tip
+    P(new THREE.BoxGeometry(0.026, 0.048, 0.036), COL.steel, 0, MAT_STEEL, -0.078, 0, 0);
+    P(new THREE.BoxGeometry(0.130, 0.046, 0.038), COL.gloves, 0, MAT_RUBBER, 0.0, 0, 0);
+    P(new THREE.BoxGeometry(0.030, 0.052, 0.044), COL.fde, 0, MAT_FDE, -0.032, 0, 0);
+    P(new THREE.BoxGeometry(0.030, 0.052, 0.044), COL.fde, 0, MAT_FDE, 0.026, 0, 0);
+    P(new THREE.BoxGeometry(0.022, 0.116, 0.050), COL.gunDark, 0, MAT_GUN, 0.068, 0, 0);
+    P(new THREE.BoxGeometry(0.222, 0.048, 0.024), COL.shieldSteel, 0, MAT_STEEL, 0.190, 0.015, 0);
+    P(new THREE.BoxGeometry(0.064, 0.028, 0.022), COL.shieldSteel, 0, MAT_STEEL, 0.318, 0.025, 0);
+    P(new THREE.BoxGeometry(0.218, 0.034, 0.018), COL.brightSteel, 0, MAT_OPTIC, 0.188, -0.023, 0);
+    P(new THREE.BoxGeometry(0.090, 0.028, 0.018), COL.brightSteel, 0, MAT_OPTIC, 0.320, 0.0, 0, 0, 0, 0.78);
   }
   return bake(L, false);
 }
@@ -1333,7 +1452,7 @@ export function createOperators(o) {
     }
     return g;
   }
-  const weaponGeoms = [0, 1].map((team) => [0, 1, 2].map((w) => trackGeom(buildWeaponGeometry(w, team))));
+  const weaponGeoms = [0, 1].map((team) => [0, 1, 2, 3, 4].map((w) => trackGeom(buildWeaponGeometry(w, team))));
   const dropWeaponGeoms = [0, 1, 2].map((w) => trackGeom(buildWeaponGeometry(w, -1)));
   const dropWeaponMat = trackMat(makePropMaterial(false));
   const decalGeom = trackGeom(new THREE.PlaneGeometry(2.8, 2.8));
@@ -1402,7 +1521,8 @@ export function createOperators(o) {
       workK: 0, throwT: 9, smokesPrev: -1, lastActPrev: 0,
       shieldHpPrev: -1, shieldHitT: 9, shDx: 1, shDz: 0,
       vaultPrev: 0, landT: 9,
-      hurtK: 0, healK: 0, suppK: 0, covK: 0, exhK: 0, breathPh: 0,
+      hurtK: 0, healK: 0, suppK: 0, covK: 0, exhK: 0, idleK: 0, breathPh: 0,
+      pistolK: 0, knifeK: 0, drawK: 0, slashK: 0, slashU: 0, slashTargetPrev: -1,
       hpLag: 1, armorLag: 1, lagHold: 0, hpPrev: -1, armorPrev: -1, alivePrev: false,
       team: 0, role: 1, weapon: 1, helmet: false, aim: 0,
       // world muzzle position of the last displayed pose (read by muzzleOf)
@@ -1437,7 +1557,14 @@ export function createOperators(o) {
     m.suppK = 0;
     m.covK = 0;
     m.exhK = 0;
+    m.idleK = 0;
     m.breathPh = 0;
+    m.pistolK = 0;
+    m.knifeK = 0;
+    m.drawK = 0;
+    m.slashK = 0;
+    m.slashU = 0;
+    m.slashTargetPrev = -1;
     m.hpPrev = -1;
     m.armorPrev = -1;
     m.mzOk = false;
@@ -1590,7 +1717,7 @@ export function createOperators(o) {
       hud, hudU,
       // radio bubbles (diorama3d.js) read rig.hudSprite.position.y as a world height
       hudSprite: hudTop,
-      aid: -1, geomKey: -1, team: -1, wIdx: -1,
+      aid: -1, geomKey: -1, team: -1, dispW: -1,
     });
   }
 
@@ -1897,9 +2024,11 @@ export function createOperators(o) {
   // same-team operator within ~1 tile of the tracer origin.
   const shotThisTick = new Uint8Array(32);
   function triggerRecoil(m, weapon) {
+    const w = clamp(weapon | 0, 0, 4);
+    if (w === 4) return;
     m.recoilT = 0;
-    m.recoilW = clamp(weapon | 0, 0, 2);
-    m.recoilAmp = RECOIL_AMP[m.recoilW];
+    m.recoilW = w;
+    m.recoilAmp = RECOIL_AMP[w];
   }
   function processTick(frame, agents, nAgents) {
     shotThisTick.fill(0);
@@ -1910,6 +2039,7 @@ export function createOperators(o) {
         const e = evs[i];
         if (!e || e.kind !== 'shot') continue;
         usedEvents = true;
+        if ((e.weapon | 0) === 4) continue;
         const id = e.id;
         if (id >= 0 && id < 32 && !shotThisTick[id]) {
           shotThisTick[id] = 1;
@@ -1921,6 +2051,7 @@ export function createOperators(o) {
       const trs = frame.tracers || [];
       for (let t = 0; t < trs.length; t++) {
         const tr = trs[t];
+        if (!tr || tr.weapon === 4 || tr.hit_kind === 9 || tr.hit_kind === 10) continue;
         let best = 1.25 * 1.25;
         let bestId = -1;
         for (let i = 0; i < nAgents; i++) {
@@ -2077,16 +2208,17 @@ export function createOperators(o) {
       if (aid < 0 || aid >= 32) continue;
       const m = motion[aid];
       const alive = Boolean(ag.alive) && !ag.downed;
+      const agW = (ag.weapon === 0 || ag.weapon === 1 || ag.weapon === 2 || ag.weapon === 3 || ag.weapon === 4) ? ag.weapon : -1;
       if (alive) {
         m.team = ag.team || 0;
         m.role = ag.role ?? 1;
-        m.weapon = (ag.weapon === 0 || ag.weapon === 1 || ag.weapon === 2) ? ag.weapon : (ag.role ?? 1);
+        m.weapon = agW >= 0 ? agW : (ag.role ?? 1);
         m.helmet = Boolean(ag.has_helmet);
       } else if (!findCorpse(aid)) {
         if (!m.alivePrev && m.hpPrev < 0) {
           m.team = ag.team || 0;
           m.role = ag.role ?? m.role;
-          if (ag.weapon === 0 || ag.weapon === 1 || ag.weapon === 2) m.weapon = ag.weapon;
+          if (agW >= 0) m.weapon = agW;
           m.helmet = Boolean(ag.has_helmet);
         }
         recordDowned(aid, ag.x, ag.y, ag.aim || 0, ag.team || 0, newTick && cont && m.alivePrev, frame);
@@ -2213,28 +2345,32 @@ export function createOperators(o) {
   // to where the body will need it. While moving, a cycle phase schedules the swings; the
   // faster the operator, the shorter the ground contact (a run has flight phases). Standing
   // still, a foot steps back under the hip only when it has drifted away from its rest spot.
-  function footRest(m, s, kneel, wx, wz, out, absLat = 0) {
+  function footRest(m, s, kneel, wx, wz, out, absLat = 0, role = 1, aid = 0) {
     const cl = Math.cos(m.legYaw);
     const sl = Math.sin(m.legYaw);
     // kneel: support (left) foot forward, trigger-side (right) knee down with the foot behind
     const still = 1 - clamp(m.speed / 0.6, 0, 1);
-    const fwd = kneel * (s ? -0.37 : 0.27) + (1 - kneel) * still * (s ? -0.085 : 0.075);
-    const lSide = m.leanK * (1 - kneel) * still;
-    const side = (s ? 1 : -1) * (0.12 - 0.025 * clamp(m.speed / 5, 0, 1) + 0.04 * Math.abs(lSide) + 0.045 * absLat * (1 - kneel)) + lSide * 0.075;
+    const standStill = (1 - kneel) * still;
+    const rIdx = clamp(role | 0, 0, 2);
+    const roleHalfW = standStill > 0 ? (ROLE_FOOT_HALF_W[rIdx] + (idHash(aid, 1) - 0.5) * 0.01) * standStill : 0;
+    const roleStag = standStill > 0 ? (ROLE_FOOT_STAGGER[rIdx] + (idHash(aid, 2) - 0.5) * 0.014) * standStill : 0;
+    const fwd = kneel * (s ? -0.37 : 0.27) + standStill * (s ? -0.085 : 0.075) + (s ? -roleStag : roleStag);
+    const lSide = m.leanK * standStill;
+    const side = (s ? 1 : -1) * (0.12 + roleHalfW - 0.025 * clamp(m.speed / 5, 0, 1) + 0.04 * Math.abs(lSide) + 0.045 * absLat * (1 - kneel)) + lSide * 0.075;
     out[0] = wx + cl * fwd - sl * side;
     out[1] = wz + sl * fwd + cl * side;
   }
   const _rest = new Float64Array(2);
-  function plantFeet(m, kneel, wx, wz, absLat = 0) {
+  function plantFeet(m, kneel, wx, wz, absLat = 0, role = 1, aid = 0) {
     for (let s = 0; s < 2; s++) {
-      footRest(m, s, kneel, wx, wz, _rest, absLat);
+      footRest(m, s, kneel, wx, wz, _rest, absLat, role, aid);
       m.ftx[s] = _rest[0];
       m.ftz[s] = _rest[1];
       m.fty[s] = 0;
       m.fmode[s] = 0;
     }
   }
-  function stepGait(m, kneel, wx, wz, dt, kFast, absLat = 0) {
+  function stepGait(m, kneel, wx, wz, dt, kFast, absLat = 0, role = 1, aid = 0) {
     const sp = m.speed;
     const moving = sp > 0.3;
     const cyc = 0.8 + 0.17 * Math.min(sp, 9); // gait cycles per second
@@ -2249,7 +2385,7 @@ export function createOperators(o) {
       m.gph = (m.gph + cyc * dt) % 1;
     }
     for (let s = 0; s < 2; s++) {
-      footRest(m, s, kneel, wx, wz, _rest, absLat);
+      footRest(m, s, kneel, wx, wz, _rest, absLat, role, aid);
       let mode = m.fmode[s];
       if (moving) {
         const q = (m.gph + (s ? 0.5 : 0)) % 1;
@@ -2341,6 +2477,11 @@ export function createOperators(o) {
     const kFast = 1 - Math.exp(-18 * dt);
     const kMed = 1 - Math.exp(-10 * dt);
     const kSlow = 1 - Math.exp(-7 * dt);
+    const kDraw = 1 - Math.exp(-24 * dt);
+    const kSlash = 1 - Math.exp(-26 * dt);
+    const kSlashU = 1 - Math.exp(-32 * dt);
+    const kIdleIn = 1 - Math.exp(-dt / IDLE_IN_TAU);
+    const kIdleOut = 1 - Math.exp(-dt / IDLE_OUT_TAU);
     const P = pose;
     _agById.fill(null);
     for (let i = 0; i < nAgents; i++) {
@@ -2371,8 +2512,11 @@ export function createOperators(o) {
       if (aid >= 0 && aid < 32) rigByIdSlot[aid] = rig;
 
       const team = ag.team === 1 ? 1 : 0;
-      const role = clamp(ag.role ?? 1, 0, 2);
-      const wIdx = (ag.weapon === 0 || ag.weapon === 1 || ag.weapon === 2) ? ag.weapon : role;
+      const role = clamp((ag.role ?? 1) | 0, 0, 2);
+      const wIdx = (ag.weapon === 0 || ag.weapon === 1 || ag.weapon === 2 || ag.weapon === 3 || ag.weapon === 4) ? ag.weapon : role;
+      const meleeAnim = (ag.melee_anim || 0) > 0 ? ag.melee_anim : 0;
+      const drawCd = (ag.draw_cd || 0) > 0 ? ag.draw_cd : 0;
+      const dispW = meleeAnim > 0 ? 4 : wIdx;
       const helmet = Boolean(ag.has_helmet);
       const shieldUp = Boolean(ag.shield_up);
       const backShield = role === 0 && !shieldUp && (ag.shield_hp ?? 1) > 0;
@@ -2387,9 +2531,9 @@ export function createOperators(o) {
         rig.skin.geometry = bodyGeom(team, role, helmet, backShield);
         rig.sil.geometry = rig.skin.geometry;
       }
-      if (rig.team !== team || rig.wIdx !== wIdx) {
-        rig.weapon.geometry = weaponGeoms[team][wIdx];
-        rig.wIdx = wIdx;
+      if (rig.team !== team || rig.dispW !== dispW) {
+        rig.weapon.geometry = weaponGeoms[team][dispW];
+        rig.dispW = dispW;
       }
       if (rig.team !== team) {
         rig.team = team;
@@ -2406,6 +2550,9 @@ export function createOperators(o) {
         rig.aid = aid;
         m.init = false;
       }
+      const drawRem = drawCd > 0 ? clamp(drawCd / DRAW_TICKS[wIdx], 0, 1) : 0;
+      const slashTargetK = meleeAnim > 0 ? 1 : 0;
+      const slashTargetU = meleeAnim > 0 ? clamp(1 - meleeAnim / MELEE_TICKS, 0, 1) : 1;
       const jump = m.init ? Math.hypot(ag.x - m.x, ag.y - m.y) : 0;
       const fresh = !m.init || jump > 2.5;
       if (fresh) {
@@ -2422,7 +2569,13 @@ export function createOperators(o) {
         m.workK = 0; m.throwT = 9; m.shieldHitT = 9; m.shDx = 1; m.shDz = 0;
         m.dinkT = 9; m.dinkDir = 1; m.helmetPrev = helmet;
         m.vaultPrev = 0; m.landT = 9;
-        m.recoilW = wIdx; m.hurtK = 0; m.healK = 0; m.suppK = 0; m.covK = 0; m.exhK = 0;
+        m.recoilW = wIdx; m.hurtK = 0; m.healK = 0; m.suppK = 0; m.covK = 0; m.exhK = 0; m.idleK = 0;
+        m.pistolK = wIdx === 3 ? 1 : 0;
+        m.knifeK = wIdx === 4 ? 1 : 0;
+        m.drawK = drawRem;
+        m.slashK = slashTargetK;
+        m.slashU = meleeAnim > 0 ? slashTargetU : 0;
+        m.slashTargetPrev = meleeAnim > 0 ? slashTargetU : -1;
         m.breathPh = (nowSec * 1.9 + aid * 1.7) % TAU;
         m.gph = (aid * 0.37) % 1; m.crawlPh = 0;
         m.hpLag = clamp((ag.hp || 0) / Math.max(1, ag.max_hp || 100), 0, 1);
@@ -2514,12 +2667,47 @@ export function createOperators(o) {
       m.suppK += (clamp(((ag.suppression || 0) - 0.15) / 0.85, 0, 1) - m.suppK) * kMed;
       m.covK += (((ag.in_cover && sp < 1.2 && !ag.vaulting) ? 1 : 0) - m.covK) * kMed;
       m.exhK += (clamp((0.35 - (ag.stamina ?? 1)) / 0.35, 0, 1) - m.exhK) * kSlow;
+      m.pistolK += ((wIdx === 3 ? 1 : 0) - m.pistolK) * kFast;
+      m.knifeK += ((wIdx === 4 ? 1 : 0) - m.knifeK) * kFast;
+      m.drawK += (drawRem - m.drawK) * kDraw;
+      m.slashK += (slashTargetK - m.slashK) * kSlash;
+      if (meleeAnim > 0) {
+        if (m.slashTargetPrev < 0 || slashTargetU < m.slashTargetPrev - 1e-4) {
+          m.slashU = slashTargetU;
+        } else {
+          m.slashU += (slashTargetU - m.slashU) * kSlashU;
+        }
+        m.slashTargetPrev = slashTargetU;
+      } else {
+        if (m.slashK > 1e-4) {
+          m.slashU += (1 - m.slashU) * kSlashU;
+        } else {
+          m.slashK = 0;
+          m.slashU = 0;
+        }
+        m.slashTargetPrev = -1;
+      }
       m.recoilT += dt;
       m.flinchT += dt;
       m.throwT += dt;
       m.shieldHitT += dt;
       m.landT += dt;
       m.dinkT += dt;
+      const idleTarget = (
+        !crouch && !wantProne && !ag.prone && !ag.vaulting
+        && m.crouchK < 0.05 && m.proneK < 0.05 && m.vaultP < 0.05 && m.landT > 0.3
+        && sp < 0.25 && Math.abs(m.turnRate) < 0.6 && m.recoilT > 1.0
+        && !reloading && m.reloadK < 0.05
+        && !blind && m.blindK < 0.05
+        && !isHealing && m.healK < 0.05
+        && !inSiteChan && m.workK < 0.05
+        && meleeAnim === 0 && drawCd === 0 && m.slashK < 0.05 && m.drawK < 0.05
+        && m.throwT > 0.5 && m.flinchT > 0.7 && m.dinkT > 0.85 && m.shieldHitT > 0.5
+        && (ag.suppression || 0) <= 0.15 && m.suppK < 0.05
+        && !ag.in_cover && m.covK < 0.05
+        && Math.abs(leanTarget) < 0.05 && Math.abs(m.leanK) < 0.05
+      ) ? 1 : 0;
+      m.idleK += (idleTarget - m.idleK) * (idleTarget > m.idleK ? kIdleIn : kIdleOut);
 
       const tNow = nowSec;
       const cK = m.crouchK;
@@ -2536,12 +2724,14 @@ export function createOperators(o) {
       const lift = vs * 1.0;
       const wSh = m.shieldK * up;
       const wk = m.workK * up * (1 - m.shieldK) * (1 - clamp(m.vaultP * 2, 0, 1));
+      const slashW = m.slashK * (1 - clamp(m.vaultP * 2, 0, 1)) * (1 - wk);
       let tk = 0;
       let throwU = 0;
       if (m.throwT < 0.44) {
         throwU = m.throwT / 0.44;
         tk = smooth01(throwU / 0.18) * (1 - smooth01((throwU - 0.72) / 0.28)) * up * (1 - m.shieldK) * (1 - wk);
       }
+      if (slashW > 0) tk *= (1 - slashW);
       const hk = m.healK * up * (1 - m.shieldK) * (1 - wk) * (1 - tk) * (1 - clamp(m.vaultP * 2, 0, 1));
       const spW = m.suppK * up * (1 - wSh) * (1 - wk) * (1 - tk);
       const covW = m.covK * up * (1 - wSh) * (1 - wk) * (1 - tk) * (1 - m.blindK);
@@ -2565,8 +2755,8 @@ export function createOperators(o) {
       const spL = Math.hypot(m.vxL, m.vzL);
       const brake = (spL > 0.5 ? clamp(-(ax * m.vxL + az * m.vzL) / (spL * 9.0), 0, 1) : 0) * up * (1 - wk);
 
-      if (fresh) plantFeet(m, kneel, ag.x, ag.y, absLat);
-      stepGait(m, kneel, ag.x, ag.y, dt, kFast, absLat);
+      if (fresh) plantFeet(m, kneel, ag.x, ag.y, absLat, role, aid);
+      stepGait(m, kneel, ag.x, ag.y, dt, kFast, absLat, role, aid);
       if (pk > 0.5) m.crawlPh = (m.crawlPh + (sp * dt) / 0.95) % 1;
       const gp = m.gph * TAU;
       const sg = Math.sin(gp);
@@ -2578,8 +2768,8 @@ export function createOperators(o) {
       const relLeg = clamp(wrapPi(m.legYaw - m.torsoYaw), -1.2, 1.2);
       const blindWob = m.blindK * (Math.sin(tNow * 3.1 + aid) * 0.35 + Math.sin(tNow * 7.3 + aid * 2) * 0.12);
       m.breathPh = (m.breathPh + dt * (1.9 + 1.6 * m.hurtK + 1.8 * m.exhK)) % TAU;
-      const breath = Math.sin(m.breathPh);
-      const kick = m.recoilT < 0.6 ? m.recoilAmp * Math.exp(-m.recoilT * 16) : 0;
+      const breath = slashW > 0 ? Math.sin(m.breathPh) * (1 - slashW) : Math.sin(m.breathPh);
+      const kick = m.recoilT < 0.6 ? m.recoilAmp * Math.exp(-m.recoilT * (m.recoilW === 3 ? 24 : 16)) : 0;
       const prKick = kick * pe;
       const prIdle = pe * (1 - crawl);
       let pump = 0;
@@ -2648,32 +2838,48 @@ export function createOperators(o) {
       const aimErr = clamp(wrapPi(aim - m.torsoYaw), -0.8, 0.8);
       const scanW = covW * (1 - mvK) * (1 - Math.abs(m.leanK)) * (1 - m.suppK) * (1 - m.reloadK);
       const scS = Math.sin(tNow * 1.15 + aid * 2.3);
+      const still = 1 - clamp(sp / 0.6, 0, 1);
+      // a shot zeroes the role stance and the body/weapon idle on that very frame, so the muzzle is exactly where it was
+      const fireGate = smooth01((m.recoilT - 0.3) / 0.6);
+      const roleW = fireGate * still * up * (1 - cK) * (1 - m.shieldK) * (1 - spr) * (1 - wk) * (1 - tk) * (1 - hk) * (1 - m.blindK) * (1 - clamp(m.vaultP * 2, 0, 1));
+      const idHipBias = roleW > 0 ? (idHash(aid, 4) - 0.5) * 2 : 0;
+      const ik = m.idleK;
+      // behind a raised shield only the head keeps checking: body sway and weapon drift would swing the shield
+      const ikB = slashW > 0 ? ik * (1 - m.shieldK) * fireGate * (1 - slashW) : ik * (1 - m.shieldK) * fireGate;
+      if (ik > 0) evalCalmIdle(tNow, aid, role, _idle);
       P.px = lerp(-0.03 * kneel + flX, PRONE_X, pe) - 0.03 * sf * up - 0.038 * prKick;
       P.py = lerp(lerp(hUp, hLow, cK) + bob, H_PRONE, peH) - 0.065 * wSh * (1 - cK) - 0.11 * lk - 0.045 * fav * limp
         - 0.055 * spW * (1 - 0.6 * cK) - 0.04 * covW * (1 - cK) - 0.06 * bk
-        - 0.055 * brake * (1 - 0.5 * cK) - 0.028 * absStrafe * (1 - 0.5 * cK) + 0.008 * breath * prIdle;
-      P.pz = (m.leanK * 0.14 - 0.022 * sg * mvK + flZ + 0.035 * piv) * up + Math.sin(tNow * 2.6 + aid) * 0.065 * bk + 0.045 * strafe;
-      P.pYaw = (relLeg * 0.55 - 0.13 * sg * mvK) * up - 0.1 * scr + 0.16 * strafe;
+        - 0.055 * brake * (1 - 0.5 * cK) - 0.028 * absStrafe * (1 - 0.5 * cK) + 0.008 * breath * prIdle
+        + (ikB > 0 ? _idle[1] * ikB : 0);
+      P.pz = (m.leanK * 0.14 - 0.022 * sg * mvK + flZ + 0.035 * piv) * up + Math.sin(tNow * 2.6 + aid) * 0.065 * bk + 0.045 * strafe
+        + (roleW > 0 ? idHipBias * ROLE_HIP_SHIFT[role] * roleW : 0) + (ikB > 0 ? _idle[0] * ikB : 0);
+      P.pYaw = (relLeg * 0.55 - 0.13 * sg * mvK) * up - 0.1 * scr + 0.16 * strafe + (ikB > 0 ? _idle[2] * ikB : 0);
       P.pPitch = lerp(lerp(0.03 + 0.05 * run * fwd + 0.1 * spr, lerp(0.05, 0.3, mvK), cK) + 0.3 * vs, 1.47, peP) + 0.14 * lk + 0.11 * aFwd - 0.12 * brake;
-      P.pRoll = (0.04 * sg * mvK + 0.055 * piv) * up - 0.11 * fav * limp + 0.08 * aLat + 0.065 * strafe;
+      P.pRoll = (0.04 * sg * mvK + 0.055 * piv) * up - 0.11 * fav * limp + 0.08 * aLat + 0.065 * strafe
+        + (roleW > 0 ? idHipBias * (role === 1 ? 0.045 : 0.025) * roleW : 0) + (ikB > 0 ? _idle[3] * ikB : 0);
       const rollBase = clamp(m.turnRate * 0.045, -0.16, 0.16) + m.blindK * Math.sin(tNow * 5.2 + aid) * 0.16 + m.leanK * 0.2094 + 0.13 * aLat;
       const roll = rollBase + flR;
       // bladed firing stance: support shoulder forward; squared up behind a shield or at a sprint
-      const blade = 0.42 * (1 - m.sprintK) * (1 - m.shieldK) * (1 - 0.4 * pe);
+      let blade = (0.42 + (roleW > 0 ? (ROLE_BLADE_DELTA[role] + (idHash(aid, 3) - 0.5) * 0.06) * roleW : 0))
+        * (1 - m.sprintK) * (1 - m.shieldK) * (1 - 0.4 * pe);
+      if (m.pistolK > 0.001) blade *= (1 - 0.55 * m.pistolK);
+      if (m.knifeK > 0.001) blade += 0.16 * m.knifeK * (1 - m.sprintK) * (1 - m.shieldK) * (1 - 0.4 * pe);
       P.cYaw = blade + (0.11 + 0.14 * spr) * sg * mvK * up + 0.12 * scr + blindWob * 0.4 - 0.06 * pump
-        + 0.12 * covW + 0.14 * aimErr * up - 0.12 * strafe - 0.16 * shPeek;
+        + 0.12 * covW + 0.14 * aimErr * up - 0.12 * strafe - 0.16 * shPeek + (ikB > 0 ? _idle[4] * ikB : 0);
       P.cPitch = lerp(lerp(0.05 + 0.09 * run * fwd + 0.27 * spr + 0.012 * (1 + 1.8 * m.hurtK + 1.6 * m.exhK) * breath, lerp(0.2, 0.48, mvK), cK) + 0.3 * vs, 1.2, peP)
         + flP - kick * 0.05 + 0.14 * wSh - 0.12 * sf + 0.16 * lk + (0.09 * m.hurtK + 0.10 * m.exhK) * up - 0.075 * ds + 0.24 * hk
         + 0.22 * spW + 0.12 * covW + 0.24 * bk + 0.14 * aFwd - 0.10 * brake
         - 0.09 * prKick - 0.055 * prDs + 0.018 * breath * prIdle - 0.14 * dWhip;
       P.cRoll = roll * (1 - 0.7 * pe) - 0.075 * strafe + 0.045 * shAdv * sg + 0.08 * shPeek
-        + 0.08 * prKick - 0.06 * ccr + 0.16 * dd * dWhip;
+        + 0.08 * prKick - 0.06 * ccr + 0.16 * dd * dWhip
+        - (roleW > 0 ? idHipBias * (role === 1 ? 0.032 : 0.018) * roleW : 0) + (ikB > 0 ? _idle[5] * ikB : 0);
       P.hYaw = blindWob * 0.8 + flHY + 0.28 * scS * Math.abs(scS) * scanW + 0.32 * aimErr * up * (1 - m.blindK)
-        + 0.42 * dd * dWhip + 0.26 * dShake;
+        + 0.42 * dd * dWhip + 0.26 * dShake + (ik > 0 ? _idle[6] * ik : 0);
       P.hPitch = lerp(0.07 + 0.08 * spr + 0.1 * cK, 0.2, pe) + 0.35 * m.blindK + flP * 1.1 + 0.055 * ds + 0.14 * spW
-        - 0.08 * prKick + 0.045 * prDs - 0.46 * dWhip + 0.12 * Math.abs(dShake);
+        - 0.08 * prKick + 0.045 * prDs - 0.46 * dWhip + 0.12 * Math.abs(dShake) + (ik > 0 ? _idle[7] * ik : 0);
       P.hRoll = (rollBase - m.leanK * 0.32) * 0.45 * up + flR * 0.85 + 0.035 * Math.sin(tNow * 24 + aid * 3.1) * spW
-        - 0.07 * aLat * up + 0.38 * dd * dWhip + 0.14 * dShake;
+        - 0.07 * aLat * up + 0.38 * dd * dWhip + 0.14 * dShake + (ik > 0 ? _idle[8] * ik : 0);
       // Plant / defuse kneeling work torso lean
       if (wk > 0.001) {
         P.cPitch += 0.34 * wk;
@@ -2693,6 +2899,27 @@ export function createOperators(o) {
         }
         P.cYaw += twist * tk;
         P.cPitch += (-0.12 * smooth01(throwU / 0.38) + 0.22 * smooth01((throwU - 0.38) / 0.3)) * tk;
+      }
+      // Melee slash torso counter-twist (wind-up right -> follow-through left -> recovery)
+      if (slashW > 0.001) {
+        const su = m.slashU;
+        let sTwist;
+        let sPitch;
+        if (su < 0.16) {
+          const u = smooth01(su / 0.16);
+          sTwist = 0.38 * u;
+          sPitch = -0.06 * u;
+        } else if (su < 0.66) {
+          const u = smooth01((su - 0.16) / 0.50);
+          sTwist = lerp(0.38, -0.52, u);
+          sPitch = lerp(-0.06, 0.16, u);
+        } else {
+          const u = smooth01((su - 0.66) / 0.34);
+          sTwist = lerp(-0.52, 0, u);
+          sPitch = lerp(0.16, 0, u);
+        }
+        P.cYaw += sTwist * slashW * (1 - 0.55 * pe);
+        P.cPitch += sPitch * slashW * (1 - 0.65 * pe);
       }
       solveTorso(P);
 
@@ -2754,10 +2981,10 @@ export function createOperators(o) {
         F[o + 6] = kx; F[o + 7] = ky; F[o + 8] = kz;
       }
 
-      // ---- weapon: blend of the aimed, sprint (high port), shield (lowered), prone, sling & throw holds
+      // ---- weapon: blend of the aimed, sprint (high port), shield (lowered), prone, sling, throw, draw & slash holds
       const S = P.shoulder;
       const C = P.chest;
-      const wSpr = spr * (1 - m.shieldK);
+      const wSpr = slashW > 0 ? spr * (1 - m.shieldK) * (1 - slashW) : spr * (1 - m.shieldK);
       const aimBob = 0.012 * mvK * Math.sin(2 * gp + 0.6) + 0.005 * breath;
       let gx = S[3] + 0.245;
       let gy = S[4] - 0.1 + aimBob - 0.045 * lk;
@@ -2765,6 +2992,28 @@ export function createOperators(o) {
       let wYaw = 0.012 * Math.sin(tNow * 1.3 + aid * 2.1) * (1 - mvK);
       let wPitch = 0.01 * breath;
       let wRoll = 0;
+      const roleWeapW = (m.pistolK > 0 || m.knifeK > 0 || slashW > 0)
+        ? roleW * (1 - m.reloadK) * (1 - m.pistolK) * (1 - m.knifeK) * (1 - slashW)
+        : roleW * (1 - m.reloadK);
+      if (roleWeapW > 0.001) {
+        gx += ROLE_WEAP_X[role] * roleWeapW;
+        gy += (ROLE_WEAP_Y[role] + (idHash(aid, 5) - 0.5) * 0.012) * roleWeapW;
+        wPitch += ROLE_WEAP_PITCH[role] * roleWeapW;
+        wRoll += ROLE_WEAP_ROLL[role] * roleWeapW;
+      }
+      if (ikB > 0) {
+        gy += _idle[12] * ikB;
+        gz += _idle[13] * ikB;
+        wYaw += _idle[9] * ikB;
+        wPitch += _idle[10] * ikB;
+        wRoll += _idle[11] * ikB;
+      }
+      const pistolW = m.pistolK * up * (1 - wSpr) * (1 - wSh);
+      if (pistolW > 0.001) {
+        gx += 0.135 * pistolW;
+        gy += 0.070 * pistolW;
+        gz = lerp(gz, C[2] + 0.030, pistolW);
+      }
       if (wSpr > 0.001) {
         gx = lerp(gx, C[0] + 0.17 + 0.03 * sg, wSpr);
         gy = lerp(gy, C[1] + 0.1 + 0.03 * Math.sin(2 * gp), wSpr);
@@ -2795,6 +3044,19 @@ export function createOperators(o) {
         wPitch = lerp(wPitch, 0.055 * prKick + 0.07 * prDs + 0.03 * ccr, pe);
         wRoll = lerp(wRoll, -0.08 * ccr + 0.06 * prKick, pe);
       }
+      // Knife ready stance (low-forward right hand, blade flat facing up toward overhead camera)
+      const knifeW = m.knifeK * (1 - wSh) * (1 - wk) * (1 - tk);
+      if (knifeW > 0.001) {
+        const kUp = knifeW * up;
+        if (kUp > 0.001) {
+          gx = lerp(gx, C[0] + lerp(0.24, 0.18 + 0.06 * sg, wSpr), kUp);
+          gy = lerp(gy, C[1] + lerp(0.04, 0.02, wSpr), kUp);
+          gz = lerp(gz, C[2] + lerp(0.21, 0.24, wSpr), kUp);
+        }
+        wYaw = lerp(wYaw, lerp(-0.22, -0.15, wSpr), knifeW);
+        wPitch = lerp(wPitch, lerp(0.12, -0.10, wSpr), knifeW);
+        wRoll = lerp(wRoll, 1.35, knifeW);
+      }
       // Aim-sweep, acceleration/braking & lateral cut-turn weapon inertia
       const inertK = up * (1 - m.reloadK) * (1 - wk) * (1 - tk);
       if (inertK > 0.001) {
@@ -2805,7 +3067,9 @@ export function createOperators(o) {
         gz -= (clamp(m.turnRate * 0.008, -0.04, 0.04) + 0.028 * aLat) * inertK;
       }
       // Multi-phase tactical reload weapon tilt
-      const rk = m.reloadK * (1 - m.shieldK) * (1 - m.blindK) * (1 - wk) * (1 - tk);
+      let rk = m.reloadK * (1 - m.shieldK) * (1 - m.blindK) * (1 - wk) * (1 - tk);
+      if (wIdx === 4) rk = 0;
+      else if (slashW > 0) rk *= (1 - slashW);
       dCheck *= (1 - rk);
       if (rk > 0.001) {
         if (wIdx === 0) {
@@ -2829,7 +3093,7 @@ export function createOperators(o) {
         }
       }
       // blind: sagging & cant; recoil: kick back and up + DMR cheek re-weld + SG pump cant; strafe counter-roll; helmet-dink jolt; suppression & cover rifle tuck
-      wPitch += -0.62 * m.blindK + kick * 0.11 + 0.085 * ds + 0.14 * dWhip;
+      wPitch += -0.62 * m.blindK + kick * (m.recoilW === 3 ? 0.22 : 0.11) + 0.085 * ds + 0.14 * dWhip;
       wYaw += 0.11 * dd * dWhip;
       wRoll += -0.14 * pump - 0.11 * strafe * (1 - rk) * (1 - wk) * (1 - tk) + 0.22 * dd * dWhip;
       if (dWhip > 0.001) {
@@ -2878,6 +3142,57 @@ export function createOperators(o) {
         wYaw = lerp(wYaw, -0.35, tk);
         wRoll = lerp(wRoll, -0.25, tk);
       }
+      // Weapon draw dip & pitch-down (rises smoothly as draw_cd -> 0)
+      const drawW = m.drawK * (1 - wk) * (1 - tk) * (1 - slashW) * (1 - wSh);
+      if (drawW > 0.001) {
+        gy -= lerp(0.14, 0.06, pe) * drawW;
+        wPitch -= 0.75 * drawW;
+      }
+      // Melee slash arc: wind-up right (+Z) -> wide horizontal chest sweep to left (-Z) -> recovery
+      if (slashW > 0.001) {
+        const su = m.slashU;
+        let sfx;
+        let sfy;
+        let sfz;
+        let sYaw;
+        let sPitch;
+        let sRoll;
+        if (su < 0.16) {
+          const u = smooth01(su / 0.16);
+          sfx = lerp(0.18, 0.08, u);
+          sfy = lerp(0.10, 0.20, u);
+          sfz = lerp(0.24, 0.38, u);
+          sYaw = lerp(0.25, 0.75, u);
+          sPitch = lerp(0.05, 0.12, u);
+          sRoll = 1.35;
+        } else if (su < 0.66) {
+          const u = smooth01((su - 0.16) / 0.50);
+          const arc = Math.sin(u * Math.PI);
+          sfx = lerp(0.08, 0.22, u) + 0.24 * arc;
+          sfy = lerp(0.20, 0.14, u) + 0.03 * arc;
+          sfz = lerp(0.38, -0.26, u);
+          sYaw = lerp(0.75, -1.45, u);
+          sPitch = lerp(0.12, -0.14, u);
+          sRoll = 1.40;
+        } else {
+          const u = smooth01((su - 0.66) / 0.34);
+          sfx = lerp(0.22, 0.24, u);
+          sfy = lerp(0.14, 0.10, u);
+          sfz = lerp(-0.26, 0.10, u);
+          sYaw = lerp(-1.45, -0.25, u);
+          sPitch = lerp(-0.14, 0.06, u);
+          sRoll = 1.35;
+        }
+        const stx = pe > 0.001 ? lerp(C[0] + sfx, PRONE_X + 0.56 + sfx * 0.55, pe) : C[0] + sfx;
+        const sty = pe > 0.001 ? lerp(C[1] + sfy, 0.22 + sfy * 0.35, pe) : C[1] + sfy;
+        const stz = pe > 0.001 ? lerp(C[2] + sfz, sfz * 0.65, pe) : C[2] + sfz;
+        gx = lerp(gx, stx, slashW);
+        gy = lerp(gy, sty, slashW);
+        gz = lerp(gz, stz, slashW);
+        wYaw = lerp(wYaw, sYaw, slashW);
+        wPitch = lerp(wPitch, sPitch, slashW);
+        wRoll = lerp(wRoll, sRoll, slashW);
+      }
       wPitch = clamp(wPitch, -1.35, 1.35);
       const cwp = Math.cos(wPitch);
       const swp = Math.sin(wPitch);
@@ -2903,15 +3218,32 @@ export function createOperators(o) {
       // ---- hands follow the weapon / reload / shield / blind / throw / plant-defuse work
       const H = P.hand;
       const ws = WEAPON_SCALE;
-      // trigger hand on the grip
+      // trigger hand on the grip (or centered on handle for knife / slash)
       let rx = gx - ux * 0.05 * ws;
       let ry = gy - uy * 0.05 * ws;
       let rz = gz - uz * 0.05 * ws;
-      // support hand under the barrel (+ SG post-shot pump-action forend rack)
+      if (m.knifeK > 0.001 || slashW > 0.001) {
+        const nk = clamp(m.knifeK + slashW, 0, 1);
+        rx = lerp(rx, gx, nk);
+        ry = lerp(ry, gy, nk);
+        rz = lerp(rz, gz, nk);
+      }
+      // support hand under the barrel (+ SG post-shot pump-action forend rack, or two-hand pistol wrap)
       const sup = WEAPON_SUPPORT[wIdx] * ws;
       let lx = gx + fx * sup - ux * 0.015 * ws;
       let ly = gy + fy * sup - uy * 0.015 * ws;
       let lz = gz + fz * sup - uz * 0.015 * ws;
+      if (m.pistolK > 0.001) {
+        const rwx = fy * uz - fz * uy;
+        const rwy = fz * ux - fx * uz;
+        const rwz = fx * uy - fy * ux;
+        const plx = rx + fx * 0.025 * ws - rwx * 0.024 * ws;
+        const ply = ry + fy * 0.025 * ws - rwy * 0.024 * ws;
+        const plz = rz + fz * 0.025 * ws - rwz * 0.024 * ws;
+        lx = lerp(lx, plx, m.pistolK);
+        ly = lerp(ly, ply, m.pistolK);
+        lz = lerp(lz, plz, m.pistolK);
+      }
       if (pump > 0.001) {
         lx -= fx * (0.16 * ws * pump);
         ly -= fy * (0.16 * ws * pump);
@@ -2941,10 +3273,11 @@ export function createOperators(o) {
             lz -= fz * (0.14 * ws * pump) * rk;
           }
         } else {
-          // AR/DMR: P1 strip mag (0..0.28), P2 hip pouch -> magwell + seat-tap (0.28..0.72), P3 rack handle (0.72..0.94), return (0.94..1.0)
-          const mx = gx + fx * 0.14 * ws - ux * 0.1 * ws;
-          const my = gy + fy * 0.14 * ws - uy * 0.1 * ws;
-          const mz = gz + fz * 0.14 * ws - uz * 0.1 * ws;
+          // AR/DMR/Pistol: P1 strip mag (0..0.28), P2 hip pouch -> magwell + seat-tap (0.28..0.72), P3 rack handle/slide (0.72..0.94), return (0.94..1.0)
+          const magFwd = wIdx === 3 ? -0.02 : 0.14;
+          const mx = gx + fx * magFwd * ws - ux * 0.1 * ws;
+          const my = gy + fy * magFwd * ws - uy * 0.1 * ws;
+          const mz = gz + fz * magFwd * ws - uz * 0.1 * ws;
           const stripX = mx - ux * 0.18 * ws;
           const stripY = my - uy * 0.18 * ws;
           const stripZ = mz - uz * 0.18 * ws;
@@ -3105,6 +3438,20 @@ export function createOperators(o) {
         ly = lerp(ly, S[1] + ryOff, hk);
         lz = lerp(lz, S[2] + rzOff, hk);
       }
+      const knifeGuardW = knifeW * up * (1 - m.blindK) * (1 - dCheck) * (1 - hk);
+      if (knifeGuardW > 0.001) {
+        lx = lerp(lx, C[0] + 0.28 - 0.06 * sg * wSpr, knifeGuardW);
+        ly = lerp(ly, C[1] + 0.25 - 0.06 * wSpr, knifeGuardW);
+        lz = lerp(lz, C[2] - 0.12, knifeGuardW);
+      }
+      if (slashW > 0.001) {
+        const glx = pe > 0.001 ? lerp(C[0] + 0.24, PRONE_X + 0.62, pe) : C[0] + 0.24;
+        const gly = pe > 0.001 ? lerp(C[1] + 0.22, 0.18, pe) : C[1] + 0.22;
+        const glz = pe > 0.001 ? lerp(C[2] - 0.16, -0.22, pe) : C[2] - 0.16;
+        lx = lerp(lx, glx, slashW);
+        ly = lerp(ly, gly, slashW);
+        lz = lerp(lz, glz, slashW);
+      }
       H[0] = lx; H[1] = ly; H[2] = lz;
       H[3] = lerp(0.05, 0.1 + 0.16 * Math.max(0, ccr), pe);
       H[4] = lerp(lerp(lerp(-0.9, -1, pe), -0.25, bk), -0.18, dCheck);
@@ -3113,6 +3460,11 @@ export function createOperators(o) {
       H[9] = lerp(-0.25, 0.1 + 0.16 * Math.max(0, -ccr), pe);
       H[10] = lerp(-0.75, -1, pe);
       H[11] = lerp(0.6, 0.5, pe) - 0.14 * spW + 0.24 * Math.max(0, -ccr) * pe;
+      if (slashW > 0.001) {
+        H[9] = lerp(H[9], 0.10, slashW * up);
+        H[10] = lerp(H[10], 0.15, slashW * up);
+        H[11] = lerp(H[11], 0.95, slashW * up);
+      }
       applyPose(rig.bones, P);
 
       rig.body.position.y = lift;
@@ -3135,7 +3487,7 @@ export function createOperators(o) {
       }
 
       // muzzle in root space (relative to the operator) and in the world
-      const mzl = WEAPON_MUZZLE[wIdx] * ws;
+      const mzl = WEAPON_MUZZLE[dispW] * ws;
       const mbx = gx + fx * mzl + ux * WEAPON_BORE_Y * ws;
       const mby = gy + fy * mzl + uy * WEAPON_BORE_Y * ws;
       const mbz = gz + fz * mzl + uz * WEAPON_BORE_Y * ws;
@@ -3182,9 +3534,9 @@ export function createOperators(o) {
       du.uSelectCol.value.copy(whiteCol);
 
       // ---- barrel spread wedge (batched world space, from the muzzle, along the aim)
-      if (!reloading && m.shieldK < 0.5 && m.blindK < 0.5 && wSpr < 0.5 && wk <= 0.35 && tk <= 0.25 && hk <= 0.35) {
+      if (dispW !== 4 && meleeAnim === 0 && slashW < 0.05 && drawCd === 0 && !reloading && m.shieldK < 0.5 && m.blindK < 0.5 && wSpr < 0.5 && wk <= 0.35 && tk <= 0.25 && hk <= 0.35) {
         const sprd = clamp(ag.spread_rad ?? 0.045, 0.006, 0.45);
-        const wLen = wIdx === 2 ? 4.8 : wIdx === 0 ? 2.8 : 3.6;
+        const wLen = dispW === 3 ? 2.2 : dispW === 2 ? 4.8 : dispW === 0 ? 2.8 : 3.6;
         const a = m.torsoYaw;
         const wx0 = ag.x + mrx;
         const wy0 = mry;

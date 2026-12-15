@@ -18,7 +18,7 @@
  * Coordinates: sim (x, y) -> three (x, height, y).
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, SUN_DIR, HDR, setOverlay } from './common.js?v=10';
+import { PALETTE, SUN_DIR, HDR, setOverlay } from './common.js?v=13';
 import { buildVisibleNameplates, resolveNameplateLayout, resolveLabelTier, planQuietLabel } from '../broadcast/nameplates.js';
 
 // ---- Particle kinds (per-instance float, branched on in the shader).
@@ -1407,6 +1407,7 @@ export function createVfx(deps) {
 
   const _muzzle = new Float32Array(3);
   function spawnTracer(x0, y0, x1, y1, weapon, hitKind, team) {
+    if (weapon === 4 || hitKind === 9 || hitKind === 10) return;
     const dx = x1 - x0;
     const dz = y1 - y0;
     const len = Math.hypot(dx, dz);
