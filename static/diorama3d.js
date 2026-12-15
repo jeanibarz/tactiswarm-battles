@@ -11,11 +11,11 @@
  *   (cos(aim), 0, sin(aim)) matching sim aim=0 (+X) and aim=+pi/2 (+Y / +Z).
  */
 import * as THREE from './vendor/three.module.min.js';
-import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/common.js?v=13';
-import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=13';
-import { createVfx } from './diorama/vfx.js?v=13';
-import { createEnvironment } from './diorama/environment.js?v=13';
-import { createOperators } from './diorama/operators.js?v=13';
+import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/common.js?v=21';
+import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=21';
+import { createVfx } from './diorama/vfx.js?v=21';
+import { createEnvironment } from './diorama/environment.js?v=21';
+import { createOperators } from './diorama/operators.js?v=21';
 
 // ================= TILE & RULE CONSTANTS =================
 const MAP_DEFAULT_W = 64;
@@ -616,6 +616,17 @@ export function createDiorama3D(canvas, opts = {}) {
 
   // 5. Bomb sites: see environment.js (updateSite).
 
+  // Zero-alloc tile solidity query for corpse blast-launch clamping and dismembered body-part wall bounces.
+  function isSolidTile(wx, wz) {
+    if (wx < 0.35 || wz < 0.35 || wx > curMapW - 0.35 || wz > curMapH - 0.35) return true;
+    if (!prevTiles) return false;
+    const tx = Math.floor(wx);
+    const ty = Math.floor(wz);
+    if (tx < 0 || ty < 0 || tx >= curMapW || ty >= curMapH) return true;
+    const t = prevTiles[ty * curMapW + tx];
+    return t === TILE_WALL || t === TILE_THIN_COVER || t === TILE_DOOR;
+  }
+
   // 6. Operators slice (viewer/diorama/operators.js): rigs, corpses (downed pool), ground
   // decals, see-through silhouettes, constant-pixel HUD bars and team vision cones.
   const ops = createOperators({
@@ -624,6 +635,7 @@ export function createDiorama3D(canvas, opts = {}) {
     camera,
     trackGeom,
     trackMat,
+    isSolidTile,
     maxOperators: MAX_OPERATORS,
     maxDowned: MAX_DOWNED,
     maxCones: MAX_VISION_CONES,
@@ -753,6 +765,8 @@ export function createDiorama3D(canvas, opts = {}) {
     camera,
     quality,
     isVisibleInView,
+    isSolidTile,
+    getCorpseInfo: ops.getCorpseInfo,
     clipPlanes: arenaClipPlanes,
     dropWeaponGeoms: ops.dropWeaponGeoms,
     dropWeaponMat: ops.dropWeaponMat,

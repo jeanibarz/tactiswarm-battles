@@ -1260,8 +1260,9 @@ import {
   const SFX = (() => {
     let ac = null;
     let noiseBuf = null;
-    const lastShotMs = [0, 0, 0];
-    const lastOwnShotMs = [0, 0, 0];
+    // Indexed by weapon: 0=Shotgun, 1=Carbine, 2=DMR, 3=Pistol (the Knife, 4, fires no shot).
+    const lastShotMs = [0, 0, 0, 0];
+    const lastOwnShotMs = [0, 0, 0, 0];
     let lastReloadMs = 0;
     let lastRicochetMs = 0;
     let lastDinkMs = 0;
@@ -1273,6 +1274,10 @@ import {
     let lastHitMs = 0;
     let lastHitConfirmMs = 0;
     let lastDryClickMs = 0;
+    let lastKnifeSwingMs = 0;
+    let lastKnifeHitMs = 0;
+    let lastLocalDrawMs = 0;
+    let lastHumanDrawCd = null;  // Drop-In player's draw_cd last frame (local draw cue)
     let lastHeartbeatMs = 0;
     const lastSurfaceMs = { wall_impact: 0, wood_impact: 0 };
     let lastBeepTick = -1;
@@ -1468,6 +1473,8 @@ import {
       footstep_concrete_3: 0.15, footstep_concrete_4: 0.15,
       footstep_gravel_1: 0.16, footstep_gravel_2: 0.16,
       footstep_gravel_3: 0.16, footstep_gravel_4: 0.16,
+      pistol: 0.4, pistol_2: 0.4, pistol_3: 0.4,
+      weapon_draw: 0.3, knife_hit: 0.5, dry_click: 0.32,
     };
     const MAX_VOICES = 6;  // per sound, so a firefight cannot pile up dozens of tails
     const samples = new Map();
@@ -1732,7 +1739,9 @@ import {
         pan.pan.value = sp.pan;
         node = node.connect(pan);
       }
-      node.connect(sampleOut(a));
+      // opts.out: player-only cues (dry click, own weapon draw) go straight to `master`,
+      // bypassing the bus compressor and the flash-blind `worldFilter`.
+      node.connect(opts.out || sampleOut(a));
       activeVoices.set(name, voices + 1);
       src.onended = () => activeVoices.set(name, Math.max(0, (activeVoices.get(name) || 1) - 1));
       src.start(a.currentTime + (opts.delay || 0));
@@ -1744,9 +1753,10 @@ import {
       ["shotgun", "shotgun_2", "shotgun_3"],
       ["carbine", "carbine_2", "carbine_3"],
       ["dmr", "dmr_2", "dmr_3"],
+      ["pistol", "pistol_2", "pistol_3"],
     ];
-    const lastWeaponTake = ["", "", ""];
-    const weaponBag = [[], [], []];
+    const lastWeaponTake = ["", "", "", ""];
+    const weaponBag = [[], [], [], []];
 
     function pickWeaponSample(w) {
       const takes = WEAPON_TAKES[w] || WEAPON_TAKES[1];
@@ -1880,9 +1890,10 @@ import {
     function playShot(weapon, isBlue, x, yOrPos) {
       if (!ready()) return;
       const y = resolveY(yOrPos);
-      const w = (weapon === 0 || weapon === 2) ? weapon : 1;
+      if (weapon === 4) return;  // the Knife: its slash is a tracer (playKnifeSwing), never a gunshot
+      const w = (weapon === 0 || weapon === 2 || weapon === 3) ? weapon : 1;
       const nowMs = performance.now();
-      const minGap = w === 0 ? 75 : w === 2 ? 70 : 48;
+      const minGap = w === 0 ? 75 : w === 2 ? 70 : w === 3 ? 60 : 48;
       const sp = computeSpatial(x, y);
       const isOwnShot = sp.active && sp.dist < 1.5;
       const shotTimes = isOwnShot ? lastOwnShotMs : lastShotMs;
@@ -1980,6 +1991,31 @@ import {
         punch.connect(pg).connect(dst);
         punch.start(t);
         punch.stop(t + 0.085);
+      } else if (w === 3) {
+        // PISTOL: short, bright 9 mm snap with a small body thump (lighter than the carbine)
+        const src = a.createBufferSource();
+        src.buffer = noiseBuf;
+        const bp = a.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime(isBlue ? 2900 : 2600, t);
+        bp.Q.value = 1.6;
+        const g = a.createGain();
+        g.gain.setValueAtTime(0.07, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+        src.connect(bp).connect(g).connect(dst);
+        src.start(t);
+        src.stop(t + 0.045);
+
+        const osc = a.createOscillator();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(isBlue ? 240 : 215, t);
+        osc.frequency.exponentialRampToValueAtTime(70, t + 0.035);
+        const og = a.createGain();
+        og.gain.setValueAtTime(0.05, t);
+        og.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+        osc.connect(og).connect(dst);
+        osc.start(t);
+        osc.stop(t + 0.045);
       } else {
         // CARBINE: Crisp tight tactical crack
         const src = a.createBufferSource();
@@ -2008,15 +2044,17 @@ import {
       }
     }
 
-    // The carbine and the DMR swap a box magazine. Weapon 0, the Breacher's pump
-    // shotgun, is loaded shell by shell instead: see trackShotgunReloads.
+    // The carbine, the DMR and the pistol swap a box magazine (the pistol reuses the
+    // carbine recording sped up 1.25x: a smaller, quicker mag). Weapon 0, the Breacher's
+    // pump shotgun, is loaded shell by shell instead: see trackShotgunReloads. The
+    // Knife (weapon 4) never reloads.
     function playReload(weapon, x, yOrPos) {
-      if (weapon === 0 || !ready()) return;
+      if (weapon === 0 || weapon === 4 || !ready()) return;
       const y = resolveY(yOrPos);
       const nowMs = performance.now();
       if (nowMs - lastReloadMs < 130) return;
       lastReloadMs = nowMs;
-      if (playSample("reload", { x, y })) return;
+      if (playSample("reload", { x, y, rate: weapon === 3 ? 1.25 : 1 })) return;
       const a = ready();
       if (!a) return;
       const t = a.currentTime;
@@ -2884,7 +2922,9 @@ import {
     function clearDropIn() {
       listener = null;
       setFlashBlind(0);
+      setSmokeInterior(false);
       lastHeartbeatMs = 0;
+      lastHumanDrawCd = null;
     }
 
     function setListener(next) {
@@ -2953,13 +2993,17 @@ import {
     }
 
     // Metallic striker click when the Drop-In player tries to fire on an empty magazine.
-    function playDryClick() {
-      if (!listener) return false;
+    // Player-only: the recording (dry_click.mp3) and its synth fallback both go straight to
+    // `master`. The Knife (weapon 4) has no trigger: callers skip it. `force` plays it
+    // without a Drop-In listener (the audition page).
+    function playDryClick(force = false) {
+      if (!listener && force !== true) return false;
       const a = ready();
       if (!a) return false;
       const nowMs = performance.now();
       if (nowMs - lastDryClickMs < 240) return false;
       lastDryClickMs = nowMs;
+      if (playSample("dry_click", { out: master, jitter: 0.03 })) return true;
       const t = a.currentTime;
       const osc = a.createOscillator();
       osc.type = "triangle";
@@ -2972,6 +3016,87 @@ import {
       osc.start(t);
       osc.stop(t + 0.025);
       noiseBurst(a, t, { type: "bandpass", freq: 3200, endFreq: 1900, q: 3.2, gain: 0.1, dur: 0.018, dst: master });
+      return true;
+    }
+
+    // ---- Quick-Knife & weapon switch (RFC #128 C5) ----
+    // Knife air-swing: no recording; a 100 ms bandpass noise whoosh sweeping down.
+    function playKnifeSwing(x, yOrPos) {
+      const a = ready();
+      if (!a) return false;
+      const nowMs = performance.now();
+      if (nowMs - lastKnifeSwingMs < 60) return false;
+      lastKnifeSwingMs = nowMs;
+      const y = resolveY(yOrPos);
+      const dst = worldSynthDest(a, x, y);
+      noiseBurst(a, a.currentTime, { type: "bandpass", freq: 3400, endFreq: 900, q: 1.3, gain: 0.07, dur: 0.1, dst });
+      return true;
+    }
+
+    // Blade landing on an operator. A backstab adds a 65 Hz sub-punch under the recording.
+    function playKnifeHit(backstab = false, x, yOrPos) {
+      const a = ready();
+      if (!a) return false;
+      const nowMs = performance.now();
+      if (nowMs - lastKnifeHitMs < 60) return false;
+      lastKnifeHitMs = nowMs;
+      const y = resolveY(yOrPos);
+      duckRoomTone(ROOM_TONE_DUCK_SHOT, ROOM_TONE_HOLD_SHOT_MS);
+      const t = a.currentTime;
+      const dst = worldSynthDest(a, x, y);
+      if (backstab === true) {
+        const sub = a.createOscillator();
+        sub.type = "sine";
+        sub.frequency.setValueAtTime(65, t);
+        sub.frequency.exponentialRampToValueAtTime(40, t + 0.16);
+        const sg = a.createGain();
+        sg.gain.setValueAtTime(0.001, t);
+        sg.gain.linearRampToValueAtTime(0.2, t + 0.008);
+        sg.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+        sub.connect(sg).connect(dst);
+        sub.start(t);
+        sub.stop(t + 0.2);
+      }
+      if (playSample("knife_hit", { x, y, jitter: 0.05, gain: backstab === true ? 1.15 : 1 })) return true;
+      // Synth fallback: a dull wet thud (low bandpass noise) with a short body knock.
+      noiseBurst(a, t, { type: "bandpass", freq: 900, endFreq: 260, q: 1.1, gain: 0.11, dur: 0.09, dst });
+      const knock = a.createOscillator();
+      knock.type = "triangle";
+      knock.frequency.setValueAtTime(140, t);
+      knock.frequency.exponentialRampToValueAtTime(60, t + 0.06);
+      const kg = a.createGain();
+      kg.gain.setValueAtTime(0.08, t);
+      kg.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+      knock.connect(kg).connect(dst);
+      knock.start(t);
+      knock.stop(t + 0.075);
+      return true;
+    }
+
+    // Holster leather and a metal latch when an operator switches weapon. In the world it is
+    // spatialized (the sim's TS_SOUND_WEAPON_DRAW carries 6 m); opts.local plays the Drop-In
+    // player's own switch straight to `master`, centred and unmuffled.
+    function playWeaponDraw(x, yOrPos, opts = {}) {
+      const a = ready();
+      if (!a) return false;
+      const local = opts.local === true;
+      const y = resolveY(yOrPos);
+      const sampleOpts = local ? { out: master, jitter: 0.05 } : { x, y, jitter: 0.05 };
+      if (playSample("weapon_draw", sampleOpts)) return true;
+      const t = a.currentTime;
+      const dst = local ? master : worldSynthDest(a, x, y);
+      noiseBurst(a, t, { type: "bandpass", freq: 1800, endFreq: 4200, q: 0.9, gain: 0.03, dur: 0.12, dst });
+      const latch = a.createOscillator();
+      latch.type = "triangle";
+      latch.frequency.setValueAtTime(2600, t + 0.11);
+      latch.frequency.exponentialRampToValueAtTime(1300, t + 0.13);
+      const lg = a.createGain();
+      lg.gain.setValueAtTime(0.001, t);
+      lg.gain.setValueAtTime(0.045, t + 0.11);
+      lg.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      latch.connect(lg).connect(dst);
+      latch.start(t + 0.11);
+      latch.stop(t + 0.15);
       return true;
     }
 
@@ -3055,7 +3180,21 @@ import {
       });
 
       setFlashBlind(frame.done ? 0 : (hAg.blind_ticks || 0));
+      setSmokeInterior(!frame.done && listenerInSmoke(frame.smokes, hAg.x, hAg.y));
       if (!frame.done) maybeHeartbeat(hAg.hp, hAg.max_hp, hAg.alive);
+
+      // Own weapon switch (primary / pistol / knife) or weapon pickup: a local, centred draw
+      // cue. Every switch and pickup in the sim restarts the draw lockout (draw_cd, 4-8 ticks),
+      // so a rising draw_cd is the cue; frames without draw_cd (pre-C2) stay silent.
+      const humanDrawCd = Number.isFinite(hAg.draw_cd) ? hAg.draw_cd : null;
+      if (humanDrawCd !== null && lastHumanDrawCd !== null && humanDrawCd > lastHumanDrawCd && !frame.done) {
+        const nowMs = performance.now();
+        if (nowMs - lastLocalDrawMs > 120) {
+          lastLocalDrawMs = nowMs;
+          playWeaponDraw(hAg.x, { y: hAg.y }, { local: true });
+        }
+      }
+      lastHumanDrawCd = humanDrawCd;
 
       const events = frame.events || [];
       const sameTeamShots = [];
@@ -3073,7 +3212,7 @@ import {
 
       // Dry click: player attempted to fire on an empty magazine (and no shot fired this tick).
       const attemptedFire = Boolean(opts.fireDown) || hAg.last_act === 2;
-      if (attemptedFire && !firedThisTick && (hAg.ammo ?? 0) <= 0) {
+      if (attemptedFire && !firedThisTick && hAg.weapon !== 4 && (hAg.ammo ?? 0) <= 0) {
         playDryClick();
       }
 
@@ -3369,6 +3508,39 @@ import {
       return `pos:${Math.round((s.x || 0) / 2)}:${Math.round((s.y || 0) / 2)}`;
     }
 
+    // World weapon-draw cues from the sim's sound slots (kind 10 = TS_SOUND_WEAPON_DRAW,
+    // ttl 8). A slot is fresh when it appears or its ttl rises; slots are reused across
+    // kinds, so the key includes the kind. The Drop-In player's own switch is skipped here:
+    // updateDropIn plays it locally.
+    const SOUND_KIND_WEAPON_DRAW = 10;
+    const prevDrawSlots = new Map();  // "slot:kind" -> ttl
+    let drawTick = null;
+    function trackWeaponDraws(frame) {
+      if (!frame) return;
+      const tick = frame.tick || 0;
+      const wasReset = drawTick === null || tick < drawTick || tick - drawTick > 20;
+      if (wasReset) prevDrawSlots.clear();
+      else if (tick === drawTick) return;
+      drawTick = tick;
+      const sounds = Array.isArray(frame.sounds) ? frame.sounds : [];
+      const next = new Map();
+      for (let i = 0; i < sounds.length; i++) {
+        const s = sounds[i];
+        if (!s || s.kind !== SOUND_KIND_WEAPON_DRAW) continue;
+        const ttl = Number.isFinite(s.ttl) ? s.ttl : 8;
+        const key = `${s.id ?? `${s.x}:${s.y}`}:${s.kind}`;
+        const prevTtl = prevDrawSlots.get(key);
+        next.set(key, ttl);
+        // Joining mid-round or scrubbing a replay: skip already-decaying cues.
+        const fresh = prevTtl === undefined ? !(wasReset && ttl < 7) : ttl > prevTtl;
+        if (!fresh) continue;
+        if (listener && Math.hypot(s.x - listener.x, s.y - listener.y) < 0.75) continue;
+        playWeaponDraw(s.x, { y: s.y });
+      }
+      prevDrawSlots.clear();
+      for (const [k, v] of next) prevDrawSlots.set(k, v);
+    }
+
     function trackFootsteps(frame, map) {
       if (!frame) return;
       if (map && map.tiles) getIndoorMask(map);
@@ -3580,6 +3752,17 @@ import {
     let roomToneDuckUntilMs = 0;
     let roomToneDuckGain = 1;
     let roomToneDuckTimer = null;
+    // Smoke interior tint: inside a smoke cloud the Drop-In player hears the ambient bed
+    // darker and closer. It is applied ONLY to room_tone (this filter + gain sit between
+    // the duck and the level). Combat sounds, footsteps and the CQB rustle stay crisp:
+    // muffling them would handicap a human against AIs that receive exact sound tokens,
+    // and `worldFilter` belongs to setFlashBlind alone.
+    const SMOKE_TINT_LP_HZ = 650;
+    const SMOKE_TINT_GAIN = 1.5;
+    const SMOKE_TINT_TC_S = 0.25;
+    let roomToneTint = null;      // lowpass, 20 kHz (open) outside smoke
+    let roomToneTintGain = null;
+    let smokeInterior = false;
 
     function ensureRoomToneNodes(a) {
       if (!roomToneLevel) {
@@ -3587,11 +3770,45 @@ import {
         roomToneLevel.gain.value = 0;
         roomToneLevel.connect(worldFilter || master);
       }
+      if (!roomToneTintGain) {
+        roomToneTintGain = a.createGain();
+        roomToneTintGain.gain.value = smokeInterior ? SMOKE_TINT_GAIN : 1;
+        roomToneTintGain.connect(roomToneLevel);
+      }
+      if (!roomToneTint) {
+        roomToneTint = a.createBiquadFilter();
+        roomToneTint.type = "lowpass";
+        roomToneTint.frequency.value = smokeInterior ? SMOKE_TINT_LP_HZ : 20000;
+        roomToneTint.Q.value = 0.5;
+        roomToneTint.connect(roomToneTintGain);
+      }
       if (!roomToneDuck) {
         roomToneDuck = a.createGain();
         roomToneDuck.gain.value = roomToneDuckGain;
-        roomToneDuck.connect(roomToneLevel);
+        roomToneDuck.connect(roomToneTint);
       }
+    }
+
+    function listenerInSmoke(smokes, x, y) {
+      if (!Array.isArray(smokes) || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+      for (let i = 0; i < smokes.length; i++) {
+        const sm = smokes[i];
+        if (!sm || !Number.isFinite(sm.x) || !Number.isFinite(sm.y)) continue;
+        const r = Number.isFinite(sm.r) ? sm.r : 0;
+        if (r > 0 && Math.hypot(sm.x - x, sm.y - y) <= r) return true;
+      }
+      return false;
+    }
+
+    function setSmokeInterior(inside) {
+      const want = Boolean(inside);
+      if (want === smokeInterior) return;
+      smokeInterior = want;
+      const a = ready();
+      if (!a) return;
+      ensureRoomToneNodes(a);
+      roomToneTint.frequency.setTargetAtTime(want ? SMOKE_TINT_LP_HZ : 20000, a.currentTime, SMOKE_TINT_TC_S);
+      roomToneTintGain.gain.setTargetAtTime(want ? SMOKE_TINT_GAIN : 1, a.currentTime, SMOKE_TINT_TC_S);
     }
 
     function stopRoomToneSource() {
@@ -3702,6 +3919,9 @@ import {
         duckGain: roomToneDuckGain,
         targetLevel: roomToneActive ? SAMPLE_GAIN.room_tone : 0,
         usingSample: roomToneUsingSample,
+        smokeInterior,
+        smokeTintHz: roomToneTint ? roomToneTint.frequency.value : 20000,
+        smokeTintGain: roomToneTintGain ? roomToneTintGain.gain.value : 1,
       };
     }
 
@@ -3747,6 +3967,7 @@ import {
       updateDropIn, setFlashBlind, stopFlashRing, playHitConfirm, playDryClick, playHeartbeat, maybeHeartbeat,
       playShot, playReload, playShotgunShell, playShotgunRack, trackShotgunReloads,
       playFootstep, trackFootsteps, surfaceAt,
+      playKnifeSwing, playKnifeHit, playWeaponDraw, trackWeaponDraws, setSmokeInterior,
       setActionFocus, getActionFocus, updateActionFocus, distantShotParams,
       playGrenadePin, playGrenadeBounce, trackGrenades,
       setRoomToneActive, duckRoomTone, previewRoomTone, getRoomToneState, trackRoundAudio,
@@ -3761,6 +3982,8 @@ import {
     isOutputMuted: SFX.isOutputMuted(),
     sfxEnabled,
     speechDuck: SFX.getSpeechDuckState(),
+    dropIn: SFX.getDropInAudioState(),
+    roomTone: SFX.getRoomToneState(),
   });
 
   // Every gesture retries the unlock until audio actually runs: on iOS Safari a
@@ -4308,7 +4531,7 @@ import {
     if (dioramaLoading) return dioramaLoading;
     dioramaLoading = (async () => {
       try {
-        const mod = await import("./static/diorama3d.js?v=13");
+        const mod = await import("./static/diorama3d.js?v=21");
         if (!mod || typeof mod.createDiorama3D !== "function") {
           throw new Error("createDiorama3D export missing");
         }
@@ -5900,6 +6123,7 @@ import {
     SFX.maybeFuseBeep(frame);
     SFX.trackShotgunReloads(frame);
     SFX.trackFootsteps(frame, mapData);
+    SFX.trackWeaponDraws(frame);
     SFX.updateActionFocus(frame, followFocus);
     SFX.trackGrenades(frame);
     SFX.trackRoundAudio(frame);
@@ -6015,6 +6239,17 @@ import {
         SFX.playReload(ev.weapon, ev.x, { y: ev.y });
       } else if (ev.kind === "tracer") {
         const hk = ev.hit_kind || 0;
+        if (ev.weapon === 4 || hk === 9 || hk === 10) {
+          // Quick-Knife: every slash whooshes. The sim reports a missed slash and a frontal hit
+          // with the same hit kind (9), so a 9 only "lands" when this frame also damages or
+          // kills an operator where the blade ended (a hit ends on the victim). 10 is a backstab.
+          SFX.playKnifeSwing(ev.x0, { y: ev.y0 });
+          const landed = hk === 10 || (hk === 9 && events.some((o) =>
+            o && (o.kind === "dmg" || o.kind === "kill" || o.kind === "team_kill")
+            && Number.isFinite(o.x) && Number.isFinite(o.y)
+            && Math.hypot(o.x - ev.x1, o.y - ev.y1) <= 1.0));
+          if (landed) SFX.playKnifeHit(hk === 10, ev.x1, { y: ev.y1 });
+        }
         const tdx = ev.x1 - ev.x0;
         const tdy = ev.y1 - ev.y0;
         const tlen = Math.hypot(tdx, tdy) || 1;
@@ -8867,16 +9102,52 @@ import {
     const rad = Math.max(4.5, tile * 0.58);
     const isBlue = dm.team === 1;
     const rgb = isBlue ? "56, 189, 248" : "251, 113, 133";
+    const fallAng = (dm.aim || 0) + Math.PI;
+    const seed = (((dm.id || 0) + 1) * 2654435761 ^ Math.round((dm.x || 0) * 19) * 374761393 ^ Math.round((dm.y || 0) * 19) * 668265263) >>> 0;
+    const h0 = ((seed & 0xff) / 255);
+    const h1 = (((seed >>> 8) & 0xff) / 255);
+    const h2 = (((seed >>> 16) & 0xff) / 255);
 
     c.save();
-    // Subtle dark crimson floor pool under downed operator
-    const pool = c.createRadialGradient(cx, cy, rad * 0.1, cx, cy, rad * 1.45);
-    pool.addColorStop(0, "rgba(127, 29, 29, 0.34)");
-    pool.addColorStop(1, "rgba(127, 29, 29, 0)");
+    // Organic multi-lobe dark crimson floor blood pool + trailing smear & back-spatter behind downed operator
+    c.save();
+    c.translate(cx, cy);
+    c.rotate(fallAng);
+    const trailGrad = c.createLinearGradient(-rad * 1.45, 0, rad * 1.7, 0);
+    trailGrad.addColorStop(0, "rgba(74, 8, 12, 0)");
+    trailGrad.addColorStop(0.35, "rgba(96, 12, 18, 0.42)");
+    trailGrad.addColorStop(0.68, "rgba(118, 16, 22, 0.52)");
+    trailGrad.addColorStop(1, "rgba(88, 10, 14, 0)");
+    c.fillStyle = trailGrad;
+    c.beginPath();
+    c.ellipse(rad * 0.15, (h0 - 0.5) * rad * 0.2, rad * 1.65, rad * 0.46, (h1 - 0.5) * 0.25, 0, Math.PI * 2);
+    c.fill();
+
+    // Irregular pooled blood lobes around torso
+    const pool = c.createRadialGradient(rad * 0.22, 0, rad * 0.12, rad * 0.22, 0, rad * 1.58);
+    pool.addColorStop(0, "rgba(78, 8, 13, 0.62)");
+    pool.addColorStop(0.55, "rgba(116, 15, 22, 0.46)");
+    pool.addColorStop(1, "rgba(116, 15, 22, 0)");
     c.fillStyle = pool;
     c.beginPath();
-    c.arc(cx, cy, rad * 1.45, 0, Math.PI * 2);
+    c.ellipse(rad * 0.22, 0, rad * (1.35 + h0 * 0.25), rad * (1.05 + h1 * 0.25), (h2 - 0.5) * 0.6, 0, Math.PI * 2);
     c.fill();
+    c.fillStyle = "rgba(98, 11, 17, 0.44)";
+    c.beginPath();
+    c.ellipse(rad * 0.68, (h1 - 0.5) * rad * 0.55, rad * 0.68, rad * 0.52, h0 * 1.4, 0, Math.PI * 2);
+    c.fill();
+
+    // Satellite arterial droplets spattered behind the corpse
+    c.fillStyle = "rgba(122, 16, 24, 0.55)";
+    for (let k = 0; k < 5; k++) {
+      const a = ((k / 4) - 0.5) * 1.2 + (h0 - 0.5) * 0.4;
+      const d = rad * (1.15 + ((seed >>> (k * 4)) & 15) / 15 * 0.85);
+      const dr = Math.max(1.0, rad * (0.09 + ((k * 37 + seed) & 7) / 7 * 0.1));
+      c.beginPath();
+      c.arc(Math.cos(a) * d, Math.sin(a) * d, dr, 0, Math.PI * 2);
+      c.fill();
+    }
+    c.restore();
 
     // Low-opacity fallen tactical silhouette (elongated supine torso + dropped rifle)
     c.save();
@@ -10959,7 +11230,8 @@ import {
     if (seat < 0) return;
     const reds = currFrame.agents.filter((a) => a.team === 0);
     const hAg = reds[seat];
-    if (hAg && hAg.alive && (hAg.ammo ?? 0) <= 0) {
+    // The Knife (weapon 4) has no trigger to click.
+    if (hAg && hAg.alive && hAg.weapon !== 4 && (hAg.ammo ?? 0) <= 0) {
       SFX.playDryClick();
     }
   }

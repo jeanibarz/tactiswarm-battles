@@ -26,7 +26,7 @@
  * "R" the +Z side (trigger hand).
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, HDR, setOverlay } from './common.js?v=13';
+import { PALETTE, HDR, setOverlay } from './common.js?v=21';
 
 const TAU = Math.PI * 2;
 const HUD_TOP_PX = 9 + 13 * 0.5; // uOffset.y + uSize.y / 2: top of the bars above the anchor, css px
@@ -81,6 +81,12 @@ const PRONE_X = -0.3; // prone pelvis sits this far behind the simulated positio
 const PRONE_DOWN_S = 0.4; // sim: 8 ticks to drop prone
 const PRONE_UP_S = 0.5; // sim: 10 ticks to get back up
 const STANCE_REACH = 0.72; // ground distance a planted foot covers under the hip (longer strides fly)
+const TOE_PIVOT = 0.15; // ball-of-foot pivot ahead of the ankle on the sole (body units)
+const LEG_REACH = (THIGH + SHIN) * 0.96; // target leg length before the pelvis yields
+const ROLL_START = 0.16; // trailing distance behind the hip where heel rise begins
+const ROLL_SPAN = 0.26; // trailing span over which heel rise reaches full pitch
+const ROLL_MAX = 0.78; // max trailing-foot toe-pivot pitch (rad)
+const PELVIS_DROP_MAX = 0.10; // max reach-driven pelvis drop (body units)
 
 // Role-differentiated standing ready stances (0 = Breacher, 1 = Smoker, 2 = Scout) & calm idle
 const IDLE_IN_TAU = 0.7; // slow calm-idle ease-in time constant (s)
@@ -672,7 +678,9 @@ function buildWeaponGeometry(w, team) {
     P(new THREE.BoxGeometry(0.085, 0.036, 0.016), COL.canister, 0, MAT_STEEL, 0.09, 0.056, 0.052); // right-side steel bolt
     P(new THREE.BoxGeometry(0.11, 0.012, 0.054), COL.steel, 0, MAT_STEEL, 0.085, -0.021, 0); // steel ejection port / lifter plate
     P(new THREE.CylinderGeometry(0.036, 0.038, 0.48, 8, 1, true), COL.steel, 0, MAT_STEEL, 0.44, 0.062, 0, 0, 0, -Math.PI / 2);
-    P(new THREE.CylinderGeometry(0.043, 0.043, 0.34, 6, 1, true, -Math.PI * 0.65, Math.PI * 1.3), COL.gunDark, 0, MAT_GUN, 0.4, 0.062, 0, 0, -Math.PI / 2, -Math.PI / 2); // wrap-around heat-shield shroud
+    // Heat shield: a 234-degree sleeve over the top of the barrel, open underneath, from the receiver to the barrel clamp.
+    // part() applies an XYZ Euler: rz lays the cylinder along the barrel, rx then rolls the gap to face down.
+    P(new THREE.CylinderGeometry(0.046, 0.046, 0.32, 6, 1, true, -Math.PI * 0.65, Math.PI * 1.3), COL.gunDark, 0, MAT_GUN, 0.385, 0.062, 0, -Math.PI / 2, 0, -Math.PI / 2);
     P(new THREE.CylinderGeometry(0.043, 0.043, 0.052, 6, 1, true), COL.steel, 0, MAT_STEEL, 0.695, 0.062, 0, 0, 0, -Math.PI / 2); // breacher standoff brake
     P(new THREE.BoxGeometry(0.024, 0.088, 0.014), COL.steel, 0, MAT_STEEL, 0.722, 0.062, 0); // breacher muzzle crown teeth
     P(new THREE.BoxGeometry(0.024, 0.014, 0.088), COL.steel, 0, MAT_STEEL, 0.722, 0.062, 0);
@@ -1396,19 +1404,128 @@ const STAIN_FS = `
 uniform float uA;
 uniform vec3 uTeam;
 uniform float uDashed;
+uniform vec2 uDir;
+uniform float uSeed;
+uniform float uStyle;
+uniform float uTrail;
 varying vec2 vQ;
+
+float sHash(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 43.17);
+  return fract(p.x * p.y);
+}
+float sNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(sHash(i), sHash(i + vec2(1.0, 0.0)), u.x),
+             mix(sHash(i + vec2(0.0, 1.0)), sHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+float sFbm(vec2 p) {
+  float v = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 3; i++) {
+    v += a * sNoise(p);
+    p = p * 2.07 + vec2(13.7, 7.9);
+    a *= 0.5;
+  }
+  return v;
+}
+
 void main() {
-  float r = length(vQ * vec2(1.0, 1.0));
-  float a = uA * (1.0 - smoothstep(0.15, 0.95, r)) * 0.55;
+  // Corpse-local coordinates (world metres): +fx = fall/exit/blast dir, -fx = trailing behind corpse, fz = lateral
+  vec2 perp = vec2(-uDir.y, uDir.x);
+  float fx = dot(vQ, uDir);
+  float fz = dot(vQ, perp);
+  float r = length(vQ);
   float aw = max(fwidth(r), 1e-4);
+  float styleBlast = step(2.5, uStyle);
+  float styleHead = step(0.5, uStyle) * (1.0 - step(1.5, uStyle));
+  float styleFlank = step(1.5, uStyle) * (1.0 - step(2.5, uStyle));
+  vec2 sd = vec2(uSeed * 19.3, uSeed * 37.7);
+
+  // 1. Subtle grounding shadow under the body
+  float shadowA = clamp(uA * 2.2, 0.0, 1.0) * (1.0 - smoothstep(0.18, 1.05, r)) * 0.34;
+
+  // 2. Organic expanding arterial blood pool centered around the torso/shoulders
+  float spread = mix(0.26, 1.0, pow(clamp(uA, 0.0, 1.0), 0.72));
+  vec2 poolP = vec2(fx - 0.08, fz * mix(1.06, 0.92, styleBlast));
+  vec2 warp = vec2(sFbm(poolP * 1.95 + sd), sFbm(poolP * 1.95 + sd + vec2(5.2, 1.3))) - 0.5;
+  vec2 wp = poolP + warp * mix(0.38, 0.56, styleBlast);
+  float poolBaseR = mix(0.74, 1.18, styleBlast) * spread;
+  float nLobe = sFbm(wp * 2.3 + sd * 0.7);
+  float nFine = sNoise(wp * 6.5 + sd * 1.9);
+  float dPool = length(wp) - (poolBaseR + (nLobe - 0.48) * mix(0.46, 0.64, styleBlast) + (nFine - 0.5) * 0.18);
+  float poolMask = 1.0 - smoothstep(-0.045, 0.045, dPool);
+
+  // Secondary shoulder/head bleed lobe slightly forward along the body
+  vec2 lobe2P = vec2(fx - 0.48, fz + (fract(uSeed * 7.1) - 0.5) * 0.30);
+  float dLobe2 = length(lobe2P + warp * 0.28) - (mix(0.40, 0.72, styleHead + styleBlast * 0.8) * spread + (nFine - 0.5) * 0.16);
+  float lobe2Mask = 1.0 - smoothstep(-0.04, 0.04, dLobe2);
+
+  // 3. Trailing blood smear & drag streak behind the corpse (from impact point to resting torso)
+  float trailLen = max(0.55, uTrail);
+  float tAlong = clamp(-fx / trailLen, 0.0, 1.0);
+  float trailReveal = smoothstep(0.0, 0.45, uA);
+  float dragWidth = mix(0.30, 0.08, tAlong) * mix(1.0, 1.45, styleBlast);
+  float streakN = sNoise(vec2(fx * 1.9 + uSeed * 11.0, fz * 11.0 + uSeed * 29.0));
+  float streakN2 = sNoise(vec2(fx * 4.5 + uSeed * 5.0, fz * 18.0 + uSeed * 17.0));
+  float inTrailX = smoothstep(0.18, -0.05, fx) * smoothstep(-trailLen - 0.18, -trailLen + 0.12, fx);
+  float dragBody = smoothstep(dragWidth + 0.06, dragWidth * 0.25, abs(fz + (warp.y * 0.18)));
+  float trailMask = inTrailX * dragBody * smoothstep(0.24, 0.72, streakN * 0.72 + streakN2 * 0.28) * trailReveal * 0.86;
+  // Initial hit-point small puddle at the back of the trail
+  vec2 origP = vec2(fx + trailLen * 0.82, fz * 1.15);
+  float origD = length(origP + warp * 0.15) - (mix(0.22, 0.46, styleBlast) * trailReveal + (nFine - 0.5) * 0.08);
+  float origMask = (1.0 - smoothstep(-0.035, 0.035, origD)) * 0.82;
+
+  // 4. Directional arterial exit back-spatter fan (+fx side, beyond the fallen body / blast direction)
+  float fanReveal = smoothstep(0.0, 0.32, uA);
+  vec2 fanP = vec2(fx - 0.22, fz);
+  float fanR = length(fanP);
+  float fanAng = atan(fanP.y, fanP.x);
+  float fanCone = mix(0.68, 1.35, styleFlank * 0.6 + styleBlast);
+  float inFan = smoothstep(fanCone + 0.22, fanCone * 0.35, abs(fanAng)) * smoothstep(0.15, 0.36, fanR) * smoothstep(mix(1.45, 2.05, styleHead * 0.5 + styleBlast), 0.42, fanR);
+  float rayN = sNoise(vec2(fanAng * 7.5 + uSeed * 41.0, fanR * 2.2 + uSeed * 13.0));
+  float dropCell = sHash(floor(vec2(fanAng * 12.0 + uSeed * 19.0, fanR * 7.5 + uSeed * 23.0)));
+  float dropLocal = length(fract(vec2(fanAng * 12.0 + uSeed * 19.0, fanR * 7.5 + uSeed * 23.0)) - 0.5);
+  float fanDrops = smoothstep(0.32, 0.08, dropLocal) * step(mix(0.66, 0.46, styleHead * 0.4 + styleBlast * 0.6), dropCell);
+  float fanStreaks = smoothstep(0.56, 0.78, rayN) * smoothstep(1.35, 0.35, fanR) * (0.65 + 0.35 * styleHead + 0.5 * styleBlast);
+  float spatterMask = inFan * clamp(fanStreaks + fanDrops, 0.0, 1.0) * fanReveal;
+
+  // Satellite micro-droplets scattered around the pool perimeter
+  vec2 satGrid = vQ * 4.8 + sd * 0.5;
+  float satH = sHash(floor(satGrid));
+  float satD = length(fract(satGrid) - 0.5);
+  float satMask = smoothstep(0.24, 0.06, satD) * step(mix(0.84, 0.70, styleBlast), satH) * smoothstep(1.85, 0.45, r) * fanReveal * 0.85;
+
+  float blood = clamp(max(max(poolMask, lobe2Mask), max(max(trailMask, origMask), max(spatterMask, satMask))), 0.0, 1.0);
+  // Meniscus thickening & depth shading: dark venous core, rich wet crimson body, glossy highlight toward NW sun
+  float coreDepth = clamp(smoothstep(0.05, -0.35, min(dPool, dLobe2)), 0.0, 1.0);
+  float meniscus = smoothstep(0.04, -0.02, min(dPool, dLobe2)) * smoothstep(-0.14, -0.02, min(dPool, dLobe2));
+  vec2 sun2 = normalize(vec2(-0.6, -0.45));
+  float wetSpec = pow(clamp(dot(normalize(poolP + warp * 0.3 + vec2(1e-4)), sun2), 0.0, 1.0), 5.0) * meniscus * (0.45 + 0.55 * (1.0 - clamp(uA * 0.35, 0.0, 0.35)));
+  vec3 colVenous = vec3(0.036, 0.002, 0.0028);
+  vec3 colArterial = vec3(0.135, 0.0065, 0.0085);
+  vec3 colSpec = vec3(0.26, 0.042, 0.046);
+  vec3 bloodCol = mix(colArterial, colVenous, coreDepth * 0.72 + meniscus * 0.25);
+  bloodCol = mix(bloodCol, colVenous * 0.85, clamp(trailMask * 0.45, 0.0, 0.45));
+  bloodCol += colSpec * wetSpec * 0.55;
+  float bloodA = blood * mix(0.84, 0.92, coreDepth);
+
+  // 5. Subtle tactical team perimeter ring for instant downed-IFF read
+  float ring = smoothstep(0.92 - aw, 0.92 + aw, r) * (1.0 - smoothstep(0.99 - aw, 0.99 + aw, r));
   float ang = atan(vQ.y, vQ.x);
-  float ring = smoothstep(0.9 - aw, 0.9 + aw, r) * (1.0 - smoothstep(0.98 - aw, 0.98 + aw, r));
   float dashF = fract(ang / 6.2831853 * 16.0);
   ring *= mix(1.0, step(dashF, 0.5), uDashed);
-  vec3 c = uTeam * 0.5;
-  float ra = ring * 0.32 * uA;
-  vec4 acc = vec4(0.0, 0.0, 0.0, a);
-  acc = vec4(c * ra + acc.rgb * (1.0 - ra), ra + acc.a * (1.0 - ra));
+  vec3 ringC = uTeam * 0.48;
+  float ra = ring * 0.26 * clamp(uA * 2.0, 0.0, 1.0);
+
+  // Composite (premultiplied): shadow -> blood -> tactical ring
+  vec4 acc = vec4(0.0, 0.0, 0.0, shadowA);
+  acc = vec4(bloodCol * bloodA + acc.rgb * (1.0 - bloodA), bloodA + acc.a * (1.0 - bloodA));
+  acc = vec4(ringC * ra + acc.rgb * (1.0 - ra), ra + acc.a * (1.0 - ra));
+  if (acc.a < 0.004) discard;
   gl_FragColor = acc;
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -1427,6 +1544,7 @@ void main() {
  */
 export function createOperators(o) {
   const { scene, renderer, camera, trackGeom, trackMat } = o;
+  const isSolidTile = typeof o.isSolidTile === 'function' ? o.isSolidTile : () => false;
   const MAX_OPS = o.maxOperators;
   const MAX_DOWNED = o.maxDowned;
   const MAX_CONES = o.maxCones;
@@ -1457,7 +1575,7 @@ export function createOperators(o) {
   const dropWeaponMat = trackMat(makePropMaterial(false));
   const decalGeom = trackGeom(new THREE.PlaneGeometry(2.8, 2.8));
   const hudGeom = trackGeom(new THREE.PlaneGeometry(1, 1));
-  const stainGeom = trackGeom(new THREE.PlaneGeometry(2.2, 2.2));
+  const stainGeom = trackGeom(new THREE.PlaneGeometry(4.4, 4.4));
 
   // Consolidated deployed ballistic shield: 2 meshes per active shield (baked chassis + smoked viewport pane)
   const shieldChassisGeoms = [0, 1].map((t) => trackGeom(buildShieldChassisGeometry(t)));
@@ -1516,6 +1634,7 @@ export function createOperators(o) {
       ftx: new Float64Array(2), ftz: new Float64Array(2), fty: new Float64Array(2), // ankle ground point (world) + lift
       fsx: new Float64Array(2), fsz: new Float64Array(2), fs0: new Float64Array(2), // swing start
       fmode: new Uint8Array(2), // 0 planted, 1 gait swing, 2 settling step
+      froll: new Float64Array(2), fsw: new Float64Array(2), fswW: new Float64Array(2), pelDrop: 0,
       recoilT: 9, recoilAmp: 0, recoilW: 1, flinchT: 9, fdx: 0, fdz: 0,
       dinkT: 9, dinkDir: 1, helmetPrev: false,
       workK: 0, throwT: 9, smokesPrev: -1, lastActPrev: 0,
@@ -1568,6 +1687,13 @@ export function createOperators(o) {
     m.hpPrev = -1;
     m.armorPrev = -1;
     m.mzOk = false;
+    m.froll[0] = 0;
+    m.froll[1] = 0;
+    m.fsw[0] = 0;
+    m.fsw[1] = 0;
+    m.fswW[0] = 0;
+    m.fswW[1] = 0;
+    m.pelDrop = 0;
   }
   function resetAllMotion() {
     prevFlashMask = 0;
@@ -1755,6 +1881,10 @@ export function createOperators(o) {
       uA: { value: 0 },
       uTeam: { value: new THREE.Color() },
       uDashed: { value: 0 },
+      uDir: { value: new THREE.Vector2(1, 0) },
+      uSeed: { value: 0 },
+      uStyle: { value: 0 },
+      uTrail: { value: 0.9 },
     };
     const stainMat = trackMat(new THREE.ShaderMaterial({
       uniforms: stainU,
@@ -1766,7 +1896,7 @@ export function createOperators(o) {
     }));
     const stain = new THREE.Mesh(stainGeom, stainMat);
     stain.rotation.x = -Math.PI / 2;
-    stain.position.y = 0.05;
+    stain.position.y = 0.048;
     stain.renderOrder = 2;
     group.add(stain);
     const yawGroup = new THREE.Group();
@@ -1786,16 +1916,138 @@ export function createOperators(o) {
       active: false, agentId: -1, group, yawGroup, pivot, body, bones, skin,
       stain, stainU, born: 0, animate: false, laidDown: false, pendingDir: false,
       fallAng: 0, aim: 0, done: false, variant: 0, seed: 0, spinSign: 1,
+      dismemberMask: 0, launchDist: 0.12, launchH: 0, backOff: 0,
+      blastX: 0, blastZ: 0, blastDist: 99, isBomb: false,
+      info: {
+        active: false, agentId: -1, x: 0, y: 0, aim: 0, fallAng: 0,
+        team: 0, role: 1, helmet: false, variant: 0, dismemberMask: 0,
+        blastX: 0, blastZ: 0, blastDist: 99, isBomb: false, seed: 0, launchDist: 0.12,
+      },
     });
+  }
+
+  // Deterministic explosion dismemberment bitmask:
+  // bit 0 = head, 1 = L arm, 2 = R arm, 3 = L leg, 4 = R leg, 5 = torso obliterated (ground zero)
+  function computeDismemberMask(seed, dist, isBomb) {
+    const s = seed >>> 0;
+    if ((isBomb && dist < 4.5) || dist < 1.35) return 0x3f;
+    if ((isBomb && dist < 9.5) || dist < 2.8) {
+      let mask = 0;
+      if ((s & 3) !== 0) mask |= 1; // head blown off 75% at close blast
+      mask |= (s & 4) ? 2 : 4; // at least one arm
+      if (s & 8) mask |= 6; // often both arms
+      mask |= (s & 16) ? 8 : 16; // at least one leg
+      if (s & 32) mask |= 24; // often both legs
+      return mask;
+    }
+    // Mid-range blast (2.8..6.8m): 2-3 severed limbs + possible decapitation
+    let mask = 0;
+    const armBit = (s & 1) ? 2 : 4;
+    const legBit = (s & 2) ? 8 : 16;
+    mask |= armBit | legBit;
+    if ((s & 12) === 0) mask |= 1; // 25% head/helmet blown off
+    else if (s & 4) mask |= (armBit ^ 6); // or second arm
+    else if (s & 8) mask |= (legBit ^ 24); // or second leg
+    return mask;
+  }
+
+  function safeSlideDist(ox, oz, ang, targetDist) {
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    const step = 0.22;
+    let safe = 0;
+    for (let d = step; d <= targetDist + 1e-4; d += step) {
+      const dd = Math.min(d, targetDist);
+      // Keep a small margin from solid walls so the fallen torso never clips through concrete
+      if (isSolidTile(ox + ca * (dd + 0.45), oz + sa * (dd + 0.45))) break;
+      safe = dd;
+    }
+    return safe;
+  }
+
+  const _blast = { found: false, bx: 0, bz: 0, dist: 99, isBomb: false };
+  function detectExplosionKill(frame, agentId, x, y) {
+    _blast.found = false;
+    _blast.bx = x;
+    _blast.bz = y;
+    _blast.dist = 99;
+    _blast.isBomb = false;
+    if (!frame) return _blast;
+    const evs = frame.events;
+    let hasHeKillEvent = false;
+    let hasOtherKillEvent = false;
+    let bestD2 = 6.8 * 6.8;
+    if (Array.isArray(evs)) {
+      for (let i = 0; i < evs.length; i++) {
+        const e = evs[i];
+        if (!e) continue;
+        if ((e.kind === 'kill' || e.kind === 'team_kill') && (e.victim === agentId || e.id === agentId)) {
+          if (e.weapon === 'HE' || (Array.isArray(e.flags) && e.flags.includes('he'))) {
+            hasHeKillEvent = true;
+          } else if (e.weapon) {
+            hasOtherKillEvent = true; // killed by a gun or knife on the tick a grenade went off nearby
+          }
+        }
+        if (e.kind === 'he_detonate') {
+          const ex = Number(e.x);
+          const ez = Number(e.y);
+          if (!Number.isFinite(ex) || !Number.isFinite(ez)) continue;
+          const dx = x - ex;
+          const dz = y - ez;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            _blast.found = true;
+            _blast.bx = ex;
+            _blast.bz = ez;
+            _blast.dist = Math.sqrt(d2);
+            _blast.isBomb = false;
+          }
+        }
+      }
+    }
+    if (hasOtherKillEvent && !hasHeKillEvent) _blast.found = false;
+    if (hasHeKillEvent && !_blast.found) {
+      _blast.found = true;
+      _blast.bx = x - Math.cos(0.7) * 1.4;
+      _blast.bz = y - Math.sin(0.7) * 1.4;
+      _blast.dist = 1.4;
+      _blast.isBomb = false;
+    }
+    // The site bomb never kills anyone in the simulator (win_reason 3 is also set when both teams
+    // are wiped out with the bomb armed), so only HE grenades dismember.
+    return _blast;
   }
 
   let lastTick = -1;
   let lastCont = false;
   let clockSec = 0;
 
+  function syncCorpseInfo(slot, team, role, helmet) {
+    const inf = slot.info;
+    inf.active = slot.active;
+    inf.agentId = slot.agentId;
+    inf.x = slot.group.position.x;
+    inf.y = slot.group.position.z;
+    inf.aim = slot.aim;
+    inf.fallAng = slot.fallAng;
+    inf.team = team;
+    inf.role = role;
+    inf.helmet = helmet;
+    inf.variant = slot.variant;
+    inf.dismemberMask = slot.dismemberMask;
+    inf.blastX = slot.blastX;
+    inf.blastZ = slot.blastZ;
+    inf.blastDist = slot.blastDist;
+    inf.isBomb = slot.isBomb;
+    inf.seed = slot.seed;
+    inf.launchDist = slot.launchDist;
+  }
+
   function setupCorpse(slot, agentId, x, y, aim, team, animate) {
     const m = motion[agentId & 31];
     const t = team === 1 ? 1 : 0;
+    const role = clamp(m.role | 0, 0, 2);
     slot.active = true;
     slot.agentId = agentId;
     slot.group.visible = true;
@@ -1808,6 +2060,14 @@ export function createOperators(o) {
     slot.seed = corpseSeed(agentId, x, y);
     slot.variant = 0;
     slot.spinSign = (slot.seed & 1) ? 1 : -1;
+    slot.dismemberMask = 0;
+    slot.launchDist = 0.14;
+    slot.launchH = 0;
+    slot.blastX = x;
+    slot.blastZ = y;
+    slot.blastDist = 99;
+    slot.isBomb = false;
+    slot.skin.visible = true;
     // Killed while lying prone (and on screen): no fall. The body stays where it lay, face
     // down along its aim, and only goes limp. The corpse pivots at its feet, so those go to
     // where the prone body's feet were.
@@ -1818,11 +2078,15 @@ export function createOperators(o) {
       slot.fallAng = slot.aim;
       slot.group.position.set(x - Math.cos(slot.aim) * back, 0, y - Math.sin(slot.aim) * back);
     }
-    slot.stain.position.set(Math.cos(slot.aim) * back, 0.05, Math.sin(slot.aim) * back);
-    slot.skin.geometry = bodyGeom(t, clamp(m.role | 0, 0, 2), m.helmet, m.role === 0);
+    slot.backOff = back;
+    slot.skin.geometry = bodyGeom(t, role, m.helmet, role === 0);
     slot.skin.material = matDead[t];
     slot.stainU.uTeam.value.copy(teamCol[t]);
     slot.stainU.uDashed.value = 1 - t;
+    slot.stainU.uSeed.value = (slot.seed & 0xffff) / 65536;
+    slot.stainU.uStyle.value = 0;
+    slot.stainU.uTrail.value = 0.92;
+    syncCorpseInfo(slot, t, role, m.helmet);
     poseCorpse(slot);
   }
 
@@ -1865,16 +2129,75 @@ export function createOperators(o) {
     H[6] = S[3] + 0.02; H[7] = S[4] + lerp(-0.5, rHi - 0.13 * s2, k); H[8] = S[5] + 0.08 + (0.35 + 0.09 * s1) * k;
     H[9] = -0.2; H[10] = -0.4; H[11] = 1;
     applyPose(slot.bones, P);
+    for (let b = 0; b < N_BONES; b++) slot.bones[b].scale.setScalar(1);
+    const dm = slot.dismemberMask;
+    if (dm > 0) {
+      if (dm & 1) {
+        slot.bones[B_HEAD].position.set(P.neck[0], P.neck[1], P.neck[2]);
+        slot.bones[B_HEAD].scale.setScalar(0);
+      }
+      if (dm & 2) {
+        slot.bones[B_UARM_L].position.set(S[0], S[1], S[2]);
+        slot.bones[B_FARM_L].position.set(S[0], S[1], S[2]);
+        slot.bones[B_UARM_L].scale.setScalar(0);
+        slot.bones[B_FARM_L].scale.setScalar(0);
+      }
+      if (dm & 4) {
+        slot.bones[B_UARM_R].position.set(S[3], S[4], S[5]);
+        slot.bones[B_FARM_R].position.set(S[3], S[4], S[5]);
+        slot.bones[B_UARM_R].scale.setScalar(0);
+        slot.bones[B_FARM_R].scale.setScalar(0);
+      }
+      if (dm & 8) {
+        slot.bones[B_THIGH_L].position.set(P.hip[0], P.hip[1], P.hip[2]);
+        slot.bones[B_SHIN_L].position.set(P.hip[0], P.hip[1], P.hip[2]);
+        slot.bones[B_FOOT_L].position.set(P.hip[0], P.hip[1], P.hip[2]);
+        slot.bones[B_THIGH_L].scale.setScalar(0);
+        slot.bones[B_SHIN_L].scale.setScalar(0);
+        slot.bones[B_FOOT_L].scale.setScalar(0);
+      }
+      if (dm & 16) {
+        slot.bones[B_THIGH_R].position.set(P.hip[3], P.hip[4], P.hip[5]);
+        slot.bones[B_SHIN_R].position.set(P.hip[3], P.hip[4], P.hip[5]);
+        slot.bones[B_FOOT_R].position.set(P.hip[3], P.hip[4], P.hip[5]);
+        slot.bones[B_THIGH_R].scale.setScalar(0);
+        slot.bones[B_SHIN_R].scale.setScalar(0);
+        slot.bones[B_FOOT_R].scale.setScalar(0);
+      }
+    }
   }
 
   function poseCorpse(slot) {
-    const elapsed = slot.animate && !slot.laidDown ? Math.max(0, clockSec - slot.born) : 2.5;
+    const elapsed = slot.animate && !slot.laidDown ? Math.max(0, clockSec - slot.born) : 4.0;
     let th;
     let buckle = 0;
     let dip = 0;
     let slide = 0;
+    let launchY = 0;
     if (!slot.animate || slot.laidDown) {
       th = Math.PI / 2;
+      slide = slot.variant === 3 ? slot.launchDist : (slot.laidDown ? 0 : 0.14);
+    } else if (slot.variant === 3) {
+      // Variant 3: explosive blast launch — hurled away from blast with parabolic arc, bounce, and gritty skid
+      const T = clamp(elapsed / 0.68, 0, 1.4);
+      if (T < 0.62) {
+        const u = T / 0.62;
+        th = (Math.PI / 2) * smooth01(u * 1.15);
+        launchY = slot.launchH * Math.sin(Math.PI * u);
+        slide = slot.launchDist * (0.76 * u);
+      } else if (T < 0.86) {
+        const u = (T - 0.62) / 0.24;
+        th = Math.PI / 2 - 0.14 * Math.sin(Math.PI * u);
+        launchY = slot.launchH * 0.22 * Math.sin(Math.PI * u);
+        slide = slot.launchDist * (0.76 + 0.17 * u);
+      } else if (T < 1.0) {
+        const u = (T - 0.86) / 0.14;
+        th = Math.PI / 2;
+        slide = slot.launchDist * (0.93 + 0.07 * smooth01(u));
+      } else {
+        th = Math.PI / 2;
+        slide = slot.launchDist;
+      }
     } else if (slot.variant === 1) {
       // Variant 1: headshot fast knee-buckle crumple
       const T = clamp(elapsed / 0.44, 0, 1.4);
@@ -1888,6 +2211,7 @@ export function createOperators(o) {
         th = Math.PI / 2;
       }
       dip = 0.14 * buckle;
+      slide = 0.1 * smooth01(clamp(th / (Math.PI / 2), 0, 1));
     } else if (slot.variant === 2) {
       // Variant 2: flank spin-fall
       const T = clamp(elapsed / 0.58, 0, 1.4);
@@ -1899,7 +2223,9 @@ export function createOperators(o) {
       } else {
         th = Math.PI / 2;
       }
-      dip = 0.05 * Math.sin(Math.PI * clamp(th / (Math.PI / 2), 0, 1));
+      const k0 = clamp(th / (Math.PI / 2), 0, 1);
+      dip = 0.05 * Math.sin(Math.PI * k0);
+      slide = 0.16 * smooth01(k0);
     } else {
       // Variant 0: backward 2-beat stagger
       const T = clamp(elapsed / 0.62, 0, 1.4);
@@ -1917,22 +2243,38 @@ export function createOperators(o) {
       }
       const k0 = clamp(th / (Math.PI / 2), 0, 1);
       dip = 0.06 * Math.sin(Math.PI * k0);
-      slide = 0.12 * smooth01(k0);
+      slide = 0.16 * smooth01(k0);
     }
-    if (elapsed > 2.2 || !slot.animate) slot.done = true;
+    if (elapsed > 3.8 || !slot.animate) slot.done = true;
     const k = th / (Math.PI / 2);
     slot.yawGroup.rotation.y = -slot.fallAng;
     // The body twists as it falls so it lands flat on its back or on its front, never on its side.
     const rel = wrapPi(slot.aim - slot.fallAng);
     const flat = Math.abs(rel) > Math.PI / 2 ? Math.PI * Math.sign(rel || 1) : 0;
-    const twistDelta = slot.variant === 2 ? wrapPi(flat - rel) + slot.spinSign * Math.PI : wrapPi(flat - rel);
+    const twistDelta = (slot.variant === 2 || slot.variant === 3)
+      ? wrapPi(flat - rel) + slot.spinSign * Math.PI
+      : wrapPi(flat - rel);
     slot.body.rotation.y = -(rel + twistDelta * smooth01(k * 1.25));
     // knees buckle during the fall, body ends resting cleanly on the floor
     slot.pivot.rotation.z = -th;
     slot.pivot.position.x = slide;
-    slot.pivot.position.y = 0.21 * k - dip;
+    slot.pivot.position.y = 0.21 * k - dip + launchY;
+    slot.skin.visible = (slot.dismemberMask & 32) === 0;
     poseCorpseBones(slot, smooth01(k), buckle);
-    slot.stainU.uA.value = slot.animate ? clamp((clockSec - slot.born - 0.35) / 1.6, 0, 1) : 1;
+
+    // Position the organic blood pool under the resting torso with its trail extending back behind the corpse
+    const ca = Math.cos(slot.fallAng);
+    const sa = Math.sin(slot.fallAng);
+    const torsoOff = slot.laidDown ? slot.backOff : ((slot.dismemberMask & 32) ? 0.18 : (slide + 0.78));
+    slot.stain.position.set(ca * torsoOff, 0.048, sa * torsoOff);
+    slot.stainU.uDir.value.set(ca, sa);
+    slot.stainU.uStyle.value = slot.variant;
+    slot.stainU.uTrail.value = slot.variant === 3
+      ? clamp(0.85 + slide * 0.75, 0.85, 1.95)
+      : (slot.laidDown ? 0.55 : clamp(0.82 + slide * 0.9, 0.82, 1.35));
+    const seepStart = slot.variant === 3 ? 0.12 : 0.22;
+    const seepSpan = slot.variant === 3 ? 2.4 : 3.2;
+    slot.stainU.uA.value = slot.animate ? clamp((clockSec - slot.born - seepStart) / seepSpan, 0, 1) : 1;
   }
 
   function findCorpse(agentId) {
@@ -1940,6 +2282,11 @@ export function createOperators(o) {
       if (corpses[i].active && corpses[i].agentId === agentId) return corpses[i];
     }
     return null;
+  }
+
+  function getCorpseInfo(agentId) {
+    const slot = findCorpse(agentId);
+    return slot ? slot.info : null;
   }
 
   function recordDowned(agentId, x, y, aim, team, animateOpt, frame) {
@@ -1983,18 +2330,49 @@ export function createOperators(o) {
 
   function resolveFallDir(slot, frame, x, y) {
     slot.pendingDir = false;
+    // Only a death seen live (alive on the previous tick) can be a blast kill: a corpse re-recorded
+    // after a replay scrub or rewind must not be torn apart by a grenade in the frame it lands on.
+    const blast = slot.animate ? detectExplosionKill(frame, slot.agentId, x, y) : null;
+    if (blast && blast.found) {
+      const dx = x - blast.bx;
+      const dz = y - blast.bz;
+      const blastAng = Math.hypot(dx, dz) > 0.08
+        ? Math.atan2(dz, dx)
+        : (slot.aim + Math.PI + (((slot.seed & 0xff) / 255) - 0.5) * 0.9);
+      slot.laidDown = false;
+      slot.backOff = 0;
+      slot.group.position.set(x, 0, y);
+      slot.fallAng = blastAng;
+      slot.variant = 3;
+      slot.blastX = blast.bx;
+      slot.blastZ = blast.bz;
+      slot.blastDist = blast.dist;
+      slot.isBomb = blast.isBomb;
+      slot.dismemberMask = computeDismemberMask(slot.seed, blast.dist, blast.isBomb);
+      const power = blast.isBomb
+        ? clamp(1.35 - blast.dist / 16.0, 0.5, 1.35)
+        : clamp(1.3 - blast.dist / 6.5, 0.4, 1.25);
+      slot.launchDist = (slot.dismemberMask & 32)
+        ? 0
+        : safeSlideDist(x, y, blastAng, 0.85 + power * 1.35);
+      slot.launchH = (slot.dismemberMask & 32) ? 0 : (0.55 + power * 0.85);
+      syncCorpseInfo(slot, slot.info.team, slot.info.role, slot.info.helmet);
+      poseCorpse(slot);
+      return;
+    }
     const a = hitDirAt(frame, x, y);
     if (!Number.isNaN(a) && !slot.laidDown) slot.fallAng = a;
     const rel = wrapPi(slot.fallAng - slot.aim);
     const absRel = Math.abs(rel);
     if (_hit.kind === 6) {
       slot.variant = 1;
-    } else if (_hit.kind === 4 || (absRel > 0.85 && absRel < 2.3)) {
+    } else if (_hit.kind === 4 || _hit.kind === 9 || _hit.kind === 10 || (absRel > 0.85 && absRel < 2.3)) {
       slot.variant = 2;
       if (absRel > 0.1) slot.spinSign = rel >= 0 ? 1 : -1;
     } else {
       slot.variant = 0;
     }
+    syncCorpseInfo(slot, slot.info.team, slot.info.role, slot.info.helmet);
     poseCorpse(slot);
   }
 
@@ -2003,6 +2381,9 @@ export function createOperators(o) {
       corpses[i].active = false;
       corpses[i].agentId = -1;
       corpses[i].group.visible = false;
+      corpses[i].dismemberMask = 0;
+      corpses[i].skin.visible = true;
+      corpses[i].info.active = false;
     }
     resetAllMotion();
   }
@@ -2016,6 +2397,9 @@ export function createOperators(o) {
         slot.active = false;
         slot.agentId = -1;
         slot.group.visible = false;
+        slot.dismemberMask = 0;
+        slot.skin.visible = true;
+        slot.info.active = false;
       }
     }
   }
@@ -2368,7 +2752,11 @@ export function createOperators(o) {
       m.ftz[s] = _rest[1];
       m.fty[s] = 0;
       m.fmode[s] = 0;
+      m.froll[s] = 0;
+      m.fsw[s] = 0;
+      m.fswW[s] = 0;
     }
+    m.pelDrop = 0;
   }
   function stepGait(m, kneel, wx, wz, dt, kFast, absLat = 0, role = 1, aid = 0) {
     const sp = m.speed;
@@ -2389,8 +2777,14 @@ export function createOperators(o) {
       let mode = m.fmode[s];
       if (moving) {
         const q = (m.gph + (s ? 0.5 : 0)) % 1;
-        if (q >= duty) {
-          const sw = (q - duty) / (1 - duty);
+        // A foot that has just left the ground holds its swing if the duty factor then creeps up past
+        // its phase (the speed ripples when positions arrive 20 times a second): no second toe-off.
+        // Only early in the swing, so a phase that wraps past the end of a swing still lands.
+        const held = mode === 1 && q < duty && q >= duty - 0.1 && m.fsw[s] < 0.5;
+        if (q >= duty || held) {
+          // swing progress never runs backward within one swing, for the same reason
+          const sw = mode === 1 ? Math.max(m.fsw[s], held ? 0 : (q - duty) / (1 - duty)) : (q - duty) / (1 - duty);
+          m.fsw[s] = sw;
           if (mode !== 1) {
             mode = 1;
             m.fsx[s] = m.ftx[s];
@@ -2407,6 +2801,7 @@ export function createOperators(o) {
           m.fty[s] = (0.06 + 0.038 * Math.min(sp, 7.5) + 0.028 * absLat) * Math.sin(Math.PI * sw) * smooth01(u * 4);
         } else {
           mode = 0;
+          m.fsw[s] = 0;
           m.fty[s] += (0 - m.fty[s]) * kFast;
         }
       } else {
@@ -2477,6 +2872,9 @@ export function createOperators(o) {
     const kFast = 1 - Math.exp(-18 * dt);
     const kMed = 1 - Math.exp(-10 * dt);
     const kSlow = 1 - Math.exp(-7 * dt);
+    const kRollUp = 1 - Math.exp(-50 * dt);
+    const kDropDn = 1 - Math.exp(-42 * dt);
+    const kSwingIn = 1 - Math.exp(-90 * dt);
     const kDraw = 1 - Math.exp(-24 * dt);
     const kSlash = 1 - Math.exp(-26 * dt);
     const kSlashU = 1 - Math.exp(-32 * dt);
@@ -2578,6 +2976,7 @@ export function createOperators(o) {
         m.slashTargetPrev = meleeAnim > 0 ? slashTargetU : -1;
         m.breathPh = (nowSec * 1.9 + aid * 1.7) % TAU;
         m.gph = (aid * 0.37) % 1; m.crawlPh = 0;
+        m.froll[0] = 0; m.froll[1] = 0; m.fsw[0] = 0; m.fsw[1] = 0; m.fswW[0] = 0; m.fswW[1] = 0; m.pelDrop = 0;
         m.hpLag = clamp((ag.hp || 0) / Math.max(1, ag.max_hp || 100), 0, 1);
         m.armorLag = (ag.max_armor || 0) > 0 ? clamp((ag.armor || 0) / ag.max_armor, 0, 1) : 0;
         m.lagHold = 0;
@@ -2830,8 +3229,9 @@ export function createOperators(o) {
       }
 
       // ---- torso
-      // Vertical bob: lowest in the middle of each foot's ground contact (twice per cycle)
-      const bob = -(0.012 + 0.009 * Math.min(sp, 7.2)) * mvK * up * Math.cos(2 * gp - m.gduty * Math.PI);
+      // Vertical bob: walks crest near mid-stance (inverted pendulum), runs dip near mid-stance (spring-mass)
+      const bobSign = clamp((m.gduty - 0.42) / 0.12, -1, 1);
+      const bob = bobSign * (0.012 + 0.008 * Math.min(sp, 7.2)) * mvK * up * (1 - vs) * Math.cos(2 * gp - m.gduty * Math.PI);
       const hUp = H_STAND - 0.03 * run - 0.05 * spr + 0.004 * breath * (1 - mvK);
       const hLow = lerp(H_KNEEL, H_DUCK, mvK);
       const piv = (m.fmode[0] === 2 ? Math.sin(Math.PI * m.fs0[0]) : 0) - (m.fmode[1] === 2 ? Math.sin(Math.PI * m.fs0[1]) : 0);
@@ -2928,6 +3328,67 @@ export function createOperators(o) {
       const legW = smooth01((pk - 0.2) / 0.7); // legs kick back into the prone position
       const cr = Math.cos(relLeg);
       const sr = Math.sin(relLeg);
+      const gaitW = mvK * up * (1 - vs);
+      // Trailing-foot heel rise and reach-driven pelvis drop so grounded feet stay planted without locking the knee
+      let reqDrop = 0;
+      if (gaitW > 1e-5) {
+        const reachSq = LEG_REACH * LEG_REACH;
+        for (let s = 0; s < 2; s++) {
+          const dxw = (m.ftx[s] - ag.x) / BODY_SCALE;
+          const dzw = (m.ftz[s] - ag.y) / BODY_SCALE;
+          const ax0 = dxw * cy + dzw * sy;
+          const az0 = -dxw * sy + dzw * cy;
+          const hx = P.hip[s * 3];
+          const hy = P.hip[s * 3 + 1];
+          const hz = P.hip[s * 3 + 2];
+          const trail = -((ax0 - hx) * cr + (az0 - hz) * sr);
+          // late swing counts too, so a foot that lands behind the hip (back-pedalling) arrives on its toe
+          const late = m.fmode[s] === 1 ? smooth01((m.fsw[s] - 0.72) / 0.28) : 0;
+          const rollTgt = (m.fmode[s] === 0 ? 1 : late) * smooth01((trail - ROLL_START) / ROLL_SPAN) * ROLL_MAX * gaitW * (1 - kneel);
+          m.froll[s] += (rollTgt - m.froll[s]) * (rollTgt > m.froll[s] ? kRollUp : kFast);
+          const aRoll = m.froll[s] * up * (1 - vs);
+          let ax = ax0;
+          let ay = ANKLE_H + m.fty[s];
+          let az = az0;
+          if (aRoll > 1e-5) {
+            const cA = Math.cos(aRoll);
+            const sA = Math.sin(aRoll);
+            const du = TOE_PIVOT * (1 - cA) + ANKLE_H * sA;
+            ax += cr * du;
+            az += sr * du;
+            ay += TOE_PIVOT * sA - ANKLE_H * (1 - cA);
+          }
+          // Full weight in stance; pre-ramp in late swing so touchdown does not pop the pelvis
+          const gW = gaitW * (m.fmode[s] === 0 ? 1 : late);
+          if (gW > 1e-5) {
+            const rhSq = (ax - hx) * (ax - hx) + (az - hz) * (az - hz);
+            const maxDy = Math.sqrt(Math.max(0.04, reachSq - Math.min(rhSq, reachSq - 0.04)));
+            const need = (hy - ay) - maxDy;
+            if (need > 0) {
+              const d = need * gW;
+              if (d > reqDrop) reqDrop = d;
+            }
+          }
+        }
+        if (reqDrop > PELVIS_DROP_MAX) reqDrop = PELVIS_DROP_MAX;
+      } else {
+        m.froll[0] *= (1 - kFast);
+        m.froll[1] *= (1 - kFast);
+        if (m.froll[0] < 1e-7) m.froll[0] = 0;
+        if (m.froll[1] < 1e-7) m.froll[1] = 0;
+      }
+      m.pelDrop += (reqDrop - m.pelDrop) * (reqDrop > m.pelDrop ? kDropDn : kMed);
+      if (reqDrop === 0 && m.pelDrop < 1e-7) m.pelDrop = 0;
+      const pelDrop = m.pelDrop * up * (1 - vs);
+      if (pelDrop > 0) {
+        // solveTorso is linear in P.py with unit Y slope, so shifting the solved joints avoids re-solving frames
+        P.py -= pelDrop;
+        P.hip[1] -= pelDrop; P.hip[4] -= pelDrop;
+        P.chest[1] -= pelDrop;
+        P.shoulder[1] -= pelDrop; P.shoulder[4] -= pelDrop;
+        P.neck[1] -= pelDrop;
+        P.headTop -= pelDrop;
+      }
       for (let s = 0; s < 2; s++) {
         const o = s * 9;
         const dxw = (m.ftx[s] - ag.x) / BODY_SCALE;
@@ -2935,8 +3396,37 @@ export function createOperators(o) {
         let ax = dxw * cy + dzw * sy;
         let ay = ANKLE_H + m.fty[s];
         let az = -dxw * sy + dzw * cy;
-        // toes drop while the foot is in the air (heel kick); pivot step rolls toe; kneeling foot rests on its toes
-        let tp = clamp(m.fty[s] * 3.2, 0, 1.0);
+        const aRoll = m.froll[s] * up * (1 - vs);
+        if (aRoll > 1e-5) {
+          const cA = Math.cos(aRoll);
+          const sA = Math.sin(aRoll);
+          const du = TOE_PIVOT * (1 - cA) + ANKLE_H * sA;
+          ax += cr * du;
+          az += sr * du;
+          ay += TOE_PIVOT * sA - ANKLE_H * (1 - cA);
+        }
+        // Pull long swing targets radially toward the hip so the knee visibly folds in mid-swing
+        m.fswW[s] += ((m.fmode[s] === 1 ? 1 : 0) - m.fswW[s]) * (m.fmode[s] === 1 ? kSwingIn : kFast); // eased both ways: no step at toe-off
+        if (m.fswW[s] < 1e-7) m.fswW[s] = 0;
+        const swW = m.fswW[s] * gaitW;
+        if (swW > 1e-4) {
+          const hx = P.hip[s * 3];
+          const hy = P.hip[s * 3 + 1];
+          const hz = P.hip[s * 3 + 2];
+          const rx = ax - hx;
+          const ry = ay - hy;
+          const rz = az - hz;
+          const d = Math.hypot(rx, ry, rz);
+          const rSw = LEG_REACH - (0.07 + 0.05 * run) * Math.sin(Math.PI * m.fsw[s]);
+          if (d > rSw && d > 1e-5) {
+            const sc = lerp(1, rSw / d, swW);
+            ax = hx + rx * sc;
+            ay = hy + ry * sc;
+            az = hz + rz * sc;
+          }
+        }
+        // toes drop while the foot is in the air (heel kick); trailing stance rolls over the toe; pivot step rolls toe; kneeling foot rests on its toes
+        let tp = Math.max(clamp(m.fty[s] * 3.2, 0, 1.0), aRoll);
         if (m.fmode[s] === 2) tp = Math.max(tp, 0.35 * Math.sin(Math.PI * m.fs0[s]));
         let kx = cr;
         let ky = 0.3;
@@ -3618,7 +4108,7 @@ export function createOperators(o) {
   }
 
   return {
-    beginFrame, update, recordDowned, clearDowned, reconcileDowned, muzzleOf, dispose,
+    beginFrame, update, recordDowned, clearDowned, reconcileDowned, muzzleOf, getCorpseInfo, dispose,
     dropWeaponGeoms, dropWeaponMat,
   };
 }

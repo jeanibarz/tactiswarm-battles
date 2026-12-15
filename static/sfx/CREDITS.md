@@ -19,6 +19,7 @@ Machine-readable provenance: `sources.json`. To add or replace a sound, see
 | `dmr_2.mp3` † | [Sniper Shot](https://freesound.org/people/LeMudCrab/sounds/163460/) | LeMudCrab | CC0 |
 | `dmr_3.mp3` † | [Centerfire Rifle Gun Shot 02.wav](https://freesound.org/people/LilMati/sounds/483536/) | LilMati | CC0 |
 | `door_breach.mp3` | [Breaking through a wooden door.wav](https://freesound.org/people/ethanchase7744/sounds/441665/) | ethanchase7744 | CC0 |
+| `dry_click.mp3` † | [handgun-dryfire.wav](https://freesound.org/people/davdud101/sounds/119168/) | davdud101 | CC0 |
 | `explosion.mp3` | [Explosion](https://freesound.org/people/FlashTrauma/sounds/398283/) | FlashTrauma | CC0 |
 | `flashbang.mp3` | [Flashbang](https://freesound.org/people/modusmogulus/sounds/737326/) | modusmogulus | CC0 |
 | `footstep_concrete_1.mp3` † | [ConcreteFootsteps.wav](https://freesound.org/people/JamGrif/sounds/554380/) | JamGrif | CC0 |
@@ -33,7 +34,11 @@ Machine-readable provenance: `sources.json`. To add or replace a sound, see
 | `grenade_pin.mp3` † | [Tire gauge pin ringing and clicks](https://freesound.org/people/AnthonyChan0/sounds/209645/) | AnthonyChan0 | CC0 |
 | `heal.mp3` | [Tape Bandages Rip](https://freesound.org/people/SecureSubset/sounds/800275/) | SecureSubset | CC0 |
 | `helmet_dink.mp3` | [Helmet clash](https://freesound.org/s/813397/) | Luisa_Sanchez | CC0 |
+| `knife_hit.mp3` † | [Knife Stab Pull.wav](https://freesound.org/people/neilsher/sounds/411742/) | neilsher | CC0 |
 | `ping.mp3` | [Walkie Talkie - Roger Beep](https://freesound.org/people/bruce965/sounds/321906/) | bruce965 | CC0 |
+| `pistol.mp3` † | [Gunshot.wav](https://freesound.org/people/Cloud-10/sounds/632821/) | Cloud-10 | CC0 |
+| `pistol_2.mp3` † | [Small pistol gunshot indoors](https://freesound.org/people/acidsnowflake/sounds/402789/) | acidsnowflake | CC0 |
+| `pistol_3.mp3` † | [Reddit Gunshot](https://freesound.org/people/qubodup/sounds/826162/) | qubodup | CC0 |
 | `reload.mp3` | [AK-47 Assault Rifle being unloaded and reloaded](https://freesound.org/people/ser%C3%B8ut%C5%8Dnin--depriv%C9%99d/sounds/674742/) | serøutōnin--deprivəd | CC0 |
 | `ricochet.mp3` | [Ricochet 2.wav](https://freesound.org/s/392975/) | morganpurkis | CC0 |
 | `room_tone.mp3` † | [JM_AMB_Room Tone 01_MONO](https://freesound.org/people/Julien_Matthey/sounds/837886/) | Julien_Matthey | CC0 |
@@ -49,6 +54,7 @@ Machine-readable provenance: `sources.json`. To add or replace a sound, see
 | `shotgun_shell.mp3` † | [Shotgun tube loading](https://freesound.org/people/ManniHW/sounds/884979/) | ManniHW | CC0 |
 | `smoke_grenade.mp3` | [Dropping a smoke bomb on the ground](https://freesound.org/people/pfranzen/sounds/583262/) | pfranzen | CC-BY-4.0 |
 | `wall_impact.mp3` | [Stone Impact Rubble Debris 14](https://freesound.org/people/Sheyvan/sounds/569510/) | Sheyvan | CC0 |
+| `weapon_draw.mp3` † | [Rifle_Equip1](https://freesound.org/people/BaggoNotes/sounds/784753/) | BaggoNotes | CC0 |
 | `wood_impact.mp3` | [Hit Wood](https://freesound.org/people/Abacagi/sounds/494476/) | Abacagi | CC0 |
 
 CC0 recordings need no credit; they are listed for provenance.

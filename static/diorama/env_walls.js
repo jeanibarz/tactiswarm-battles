@@ -9,16 +9,21 @@
  * corners). Nothing here runs per frame.
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE } from './common.js?v=13';
+import { PALETTE, SUN_DIR } from './common.js?v=21';
 import {
   TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR, WALL_H, valueNoiseCanvas, speckleCanvas,
-} from './env_bake.js?v=13';
+} from './env_bake.js?v=21';
 
 const CHAMFER = 0.09;
 const PARAPET = 0.24; // parapet width on roofed blocks
 const ROOF_DROP = 0.2; // roof slab sits this far below the parapet top
 const SIDE_UV = 1 / 3.2; // board-formed texture spans 3.2 m x 1.6 m
 const TOP_UV = 1 / 2.56;
+
+export const HERO_MAX_RISE = 0.65;
+export const HERO_NORTH_INSET = 0.70;
+const HERO_MIN_SPAN = 3;
+const HERO_MAX_SPAN = 7;
 
 /** Collects quads/triangles with position, normal, uv and colour; no indices. */
 export class GeoBuilder {
@@ -103,13 +108,139 @@ export function doorIsHorizontal(tiles, w, h, tx, ty) {
 }
 
 /**
+ * Pure deterministic selection of multi-tile rooftop hero assembly rectangles.
+ *
+ * For each 4-connected component of roofed block tiles (`block[i] === 1`,
+ * uniform `wallH`), skips any component touching the map's outer border ring,
+ * finds the largest axis-aligned rectangle of tiles contained inside the
+ * component with both sides >= 3, clamps it centered to at most 7x7, and
+ * assigns a deterministic archetype kind (0 = sawtooth skylight monitor,
+ * 1 = mechanical penthouse + twin chillers + continuous duct spine).
+ *
+ * Returns `{ rects: [{ x0, y0, x1, y1, kind }], claimed: Uint8Array(w * h) }`
+ * in tile coordinates with x1/y1 exclusive.
+ */
+export function findHeroRoofRects(field) {
+  const { w, h, wallH, block } = field;
+  const n = w * h;
+  const claimed = new Uint8Array(n);
+  const rects = [];
+  if (!block || !wallH || w <= 0 || h <= 0) return { rects, claimed };
+
+  const visited = new Uint8Array(n);
+  const compMask = new Uint8Array(n);
+  const hist = new Int32Array(w);
+  const stack = [];
+  const cells = [];
+
+  for (let sy = 0; sy < h; sy++) {
+    for (let sx = 0; sx < w; sx++) {
+      const sIdx = sy * w + sx;
+      if (block[sIdx] !== 1 || wallH[sIdx] <= 0 || visited[sIdx]) continue;
+      const baseH = wallH[sIdx];
+      let touchesBorder = false;
+      let minX = sx, maxX = sx, minY = sy, maxY = sy;
+      cells.length = 0;
+      stack.length = 0;
+      visited[sIdx] = 1;
+      stack.push(sIdx);
+      while (stack.length > 0) {
+        const cur = stack.pop();
+        const cx = cur % w;
+        const cy = (cur / w) | 0;
+        cells.push(cur);
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+        if (cx === 0 || cy === 0 || cx === w - 1 || cy === h - 1) touchesBorder = true;
+        for (let d = 0; d < 4; d++) {
+          const nx = cx + DX[d];
+          const ny = cy + DZ[d];
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const nIdx = ny * w + nx;
+          if (visited[nIdx] || block[nIdx] !== 1) continue;
+          if (Math.abs(wallH[nIdx] - baseH) > 1e-3) continue;
+          visited[nIdx] = 1;
+          stack.push(nIdx);
+        }
+      }
+      if (touchesBorder) continue;
+      if (maxX - minX + 1 < HERO_MIN_SPAN || maxY - minY + 1 < HERO_MIN_SPAN) continue;
+
+      for (let i = 0; i < cells.length; i++) compMask[cells[i]] = 1;
+      for (let x = minX; x <= maxX; x++) hist[x] = 0;
+
+      let best = null;
+      for (let ry = minY; ry <= maxY; ry++) {
+        const rowOff = ry * w;
+        for (let rx = minX; rx <= maxX; rx++) {
+          hist[rx] = compMask[rowOff + rx] ? hist[rx] + 1 : 0;
+        }
+        for (let rx = minX; rx <= maxX; rx++) {
+          if (hist[rx] < HERO_MIN_SPAN) continue;
+          let minH = hist[rx];
+          for (let rx2 = rx; rx2 <= maxX && hist[rx2] >= HERO_MIN_SPAN; rx2++) {
+            if (hist[rx2] < minH) minH = hist[rx2];
+            const rw = rx2 - rx + 1;
+            if (rw < HERO_MIN_SPAN) continue;
+            const rh = minH;
+            const area = rw * rh;
+            const y0 = ry - rh + 1;
+            const minSide = rw < rh ? rw : rh;
+            if (
+              !best ||
+              area > best.area ||
+              (area === best.area && (
+                minSide > best.minSide ||
+                (minSide === best.minSide && (y0 < best.y0 || (y0 === best.y0 && rx < best.x0)))
+              ))
+            ) {
+              best = { x0: rx, y0, x1: rx2 + 1, y1: ry + 1, area, minSide };
+            }
+          }
+        }
+      }
+
+      for (let i = 0; i < cells.length; i++) compMask[cells[i]] = 0;
+      if (!best) continue;
+
+      let { x0, y0, x1, y1 } = best;
+      if (x1 - x0 > HERO_MAX_SPAN) {
+        const trimX = (x1 - x0) - HERO_MAX_SPAN;
+        x0 += trimX >> 1;
+        x1 = x0 + HERO_MAX_SPAN;
+      }
+      if (y1 - y0 > HERO_MAX_SPAN) {
+        const trimY = (y1 - y0) - HERO_MAX_SPAN;
+        y0 += trimY >> 1;
+        y1 = y0 + HERO_MAX_SPAN;
+      }
+
+      const kindHash = ((Math.imul(x0, 73856093) ^ Math.imul(y0, 19349663)) >>> 1) & 1;
+      const kind = kindHash;
+      rects.push({ x0, y0, x1, y1, kind });
+      for (let ry = y0; ry < y1; ry++) {
+        const rowOff = ry * w;
+        for (let rx = x0; rx < x1; rx++) claimed[rowOff + rx] = 1;
+      }
+    }
+  }
+
+  return { rects, claimed };
+}
+
+/**
  * Builds the merged wall geometry for a map.
- * Returns { sides, tops } BufferGeometries (either may be empty).
+ * Returns { sides, tops, heroStats } BufferGeometries & hero metadata.
  */
 export function buildWallGeometry(field) {
   const { w, h, tiles, wallH, block } = field;
   const sides = new GeoBuilder(SIDE_UV, 1 / 1.6);
   const tops = new GeoBuilder(TOP_UV);
+  const heroEnabled = field.heroRoofs !== false;
+  const heroPlan = heroEnabled ? findHeroRoofRects(field) : { rects: [], claimed: null };
+  const heroClaimed = heroPlan.claimed;
 
   // Squint test: caps must sit well below operators and sites in value, and the
   // faces the camera sees must not sink to black. Scaled here rather than in the
@@ -508,6 +639,8 @@ export function buildWallGeometry(field) {
       }
       // Rooftop mechanical curb / HVAC housing on interior cells of larger 2x2+ blocks
       // (inset strictly inside PARAPET on exposed sides so it never clips a parapet wall).
+      // Tiles claimed by a multi-tile hero rooftop assembly skip the legacy per-tile scatter.
+      if (!heroClaimed || !heroClaimed[ty * w + tx]) {
       const hashTile = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
       if (bN && bS && (bE || bW) && (hashTile % 5 === 0)) {
         const mh = 0.22 + (hashTile % 3) * 0.04;
@@ -717,6 +850,7 @@ export function buildWallGeometry(field) {
           }
         }
       }
+      }
       // Outer roof corner parapet junction boxes & slim comms dipole masts (sparse).
       if ((tx + ty) % 3 === 0) {
         const cornerDefs = [
@@ -848,7 +982,425 @@ export function buildWallGeometry(field) {
     }
   }
 
-  return { sides: sides.build(), tops: tops.build() };
+  // ---- Multi-tile rooftop hero assemblies (emitted into `tops`: +0 DC, +0 shaders).
+  // Uses the shared SUN_DIR from common.js (same "One sun" vector used by env_bake.js).
+  const clampHero = (col) => clampLinear(col, 0.58);
+  const cHeroShadow = clampHero(cRoof.clone().multiplyScalar(0.36));
+  const cHeroGlass = clampHero(new THREE.Color(0x181c22));
+  const cHeroGlassHi = clampHero(new THREE.Color(0x232931));
+  const cHeroMullion = clampHero(new THREE.Color(0xa6aeb8));
+  const cHeroMullionSide = clampHero(cFrameTop.clone());
+  const cHeroPentTop = clampHero(new THREE.Color(0x5b626c));
+  const cHeroPentCoping = clampHero(new THREE.Color(0x646b75));
+  const cHeroPentSide = clampHero(new THREE.Color(0x4f555e));
+  const cHeroHatchFrame = clampHero(new THREE.Color(0x747b85));
+  const cHeroChillerTop = clampHero(new THREE.Color(0x5e656f));
+  const cHeroCollarTop = clampHero(new THREE.Color(0x767e88));
+  const cHeroCollarSide = clampHero(new THREE.Color(0x585f69));
+  const cHeroHubTop = clampHero(new THREE.Color(0x707782));
+  const emitRectFrame = (ox0, oz0, ox1, oz1, ix0, iz0, ix1, iz1, yb, yt, colTop, colOuter, colInner, ao = 0.72) => {
+    const oLo = colOuter.clone().multiplyScalar(ao);
+    const iLo = colInner.clone().multiplyScalar(ao * 0.85);
+    tops.quad([ox0, yt, oz0], [ox1, yt, oz0], [ox1, yt, iz0], [ox0, yt, iz0], colTop, colTop, colTop, colTop, up);
+    tops.quad([ox0, yt, iz1], [ox1, yt, iz1], [ox1, yt, oz1], [ox0, yt, oz1], colTop, colTop, colTop, colTop, up);
+    tops.quad([ox0, yt, iz0], [ix0, yt, iz0], [ix0, yt, iz1], [ox0, yt, iz1], colTop, colTop, colTop, colTop, up);
+    tops.quad([ix1, yt, iz0], [ox1, yt, iz0], [ox1, yt, iz1], [ix1, yt, iz1], colTop, colTop, colTop, colTop, up);
+    tops.quad([ox0, yb, oz1], [ox1, yb, oz1], [ox1, yt, oz1], [ox0, yt, oz1], oLo, oLo, colOuter, colOuter, [0, 0, 1]);
+    tops.quad([ox1, yb, oz0], [ox0, yb, oz0], [ox0, yt, oz0], [ox1, yt, oz0], oLo, oLo, colOuter, colOuter, [0, 0, -1]);
+    tops.quad([ox1, yb, oz0], [ox1, yb, oz1], [ox1, yt, oz1], [ox1, yt, oz0], oLo, oLo, colOuter, colOuter, [1, 0, 0]);
+    tops.quad([ox0, yb, oz0], [ox0, yb, oz1], [ox0, yt, oz1], [ox0, yt, oz0], oLo, oLo, colOuter, colOuter, [-1, 0, 0]);
+    tops.quad([ix0, yb, iz0], [ix1, yb, iz0], [ix1, yt, iz0], [ix0, yt, iz0], iLo, iLo, colInner, colInner, [0, 0, 1]);
+    tops.quad([ix0, yb, iz1], [ix1, yb, iz1], [ix1, yt, iz1], [ix0, yt, iz1], iLo, iLo, colInner, colInner, [0, 0, -1]);
+    tops.quad([ix0, yb, iz0], [ix0, yb, iz1], [ix0, yt, iz1], [ix0, yt, iz0], iLo, iLo, colInner, colInner, [1, 0, 0]);
+    tops.quad([ix1, yb, iz0], [ix1, yb, iz1], [ix1, yt, iz1], [ix1, yt, iz0], iLo, iLo, colInner, colInner, [-1, 0, 0]);
+  };
+  const sunCastX = -SUN_DIR.x / SUN_DIR.y;
+  const sunCastZ = -SUN_DIR.z / SUN_DIR.y;
+  const heroAssemblies = [];
+
+  for (let ri = 0; ri < heroPlan.rects.length; ri++) {
+    const rect = heroPlan.rects[ri];
+    const { x0, y0, x1, y1, kind } = rect;
+    const H = wallH[y0 * w + x0];
+    const yTop = H;
+    const yRoof = yTop - ROOF_DROP;
+    const rw = x1 - x0;
+    const rh = y1 - y0;
+    const alongX = rw >= rh;
+
+    // Parapet-free roof deck bounds (strictly inside PARAPET on every outer edge).
+    const deckX0 = x0 + PARAPET + 0.02;
+    const deckX1 = x1 - PARAPET - 0.02;
+    const deckZ0 = y0 + PARAPET + 0.02;
+    const deckZ1 = y1 - PARAPET - 0.02;
+
+    // Raised assembly footprint: respects HERO_NORTH_INSET on north edge and stays
+    // cleanly clear of parapets on east, south and west edges.
+    const ax0 = x0 + PARAPET + 0.14;
+    const ax1 = x1 - PARAPET - 0.14;
+    const az0 = y0 + HERO_NORTH_INSET + 0.02;
+    const az1 = y1 - PARAPET - 0.14;
+
+    const startVertex = tops.p.length / 3;
+    const glassRanges = [];
+    const mullionRanges = [];
+    let chillers = 0;
+    let fanWells = 0;
+    let fanWellVerts = 0;
+    let penthouseTopY = null;
+    let penthouseCopingY = null;
+
+    // 1. Flat dark shadow apron on the roof deck (yRoof + 0.004), shifted away from
+    //    SUN_DIR and clipped strictly inside the parapet-free deck of this rect.
+    const apronRise = kind === 0 ? 0.56 : 0.50;
+    const offX = sunCastX * apronRise;
+    const offZ = sunCastZ * apronRise;
+    const sx0 = Math.max(deckX0, Math.min(deckX1, ax0 + offX * 0.22));
+    const sx1 = Math.max(deckX0, Math.min(deckX1, ax1 + offX));
+    const sz0 = Math.max(deckZ0, Math.min(deckZ1, az0 + offZ * 0.22));
+    const sz1 = Math.max(deckZ0, Math.min(deckZ1, az1 + offZ));
+    const apronStartVertex = tops.p.length / 3;
+    if (sx1 > sx0 + 1e-3 && sz1 > sz0 + 1e-3) {
+      const yApron = yRoof + 0.004;
+      tops.quad(
+        [sx0, yApron, sz0], [sx1, yApron, sz0], [sx1, yApron, sz1], [sx0, yApron, sz1],
+        cHeroShadow, cHeroShadow, cHeroShadow, cHeroShadow, up,
+      );
+    }
+    const apronEndVertex = tops.p.length / 3;
+
+    // Orientation helpers mapping (long-axis l, short-axis s) -> world (x, z).
+    const L0 = alongX ? ax0 : az0;
+    const L1 = alongX ? ax1 : az1;
+    const S0 = alongX ? az0 : ax0;
+    const S1 = alongX ? az1 : ax1;
+    const longSpan = L1 - L0;
+    const shortSpan = S1 - S0;
+    const Sm = (S0 + S1) * 0.5;
+    const ptLS = (l, y, s) => (alongX ? [l, y, s] : [s, y, l]);
+    const dirLS = (dl, dy, ds) => (alongX ? [dl, dy, ds] : [ds, dy, dl]);
+    const boxLS = (l0, l1, s0, s1, yb, yt, colTop, colSide, ao = 0.65) => {
+      if (alongX) tops.box(l0, yb, s0, l1, yt, s1, colTop, colSide, ao);
+      else tops.box(s0, yb, l0, s1, yt, l1, colTop, colSide, ao);
+    };
+
+    if (kind === 0) {
+      // Archetype 0: Sawtooth skylight monitor (parallel raised glazed bays with
+      // bright galvanized mullions over dark glass, long axis along the rect's long side).
+      const yCurb = yRoof + 0.12;
+      const yPeak = yRoof + 0.56;
+      const yRidgeTop = yPeak + 0.04; // yRoof + 0.60 <= yRoof + HERO_MAX_RISE
+      tops.box(ax0, yRoof, az0, ax1, yCurb, az1, cRoofAo, cHvacWell, 0.65);
+
+      const bL0 = L0 + 0.06;
+      const bL1 = L1 - 0.06;
+      const bS0 = S0 + 0.06;
+      const bS1 = S1 - 0.06;
+      const innerL = bL1 - bL0;
+      const innerS = bS1 - bS0;
+      const nBays = Math.max(2, Math.min(3, Math.floor(innerS / 0.95)));
+      const gapS = 0.04;
+      const bayW = (innerS - gapS * (nBays - 1)) / nBays;
+      const nMullions = Math.max(3, Math.min(5, Math.round(innerL / 1.35) + 1));
+
+      for (let b = 0; b < nBays; b++) {
+        const s0 = bS0 + b * (bayW + gapS);
+        const s1 = s0 + bayW;
+        const sPeak = s0 + bayW * 0.34;
+
+        // Opaque galvanized back slope (faces NW sun).
+        tops.quad(
+          ptLS(bL0, yCurb, s0), ptLS(bL1, yCurb, s0),
+          ptLS(bL1, yPeak, sPeak), ptLS(bL0, yPeak, sPeak),
+          cCap, cCap, cFrameTop, cFrameTop, dirLS(0, 1, -1),
+        );
+
+        // Wide dark skylight glass slope (faces SE / camera).
+        const gStart = tops.p.length / 3;
+        tops.quad(
+          ptLS(bL0, yPeak, sPeak), ptLS(bL1, yPeak, sPeak),
+          ptLS(bL1, yCurb, s1), ptLS(bL0, yCurb, s1),
+          cHeroGlassHi, cHeroGlassHi, cHeroGlass, cHeroGlass, dirLS(0, 1, 1),
+        );
+        glassRanges.push([gStart, tops.p.length / 3]);
+
+        // Triangular gable end-walls closing both ends of the sawtooth bay.
+        tops.tri(ptLS(bL0, yCurb, s0), ptLS(bL0, yCurb, s1), ptLS(bL0, yPeak, sPeak), cFrame, cFrame, cFrame, dirLS(-1, 0, 0));
+        tops.tri(ptLS(bL1, yCurb, s0), ptLS(bL1, yCurb, s1), ptLS(bL1, yPeak, sPeak), cFrame, cFrame, cFrame, dirLS(1, 0, 0));
+
+        // Bright ridge flashing cap along the crest.
+        const mRidgeStart = tops.p.length / 3;
+        boxLS(bL0, bL1, sPeak - 0.032, sPeak + 0.032, yPeak - 0.005, yRidgeTop, cHeroMullion, cHeroMullionSide, 0.85);
+        mullionRanges.push([mRidgeStart, tops.p.length / 3]);
+
+        // Bright raised transverse mullion ribs across the dark glazed slope.
+        const dsSlope = s1 - sPeak;
+        const dySlope = yPeak - yCurb;
+        const slopeLen = Math.hypot(dsSlope, dySlope) || 1;
+        const nY = dsSlope / slopeLen;
+        const nS = dySlope / slopeLen;
+        const hM = 0.032;
+        const hwM = 0.038;
+        const mSpan0 = bL0 + hwM;
+        const mSpan1 = bL1 - hwM;
+        const mStart = tops.p.length / 3;
+        for (let m = 0; m < nMullions; m++) {
+          const t = nMullions > 1 ? m / (nMullions - 1) : 0.5;
+          const ml = mSpan0 + t * (mSpan1 - mSpan0);
+          const ml0 = ml - hwM;
+          const ml1 = ml + hwM;
+          const pTop0 = ptLS(ml0, yPeak + nY * hM, sPeak + nS * hM);
+          const pTop1 = ptLS(ml1, yPeak + nY * hM, sPeak + nS * hM);
+          const pBot1 = ptLS(ml1, yCurb + nY * hM, s1 + nS * hM);
+          const pBot0 = ptLS(ml0, yCurb + nY * hM, s1 + nS * hM);
+          const qTop0 = ptLS(ml0, yPeak, sPeak);
+          const qTop1 = ptLS(ml1, yPeak, sPeak);
+          const qBot1 = ptLS(ml1, yCurb, s1);
+          const qBot0 = ptLS(ml0, yCurb, s1);
+          tops.quad(pTop0, pTop1, pBot1, pBot0, cHeroMullion, cHeroMullion, cHeroMullion, cHeroMullion, dirLS(0, nY, nS));
+          tops.quad(qTop0, pTop0, pBot0, qBot0, cHeroMullionSide, cHeroMullionSide, cHeroMullionSide, cHeroMullionSide, dirLS(-1, 0, 0));
+          tops.quad(pTop1, qTop1, qBot1, pBot1, cHeroMullionSide, cHeroMullionSide, cHeroMullionSide, cHeroMullionSide, dirLS(1, 0, 0));
+        }
+        mullionRanges.push([mStart, tops.p.length / 3]);
+      }
+    } else {
+      // Archetype 1: Mechanical penthouse (mid-grey roof deck, raised perimeter coping,
+      // recessed dark access hatch with lighter frame, south-wall 4-slat louvre band)
+      // + twin solid-top chillers with 2 octagonal fan wells each + continuous duct spine.
+      const pentLen = Math.min(2.35, longSpan * 0.42);
+      const pentHalfW = Math.min(1.35, shortSpan * 0.43);
+      const pL0 = L0;
+      const pL1 = L0 + pentLen;
+      const pS0 = Sm - pentHalfW;
+      const pS1 = Sm + pentHalfW;
+      const dHalfW = Math.min(0.17, shortSpan * 0.11);
+
+      const yPCurb = yRoof + 0.07;
+      const yPDeck = yRoof + 0.50;
+      const yPCoping = yRoof + 0.57; // <= yRoof + HERO_MAX_RISE
+      penthouseTopY = yPDeck;
+      penthouseCopingY = yPCoping;
+
+      // Base curb + main penthouse body (world-space X/Z for south-facing wall & roof detail).
+      boxLS(pL0, pL1, pS0, pS1, yRoof, yPCurb, cRoofAo, cHvacWell, 0.65);
+      const px0 = (alongX ? pL0 : pS0) + 0.06;
+      const px1 = (alongX ? pL1 : pS1) - 0.06;
+      const pz0 = (alongX ? pS0 : pL0) + 0.06;
+      const pz1 = (alongX ? pS1 : pL1) - 0.06;
+      const pw = px1 - px0;
+      const pd = pz1 - pz0;
+      tops.box(px0, yPCurb, pz0, px1, yPDeck, pz1, cHeroPentTop, cHeroPentSide, 0.62);
+
+      // Raised perimeter coping lip framing the recessed mid-grey penthouse roof deck.
+      const lipW = Math.min(0.12, Math.min(pw, pd) * 0.12);
+      emitRectFrame(
+        px0, pz0, px1, pz1,
+        px0 + lipW, pz0 + lipW, px1 - lipW, pz1 - lipW,
+        yPDeck, yPCoping, cHeroPentCoping, cHeroPentSide, cFrame, 0.72,
+      );
+
+      // One recessed dark access hatch with a lighter raised curb frame on the penthouse deck.
+      const inW = pw - 2 * lipW;
+      const inD = pd - 2 * lipW;
+      const hW = Math.min(0.76, inW * 0.52);
+      const hD = Math.min(0.68, inD * 0.48);
+      const hcx = (px0 + px1) * 0.5 - Math.min(0.14, Math.max(0, (inW - hW) * 0.18));
+      const hcz = (pz0 + pz1) * 0.5 - Math.min(0.12, Math.max(0, (inD - hD) * 0.16));
+      const hx0 = hcx - hW * 0.5;
+      const hx1 = hcx + hW * 0.5;
+      const hz0 = hcz - hD * 0.5;
+      const hz1 = hcz + hD * 0.5;
+      const hfW = Math.min(0.085, Math.min(hW, hD) * 0.17);
+      const yHatchTop = yPDeck + 0.048;
+      emitRectFrame(
+        hx0, hz0, hx1, hz1,
+        hx0 + hfW, hz0 + hfW, hx1 - hfW, hz1 - hfW,
+        yPDeck, yHatchTop, cHeroHatchFrame, cHeroPentSide, cHvacWell, 0.70,
+      );
+      const yHatchWell = yPDeck + 0.005;
+      tops.quad(
+        [hx0 + hfW, yHatchWell, hz0 + hfW], [hx1 - hfW, yHatchWell, hz0 + hfW],
+        [hx1 - hfW, yHatchWell, hz1 - hfW], [hx0 + hfW, yHatchWell, hz1 - hfW],
+        cHvacPit, cHvacPit, cHvacPit, cHvacPit, up,
+      );
+
+      // South-facing wall (+Z, seen by the camera) louvre band: dark plenum backing,
+      // projecting steel drip hood, and 4 dark horizontal louver slats.
+      let vX0 = px0 + pw * 0.16;
+      let vX1 = px1 - pw * 0.16;
+      if (!alongX) {
+        // Duct spine exits centered at x = Sm on the south wall; place louvre cleanly on the west flank.
+        vX0 = px0 + 0.10;
+        vX1 = Math.max(vX0 + 0.24, Sm - dHalfW - 0.08);
+      }
+      const yV0 = yPCurb + 0.07;
+      const yV1 = yPDeck - 0.07;
+      const zBack = pz1 + 0.004;
+      const zSlat = pz1 + 0.028;
+      const zHood = pz1 + 0.044;
+      const yHoodTop = yV1 + 0.032;
+      tops.quad(
+        [vX0, yV0, zBack], [vX1, yV0, zBack],
+        [vX1, yV1, zBack], [vX0, yV1, zBack],
+        cHvacPit, cHvacPit, cHvacPit, cHvacPit, [0, 0, 1],
+      );
+      // Drip hood (top, front, west/east ends; buried back face omitted).
+      const hxL = vX0 - 0.025;
+      const hxR = vX1 + 0.025;
+      tops.quad([hxL, yHoodTop, pz1], [hxR, yHoodTop, pz1], [hxR, yHoodTop, zHood], [hxL, yHoodTop, zHood],
+        cHeroPentCoping, cHeroPentCoping, cHeroPentCoping, cHeroPentCoping, up);
+      tops.quad([hxL, yV1, zHood], [hxR, yV1, zHood], [hxR, yHoodTop, zHood], [hxL, yHoodTop, zHood],
+        cHeroPentSide, cHeroPentSide, cHeroPentSide, cHeroPentSide, [0, 0, 1]);
+      tops.quad([hxL, yV1, pz1], [hxL, yV1, zHood], [hxL, yHoodTop, zHood], [hxL, yHoodTop, pz1],
+        cHeroPentSide, cHeroPentSide, cHeroPentSide, cHeroPentSide, [-1, 0, 0]);
+      tops.quad([hxR, yV1, pz1], [hxR, yV1, zHood], [hxR, yHoodTop, zHood], [hxR, yHoodTop, pz1],
+        cHeroPentSide, cHeroPentSide, cHeroPentSide, cHeroPentSide, [1, 0, 0]);
+      const nSlats = 4;
+      const slotH = (yV1 - yV0) / nSlats;
+      const slX0 = vX0 + 0.015;
+      const slX1 = vX1 - 0.015;
+      for (let k = 0; k < nSlats; k++) {
+        const sy0 = yV0 + k * slotH + slotH * 0.24;
+        const sy1 = sy0 + slotH * 0.44;
+        tops.quad([slX0, sy0, zSlat], [slX1, sy0, zSlat], [slX1, sy1, zSlat], [slX0, sy1, zSlat],
+          cHvacWell, cHvacWell, cHeroPentSide, cHeroPentSide, [0, 0, 1]);
+        tops.quad([slX0, sy1, zBack], [slX1, sy1, zBack], [slX1, sy1, zSlat], [slX0, sy1, zSlat],
+          cFrame, cFrame, cFrame, cFrame, up);
+      }
+
+      // Twin solid-top chiller units on the far end of the rect, each with 2 octagonal fan wells.
+      const chLen = Math.min(1.65, longSpan * 0.34);
+      const chGap = Math.min(0.24, shortSpan * 0.12);
+      const chW = Math.min(1.05, (shortSpan - chGap - 0.12) * 0.5);
+      const cL0 = L1 - chLen;
+      const cL1 = L1 - 0.05;
+      const chBodyLen = cL1 - cL0;
+      const cPadS0 = Sm - chGap * 0.5 - chW - 0.05;
+      const cPadS1 = Sm + chGap * 0.5 + chW + 0.05;
+      const yCCurb = yRoof + 0.05;
+      const yCBody = yRoof + 0.36;
+      const yCollar = yCBody + 0.040;
+      const yPit = yCBody + 0.004;
+      const yHub = yCBody + 0.046;
+      boxLS(cL0 - 0.05, L1, cPadS0, cPadS1, yRoof, yCCurb, cRoofAo, cHvacWell, 0.65);
+
+      const chAlongL = chBodyLen >= chW;
+      const chLong = chAlongL ? chBodyLen : chW;
+      const chShort = chAlongL ? chW : chBodyLen;
+      const rOuter = Math.min(chShort * 0.39, chLong * 0.215);
+      const rInner = rOuter * 0.74;
+      const rHub = rInner * 0.30;
+      const segs = 8;
+      const aOff = Math.PI / segs;
+
+      for (let side = -1; side <= 1; side += 2) {
+        chillers++;
+        const cs0 = side < 0 ? Sm - chGap * 0.5 - chW : Sm + chGap * 0.5;
+        const cs1 = cs0 + chW;
+        boxLS(cL0, cL1, cs0, cs1, yCCurb, yCBody, cHeroChillerTop, cFrame, 0.62);
+        // Twin dark circular (octagonal) fan wells: lighter raised collar, dark recessed pit, center hub.
+        for (let fi = 0; fi < 2; fi++) {
+          const frac = fi === 0 ? 0.27 : 0.73;
+          const fl = chAlongL ? cL0 + chBodyLen * frac : (cL0 + cL1) * 0.5;
+          const fs = chAlongL ? (cs0 + cs1) * 0.5 : cs0 + chW * frac;
+          const [fcx, , fcz] = ptLS(fl, 0, fs);
+          const fwStart = tops.p.length / 3;
+          for (let k = 0; k < segs; k++) {
+            const a0 = aOff + (k * Math.PI * 2) / segs;
+            const a1 = aOff + ((k + 1) * Math.PI * 2) / segs;
+            const am = (a0 + a1) * 0.5;
+            const c0 = Math.cos(a0), s0 = Math.sin(a0);
+            const c1 = Math.cos(a1), s1 = Math.sin(a1);
+            const cm = Math.cos(am), sm = Math.sin(am);
+            const ox0 = fcx + c0 * rOuter, oz0 = fcz + s0 * rOuter;
+            const ox1 = fcx + c1 * rOuter, oz1 = fcz + s1 * rOuter;
+            const ix0 = fcx + c0 * rInner, iz0 = fcz + s0 * rInner;
+            const ix1 = fcx + c1 * rInner, iz1 = fcz + s1 * rInner;
+            const ux0 = fcx + c0 * rHub, uz0 = fcz + s0 * rHub;
+            const ux1 = fcx + c1 * rHub, uz1 = fcz + s1 * rHub;
+            // Raised lighter octagonal collar ring.
+            tops.quad(
+              [ox0, yCBody, oz0], [ox1, yCBody, oz1], [ix1, yCollar, iz1], [ix0, yCollar, iz0],
+              cHeroCollarSide, cHeroCollarSide, cHeroCollarTop, cHeroCollarTop, [cm * 0.45, 0.89, sm * 0.45],
+            );
+            // Recessed dark fan pit well connecting collar crest cleanly down to hub base.
+            tops.quad(
+              [ix0, yCollar, iz0], [ix1, yCollar, iz1], [ux1, yPit, uz1], [ux0, yPit, uz0],
+              cHvacWell, cHvacWell, cHvacPit, cHvacPit, [-cm * 0.25, 0.97, -sm * 0.25],
+            );
+            // Octagonal center motor hub.
+            tops.tri(
+              [fcx, yHub, fcz], [ux0, yPit, uz0], [ux1, yPit, uz1],
+              cHeroHubTop, cFrame, cFrame, [cm * 0.55, 0.83, sm * 0.55],
+            );
+          }
+          fanWells++;
+          fanWellVerts += (tops.p.length / 3) - fwStart;
+        }
+      }
+
+      // Continuous galvanized duct spine joining the penthouse directly to both twin chillers.
+      // Buried L-end caps are omitted since both ends seat inside the penthouse & manifold.
+      const dL0 = pL1 - 0.08;
+      const dL1 = cL0 + 0.04;
+      const yDBot = yRoof + 0.16;
+      const yDTop = yRoof + 0.33;
+      const cDuctLo = cDuctSide.clone().multiplyScalar(0.72);
+      tops.quad(
+        ptLS(dL0, yDTop, Sm - dHalfW), ptLS(dL1, yDTop, Sm - dHalfW),
+        ptLS(dL1, yDTop, Sm + dHalfW), ptLS(dL0, yDTop, Sm + dHalfW),
+        cDuctTop, cDuctTop, cDuctTop, cDuctTop, up,
+      );
+      tops.quad(
+        ptLS(dL0, yDBot, Sm + dHalfW), ptLS(dL1, yDBot, Sm + dHalfW),
+        ptLS(dL1, yDTop, Sm + dHalfW), ptLS(dL0, yDTop, Sm + dHalfW),
+        cDuctLo, cDuctLo, cDuctSide, cDuctSide, dirLS(0, 0, 1),
+      );
+      tops.quad(
+        ptLS(dL0, yDBot, Sm - dHalfW), ptLS(dL1, yDBot, Sm - dHalfW),
+        ptLS(dL1, yDTop, Sm - dHalfW), ptLS(dL0, yDTop, Sm - dHalfW),
+        cDuctLo, cDuctLo, cDuctSide, cDuctSide, dirLS(0, 0, -1),
+      );
+
+      // Manifold cross-header tying the duct spine into both twin chiller housings.
+      const hL0 = Math.max(dL0 + 0.06, dL1 - 0.22);
+      const hS0 = Sm - chGap * 0.5 - chW * 0.55;
+      const hS1 = Sm + chGap * 0.5 + chW * 0.55;
+      boxLS(hL0, dL1 + 0.02, hS0, hS1, yDBot - 0.01, yDTop - 0.03, cDuctTop, cDuctSide, 0.70);
+
+      // Concrete sleeper pedestals & central flange collar along the duct run.
+      const run0 = pL1 + 0.04;
+      const run1 = hL0 - 0.04;
+      const runLen = run1 - run0;
+      if (runLen > 0.45) {
+        for (const frac of [0.3, 0.7]) {
+          const sl = run0 + runLen * frac;
+          boxLS(sl - 0.05, sl + 0.05, Sm - dHalfW - 0.04, Sm + dHalfW + 0.04, yRoof, yDBot, cSleeperTop, cSleeperSide, 0.65);
+        }
+      } else if (runLen > 0.12) {
+        const sl = (run0 + run1) * 0.5;
+        boxLS(sl - 0.05, sl + 0.05, Sm - dHalfW - 0.04, Sm + dHalfW + 0.04, yRoof, yDBot, cSleeperTop, cSleeperSide, 0.65);
+      }
+      const fl = (dL0 + dL1) * 0.5;
+      boxLS(fl - 0.04, fl + 0.04, Sm - dHalfW - 0.025, Sm + dHalfW + 0.025, yDBot - 0.015, yDTop + 0.022, cFlangeTop, cFlangeSide, 0.70);
+    }
+
+    const endVertex = tops.p.length / 3;
+    heroAssemblies.push({
+      x0, y0, x1, y1, kind, yRoof, yTop,
+      startVertex, endVertex,
+      apronStartVertex, apronEndVertex,
+      glassRanges, mullionRanges,
+      chillers, fanWells, fanWellVerts,
+      penthouseTopY, penthouseCopingY,
+    });
+  }
+
+  return {
+    sides: sides.build(),
+    tops: tops.build(),
+    heroStats: { rects: heroPlan.rects, assemblies: heroAssemblies },
+  };
 }
 
 // ---- Textures ------------------------------------------------------------------
