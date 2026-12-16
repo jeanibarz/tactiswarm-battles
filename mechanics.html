@@ -136,14 +136,15 @@
     <a href="#combat-live" onclick="switchTab('live')">Damage &amp; Cones</a>
     <a href="#acoustics-live" onclick="switchTab('live')">Utility &amp; Sound</a>
     <a href="#controls-ai" onclick="switchTab('live')">Controls &amp; AI Contract</a>
-    <a href="#rfc-m8" onclick="switchTab('rfc')" style="color:var(--purple);border-color:var(--purple);">Realism Overhaul Lab (RFC)</a>
+    <a href="#rule-flags" onclick="switchTab('live')">Rule Flags</a>
+    <a href="#rfc-m8" onclick="switchTab('rfc')" style="color:var(--purple);border-color:var(--purple);">Realism Overhaul Lab (Bit 12)</a>
   </nav>
 </header>
 
 <main>
   <div class="tabs">
     <button class="tab-btn active" id="tabBtnLive" onclick="switchTab('live')">Live Engine Mechanics (Current Simulator)</button>
-    <button class="tab-btn rfc" id="tabBtnRfc" onclick="switchTab('rfc')">Upcoming Realism Overhaul Lab (M1–M8 &amp; B1–B10)</button>
+    <button class="tab-btn rfc" id="tabBtnRfc" onclick="switchTab('rfc')">Realism Overhaul Lab (Live · Opt-In Bit 12 · M1–M8 &amp; B1–B10)</button>
   </div>
 
   <!-- ============================= TAB 1: LIVE ENGINE MECHANICS ============================= -->
@@ -254,6 +255,7 @@
             <li><strong>Wooden Doors (<code>TS_TILE_DOOR</code>):</strong> Blocks vision &amp; bullets; <code>3 HP</code> (1 shotgun blast or 3 rifle hits) or instant <strong>sprint kick-breach</strong> (emits <code>16 m</code> breach sound).</li>
             <li><strong>Postures (Stand / Crouch / Prone):</strong> Lowering on purpose (<kbd>C</kbd> crouch, <kbd>Z</kbd> prone; AI operators do it by instinct in the viewer) trades speed for accuracy and a smaller target. Crouched: <code>0.60×</code> walk speed, <code>0.70×</code> spread, <code>0.52 m</code> hit radius. Prone: <code>0.25×</code> crawl, <code>0.45×</code> spread, <code>0.38 m</code> hit radius, no sprint / vault / lean and at most <code>15°</code> of turn per tick. Dropping prone takes <code>8 t</code> and getting up <code>10 t</code>, both at <code>1.60×</code> spread. Within <code>3.0 m</code> the shooter gets the full <code>0.65 m</code> hitbox.</li>
             <li><strong>Context Evade (opt-in <code>TS_RULE_DYNAMIC_MOVEMENT</code>, <code>stance = 7</code>):</strong> One action for <code>0.25</code> stamina; the situation picks a shield bull-rush, vault, prone side-roll, knee-slide, combat roll or dive-to-prone. Every maneuver stays under <code>7.2 m/s</code>, locks the weapon for its whole length plus a <code>4</code>–<code>5 t</code> recovery, and caps aim turns. In the 2.5D view the operator tumbles, dives or slides along its path and kicks up dust (frost sparks on ice); the aim cone dims while the weapon is locked and brightens as steady-aim focus builds.</li>
+            <li><strong>Vertical Line of Sight over Low Cover:</strong> Sightlines have a height: heads sit at <code>1.60 m</code> standing, <code>1.15 m</code> crouched and <code>0.35 m</code> prone, and <code>LOW_COVER</code> is <code>0.90 m</code> tall. The straight line between two heads is blocked where it dips below a sandbag top, so only a prone end can hide: two prone operators never see or shoot each other through sandbags, a prone operator hugging them is hidden from a far shooter and cannot fire over them, and a shooter standing close above the cover still looks down on him. Sight is reciprocal and gates vision, memory, hits (a round aimed at a hidden body stops in the sandbags with a spark), crossfire, the reload <code>EXPOSED</code> flag and flashbangs (popping at <code>1.0 m</code>).</li>
             <li><strong>Cardinal Vault:</strong> Sprint into adjacent <code>LOW_COVER</code> (or press <kbd>Space</kbd>) to vault in <code>6 t</code> for <code>0.25</code> stamina (<code>1.50×</code> spread while vaulting).</li>
             <li><strong>Suppression:</strong> Near-misses within <code>1.80 m</code> (<code>2.40 m</code> heavy) add up to <code>+8°</code> spread &amp; <code>-15%</code> speed; decays after <code>10</code> calm ticks.</li>
             <li><strong>Auto-Reload &amp; Scavenge:</strong> Auto-reloads on empty (<code>8 m</code> click) or calm walking &lt;75% mag; under opt-in <code>TS_RULE_SHOTGUN_SHELL_RELOAD</code> (bit 16), the pump shotgun reloads shell-by-shell (<code>9 t</code>/shell + <code>8 t</code> rack if started empty) and is interruptible by fire; auto-swaps dropped weapons within <code>1.50 m</code> when empty (or press <kbd>F</kbd>).</li>
@@ -293,15 +295,57 @@
             <li><strong>Self Obs (<code>62</code> floats):</strong> Pos, vel, aim <code>(cos, sin)</code>, HP, stamina, alive, team, role one-hot, utility &amp; cooldowns, Site A/B vectors &amp; progress, armed/fuse/time, ammo/reload/spread/suppression, crouch/vault/armor/helmet/blind/medkit/weapon/drop, shield HP &amp; raised state, plus <code>so[50..55]</code> (<code>is_pistol</code>, <code>is_knife</code>, <code>primary_total_frac</code>, <code>pistol_total_frac</code>, <code>draw_cd</code>, <code>in_smoke</code> under opt-in <code>TS_RULE_AMMO_CQB</code>), plus <code>so[56..61]</code> (<code>evade_ticks</code>, <code>evade_cd</code>, <code>gun_ready_cd</code>, <code>steady_focus</code>, posture, <code>evade_kind</code> under opt-in <code>TS_RULE_DYNAMIC_MOVEMENT</code>).</li>
             <li><strong>Vision Rays (<code>24 × 2</code>):</strong> 24 DDA rays across FOV returning <code>[dist_norm, hit_type]</code> (<code>WALL</code>, <code>THIN_COVER</code>, <code>DOOR</code>, <code>SMOKE</code>, <code>ALLY</code>, <code>ENEMY</code>).</li>
             <li><strong>Entity Tokens (<code>≤ 32 × 16</code>):</strong> Permutation-invariant set of allies (direct or 10-tick delayed radio), visible enemies, decayed last-seen memory (<code>200 t</code>), smokes, heard sounds, and team pings.</li>
-            <li><strong>Factored Actions (<code>9 × 7 × 5</code>, or <code>× 7</code> stance with opt-in <code>TS_RULE_AMMO_CQB</code>):</strong> <code>move_dir</code> (idle + 8 dirs), <code>aim_delta</code> (<code>{-45°, -15°, -5°, 0°, +5°, +15°, +45°}</code>), <code>stance_act</code> (<code>walk, sprint, fire, utility, ping</code>; plus opt-in <code>5=melee, 6=switch_sidearm</code>).</li>
+            <li><strong>Nav Features (<code>28</code> floats per agent, <code>nav_obs</code>):</strong> 8-direction move clearance over <code>8.0 m</code> (swept <code>0.65 m</code> body + visible live doors under <code>TS_RULE_LIVE_SWEPT_NAV</code>), 8-direction obstacle type within <code>4.0 m</code>, Site A/B geodesic distance &amp; direction, own posture. Own view only.</li>
+            <li><strong>Rule Card (<code>16</code> floats per match):</strong> <code>8</code> mutator scalars (speed, HP, flank, FOV, sound, friction, spread, action delay) and rule bits <code>0–7</code> only; all zeros when the preset hides it (presets <code>4</code>, <code>5</code>).</li>
+            <li><strong>Factored Actions (<code>9 × 7 × 5</code> base; <code>× 11</code> aim under <code>TS_RULE_FINE_AIM</code>; <code>× 7</code> stance under <code>TS_RULE_AMMO_CQB</code>, <code>× 8</code> under <code>TS_RULE_DYNAMIC_MOVEMENT</code>):</strong> <code>move_dir</code> (idle + 8 dirs; heading-relative for a team with <code>TS_RULE_EGO_MOVE_TEAM0</code> / <code>TS_RULE_EGO_MOVE_TEAM1</code>), <code>aim_delta</code> (<code>{-45°, -15°, -5°, 0°, +5°, +15°, +45°}</code>, plus fine bins <code>{-2.0°, -0.5°, +0.5°, +2.0°}</code> under <code>TS_RULE_FINE_AIM</code>; <code>0.5°</code> Human codes <code>64..244</code> under <code>TS_RULE_HUMAN_CONT_AIM</code>), <code>stance_act</code> (<code>walk, sprint, fire, utility, ping</code>; plus <code>5=melee, 6=switch_sidearm</code> under <code>TS_RULE_AMMO_CQB</code>, <code>7=evade</code> under <code>TS_RULE_DYNAMIC_MOVEMENT</code>).</li>
           </ul>
         </div>
       </div>
     </section>
 
+    <section class="block" id="rule-flags">
+      <div class="sec-head">
+        <h2>5. Rule Flags Reference <span class="pill live">LIVE IN ENGINE</span></h2>
+        <span class="pill">DEFAULT_RULE_FLAGS = TS_RULE_HE_GRENADES</span>
+      </div>
+      <div class="card">
+        <p>Every <code>TS_RULE_*</code> bit in <code>sim/tactiswarm_core.h</code>. <strong>ON</strong> is set by default, <strong>Opt-in</strong> must be requested, <strong>Opt-out</strong> restores older behavior when set. The viewer turns on whatever the loaded checkpoint was trained with.</p>
+        <table>
+          <thead><tr><th>Bit</th><th>Flag</th><th>Default</th><th>Effect</th></tr></thead>
+          <tbody>
+              <tr><td><code>0</code></td><td><code>TS_RULE_PAPER_WALLS</code></td><td>Opt-in</td><td>Shots pierce <code>THIN_COVER</code> at <code>50%</code> damage (preset <code>2</code>).</td></tr>
+              <tr><td><code>1</code></td><td><code>TS_RULE_PROXIMITY_RADIO</code></td><td>Opt-in</td><td>Allies beyond radio range are hidden unless pinged (preset <code>3</code>).</td></tr>
+              <tr><td><code>2</code></td><td><code>TS_RULE_COMMS_BLACKOUT</code></td><td>Opt-in</td><td>Ally telemetry is muted completely.</td></tr>
+              <tr><td><code>3</code></td><td><code>TS_RULE_RICOCHET</code></td><td>Opt-in</td><td>Bullets bounce once off solid walls (preset <code>4</code>).</td></tr>
+              <tr><td><code>4</code></td><td><code>TS_RULE_FRIENDLY_FIRE</code></td><td>Opt-in</td><td>Team shots deal full damage (preset <code>6</code>).</td></tr>
+              <tr><td><code>5</code></td><td><code>TS_RULE_DOUBLE_LOSS_TIME</code></td><td>Opt-in</td><td>A timeout penalizes both teams (<code>-0.5</code>).</td></tr>
+              <tr><td><code>6</code></td><td><code>TS_RULE_SYMMETRIC_SITES</code></td><td>Opt-in</td><td>Both teams contest neutral sites (king of the hill).</td></tr>
+              <tr><td><code>7</code></td><td><code>TS_RULE_SILENT_STEPS</code></td><td>Opt-in</td><td>Sprinting makes no footstep sound ring.</td></tr>
+              <tr><td><code>8</code></td><td><code>TS_RULE_NO_SPREAD</code></td><td>Opt-in</td><td>Firearm dispersion is zero.</td></tr>
+              <tr><td><code>9</code></td><td><code>TS_RULE_REALISM_ONETAP</code></td><td>Opt-in</td><td><code>1.8×</code> damage when spread is below <code>2.0°</code>.</td></tr>
+              <tr><td><code>10</code></td><td><code>TS_RULE_HEAVY_SUPPRESS</code></td><td>Opt-in</td><td><code>1.5×</code> suppression build-up and a <code>2.4 m</code> near-miss radius.</td></tr>
+              <tr><td><code>11</code></td><td><code>TS_RULE_BALANCED_SPAWNS</code></td><td>Opt-in</td><td>Both teams' spawn-to-site distances are equalized on every map.</td></tr>
+              <tr><td><code>12</code></td><td><code>TS_RULE_TACTICAL_REALISM</code></td><td>Opt-in</td><td>Behavioral realism and anti-exploit mechanics.</td></tr>
+              <tr><td><code>13</code></td><td><code>TS_RULE_EGO_MOVE_TEAM0</code></td><td>Opt-in</td><td>Red (Attack) reads <code>move_dir</code> relative to its own heading.</td></tr>
+              <tr><td><code>14</code></td><td><code>TS_RULE_EGO_MOVE_TEAM1</code></td><td>Opt-in</td><td>Blue (Defend) reads <code>move_dir</code> relative to its own heading.</td></tr>
+              <tr><td><code>15</code></td><td><code>TS_RULE_LIVE_SWEPT_NAV</code></td><td>Opt-in</td><td><code>nav_obs</code> clearance uses the swept <code>0.65 m</code> body and doors the agent can see.</td></tr>
+              <tr><td><code>16</code></td><td><code>TS_RULE_SHOTGUN_SHELL_RELOAD</code></td><td>Opt-in</td><td>Pump shotgun reloads shell by shell and firing interrupts it.</td></tr>
+              <tr><td><code>17</code></td><td><code>TS_RULE_LEGACY_DEFUSE</code></td><td>Opt-out</td><td>Restores the old <code>12 s</code> fuse and uncapped <code>3 s</code> defuse.</td></tr>
+              <tr><td><code>18</code></td><td><code>TS_RULE_SMOOTH_NAV</code></td><td>Opt-in</td><td>Distance fields treat <code>LOW_COVER</code> as blocking with corner-safe gradients, and collisions slide along corners; together with <code>TS_RULE_LIVE_SWEPT_NAV</code>, the <code>nav_obs</code> clearance also counts allies' bodies.</td></tr>
+              <tr><td><code>19</code></td><td><code>TS_RULE_FINE_AIM</code></td><td>Opt-in</td><td>Adds 4 fine aim bins <code>{-2.0°, -0.5°, +0.5°, +2.0°}</code>.</td></tr>
+              <tr><td><code>20</code></td><td><code>TS_RULE_HUMAN_CONT_AIM</code></td><td>Opt-in</td><td>A Human Drop-In seat aims in <code>0.5°</code> steps (codes <code>64..244</code>).</td></tr>
+              <tr><td><code>21</code></td><td><code>TS_RULE_SMOKE_CQB_LOS</code></td><td>Opt-in</td><td>Optical-depth smoke line of sight and a tactile bump cue.</td></tr>
+              <tr><td><code>22</code></td><td><code>TS_RULE_AMMO_CQB</code></td><td>Opt-in</td><td>Finite reserves, Pistol sidearm, Quick-Knife and scavenging.</td></tr>
+              <tr><td><code>23</code></td><td><code>TS_RULE_HE_GRENADES</code></td><td>ON</td><td>Scout carries 1 HE frag grenade instead of a smoke.</td></tr>
+              <tr><td><code>24</code></td><td><code>TS_RULE_DYNAMIC_MOVEMENT</code></td><td>Opt-in</td><td>Move-vs-shoot fire discipline and Context Evade.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
   </div>
 
-  <!-- ============================= TAB 2: UPCOMING REALISM OVERHAUL LAB ============================= -->
+  <!-- ============================= TAB 2: REALISM OVERHAUL LAB (LIVE, OPT-IN BIT 12) ============================= -->
   <div class="tab-pane" id="paneRfc">
 
     <section class="block" id="rfc-m8">
@@ -373,7 +417,7 @@
 
     <section class="block">
       <div class="sec-head">
-        <h2>Next-Wave Tactical Depth (B1–B10) &amp; AI Regularization (A1–A4) <span class="pill live">R0–R5 LIVE</span></h2>
+        <h2>Tactical Depth (B1–B10) &amp; AI Regularization (A1–A4) <span class="pill live">R0–R5 LIVE</span></h2>
       </div>
       <div class="role-grid">
         <div class="card"><h3>B1 · First-Shot Focus <span class="pill live">LIVE</span></h3><p>Holding steady (<code>speed ≤ 0.5 m/s</code>, <code>turn_bloom &lt; 0.05</code>, calm <code>≥ 8 t</code>) grants <code>0.55×</code> first-shot spread — rewarding real angle-holding.</p></div>

@@ -18,6 +18,8 @@
 export const VOICE_MUTED_STORAGE_KEY = "tactiswarm.voice_muted.v1";
 
 export const DEFAULT_STALE_THRESHOLD_S = 0.75;
+// Fade-out of a line interrupted by a cut-in line (seconds of brief overlap).
+export const CUT_IN_FADE_S = 0.25;
 export const DEFAULT_LOOKAHEAD_S = 0.14;
 export const DEFAULT_PREFETCH_LOOKAHEAD_S = 8.0;
 export const DEFAULT_MAX_SPEED_FOR_VOICE = 2.5;
@@ -211,6 +213,9 @@ export function normalizeVoiceCues(voiceDoc, commentaryTimeline = null) {
       speaker: (matchedLine && matchedLine.speaker) || String(raw.speaker || "pbp"),
       emotion: (matchedLine && matchedLine.emotion) || String(raw.emotion || "calm"),
       round: (matchedLine && matchedLine.round) || (Number.isInteger(raw.round) ? raw.round : 1),
+      // A cut-in line starts on time even while a caster is speaking: it interrupts a colleague,
+      // or the same caster breaks off mid-sentence for something more urgent.
+      cut_in: Boolean((matchedLine && matchedLine.cut_in) || raw.cut_in),
       _ord: i,
     });
   }
@@ -452,9 +457,11 @@ export function createVoiceScheduler({
       return false;
     }
 
-    // Never overlap two caster utterances; keep SFX smoothly ducked across back-to-back lines.
+    // Two caster utterances never play together. A cut-in line fades the interrupted one out over
+    // CUT_IN_FADE_S, so the voices overlap briefly as in a real interruption; otherwise the
+    // hand-over is a quick 30 ms fade. SFX stay ducked across back-to-back lines.
     if (active) {
-      stopActiveSource({ fadeOutS: 0.03, releaseDuck: false });
+      stopActiveSource({ fadeOutS: cue.cut_in ? CUT_IN_FADE_S : 0.03, releaseDuck: false });
     }
 
     const source = ac.createBufferSource();
@@ -805,11 +812,12 @@ export function createVoiceScheduler({
         // Cues are sorted by t_start; later cues are even further in the future.
         break;
       }
-      // Do not interrupt an actively speaking caster mid-sentence; hold the due cue
-      // so when the active line ends it starts cleanly from offset 0 (no clipped opening).
-      if (active) {
+      // Do not interrupt an actively speaking caster mid-sentence unless the cue is a cut-in;
+      // hold the due cue so when the active line ends it starts cleanly from offset 0.
+      if (active && !cue.cut_in) {
         deferredBehindActive.add(cue.id);
-        break;
+        // Keep scanning: a later cut-in cue that is already due may still interrupt.
+        continue;
       }
 
       const buf = buffers.get(cue.url);
