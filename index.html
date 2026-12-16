@@ -79,61 +79,129 @@
         </div>
       </div>
 
-      <!-- 3. Visual Layers Popover [Layers ▾] -->
+      <!-- 3. Display Mode Quick Picker [Broadcast ▾] -->
       <div class="popover-wrap">
-        <button type="button" class="topbar-btn" id="layersBtn" title="Visual Overlays &amp; Live FPS">
-          <span>Layers</span><span class="count-badge" id="layersCount">5</span><span class="caret">▾</span>
+        <button type="button" class="topbar-btn mode-btn" id="modeBtn" title="Display Mode: Broadcast / Tactical / Focus / Cinema [Shift+1–4]">
+          <svg class="mode-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 18v3"/></svg>
+          <span id="modeLabel">Broadcast</span><span class="mode-custom-dot" aria-hidden="true"></span><span class="caret">▾</span>
         </button>
-        <div class="popover-panel" id="layersPopover" hidden>
-          <div class="popover-title"><span>Visual Overlays</span></div>
-          <button type="button" class="popover-item on" id="nameplatesToggle" title="Toggle Operator Call-Sign Nameplates [N]" aria-pressed="true">
-            <span>Nameplates</span><span class="item-right"><kbd class="item-key">N</kbd><span class="item-state" data-state>ON</span></span>
+        <div class="popover-panel mode-popover" id="modePopover" role="menu" hidden>
+          <div class="popover-title"><span>Display Mode</span><span>Shift 1–4</span></div>
+          <button type="button" class="popover-item mode-opt active" data-ui-mode="broadcast" role="menuitemradio" aria-checked="true">
+            <span class="mode-opt-text"><b>Broadcast</b><small>Clean esports HUD, zero center occlusion</small></span><kbd class="item-key wide">⇧1</kbd>
           </button>
-          <button type="button" class="popover-item on" id="captionsToggle" title="Toggle Broadcast Commentary Captions [C]" aria-pressed="true">
-            <span>Captions</span><span class="item-right"><kbd class="item-key">C</kbd><span class="item-state" data-state>ON</span></span>
+          <button type="button" class="popover-item mode-opt" data-ui-mode="tactical" role="menuitemradio" aria-checked="false">
+            <span class="mode-opt-text"><b>Tactical</b><small>Full AI telemetry, ticker, radio &amp; JEPA</small></span><kbd class="item-key wide">⇧2</kbd>
           </button>
-          <button type="button" class="popover-item" id="ghostToggle" title="Toggle JEPA Belief Ghosts &amp; Memory Overlay" aria-pressed="false">
-            <span>JEPA Ghosts</span><span class="item-state" data-state>OFF</span>
+          <button type="button" class="popover-item mode-opt" data-ui-mode="focus" role="menuitemradio" aria-checked="false">
+            <span class="mode-opt-text"><b>Focus</b><small>Minimal HUD for pure firefight clarity</small></span><kbd class="item-key wide">H</kbd>
           </button>
-          <button type="button" class="popover-item" id="ringsToggle" title="Toggle acoustic sound rings (gunfire &amp; footstep noise circles)" aria-pressed="false">
-            <span>Sound Rings</span><span class="item-state" data-state>OFF</span>
-          </button>
-          <button type="button" class="popover-item on" id="radioToggle" title="Toggle Tactical Radio Callout Bubbles [B]" aria-pressed="true">
-            <span>Radio Bubbles</span><span class="item-right"><kbd class="item-key">B</kbd><span class="item-state" data-state>ON</span></span>
-          </button>
-          <button type="button" class="popover-item on" id="gaugesToggle" title="Toggle Broadcast Gauges &amp; Win Probability HUD [G]" aria-pressed="true">
-            <span>Broadcast Gauges</span><span class="item-right"><kbd class="item-key">G</kbd><span class="item-state" data-state>ON</span></span>
-          </button>
-          <button type="button" class="popover-item" id="quietModeToggle" title="Quiet Mode: hide moment banners and stingers [Q]" aria-pressed="false">
-            <span>Quiet Banners</span><span class="item-right"><kbd class="item-key">Q</kbd><span class="item-state" data-state>OFF</span></span>
-          </button>
-          <button type="button" class="popover-item shake-on" id="shakeToggle" title="Toggle Damped Micro-Shake" aria-pressed="true">
-            <span>Camera Shake</span><span class="item-state" data-state>ON</span>
-          </button>
-          <button type="button" class="popover-item on" id="pipToggle" title="Toggle 2D PiP Minimap in 2.5D mode" aria-pressed="true">
-            <span>2D PiP Minimap</span><span class="item-state" data-state>ON</span>
-          </button>
-          <button type="button" class="popover-item" id="perfHudToggle" title="Toggle Live FPS / Render / Sim / Infer Telemetry Strip" aria-pressed="false">
-            <span>Perf HUD</span><span class="item-state" data-state>OFF</span>
+          <button type="button" class="popover-item mode-opt" data-ui-mode="cinema" role="menuitemradio" aria-checked="false">
+            <span class="mode-opt-text"><b>Cinema</b><small>Full-bleed arena, auto-hiding chrome</small></span><kbd class="item-key wide">U</kbd>
           </button>
           <div class="popover-sep"></div>
-          <div class="popover-quality-row" id="qualityRow">
-            <span>Quality <span class="popover-mode-tag">2.5D</span></span>
-            <div class="quality-seg" id="qualitySeg" role="group" aria-label="2.5D Graphics Quality">
-              <button type="button" class="quality-btn active" data-quality="auto" title="Auto-detect graphics tier">Auto</button>
-              <button type="button" class="quality-btn" data-quality="high" title="High FX (HDR bloom + shadows)">High</button>
-              <button type="button" class="quality-btn" data-quality="medium" title="Medium FX">Med</button>
-              <button type="button" class="quality-btn" data-quality="low" title="Fast Inspect (Low FX: no shadows or HDR post)">Low</button>
+          <button type="button" class="popover-item mode-customize" id="modeCustomizeBtn">
+            <span>Customize display settings…</span><span class="item-right">⚙ <kbd class="item-key">,</kbd></span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 4. Display & HUD Settings Popover [⚙] -->
+      <div class="popover-wrap">
+        <button type="button" class="topbar-btn icon-only settings-btn" id="layersBtn" aria-label="Display and HUD Settings" title="Display &amp; HUD Settings [,]">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+        <div class="popover-panel settings-popover" id="layersPopover" role="dialog" aria-label="Display and HUD settings" hidden>
+          <div class="popover-title settings-head"><span>Display &amp; HUD</span><span class="settings-custom-badge" id="settingsCustomBadge" hidden>CUSTOM</span></div>
+          <div class="settings-body">
+            <div class="settings-section-title">View Mode &amp; Screen</div>
+            <div class="mode-seg" role="group" aria-label="Display mode">
+              <button type="button" class="mode-seg-btn mode-opt active" data-ui-mode="broadcast" aria-pressed="true" title="Broadcast [Shift+1]">Broadcast</button>
+              <button type="button" class="mode-seg-btn mode-opt" data-ui-mode="tactical" aria-pressed="false" title="Tactical [Shift+2]">Tactical</button>
+              <button type="button" class="mode-seg-btn mode-opt" data-ui-mode="focus" aria-pressed="false" title="Focus [H]">Focus</button>
+              <button type="button" class="mode-seg-btn mode-opt" data-ui-mode="cinema" aria-pressed="false" title="Cinema [U]">Cinema</button>
             </div>
+            <button type="button" class="popover-item" id="settingsFullscreenBtn" title="Toggle browser fullscreen [F]" aria-pressed="false">
+              <span>Fullscreen</span><span class="item-right"><kbd class="item-key">F</kbd><span class="item-state" data-state>OFF</span></span>
+            </button>
+            <button type="button" class="popover-item" id="autoHideToggle" data-setting="autoHideChrome" title="Slide the top and bottom bars away while watching fullscreen (Cinema always auto-hides)" aria-pressed="false">
+              <span>Auto-Hide Bars in Fullscreen</span><span class="item-state" data-state>OFF</span>
+            </button>
+            <button type="button" class="popover-item" id="densityToggle" data-setting="hudDensity" title="HUD density: Auto compacts overlays when the arena is narrow">
+              <span>HUD Density</span><span class="item-state" data-state>AUTO</span>
+            </button>
+
+            <div class="settings-section-title">HUD &amp; Broadcast Overlays</div>
+            <button type="button" class="popover-item on" id="quietModeToggle" data-setting="momentAlerts" title="Moment alerts (FIRST BLOOD, ACE, CLUTCH…) in the top-edge slot [Q]" aria-pressed="true">
+              <span>Moment Alerts</span><span class="item-right"><kbd class="item-key">Q</kbd><span class="item-state" data-state>RIBBON</span></span>
+            </button>
+            <button type="button" class="popover-item on" id="roundSummaryToggle" data-setting="roundSummary" title="Round-end summary: victory strip + dismissible corner card" aria-pressed="true">
+              <span>Round Summary</span><span class="item-state" data-state>CARD</span>
+            </button>
+            <button type="button" class="popover-item on" id="gaugesToggle" data-setting="gauges" title="Toggle Broadcast Gauges &amp; Win Probability HUD [G]" aria-pressed="true">
+              <span>Broadcast Gauges</span><span class="item-right"><kbd class="item-key">G</kbd><span class="item-state" data-state>ON</span></span>
+            </button>
+            <button type="button" class="popover-item on" id="killFeedToggle" data-setting="killFeed" title="Toggle the top-right kill feed" aria-pressed="true">
+              <span>Kill Feed</span><span class="item-state" data-state>ON</span>
+            </button>
+            <button type="button" class="popover-item sub-item" id="killFeedRowsToggle" data-setting="killFeedMaxRows" title="Maximum kill feed rows">
+              <span>Kill Feed Rows</span><span class="item-state" data-state>5</span>
+            </button>
+            <button type="button" class="popover-item" id="tickerToggle" data-setting="eventTicker" title="Tactical event ticker (DINK!, FLANK, SHIELD BLOCK…)" aria-pressed="false">
+              <span>Event Ticker</span><span class="item-state" data-state>OFF</span>
+            </button>
+            <button type="button" class="popover-item on" id="captionsToggle" data-setting="captions" title="Toggle Broadcast Commentary Captions [C]" aria-pressed="true">
+              <span>Captions</span><span class="item-right"><kbd class="item-key">C</kbd><span class="item-state" data-state>ON</span></span>
+            </button>
+            <button type="button" class="popover-item sub-item" id="captionRatingsToggle" data-setting="captionRatings" title="Show 👍 / 👎 rating buttons on captions (also ?rate=1)" aria-pressed="false">
+              <span>Caption Rating Buttons</span><span class="item-state" data-state>OFF</span>
+            </button>
+            <button type="button" class="popover-item on" id="pipToggle" data-setting="pipMode" title="2D PiP minimap in 2.5D: Auto shows it when zoomed in or following an operator" aria-pressed="true">
+              <span>2D PiP Minimap</span><span class="item-state" data-state>AUTO</span>
+            </button>
+
+            <div class="settings-section-title">Battlefield Overlays</div>
+            <button type="button" class="popover-item on" id="nameplatesToggle" data-setting="nameplates" title="Operator call-sign nameplates: Full / Compact / Off [N, Shift+N cycles]" aria-pressed="true">
+              <span>Nameplates</span><span class="item-right"><kbd class="item-key">N</kbd><span class="item-state" data-state>FULL</span></span>
+            </button>
+            <button type="button" class="popover-item" id="radioToggle" data-setting="radioBubbles" title="Toggle Tactical Radio Callout Bubbles [B]" aria-pressed="false">
+              <span>Radio Bubbles</span><span class="item-right"><kbd class="item-key">B</kbd><span class="item-state" data-state>OFF</span></span>
+            </button>
+            <button type="button" class="popover-item on" id="deathMarkersToggle" data-setting="deathMarkers" title="Fading ✕ name plates where operators fell" aria-pressed="true">
+              <span>Death Markers</span><span class="item-state" data-state>ON</span>
+            </button>
+            <button type="button" class="popover-item" id="ghostToggle" data-setting="jepaGhosts" title="Toggle JEPA Belief Ghosts &amp; Memory Overlay" aria-pressed="false">
+              <span>JEPA Ghosts</span><span class="item-state" data-state>OFF</span>
+            </button>
+            <button type="button" class="popover-item" id="ringsToggle" data-setting="soundRings" title="Toggle acoustic sound rings (gunfire &amp; footstep noise circles)" aria-pressed="false">
+              <span>Sound Rings</span><span class="item-state" data-state>OFF</span>
+            </button>
+            <button type="button" class="popover-item shake-on" id="shakeToggle" data-setting="cameraShake" title="Toggle Damped Micro-Shake" aria-pressed="true">
+              <span>Camera Shake</span><span class="item-state" data-state>ON</span>
+            </button>
+
+            <div class="settings-section-title">Graphics &amp; Performance</div>
+            <div class="popover-quality-row" id="qualityRow">
+              <span>Quality <span class="popover-mode-tag">2.5D</span></span>
+              <div class="quality-seg" id="qualitySeg" role="group" aria-label="2.5D Graphics Quality">
+                <button type="button" class="quality-btn active" data-quality="auto" title="Auto-detect graphics tier">Auto</button>
+                <button type="button" class="quality-btn" data-quality="high" title="High FX (HDR bloom + shadows)">High</button>
+                <button type="button" class="quality-btn" data-quality="medium" title="Medium FX">Med</button>
+                <button type="button" class="quality-btn" data-quality="low" title="Fast Inspect (Low FX: no shadows or HDR post)">Low</button>
+              </div>
+            </div>
+            <button type="button" class="popover-item" id="perfHudToggle" title="Toggle Live FPS / Render / Sim / Infer Telemetry Strip" aria-pressed="false">
+              <span>Perf HUD</span><span class="item-state" data-state>OFF</span>
+            </button>
           </div>
-          <div class="popover-fps-row">
-            <span>Frame Rate</span>
+          <div class="settings-foot">
+            <button type="button" class="settings-reset-btn" id="settingsResetBtn" title="Restore Broadcast defaults">↺ Reset Defaults</button>
             <span class="fps-badge" id="fpsBadge">60 FPS</span>
           </div>
         </div>
       </div>
 
-      <!-- 4. Unified Audio Split Control [🔊▾] -->
+      <!-- 5. Unified Audio Split Control [🔊▾] -->
       <div class="popover-wrap">
         <div class="audio-split">
           <button type="button" class="sfx-on" id="sfxToggle" aria-label="Toggle Sound" aria-pressed="true" title="Toggle Procedural WebAudio Tactical SFX [M]">
@@ -158,12 +226,18 @@
         </div>
       </div>
 
-      <!-- 5. Inspector Drawer Toggle [Panel] -->
+      <!-- 6. Inspector Drawer Toggle [Panel] -->
       <button type="button" class="topbar-btn active" id="panelToggleBtn" title="Toggle Inspector Panel [I]" aria-expanded="true">
         <span id="panelToggleLabel">Panel</span><span class="coach-dot" id="panelCoachDot" hidden></span>
       </button>
 
-      <!-- 6. Quick Reference & Guide [?] -->
+      <!-- 7. Fullscreen [⛶] -->
+      <button type="button" class="topbar-btn icon-only" id="fullscreenBtn" aria-label="Toggle fullscreen" aria-pressed="false" title="Fullscreen [F]">
+        <svg class="icon-fs-enter" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+        <svg class="icon-fs-exit" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>
+      </button>
+
+      <!-- 8. Quick Reference & Guide [?] -->
       <button type="button" class="topbar-btn icon-only" id="helpBtn" aria-label="Keyboard Shortcuts and Guide" title="Shortcuts &amp; Mechanics Guide [?]">?</button>
     </div>
   </header>
@@ -249,11 +323,6 @@
           </div>
           <div class="bg-curve-wrap" id="bgCurveWrap" aria-label="Round win probability curve"></div>
         </section>
-        <div class="defuse-margin-pill" id="defuseMarginPill" role="status" aria-live="off" hidden>
-          <span class="dm-site" id="dmSite">SITE A</span>
-          <span class="dm-status" id="dmStatus">SAFE</span>
-          <span class="dm-times" id="dmTimes">FUSE 0.0s · DEF 0.0s</span>
-        </div>
       </div>
 
       <button type="button" class="floating-follow-chip" id="floatingFollowChip" hidden title="Click to stop following [Esc]">FOLLOWING B1 ×</button>
@@ -263,13 +332,30 @@
         <div class="event-ticker" id="eventTicker"></div>
       </div>
 
-      <div class="moment-banner" id="momentBanner" role="status" aria-live="polite" aria-label="Broadcast moment banner" hidden></div>
-
-      <div class="round-banner" id="roundBanner" aria-live="polite">
-        <div class="round-banner-title" id="roundBannerTitle">BLUE VICTORY</div>
-        <div class="round-banner-sub" id="roundBannerSub">SITE A DETONATED</div>
-        <div class="round-end-card" id="roundEndCard" hidden></div>
+      <!-- Top-center safe slot: armed defuse margin -> round victory strip -> moment ribbon (stacked, never over mid-map) -->
+      <div class="arena-top-center" id="arenaTopCenter">
+        <div class="defuse-margin-pill" id="defuseMarginPill" role="status" aria-live="off" hidden>
+          <span class="dm-site" id="dmSite">SITE A</span>
+          <span class="dm-status" id="dmStatus">SAFE</span>
+          <span class="dm-times" id="dmTimes">FUSE 0.0s · DEF 0.0s</span>
+        </div>
+        <div class="round-banner" id="roundBanner" aria-live="polite">
+          <div class="round-banner-title" id="roundBannerTitle">BLUE VICTORY</div>
+          <div class="round-banner-sub" id="roundBannerSub">SITE A DETONATED</div>
+        </div>
+        <div class="moment-banner" id="momentBanner" role="status" aria-live="polite" aria-label="Broadcast moment banner" hidden></div>
       </div>
+
+      <!-- Dismissible post-round summary card, docked bottom-right (never centered over the final positions) -->
+      <section class="round-end-card-wrap" id="roundEndCardWrap" aria-label="Round summary" hidden>
+        <div class="round-end-card-head">
+          <span>ROUND SUMMARY</span>
+          <button type="button" class="round-end-card-close" id="roundEndCardClose" aria-label="Dismiss round summary" title="Dismiss [Esc]">×</button>
+        </div>
+        <div class="round-end-card" id="roundEndCard" hidden></div>
+      </section>
+
+      <button type="button" class="cinema-exit-pill" id="cinemaExitPill" hidden title="Exit Cinema mode [U / Esc]">Exit Cinema</button>
 
       <div class="caption-overlay" id="captionOverlay" role="region" aria-live="polite" aria-label="Broadcast commentary captions" hidden></div>
 
@@ -337,7 +423,7 @@
     <div class="mobile-action-bar" id="mobileActionBar" role="toolbar" aria-label="Mobile Quick Actions">
       <button type="button" class="mob-btn" id="mobileViewBtn" aria-label="Switch 2D and 2.5D View">2.5D</button>
       <button type="button" class="mob-btn" id="mobileFowBtn" aria-label="Fog of War">FOW</button>
-      <button type="button" class="mob-btn" id="mobileLayersBtn" aria-label="Visual Layers">Layers <span class="count-badge" id="mobileLayersCount">5</span></button>
+      <button type="button" class="mob-btn" id="mobileLayersBtn" aria-label="Display mode and HUD settings">⚙ HUD</button>
       <button type="button" class="mob-btn sfx-on" id="mobileAudioBtn" aria-label="Toggle Sound" aria-pressed="true">
         <svg class="icon-sfx-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
         <svg class="icon-sfx-off" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
@@ -389,7 +475,8 @@
             <a href="https://www.jean-ibarz.com/" target="_blank" rel="noopener" title="Back to the CV">by Jean Ibarz</a>
           </div>
           <div class="shim-credits">
-            Sounds from freesound.org, CC0 except the smoke grenade by pfranzen
+            Sounds from freesound.org, CC0 except the smoke grenade by pfranzen and the bomb
+            detonation by Benboncan
             (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>).
             <a href="static/sfx/CREDITS.md" target="_blank" rel="noopener">All sound credits</a>
           </div>
@@ -659,6 +746,11 @@
           <li><span>Commentary Captions</span><span class="kbd">C</span></li>
           <li><span>Radio Callout Bubbles</span><span class="kbd">B</span></li>
           <li><span>Toggle Broadcast Gauges</span><span class="kbd">G</span></li>
+          <li><span>Moment Alerts On / Off</span><span class="kbd">Q</span></li>
+          <li><span>Display Mode (Broadcast / Tactical / Focus / Cinema)</span><span><span class="kbd">Shift</span>+<span class="kbd">1–4</span></span></li>
+          <li><span>Focus Mode / Cinema Mode</span><span><span class="kbd">H</span> / <span class="kbd">U</span></span></li>
+          <li><span>Fullscreen</span><span class="kbd">F</span></li>
+          <li><span>Display &amp; HUD Settings</span><span class="kbd">,</span></li>
           <li><span>Play / Pause (Spectator)</span><span class="kbd">Space</span></li>
           <li><span>Step ±1 Frame (±1s w/ Shift)</span><span><span class="kbd">[</span> <span class="kbd">]</span></span></li>
           <li><span>Jump Prev / Next Event Marker</span><span><span class="kbd">Alt</span>+<span class="kbd">←</span> <span class="kbd">→</span></span></li>
@@ -672,8 +764,10 @@
           <li><span>Move 8-Way</span><span class="kbd">W A S D</span></li>
           <li><span>Aim &amp; Fire</span><span class="kbd">Mouse + LMB</span></li>
           <li><span>Sprint / Breach / Auto-Vault</span><span class="kbd">Shift</span></li>
-          <li><span>Vault Low Cover</span><span class="kbd">Space</span></li>
+          <li><span>Vault Low Cover · Evade (Dynamic Movement)</span><span class="kbd">Space</span></li>
           <li><span>Crouch Toggle</span><span class="kbd">C</span></li>
+          <li><span>Hold-Crouch Pie-Walk (dynamic movement)</span><span class="kbd">Alt</span></li>
+          <li><span>Knee-Slide from a Sprint (Dynamic Movement)</span><span class="kbd">Shift+C</span></li>
           <li><span>Prone Toggle</span><span class="kbd">Z</span></li>
           <li><span>Throw Utility (Flash / Smoke)</span><span class="kbd">E</span></li>
           <li><span>Tactical Ping</span><span class="kbd">Q</span></li>
@@ -691,6 +785,12 @@
 
 <script type="module">
 import { initChrome } from "./static/ui/chrome.js";
+import {
+  applyPreset,
+  applySettingPatch,
+  computeAutoPipVisible,
+  resolveInitialDisplayState,
+} from "./static/ui/display_modes.js";
 import { MAX_SEATS_PER_TEAM, loadCallsigns } from "./static/broadcast/callsigns.js";
 import {
   buildKillFeedEntries,
@@ -817,6 +917,14 @@ import {
     quietModeToggle: document.getElementById("quietModeToggle"),
     shakeToggle: document.getElementById("shakeToggle"),
     pipToggle: document.getElementById("pipToggle"),
+    roundSummaryToggle: document.getElementById("roundSummaryToggle"),
+    killFeedToggle: document.getElementById("killFeedToggle"),
+    killFeedRowsToggle: document.getElementById("killFeedRowsToggle"),
+    tickerToggle: document.getElementById("tickerToggle"),
+    captionRatingsToggle: document.getElementById("captionRatingsToggle"),
+    deathMarkersToggle: document.getElementById("deathMarkersToggle"),
+    densityToggle: document.getElementById("densityToggle"),
+    autoHideToggle: document.getElementById("autoHideToggle"),
     perfHudToggle: document.getElementById("perfHudToggle"),
     qualitySeg: document.getElementById("qualitySeg"),
     perfHud: document.getElementById("perfHud"),
@@ -872,6 +980,12 @@ import {
     roundBannerTitle: document.getElementById("roundBannerTitle"),
     roundBannerSub: document.getElementById("roundBannerSub"),
     roundEndCard: document.getElementById("roundEndCard"),
+    roundEndCardWrap: document.getElementById("roundEndCardWrap"),
+    roundEndCardClose: document.getElementById("roundEndCardClose"),
+    layersPopover: document.getElementById("layersPopover"),
+    modePopover: document.getElementById("modePopover"),
+    settingsResetBtn: document.getElementById("settingsResetBtn"),
+    replayBarEl: document.getElementById("replayBar"),
     gauges: {
       root: document.getElementById("broadcastGauges"),
       hideBtn: document.getElementById("bgHideBtn"),
@@ -1048,7 +1162,14 @@ import {
     rawQuietParam !== null
       ? !["0", "false", "off", "no"].includes(rawQuietParam.toLowerCase())
       : viewDefaults.quiet === true;
-  let showPip = true;
+  // Display-mode derived overlay flags (owned by `displayState`, see DISPLAY MODES below)
+  let compactNameplates = false;
+  let showDeathMarkers = true;
+  let showTicker = false;
+  let showKillFeed = true;
+  let momentStyle = "ribbon";
+  let pipMode = "auto";
+  let pipAutoVisible = null;
   let showPerfHud = overlayDefault("perf", false);
   const urlQualityParam = (urlParams.get("quality") || "").toLowerCase();
   let qualityChoice = ["low", "medium", "high"].includes(urlQualityParam) ? urlQualityParam : "auto";
@@ -1238,6 +1359,7 @@ import {
     fireDown: false,
     crouch: false,
     prone: false,
+    altHold: null, // posture to restore when the Alt hold-crouch is released
     lastSendMs: 0,
   };
 
@@ -1466,7 +1588,10 @@ import {
       helmet_dink: 0.45, shield_clang: 0.45, door_breach: 0.55,
       flashbang: 0.55, smoke_grenade: 0.4, grenade_pin: 0.36, grenade_bounce: 0.32,
       ping: 0.4, bomb_beep: 0.35, heal: 0.4,
-      explosion: 0.7, defuse: 0.45,
+      // explosion.mp3 is a dynamic recording (crest ~20 dB) normalised to a -1 dBFS peak, so it
+      // needs gain > 1 to stay the loudest event; 1.4 is the most before the bus compressor
+      // flattens it (+5 dB more gain would add only +1.8 dB of loudness and pump audibly).
+      explosion: 1.4, defuse: 0.45,
       round_win: 0.45, round_loss: 0.45, round_draw: 0.42, round_start: 0.4,
       room_tone: 0.09,
       footstep_concrete_1: 0.15, footstep_concrete_2: 0.15,
@@ -2821,7 +2946,7 @@ import {
       noiseBurst(a, t, { type: "lowpass", freq: 1800, endFreq: 140, gain: 0.2, dur: 0.42, dst });
     }
 
-    // HE frag grenade detonation: reuses CC0 explosion.mp3 pitched tighter + WebAudio sub-bass fallback.
+    // HE frag grenade detonation: reuses explosion.mp3 pitched tighter + WebAudio sub-bass fallback.
     function playHeExplosion(x, yOrPos) {
       if (!ready()) return;
       const y = resolveY(yOrPos);
@@ -3541,6 +3666,59 @@ import {
       for (const [k, v] of next) prevDrawSlots.set(k, v);
     }
 
+    // ---- RFC #188 context evade: an air whoosh as the move starts, a gravel scrape for a knee-slide,
+    // a heavier scuff for the shield rush and a body thump when a dive lands. Reuses the shipped
+    // samples (pitched) plus synth noise, so no new audio files are needed.
+    const prevEvadeByOp = new Map();  // agent id -> { t: evade_ticks, k: evade_kind }
+    let evadeTick = null;
+    let lastEvadeMs = 0;
+
+    function playEvade(kind, x, y, landing) {
+      const a = ready();
+      if (!a) return;
+      const nowMs = performance.now();
+      if (nowMs - lastEvadeMs < 35) return;
+      lastEvadeMs = nowMs;
+      if (landing) {
+        if (!playSample("body_fall", { x, y, gain: kind === 6 ? 0.75 : 0.45, rate: 1.18, jitter: 0.08 })) {
+          noiseBurst(a, a.currentTime, { type: "lowpass", freq: 420, q: 0.8, gain: 0.07, dur: 0.12, dst: worldSynthDest(a, x, y) });
+        }
+        return;
+      }
+      if (kind === 2) return;  // an evade vault has no cue of its own, like a plain vault
+      const t = a.currentTime;
+      const dst = worldSynthDest(a, x, y);
+      noiseBurst(a, t, { type: "bandpass", freq: 900, endFreq: 2600, q: 0.9, gain: kind === 1 ? 0.05 : 0.035, dur: 0.16, dst });
+      if (kind === 4) {
+        playSample(`footstep_gravel_${1 + Math.floor(Math.random() * 4)}`, { x, y, gain: 1.6, rate: 0.62, jitter: 0.05 });
+        noiseBurst(a, t + 0.03, { type: "highpass", freq: 2400, q: 0.7, gain: 0.03, dur: 0.32, dst });
+      } else if (kind === 1) {
+        playSample(`footstep_concrete_${1 + Math.floor(Math.random() * 4)}`, { x, y, gain: 1.8, rate: 0.8, jitter: 0.04 });
+      }
+    }
+
+    function trackEvades(frame) {
+      if (!frame) return;
+      const tick = frame.tick || 0;
+      const wasReset = evadeTick === null || tick < evadeTick || tick - evadeTick > 20;
+      if (wasReset) prevEvadeByOp.clear();
+      else if (tick === evadeTick) return;
+      evadeTick = tick;
+      const agents = frame.agents || [];
+      for (let i = 0; i < agents.length; i++) {
+        const ag = agents[i];
+        if (!ag || ag.id === undefined) continue;
+        const t = ag.alive ? (ag.evade_ticks | 0) : 0;
+        const k = ag.evade_kind | 0;
+        const prev = prevEvadeByOp.get(ag.id);
+        prevEvadeByOp.set(ag.id, { t, k });
+        // Joining mid-round or scrubbing a replay: no cue for a move already under way.
+        if (!prev) continue;
+        if (t > 0 && (prev.t === 0 || t > prev.t || k !== prev.k)) playEvade(k, ag.x, ag.y, false);
+        else if (t === 0 && prev.t > 0 && ag.alive && (prev.k === 6 || prev.k === 3)) playEvade(prev.k, ag.x, ag.y, true);
+      }
+    }
+
     function trackFootsteps(frame, map) {
       if (!frame) return;
       if (map && map.tiles) getIndoorMask(map);
@@ -3967,7 +4145,7 @@ import {
       updateDropIn, setFlashBlind, stopFlashRing, playHitConfirm, playDryClick, playHeartbeat, maybeHeartbeat,
       playShot, playReload, playShotgunShell, playShotgunRack, trackShotgunReloads,
       playFootstep, trackFootsteps, surfaceAt,
-      playKnifeSwing, playKnifeHit, playWeaponDraw, trackWeaponDraws, setSmokeInterior,
+      playKnifeSwing, playKnifeHit, playWeaponDraw, trackWeaponDraws, trackEvades, setSmokeInterior,
       setActionFocus, getActionFocus, updateActionFocus, distantShotParams,
       playGrenadePin, playGrenadeBounce, trackGrenades,
       setRoomToneActive, duckRoomTone, previewRoomTone, getRoomToneState, trackRoundAudio,
@@ -4141,33 +4319,173 @@ import {
       }
       if (action.type === "drawerChange" && isBooted) {
         resizeArena();
+        const df = getDisplayFrame();
+        if (df) refreshRoundEndCard(df);
       }
+      if (action.type === "densityChange" && isBooted) {
+        const df = getDisplayFrame();
+        if (df) refreshKillFeed(df);
+      }
+      if (action.type === "fullscreenChange" && isBooted) {
+        requestAnimationFrame(() => resizeArena());
+      }
+      if (action.type === "dismissRoundCard") dismissRoundCard();
+      if (action.type === "exitCinema") exitCinemaMode();
     },
   });
 
-  // Restore persisted UI-only prefs (`tactiswarm.ui.v1`), bypassed under ?test=1
+  // ================= DISPLAY MODES & HUD SETTINGS (`tactiswarm.ui.v2`) =================
+  // Precedence: explicit URL params > ?test=1 (bypasses storage) > localStorage v2 (or migrated v1)
+  // > Broadcast preset. Every overlay flag below is derived from `displayState` in applyDisplayVars().
   const savedUiPrefs = chrome.getUiPrefs();
-  if (typeof savedUiPrefs.shakeEnabled === "boolean" && !prefersReducedMotion) {
-    shakeEnabled = savedUiPrefs.shakeEnabled;
-  }
   if (typeof savedUiPrefs.clutchEnabled === "boolean") {
     clutchSlowMoEnabled = savedUiPrefs.clutchEnabled;
     if (ui.clutchToggle) ui.clutchToggle.classList.toggle("active", clutchSlowMoEnabled);
   }
-  if (typeof savedUiPrefs.showPip === "boolean") {
-    showPip = savedUiPrefs.showPip;
+  const displayStorage = chrome.getStorageSnapshots();
+  let displayState = resolveInitialDisplayState({
+    urlParams,
+    storageV2: displayStorage.v2,
+    storageV1: displayStorage.v1,
+    testMode,
+    viewDefaults,
+  });
+  if (displayState.perfHud) showPerfHud = true;
+  let displayStateBeforeToggle = null; // restored when H / U toggles Focus / Cinema back off
+  let roundCardDismissedKey = "";
+
+  function applyDisplayVars() {
+    const ds = displayState.settings;
+    showNameplates = ds.nameplates !== "off";
+    compactNameplates = ds.nameplates === "compact";
+    showCaptions = ds.captions;
+    showGhosts = ds.jepaGhosts;
+    showSoundRings = ds.soundRings;
+    showRadio = ds.radioBubbles;
+    showGauges = ds.gauges;
+    quietMode = ds.momentAlerts === "off";
+    momentStyle = ds.momentAlerts === "pill" ? "pill" : "ribbon";
+    shakeEnabled = ds.cameraShake && !prefersReducedMotion;
+    showDeathMarkers = ds.deathMarkers;
+    showTicker = ds.eventTicker;
+    showKillFeed = ds.killFeed;
+    pipMode = ds.pipMode;
+    const rootDs = document.documentElement.dataset;
+    rootDs.hudKillfeed = ds.killFeed ? "1" : "0";
+    rootDs.hudTicker = ds.eventTicker ? "1" : "0";
+    rootDs.kfRows = String(ds.killFeedMaxRows);
+    rootDs.stepControls = ds.stepControls;
+    rootDs.roundSummary = ds.roundSummary;
+    if (!showTicker && ui.eventTicker) ui.eventTicker.replaceChildren();
   }
-  if (urlParams.get("nameplates") === null && typeof savedUiPrefs.showNameplates === "boolean") {
-    showNameplates = savedUiPrefs.showNameplates;
+  applyDisplayVars();
+
+  function persistDisplayState() {
+    chrome.saveUiPrefs({
+      settings: displayState.settings,
+      lastPreset: displayState.lastPreset,
+      lastActiveMoment: displayState.lastActiveMoment,
+      lastActiveNameplates: displayState.lastActiveNameplates,
+      perfHud: showPerfHud,
+    });
   }
-  if (rawGaugesParam === null && typeof savedUiPrefs.showGauges === "boolean") {
-    showGauges = savedUiPrefs.showGauges;
+
+  function refreshAfterDisplayChange() {
+    syncChrome();
+    lastGaugesRenderKey = "";
+    lastRoundEndCardKey = "";
+    const df = getDisplayFrame();
+    const now = performance.now();
+    if (df) {
+      refreshBroadcastGauges(df);
+      refreshKillFeed(df);
+      updateRoundEndUi(df);
+    } else if (ui.gauges) {
+      renderGaugesHud(ui.gauges, { visible: false });
+    }
+    refreshMomentBanner(df, now);
+    refreshCaptionOverlay(df, now);
+    pipForceRedraw = true;
   }
-  if (urlParams.get("captions") === null && typeof savedUiPrefs.showCaptions === "boolean") {
-    showCaptions = savedUiPrefs.showCaptions;
+
+  function commitDisplayState(next, { persist = true } = {}) {
+    const prevMode = displayState.mode;
+    displayState = next;
+    applyDisplayVars();
+    if (persist) persistDisplayState();
+    const enteringMinimal = (next.mode === "focus" || next.mode === "cinema") && prevMode !== next.mode;
+    if (enteringMinimal && chrome.isDrawerOpen() && !humanState.active) {
+      chrome.setDrawerOpen(false);
+    }
+    refreshAfterDisplayChange();
+    if ((prevMode === "cinema") !== (next.mode === "cinema") && isBooted) {
+      requestAnimationFrame(() => resizeArena());
+    }
   }
-  if (rawQuietParam === null && typeof savedUiPrefs.quietMode === "boolean") {
-    quietMode = savedUiPrefs.quietMode;
+
+  function setDisplayMode(mode, { fromToggle = false } = {}) {
+    if (!fromToggle) {
+      // Entering Focus / Cinema from the menu, Settings or Shift+3/4 remembers the full display state
+      // so Esc / U / H / the exit pill return to it (not to bare Broadcast); any other pick forgets it.
+      const isMinimal = (m) => m === "focus" || m === "cinema";
+      if (!isMinimal(mode)) displayStateBeforeToggle = null;
+      else if (!isMinimal(displayState.mode) || !displayStateBeforeToggle) displayStateBeforeToggle = displayState;
+    }
+    const prevMode = displayState.mode;
+    commitDisplayState(applyPreset(displayState, mode));
+    if (mode === "cinema" && prevMode !== "cinema") {
+      showToast("Cinema mode · move to the screen edges for controls · U or Esc to exit", 2600);
+    }
+  }
+
+  // [H] / [U]: toggle Focus / Cinema and return to the exact previous display state.
+  function toggleModeShortcut(mode) {
+    if (displayState.mode === mode) {
+      const restore = displayStateBeforeToggle;
+      displayStateBeforeToggle = null;
+      if (restore) commitDisplayState(restore);
+      else setDisplayMode("broadcast");
+      return;
+    }
+    if (!displayStateBeforeToggle) displayStateBeforeToggle = displayState;
+    setDisplayMode(mode, { fromToggle: true });
+  }
+
+  function exitCinemaMode() {
+    if (displayState.mode !== "cinema") return false;
+    toggleModeShortcut("cinema");
+    return true;
+  }
+
+  function patchDisplay(patch) {
+    displayStateBeforeToggle = null;
+    commitDisplayState(applySettingPatch(displayState, patch));
+  }
+
+  const SETTING_CYCLES = {
+    momentAlerts: ["ribbon", "pill", "off"],
+    roundSummary: ["card", "strip", "off"],
+    nameplates: ["full", "compact", "off"],
+    pipMode: ["auto", "always", "off"],
+    hudDensity: ["auto", "standard", "compact"],
+    killFeedMaxRows: [5, 3],
+  };
+  function cycleSetting(key) {
+    const cur = displayState.settings[key];
+    const cycle = SETTING_CYCLES[key];
+    if (cycle) {
+      const idx = cycle.indexOf(cur);
+      patchDisplay({ [key]: cycle[(idx + 1) % cycle.length] });
+    } else if (typeof cur === "boolean") {
+      patchDisplay({ [key]: !cur });
+    }
+  }
+
+  function resetDisplaySettings() {
+    displayStateBeforeToggle = null;
+    showPerfHud = false;
+    commitDisplayState(applyPreset(displayState, "broadcast"));
+    showToast("Display settings reset to Broadcast defaults", 2200);
   }
 
   // Broadcast commentary captions & locally stored thumbs up/down ratings
@@ -4298,6 +4616,7 @@ import {
         : null;
     renderCaptionOverlay(ui.captionOverlay, active, {
       enabled: showCaptions,
+      showRatings: displayState.settings.captionRatings,
       activeVote,
       onRate: handleRateCaptionLine,
     });
@@ -4362,16 +4681,66 @@ import {
     if (st) st.textContent = on ? "ON" : "OFF";
   }
 
+  const SETTING_STATE_LABELS = {
+    ribbon: "RIBBON", pill: "PILL", off: "OFF", card: "CARD", strip: "STRIP",
+    full: "FULL", compact: "COMPACT", auto: "AUTO", always: "ALWAYS", standard: "STD",
+  };
+  function updateValueButtonState(btn, value, on) {
+    if (!btn) return;
+    btn.classList.toggle("on", on);
+    btn.setAttribute("aria-pressed", String(on));
+    const st = btn.querySelector("[data-state]");
+    if (st) st.textContent = SETTING_STATE_LABELS[value] || String(value).toUpperCase();
+  }
+
+  // 2D PiP minimap visibility: Auto shows it only when zoomed in / following (hysteresis), or
+  // during Human Drop-In; Always / Off are explicit.
+  function updateAutoPip(force = false) {
+    let zoom = 1;
+    let follow = followAgentId;
+    if (renderMode === "2.5d" && diorama && typeof diorama.getCameraState === "function") {
+      try {
+        const cam = diorama.getCameraState();
+        zoom = cam.zoom;
+        if (cam.followAgentId !== null && cam.followAgentId !== undefined) follow = cam.followAgentId;
+      } catch (_) {}
+    }
+    const effectivePipMode = humanState.active && pipMode === "auto" ? "always" : pipMode;
+    const vis = computeAutoPipVisible({
+      pipMode: effectivePipMode,
+      renderMode: "2.5d",
+      zoom,
+      followAgentId: follow ?? null,
+      prevVisible: Boolean(pipAutoVisible),
+    });
+    if (force || vis !== pipAutoVisible) {
+      pipAutoVisible = vis;
+      canvasFrame.classList.toggle("pip-hidden", !vis);
+      pipForceRedraw = true;
+    }
+  }
+
   function syncChrome() {
-    updateLayerButtonState(ui.nameplatesToggle, showNameplates, "on");
+    const ds = displayState.settings;
+    updateValueButtonState(ui.nameplatesToggle, ds.nameplates, ds.nameplates !== "off");
     updateLayerButtonState(ui.captionsToggle, showCaptions, "on");
+    updateLayerButtonState(ui.captionRatingsToggle, ds.captionRatings, "on");
+    if (ui.captionRatingsToggle) ui.captionRatingsToggle.classList.toggle("is-disabled", !showCaptions);
     updateLayerButtonState(ui.ghostToggle, showGhosts, "on");
     updateLayerButtonState(ui.ringsToggle, showSoundRings, "on");
     updateLayerButtonState(ui.radioToggle, showRadio, "on");
     updateLayerButtonState(ui.gaugesToggle, showGauges, "on");
-    updateLayerButtonState(ui.quietModeToggle, quietMode, "on");
+    updateValueButtonState(ui.quietModeToggle, ds.momentAlerts, ds.momentAlerts !== "off");
+    updateValueButtonState(ui.roundSummaryToggle, ds.roundSummary, ds.roundSummary !== "off");
+    updateLayerButtonState(ui.killFeedToggle, ds.killFeed, "on");
+    updateValueButtonState(ui.killFeedRowsToggle, ds.killFeedMaxRows, false);
+    if (ui.killFeedRowsToggle) ui.killFeedRowsToggle.classList.toggle("is-disabled", !ds.killFeed);
+    updateLayerButtonState(ui.tickerToggle, ds.eventTicker, "on");
+    updateLayerButtonState(ui.deathMarkersToggle, ds.deathMarkers, "on");
     updateLayerButtonState(ui.shakeToggle, shakeEnabled, "shake-on");
-    updateLayerButtonState(ui.pipToggle, showPip, "on");
+    updateValueButtonState(ui.pipToggle, ds.pipMode, ds.pipMode !== "off");
+    updateValueButtonState(ui.densityToggle, ds.hudDensity, ds.hudDensity !== "auto");
+    updateLayerButtonState(ui.autoHideToggle, ds.autoHideChrome, "on");
     updateLayerButtonState(ui.perfHudToggle, showPerfHud, "on");
     if (ui.perfHud) ui.perfHud.hidden = !showPerfHud;
     if (ui.qualitySeg) {
@@ -4379,10 +4748,12 @@ import {
         btn.classList.toggle("active", btn.dataset.quality === qualityChoice);
       });
     }
-    canvasFrame.classList.toggle("pip-hidden", !showPip);
+    updateAutoPip(true);
     chrome.sync({
       viewMode,
-      layers: { nameplates: showNameplates, captions: showCaptions, ghosts: showGhosts, rings: showSoundRings, radio: showRadio, gauges: showGauges, moments: !quietMode, shake: shakeEnabled, pip: showPip, perf: showPerfHud },
+      displayMode: displayState.mode,
+      autoHideChrome: ds.autoHideChrome,
+      hudDensity: ds.hudDensity,
       mapName: serverState?.map?.name || "Outpost",
       presetName: serverState?.preset?.name || "Classic 5v5",
       mapSeed: serverState?.map_seed,
@@ -4531,7 +4902,7 @@ import {
     if (dioramaLoading) return dioramaLoading;
     dioramaLoading = (async () => {
       try {
-        const mod = await import("./static/diorama3d.js?v=21");
+        const mod = await import("./static/diorama3d.js?v=22");
         if (!mod || typeof mod.createDiorama3D !== "function") {
           throw new Error("createDiorama3D export missing");
         }
@@ -4721,6 +5092,7 @@ import {
         ? frameW3D - 320
         : frameW3D;
       canvasFrame.classList.toggle("pip-auto-min", humanState.active && effectiveW < 880);
+      canvasFrame.classList.remove("gutter-dock");
     } else {
       canvasFrame.style.width = size + "px";
       canvasFrame.style.height = size + "px";
@@ -4729,6 +5101,8 @@ import {
       canvas.width = Math.floor(size * dpr);
       canvas.height = Math.floor(size * dpr);
       canvasFrame.classList.remove("pip-auto-min");
+      // Wide 2D: dock gauges / kill feed into the empty side gutters instead of over the radar.
+      canvasFrame.classList.toggle("gutter-dock", (availW - size) / 2 >= 272);
     }
 
     mapCanvas.width = canvas.width;
@@ -5339,9 +5713,25 @@ import {
     ui.eventLog.replaceChildren(frag);
   }
 
-  // Live Broadcast Event Ticker (top-right, max 3 glassmorphic pills, 3.2s fade)
+  function liveEventCallsign(teamCode, seat, frame) {
+    const tag = teamCode === 1 ? "BLUE" : "RED";
+    if (seat === null || seat === undefined) return tag;
+    if (callsignRegistry && typeof callsignRegistry.callsignFor === "function") {
+      try {
+        const isHuman = teamCode === 0 && Number.isInteger(frame && frame.human_seat) && frame.human_seat === seat;
+        const info = callsignRegistry.callsignFor(teamCode === 1 ? "blue" : "red", seat, { isHuman });
+        if (info && info.name) return String(info.name);
+      } catch (_) {
+        // Fall back to the slot label below.
+      }
+    }
+    return `${tag} #${seat + 1}`;
+  }
+
+  // Live Broadcast Event Ticker (top-right, max 3 glassmorphic pills, 3.2s fade).
+  // Off by default in Broadcast; identical live pills coalesce into a "×N" multiplier.
   function pushTicker(tag, detail, cls) {
-    if (!ui.eventTicker) return;
+    if (!ui.eventTicker || !showTicker) return;
     // Kill lines render in the dedicated CS-style #killFeed overlay above #eventTicker.
     if (ui.killFeed && (tag === "ELIM" || tag === "TK")) return;
     const now = performance.now();
@@ -5349,8 +5739,31 @@ import {
     if (now - (lastTickerMsByTag.get(dedupKey) || 0) < 220) return;
     lastTickerMsByTag.set(dedupKey, now);
 
+    const removePill = (pill) => {
+      if (pill.parentNode === ui.eventTicker) ui.eventTicker.removeChild(pill);
+    };
+    for (const existing of ui.eventTicker.children) {
+      if (existing.dataset.tickerKey !== dedupKey) continue;
+      const n = (Number(existing.dataset.count) || 1) + 1;
+      existing.dataset.count = String(n);
+      let mult = existing.querySelector(".ticker-mult");
+      if (!mult) {
+        mult = document.createElement("span");
+        mult.className = "ticker-mult";
+        existing.appendChild(mult);
+      }
+      mult.textContent = `×${n}`;
+      existing.style.animation = "none";
+      void existing.offsetWidth;
+      existing.style.animation = "";
+      clearTimeout(existing._tickerTimer);
+      existing._tickerTimer = setTimeout(() => removePill(existing), 3250);
+      return;
+    }
+
     const pill = document.createElement("div");
     pill.className = `ticker-pill ${cls || ""}`;
+    pill.dataset.tickerKey = dedupKey;
     const tagSpan = document.createElement("span");
     tagSpan.className = "ticker-tag";
     tagSpan.textContent = tag;
@@ -5364,11 +5777,7 @@ import {
     while (ui.eventTicker.children.length > 3) {
       ui.eventTicker.removeChild(ui.eventTicker.firstChild);
     }
-    setTimeout(() => {
-      if (pill.parentNode === ui.eventTicker) {
-        ui.eventTicker.removeChild(pill);
-      }
-    }, 3250);
+    pill._tickerTimer = setTimeout(() => removePill(pill), 3250);
   }
 
   // Damped Micro-Shake (e^(-14*dt) decay, capped +-0.22m in 3D / +-3px in 2D)
@@ -5527,8 +5936,15 @@ import {
       renderKillFeed(ui.killFeed, []);
       return;
     }
+    if (!showKillFeed) {
+      renderKillFeed(ui.killFeed, []);
+      return;
+    }
     const entries = getActiveKillEntries();
-    const visible = selectVisibleKillFeed(entries, frame.tick);
+    const maxRows = chrome.getEffectiveDensity() === "compact"
+      ? Math.min(3, displayState.settings.killFeedMaxRows)
+      : displayState.settings.killFeedMaxRows;
+    const visible = selectVisibleKillFeed(entries, frame.tick, { maxLines: maxRows });
     renderKillFeed(ui.killFeed, visible);
   }
 
@@ -5641,10 +6057,6 @@ import {
     if (!showGauges || !frame || !Array.isArray(frame.agents)) {
       renderGaugesHud(ui.gauges, { visible: false });
       lastGaugesRenderKey = "hidden";
-      if (ui.roundEndCard) {
-        ui.roundEndCard.hidden = true;
-        lastRoundEndCardKey = "";
-      }
       return;
     }
     const tick = typeof frame.tick === "number" && Number.isFinite(frame.tick) ? frame.tick : 0;
@@ -5703,22 +6115,53 @@ import {
       honestSide: effectiveHonest,
     });
 
-    if (ui.roundEndCard) {
-      if (frame.done && analytics && analytics.endSummary) {
-        const cardKey = `${renderKey}:${analytics.endSummary.winner}:${analytics.endSummary.ticks}:${momentMarkers.length}`;
-        if (cardKey !== lastRoundEndCardKey) {
-          lastRoundEndCardKey = cardKey;
-          renderEndOfRoundCard(ui.roundEndCard, {
-            ...analytics.endSummary,
-            momentMarkers,
-            titlesSummary: momentBundle ? momentBundle.titlesSummary : null,
-          });
-        }
-      } else {
-        ui.roundEndCard.hidden = true;
-        lastRoundEndCardKey = "";
-      }
+  }
+
+  // Post-round summary card: docked bottom-right, dismissible, and suppressed when it would only
+  // duplicate the open Inspector (desktop) or crowd a phone screen (< 900px shows the strip only).
+  function hideRoundEndCard() {
+    if (ui.roundEndCardWrap) ui.roundEndCardWrap.hidden = true;
+    if (ui.roundEndCard) ui.roundEndCard.hidden = true;
+    lastRoundEndCardKey = "";
+  }
+  function roundCardKeyFor(frame) {
+    return `${replayState.active ? "R" : "L"}:${frame.tick ?? 0}:${frame.winner ?? -1}:${showcaseTimelineBase || 0}`;
+  }
+  function refreshRoundEndCard(frame) {
+    if (!ui.roundEndCard || !ui.roundEndCardWrap) return;
+    if (!frame || !frame.done) {
+      roundCardDismissedKey = "";
+      hideRoundEndCard();
+      return;
     }
+    const wide = window.innerWidth >= 900;
+    const wantCard =
+      displayState.settings.roundSummary === "card" &&
+      wide &&
+      !chrome.isDrawerOpen() &&
+      roundCardDismissedKey !== roundCardKeyFor(frame);
+    const analytics = wantCard ? getActiveGaugesAnalytics() : null;
+    if (!wantCard || !analytics || !analytics.endSummary) {
+      hideRoundEndCard();
+      return;
+    }
+    const momentBundle = getActiveMomentTimeline(analytics);
+    const momentMarkers = momentBundle ? momentBundle.curveMarkers : [];
+    const cardKey = `${roundCardKeyFor(frame)}:${analytics.endSummary.winner}:${analytics.endSummary.ticks}:${momentMarkers.length}`;
+    if (cardKey !== lastRoundEndCardKey) {
+      lastRoundEndCardKey = cardKey;
+      renderEndOfRoundCard(ui.roundEndCard, {
+        ...analytics.endSummary,
+        momentMarkers,
+        titlesSummary: momentBundle ? momentBundle.titlesSummary : null,
+      });
+    }
+    ui.roundEndCardWrap.hidden = ui.roundEndCard.hidden;
+  }
+  function dismissRoundCard() {
+    const f = getDisplayFrame();
+    if (f && f.done) roundCardDismissedKey = roundCardKeyFor(f);
+    hideRoundEndCard();
   }
 
   // ================= BROADCAST MOMENT BANNERS, STINGERS & TITLES =================
@@ -5869,7 +6312,7 @@ import {
 
     if (quietMode) {
       activeMomentBanner = null;
-      renderMomentBanner(ui.momentBanner, null, { quiet: true, reducedMotion: prefersReducedMotion, roundBannerVisible });
+      renderMomentBanner(ui.momentBanner, null, { quiet: true, style: momentStyle, reducedMotion: prefersReducedMotion, roundBannerVisible });
       return;
     }
 
@@ -5877,7 +6320,7 @@ import {
       activeMomentBanner = previewMomentOverride;
       renderMomentBanner(ui.momentBanner, previewMomentOverride, {
         quiet: false,
-        reducedMotion: prefersReducedMotion,
+        style: momentStyle, reducedMotion: prefersReducedMotion,
         roundBannerVisible,
       });
       return;
@@ -5885,7 +6328,7 @@ import {
 
     if (!frame || !Array.isArray(frame.agents)) {
       activeMomentBanner = null;
-      renderMomentBanner(ui.momentBanner, null, { quiet: false, reducedMotion: prefersReducedMotion, roundBannerVisible });
+      renderMomentBanner(ui.momentBanner, null, { quiet: false, style: momentStyle, reducedMotion: prefersReducedMotion, roundBannerVisible });
       return;
     }
 
@@ -5896,7 +6339,7 @@ import {
       : (viewMode === "blue" || viewMode === "red" ? viewMode : null);
     if (effectiveHonest && !frame.done) {
       activeMomentBanner = null;
-      renderMomentBanner(ui.momentBanner, null, { quiet: true, reducedMotion: prefersReducedMotion, roundBannerVisible });
+      renderMomentBanner(ui.momentBanner, null, { quiet: true, style: momentStyle, reducedMotion: prefersReducedMotion, roundBannerVisible });
       return;
     }
 
@@ -5904,7 +6347,7 @@ import {
     const banners = bundle ? bundle.banners : [];
     if (!banners || banners.length === 0) {
       activeMomentBanner = null;
-      renderMomentBanner(ui.momentBanner, null, { quiet: false, reducedMotion: prefersReducedMotion, roundBannerVisible });
+      renderMomentBanner(ui.momentBanner, null, { quiet: false, style: momentStyle, reducedMotion: prefersReducedMotion, roundBannerVisible });
       return;
     }
 
@@ -5937,7 +6380,7 @@ import {
     activeMomentBanner = active || null;
     renderMomentBanner(ui.momentBanner, active, {
       quiet: false,
-      reducedMotion: prefersReducedMotion,
+      style: momentStyle, reducedMotion: prefersReducedMotion,
       roundBannerVisible,
     });
 
@@ -6003,8 +6446,7 @@ import {
       return active;
     },
     setQuiet: (val) => {
-      quietMode = Boolean(val);
-      syncChrome();
+      patchDisplay({ momentAlerts: val ? "off" : (displayState.lastActiveMoment || "ribbon") });
       const now = performance.now();
       const cur = getDisplayFrame();
       refreshMomentBanner(cur, now);
@@ -6124,6 +6566,7 @@ import {
     SFX.trackShotgunReloads(frame);
     SFX.trackFootsteps(frame, mapData);
     SFX.trackWeaponDraws(frame);
+    SFX.trackEvades(frame);
     SFX.updateActionFocus(frame, followFocus);
     SFX.trackGrenades(frame);
     SFX.trackRoundAudio(frame);
@@ -6403,12 +6846,12 @@ import {
           const killerTeam = (typeof ev.killer_team === "number" && Number.isFinite(ev.killer_team))
             ? ev.killer_team
             : (ev.kind === "team_kill" ? victimTeam : (victimTeam === 1 ? 0 : 1));
-          const kSide = killerTeam === 1 ? "BLUE" : "RED";
-          const kSlot = (ev.killer % teamSize) + 1;
-          const vSlot = (typeof victimId === "number" && Number.isFinite(victimId) && victimId >= 0)
-            ? (victimId % teamSize) + 1
+          const kSeat = ev.killer % teamSize;
+          const vSeat = (typeof victimId === "number" && Number.isFinite(victimId) && victimId >= 0)
+            ? victimId % teamSize
             : null;
-          const pairLabel = vSlot !== null ? `${kSide} #${kSlot} ▸ ${side} #${vSlot}` : `${kSide} #${kSlot} ▸ ${side}`;
+          // Same call-signs as the kill feed / captions (falls back to "BLUE #3" before callsigns load).
+          const pairLabel = `${liveEventCallsign(killerTeam, kSeat, frame)} ▸ ${liveEventCallsign(victimTeam, vSeat, frame)}`;
           if (ev.kind === "team_kill") {
             pushLog(`✕ TK ${pairLabel}`, victimTeam === 1 ? "kill-blue" : "kill-red", frame.tick);
             pushTicker("TK", pairLabel, victimTeam === 1 ? "elim-blue" : "elim-red");
@@ -6455,7 +6898,7 @@ import {
         if (humanState && humanState.active === true) SFX.playRoundStinger(ev.winner, stingerDelay, 0);
         else SFX.playRoundStinger(ev.winner, stingerDelay);
         const wText = ev.winner === 1 ? "Blue wins" : ev.winner === 0 ? "Red wins" : "Round draw";
-        const rText = ev.win_reason === 1 ? "red eliminated" : ev.win_reason === 2 ? "blue eliminated" : (ev.win_reason_label || "").replace(/_/g, " ");
+        const rText = formatWinReason(ev.win_reason, ev.win_reason_label);
         pushLog(`★ ${wText} (${rText})`, "armed", frame.tick);
         if (ev.win_reason === 3 || ev.win_reason === 4) {
           triggerClutchSlowMo();
@@ -6951,6 +7394,7 @@ import {
       ui.replayPlayBtn.textContent = isPlaying ? "⏸" : "▶";
       ui.replayPlayBtn.classList.toggle("active", replayState.active && replayState.playing);
       ui.replayPlayBtn.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
+      if (ui.replayBarEl) ui.replayBarEl.classList.toggle("is-paused", !isPlaying);
     }
     if (ui.replayLiveBtn) {
       ui.replayLiveBtn.classList.toggle("pulse", replayState.active);
@@ -7584,6 +8028,9 @@ import {
         ...ca,
         x: lerp(pa.x, ca.x, alpha),
         y: lerp(pa.y, ca.y, alpha),
+        // displacement over the last tick (the 2D evade streak points along it)
+        step_dx: ca.x - pa.x,
+        step_dy: ca.y - pa.y,
         aim: lerpAngle(pa.aim, ca.aim, alpha),
         spread_rad: lerp(pa.spread_rad ?? 0.045, ca.spread_rad ?? 0.045, alpha),
         reload_prog: lerp(pa.reload_prog ?? 0, ca.reload_prog ?? 0, alpha),
@@ -7763,6 +8210,8 @@ import {
           now,
           viewMode,
           showNameplates,
+          compactNameplates,
+          showDeathMarkers,
           showGhosts,
           showSoundRings,
           showRadio,
@@ -7784,6 +8233,7 @@ import {
         try {
           const t0 = performance.now();
           diorama.render(interpFrame, renderState);
+          updateAutoPip();
           // Ring buffer of diorama.render() CPU ms, read by window.__dioramaPerf().
           dioramaRenderMs[dioramaRenderIdx++ % dioramaRenderMs.length] = performance.now() - t0;
           renderedDioramaFrameCount++;
@@ -9506,6 +9956,23 @@ import {
       c.fill();
     }
 
+    // RFC #188 context evade: a short motion streak trailing the operator while the maneuver runs
+    if ((ag.evade_ticks | 0) > 0) {
+      const sp2 = Math.hypot(ag.step_dx || 0, ag.step_dy || 0);
+      const dirA = sp2 > 0.02 ? Math.atan2(ag.step_dy, ag.step_dx) : (ag.aim || 0);
+      const len = rad * 2.6;
+      const sGrad = c.createLinearGradient(cx, cy, cx - Math.cos(dirA) * len, cy - Math.sin(dirA) * len);
+      sGrad.addColorStop(0, "rgba(255, 255, 255, 0.42)");
+      sGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+      c.strokeStyle = sGrad;
+      c.lineWidth = rad * 1.3;
+      c.lineCap = "round";
+      c.beginPath();
+      c.moveTo(cx, cy);
+      c.lineTo(cx - Math.cos(dirA) * len, cy - Math.sin(dirA) * len);
+      c.stroke();
+    }
+
     // Glowing White Blind Halo around flash-blinded operators (blind_ticks > 0)
     if (blindTicks > 0) {
       const bPulse = 0.72 + 0.28 * Math.sin(now * 0.032 + ag.id);
@@ -9980,6 +10447,7 @@ import {
       registry: callsignRegistry,
       showNameplates,
       showRadio,
+      showDeathMarkers,
       pulsedAgents,
     });
     if (plates.length === 0) return 0;
@@ -9987,7 +10455,8 @@ import {
     // Quiet style: boxless outlined call-sign text. Idle detail follows zoom
     // (dot -> initials -> full name); events bring the full name forward.
     const pxPerTile = tile / Math.max(1, dpr);
-    const tier = resolveLabelTier(pxPerTile);
+    const rawTier2D = resolveLabelTier(pxPerTile);
+    const tier = compactNameplates && rawTier2D === "full" ? "initials" : rawTier2D;
     last2DLabelTier = tier;
     const zoomScale = clamp(pxPerTile / 13.5, 0.85, 1.2);
     const nameFontPx = Math.max(8, Math.round(8.8 * dpr * zoomScale));
@@ -10141,10 +10610,49 @@ import {
     c.restore();
   }
 
+  // win_reason 1 = displayed Blue (CT) wiped, 2 = displayed Red (T) wiped (see sim/tactiswarm_core.h).
   function formatWinReason(winReason, rawLabel) {
-    if (winReason === 1) return "red eliminated";
-    if (winReason === 2) return "blue eliminated";
+    if (winReason === 1) return "blue eliminated";
+    if (winReason === 2) return "red eliminated";
     return String(rawLabel || "").replace(/_/g, " ").trim();
+  }
+  // " · MVP: Name (+x.x% WPA)" for the victory strip, so the strip alone (Inspector open, phones,
+  // Focus) still names the round MVP. Analytics are cached per frame version; "" when unavailable.
+  function roundStripMvpSuffix() {
+    let mvp = null;
+    try {
+      const analytics = getActiveGaugesAnalytics();
+      mvp = analytics && analytics.endSummary ? analytics.endSummary.mvp : null;
+    } catch (_) {
+      mvp = null;
+    }
+    if (!mvp || !mvp.name || !Number.isFinite(mvp.wpaPct)) return "";
+    const sign = mvp.wpaPct >= 0 ? "+" : "";
+    return ` · MVP: ${mvp.name} (${sign}${mvp.wpaPct.toFixed(1)}% WPA)`;
+  }
+  function updateRoundEndUi(f) {
+    if (!f) return;
+    if (f.done && displayState.settings.roundSummary !== "off") {
+      ui.roundBanner.classList.add("visible");
+      ui.roundBanner.classList.remove("red", "draw");
+      if (f.winner === 1) {
+        ui.roundBannerTitle.textContent = "BLUE (CT) VICTORY";
+        ui.roundBannerTitle.style.color = "#38bdf8";
+      } else if (f.winner === 0) {
+        ui.roundBanner.classList.add("red");
+        ui.roundBannerTitle.textContent = "RED (T) VICTORY";
+        ui.roundBannerTitle.style.color = "#fb7185";
+      } else {
+        ui.roundBanner.classList.add("draw");
+        ui.roundBannerTitle.textContent = "ROUND DRAW / DOUBLE LOSS";
+        ui.roundBannerTitle.style.color = "#f59e0b";
+      }
+      const reasonText = formatWinReason(f.win_reason, f.win_reason_label) || "ROUND COMPLETE";
+      ui.roundBannerSub.textContent = reasonText + roundStripMvpSuffix();
+    } else {
+      ui.roundBanner.classList.remove("visible");
+    }
+    refreshRoundEndCard(f);
   }
   function updateHudFromFrame(f) {
     if (!f) return;
@@ -10313,26 +10821,8 @@ import {
       }
     }
 
-    // Round End Banner
-    if (f.done) {
-      ui.roundBanner.classList.add("visible");
-      ui.roundBanner.classList.remove("red", "draw");
-      if (f.winner === 1) {
-        ui.roundBannerTitle.textContent = "BLUE (CT) VICTORY";
-        ui.roundBannerTitle.style.color = "#38bdf8";
-      } else if (f.winner === 0) {
-        ui.roundBanner.classList.add("red");
-        ui.roundBannerTitle.textContent = "RED (T) VICTORY";
-        ui.roundBannerTitle.style.color = "#fb7185";
-      } else {
-        ui.roundBanner.classList.add("draw");
-        ui.roundBannerTitle.textContent = "ROUND DRAW / DOUBLE LOSS";
-        ui.roundBannerTitle.style.color = "#f59e0b";
-      }
-      ui.roundBannerSub.textContent = formatWinReason(f.win_reason, f.win_reason_label) || "ROUND COMPLETE";
-    } else {
-      ui.roundBanner.classList.remove("visible");
-    }
+    // Round End Victory Strip (top-center slot) + docked, dismissible summary card
+    updateRoundEndUi(f);
 
     // Anti-collapse telemetry
     const st = f.stats || {};
@@ -10596,7 +11086,8 @@ import {
           ["Shift", "Sprint"],
           ["C", "Crouch"],
           ["Z", "Prone"],
-          ["Space", "Vault"],
+          ["Space", dynamicMovementOn() ? "Evade" : "Vault"],
+          ...(dynamicMovementOn() ? [["Shift+C", "Slide"], ["Alt", "Hold crouch"]] : []),
           ["E", "Util"],
           ["Q", "Ping"],
           ["R", "Reload"],
@@ -10782,38 +11273,23 @@ import {
   }
 
   function toggleNameplates() {
-    showNameplates = !showNameplates;
-    chrome.saveUiPrefs({ showNameplates });
-    syncChrome();
-    pipForceRedraw = true;
+    const cur = displayState.settings.nameplates;
+    patchDisplay({ nameplates: cur === "off" ? (displayState.lastActiveNameplates || "full") : "off" });
   }
 
   function toggleCaptions() {
-    showCaptions = !showCaptions;
-    chrome.saveUiPrefs({ showCaptions });
-    syncChrome();
-    refreshCaptionOverlay(getDisplayFrame(), performance.now());
+    patchDisplay({ captions: !showCaptions });
   }
 
   function toggleRadio() {
-    showRadio = !showRadio;
-    syncChrome();
-    pipForceRedraw = true;
+    patchDisplay({ radioBubbles: !showRadio });
   }
   function toggleGauges() {
-    showGauges = !showGauges;
-    chrome.saveUiPrefs({ showGauges });
-    syncChrome();
-    lastGaugesRenderKey = "";
-    const cur = getDisplayFrame();
-    if (cur) refreshBroadcastGauges(cur);
-    else if (ui.gauges) renderGaugesHud(ui.gauges, { visible: false });
+    patchDisplay({ gauges: !showGauges });
   }
+  // [Q] Moment alerts on/off (restores the last active Ribbon / Pill style).
   function toggleQuietMode() {
-    quietMode = !quietMode;
-    chrome.saveUiPrefs({ quietMode });
-    syncChrome();
-    refreshMomentBanner(getDisplayFrame(), performance.now());
+    patchDisplay({ momentAlerts: quietMode ? (displayState.lastActiveMoment || "ribbon") : "off" });
   }
   async function postControl(body) {
     try {
@@ -10843,6 +11319,7 @@ import {
       // The tick restarts when a new round spawns everyone standing: drop the posture toggles with it,
       // or the next input would send the old "prone" again and dive the operator at spawn.
       if (currFrame && Number(msg.tick) < Number(currFrame.tick) && (humanState.crouch || humanState.prone)) {
+        humanState.altHold = null;
         setHumanPosture(false, false);
       }
       prevFrame = currFrame;
@@ -10945,6 +11422,11 @@ import {
     return 0;
   }
 
+  // RFC #188: TS_RULE_DYNAMIC_MOVEMENT (bit 24) is on in the live match
+  function dynamicMovementOn() {
+    return Boolean(currFrame && ((Number(currFrame.rule_flags) || 0) & (1 << 24)));
+  }
+
   function sendHumanInput(extra, immediate = false) {
     if (!humanState.active) return;
     const now = performance.now();
@@ -11033,7 +11515,9 @@ import {
       if (followAgentId !== null) {
         e.preventDefault();
         setFollowTarget(null);
+        return;
       }
+      if (exitCinemaMode()) e.preventDefault();
       return;
     }
     // Suppress game/global shortcuts while <dialog> modal is open
@@ -11045,10 +11529,11 @@ import {
       setRenderMode(renderMode === "2.5d" ? "2d" : "2.5d");
       return;
     }
-    // Global [N] Operator Call-Sign Nameplates toggle
+    // Global [N] Operator Call-Sign Nameplates toggle; [Shift+N] cycles Full -> Compact -> Off
     if (e.code === "KeyN" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
-      toggleNameplates();
+      if (e.shiftKey) cycleSetting("nameplates");
+      else toggleNameplates();
       return;
     }
     // Global [B] Tactical Radio Callout Bubbles toggle
@@ -11091,17 +11576,44 @@ import {
 
     // Spectator-only shortcuts (when !humanState.active)
     if (!humanState.active) {
-      if (e.code === "Digit1" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // [Shift+1..4] Display mode presets: Broadcast / Tactical / Focus / Cinema
+      const presetDigit = ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(e.code);
+      if (presetDigit >= 0 && e.shiftKey && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setDisplayMode(["broadcast", "tactical", "focus", "cinema"][presetDigit]);
+        return;
+      }
+      if (e.code === "KeyF" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        chrome.toggleFullscreen();
+        return;
+      }
+      if (e.code === "KeyH" && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        toggleModeShortcut("focus");
+        return;
+      }
+      if (e.code === "KeyU" && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        toggleModeShortcut("cinema");
+        return;
+      }
+      if (e.code === "Comma" && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        chrome.openSettingsPopover();
+        return;
+      }
+      if (e.code === "Digit1" && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         setViewMode("xray");
         return;
       }
-      if (e.code === "Digit2" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.code === "Digit2" && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         setViewMode("blue");
         return;
       }
-      if (e.code === "Digit3" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.code === "Digit3" && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         setViewMode("red");
         return;
@@ -11159,7 +11671,21 @@ import {
       }
     } else if (e.code === "Space" && !e.repeat) {
       e.preventDefault();
-      sendHumanInput({ vault: true }, true);
+      // RFC #188: under dynamic movement Space is the context evade (it still vaults low cover)
+      sendHumanInput(dynamicMovementOn() ? { evade: true } : { vault: true }, true);
+    } else if ((e.code === "AltLeft" || e.code === "AltRight") && !e.repeat && dynamicMovementOn()) {
+      // RFC #188 hold-crouch pie-walk (dynamic movement only): crouched while Alt is held, back to the
+      // previous posture on release. Keyup is not gated, so a hold in progress still restores.
+      e.preventDefault();
+      if (!humanState.altHold) {
+        humanState.altHold = { crouch: humanState.crouch, prone: humanState.prone };
+        setHumanPosture(true, false);
+        sendHumanInput(null, true);
+      }
+    } else if (e.code === "KeyC" && !e.repeat && e.shiftKey && dynamicMovementOn()) {
+      // Shift+C: evade out of a sprint, which the sim turns into a knee-slide
+      e.preventDefault();
+      sendHumanInput({ evade: true }, true);
     } else if (e.code === "KeyC" && !e.repeat) {
       e.preventDefault();
       setHumanPosture(!humanState.crouch, false);
@@ -11184,6 +11710,14 @@ import {
   });
 
   window.addEventListener("keyup", (e) => {
+    if ((e.code === "AltLeft" || e.code === "AltRight") && humanState.altHold) {
+      e.preventDefault();
+      const prev = humanState.altHold;
+      humanState.altHold = null;
+      setHumanPosture(prev.crouch, prev.prone);
+      if (humanState.active) sendHumanInput(null, true);
+      return;
+    }
     if (keys.delete(e.code) && humanState.active) {
       sendHumanInput(null, true);
     }
@@ -11193,6 +11727,7 @@ import {
     keys.clear();
     panState.active = false;
     humanState.fireDown = false;
+    humanState.altHold = null;
     setHumanPosture(false, false);
     if (humanState.active) sendHumanInput(null, true);
   });
@@ -11373,17 +11908,9 @@ import {
     });
   });
 
-  if (ui.nameplatesToggle) {
-    ui.nameplatesToggle.addEventListener("click", () => {
-      toggleNameplates();
-    });
-  }
-
-  if (ui.captionsToggle) {
-    ui.captionsToggle.addEventListener("click", () => {
-      toggleCaptions();
-    });
-  }
+  // Nameplates / Captions rows are [data-setting] rows: the Settings panel's
+  // delegated click handler below cycles them (a direct listener here would
+  // toggle them twice per click).
 
   if (ui.voiceToggle) {
     ui.voiceToggle.addEventListener("click", (e) => {
@@ -11433,55 +11960,47 @@ import {
     });
   }
 
-  if (ui.ghostToggle) {
-    ui.ghostToggle.addEventListener("click", () => {
-      showGhosts = !showGhosts;
-      syncChrome();
-      pipForceRedraw = true;
+  // Unified Display & HUD settings panel: every [data-setting] row cycles its value.
+  if (ui.layersPopover) {
+    ui.layersPopover.addEventListener("click", (e) => {
+      const btn = e.target && e.target.closest ? e.target.closest("[data-setting]") : null;
+      if (!btn || !ui.layersPopover.contains(btn)) return;
+      if (e.detail > 0) btn.blur();
+      if (btn.classList.contains("is-disabled")) return;
+      cycleSetting(btn.dataset.setting);
     });
   }
-
-  if (ui.ringsToggle) {
-    ui.ringsToggle.addEventListener("click", () => {
-      showSoundRings = !showSoundRings;
-      syncChrome();
-      pipForceRedraw = true;
+  document.querySelectorAll(".mode-opt[data-ui-mode]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      if (e.detail > 0) btn.blur();
+      setDisplayMode(btn.dataset.uiMode);
+      if (ui.modePopover && ui.modePopover.contains(btn)) chrome.closeAllPopovers(false);
+    });
+  });
+  if (ui.settingsResetBtn) {
+    ui.settingsResetBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) ui.settingsResetBtn.blur();
+      resetDisplaySettings();
     });
   }
-
-  if (ui.radioToggle) {
-    ui.radioToggle.addEventListener("click", () => {
-      toggleRadio();
-    });
-  }
-  if (ui.gaugesToggle) {
-    ui.gaugesToggle.addEventListener("click", () => {
-      toggleGauges();
-    });
-  }
-  if (ui.quietModeToggle) {
-    ui.quietModeToggle.addEventListener("click", () => {
-      toggleQuietMode();
+  if (ui.roundEndCardClose) {
+    ui.roundEndCardClose.addEventListener("click", (e) => {
+      if (e.detail > 0) ui.roundEndCardClose.blur();
+      dismissRoundCard();
     });
   }
   if (ui.gauges && ui.gauges.hideBtn) {
     ui.gauges.hideBtn.addEventListener("click", (e) => {
       if (e.detail > 0) ui.gauges.hideBtn.blur();
       toggleGauges();
+      showToast("Gauges hidden · press G to restore", 2000);
     });
   }
 
-  if (ui.pipToggle) {
-    ui.pipToggle.addEventListener("click", () => {
-      showPip = !showPip;
-      chrome.saveUiPrefs({ showPip });
-      syncChrome();
-      pipForceRedraw = true;
-    });
-  }
   if (ui.perfHudToggle) {
     ui.perfHudToggle.addEventListener("click", () => {
       showPerfHud = !showPerfHud;
+      persistDisplayState();
       syncChrome();
     });
   }
@@ -11507,6 +12026,10 @@ import {
   }
   window.addEventListener("tactiswarm:showcase-battle", (e) => {
     if (replayState.active) exitReplayMode();
+    // Never let the previous battle's victory strip / summary bleed into the next battle.
+    if (ui.roundBanner) ui.roundBanner.classList.remove("visible");
+    roundCardDismissedKey = "";
+    hideRoundEndCard();
     prehydrateShowcaseTimeline(e ? e.detail : null);
   });
 
@@ -11618,20 +12141,7 @@ import {
     });
   }
 
-  if (ui.shakeToggle) {
-    ui.shakeToggle.addEventListener("click", () => {
-      shakeEnabled = !shakeEnabled;
-      chrome.saveUiPrefs({ shakeEnabled });
-      syncChrome();
-      if (!shakeEnabled) {
-        shakeState.amp = 0;
-        shakeState.x3d = 0;
-        shakeState.y3d = 0;
-        shakeState.x2d = 0;
-        shakeState.y2d = 0;
-      }
-    });
-  }
+  // Camera shake is a [data-setting] row; updateShake() zeroes residual amplitude once disabled.
 
   if (ui.clutchToggle) {
     ui.clutchToggle.addEventListener("click", () => {

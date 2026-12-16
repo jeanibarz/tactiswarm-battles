@@ -18,7 +18,7 @@
  * Coordinates: sim (x, y) -> three (x, height, y).
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, SUN_DIR, HDR, setOverlay } from './common.js?v=21';
+import { PALETTE, SUN_DIR, HDR, setOverlay } from './common.js?v=22';
 import { buildVisibleNameplates, resolveNameplateLayout, resolveLabelTier, planQuietLabel } from '../broadcast/nameplates.js';
 
 // ---- Particle kinds (per-instance float, branched on in the shader).
@@ -2911,6 +2911,10 @@ export function createVfx(deps) {
   let tickHeBlastCount = 0;
   const prevBlind = new Int16Array(32);
   const prevReload = new Uint8Array(32);
+  // RFC #188 context evade: last evade_ticks / kind seen, and the ticks the maneuver started with
+  const prevEvT = new Uint8Array(32);
+  const prevEvK = new Uint8Array(32);
+  const evStartT = new Uint8Array(32);
   let curTick = -1;
   let prevTick = -1;
   let prevDone = false;
@@ -2925,6 +2929,32 @@ export function createVfx(deps) {
   let honestTeam = -1;
   const breachXZ = new Float32Array(8);
   const heBlastXZ = new Float32Array(16);
+
+  // RFC #188 context-evade dust: a knee-slide sprays grit (frost sparks on ice, where the slide runs 12 ticks),
+  // rolls and the dive kick up puffs, the dive lands with a thump and the shield rush kicks off with a scuff.
+  function evadeFx(ag, id) {
+    const evT = ag.evade_ticks | 0;
+    const kind = evT > 0 ? (ag.evade_kind | 0) : prevEvK[id];
+    const started = evT > 0 && (prevEvT[id] === 0 || evT > prevEvT[id] || (ag.evade_kind | 0) !== prevEvK[id]);
+    if (started) evStartT[id] = evT;
+    if (kind <= 0 || (evT === 0 && prevEvT[id] === 0)) return;
+    const vx = Number.isFinite(prevX[id]) ? ag.x - prevX[id] : 0;
+    const vz = Number.isFinite(prevY[id]) ? ag.y - prevY[id] : 0;
+    const vl = Math.hypot(vx, vz);
+    const bx = vl > 1e-3 ? -vx / vl : -Math.cos(ag.aim || 0); // backward, along the wake
+    const bz = vl > 1e-3 ? -vz / vl : -Math.sin(ag.aim || 0);
+    if (kind === 4 && evT > 0) {
+      const ice = evStartT[id] > 8;
+      if (ice) sparks(ag.x, 0.06, ag.y, bx, bz, n(5), C.white, C.blue, HDR.spark * 0.55, 3.2, 0);
+      else dust(ag.x, 0.08, ag.y, bx, bz, n(2), C.concreteDust, 0.55, 0.55, 0.12, 0.55, 0.6, 0);
+    } else if ((kind === 3 || kind === 5) && evT > 0 && (started || (evT & 1) === 0)) {
+      dust(ag.x, 0.1, ag.y, bx, bz, 1, C.concreteDust, 0.45, 0.45, 0.12, 0.5, 0.55, 0);
+    } else if (kind === 6 && evT === 0 && prevEvT[id] > 0) {
+      dust(ag.x, 0.12, ag.y, 0, 0, n(3), C.concreteDust, 0.6, 0.6, 0.2, 0.85, 0.8, 0);
+    } else if ((kind === 1 || kind === 6) && started) {
+      dust(ag.x, 0.1, ag.y, bx, bz, n(2), C.concreteDust, 0.5, 0.5, 0.14, 0.6, 0.6, 0);
+    }
+  }
 
   function clearTransient() {
     // Kill every particle, including delayed impacts queued by tracers of an earlier tick.
@@ -2996,6 +3026,8 @@ export function createVfx(deps) {
       clearDoorPlanks();
       clearAllGibs();
       prevReload.fill(0);
+      prevEvT.fill(0);
+      prevEvK.fill(0);
       prevHp.fill(-1);
       prevX.fill(NaN);
       prevY.fill(NaN);
@@ -3292,6 +3324,7 @@ export function createVfx(deps) {
         if ((ag.weapon === 1 || ag.weapon === 2) && reloading === 1 && prevReload[id] === 0 && alive && visAg) {
           spawnSpentMag(ag.x, ag.y, ag.aim || 0);
         }
+        if (alive && visAg) evadeFx(ag, id);
       }
       prevAlive[id] = alive;
       prevHp[id] = (ag.hp || 0) + (ag.armor || 0);
@@ -3300,6 +3333,8 @@ export function createVfx(deps) {
       prevY[id] = shown ? ag.y : NaN;
       prevBlind[id] = blind;
       prevReload[id] = reloading;
+      prevEvT[id] = alive ? (ag.evade_ticks | 0) : 0;
+      prevEvK[id] = alive ? (ag.evade_kind | 0) : 0;
     }
 
     // ---- Spent magazine, shotgun hull, door-breach plank & dismembered body-part physics ----
@@ -3555,6 +3590,7 @@ export function createVfx(deps) {
     // ---- Unified Operator Nameplates + Radio Status Tags (strictly Honest-View gated) ----
     const showNameplates = ctx.showNameplates !== false;
     const showRadio = ctx.showRadio !== false;
+    const showDeathMarkers = ctx.showDeathMarkers !== false;
     let plateUsed = 0;
     let leaderSegs = 0;
     if (showNameplates || showRadio) {
@@ -3573,10 +3609,12 @@ export function createVfx(deps) {
         registry: ctx.callsignRegistry || null,
         showNameplates,
         showRadio,
+        showDeathMarkers,
         pulsedAgents: ctx.pulsedAgents || null,
       });
 
-      const tier = resolveLabelTier(1 / Math.max(1e-4, uPx.value));
+      const rawTier = resolveLabelTier(1 / Math.max(1e-4, uPx.value));
+      const tier = ctx.compactNameplates && rawTier === "full" ? "initials" : rawTier;
       activeLabelTier = tier;
       const labelled = [];
       for (let i = 0; i < plates.length; i++) {

@@ -26,7 +26,7 @@
  * "R" the +Z side (trigger hand).
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, HDR, setOverlay } from './common.js?v=21';
+import { PALETTE, HDR, setOverlay } from './common.js?v=22';
 
 const TAU = Math.PI * 2;
 const HUD_TOP_PX = 9 + 13 * 0.5; // uOffset.y + uSize.y / 2: top of the bars above the anchor, css px
@@ -245,6 +245,13 @@ const _s = new THREE.Vector3();
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _yAxis = new THREE.Vector3(0, 1, 0);
+// RFC #188 context-evade maneuvers (frame evade_kind): duration in sim ticks, used to read the phase off evade_ticks
+const EV_RUSH = 1, EV_VAULT = 2, EV_PRONE_ROLL = 3, EV_SLIDE = 4, EV_CROUCH_ROLL = 5, EV_DIVE = 6;
+const EV_DUR = [0, 11, 6, 6, 8, 7, 7];
+const _qEv = new THREE.Quaternion();
+const _qYaw = new THREE.Quaternion();
+const _evAxis = new THREE.Vector3();
+const _evPiv = new THREE.Vector3();
 const _tmpCol = new THREE.Color();
 
 // Adds `geom` to `list`, rigidly bound to `bone` (the part is authored in that bone's frame).
@@ -1640,6 +1647,8 @@ export function createOperators(o) {
       workK: 0, throwT: 9, smokesPrev: -1, lastActPrev: 0,
       shieldHpPrev: -1, shieldHitT: 9, shDx: 1, shDz: 0,
       vaultPrev: 0, landT: 9,
+      // context evade: kind, phase 0..1, duration (ticks), last evade_ticks seen, travel direction (world yaw)
+      evKind: 0, evU: 0, evDur: 7, evPrevT: 0, evDir: 0,
       hurtK: 0, healK: 0, suppK: 0, covK: 0, exhK: 0, idleK: 0, breathPh: 0,
       pistolK: 0, knifeK: 0, drawK: 0, slashK: 0, slashU: 0, slashTargetPrev: -1,
       hpLag: 1, armorLag: 1, lagHold: 0, hpPrev: -1, armorPrev: -1, alivePrev: false,
@@ -1671,6 +1680,9 @@ export function createOperators(o) {
     m.shDz = 0;
     m.vaultPrev = 0;
     m.landT = 9;
+    m.evKind = 0;
+    m.evU = 0;
+    m.evPrevT = 0;
     m.hurtK = 0;
     m.healK = 0;
     m.suppK = 0;
@@ -2967,6 +2979,7 @@ export function createOperators(o) {
         m.workK = 0; m.throwT = 9; m.shieldHitT = 9; m.shDx = 1; m.shDz = 0;
         m.dinkT = 9; m.dinkDir = 1; m.helmetPrev = helmet;
         m.vaultPrev = 0; m.landT = 9;
+        m.evKind = 0; m.evU = 0; m.evPrevT = 0;
         m.recoilW = wIdx; m.hurtK = 0; m.healK = 0; m.suppK = 0; m.covK = 0; m.exhK = 0; m.idleK = 0;
         m.pistolK = wIdx === 3 ? 1 : 0;
         m.knifeK = wIdx === 4 ? 1 : 0;
@@ -3046,6 +3059,25 @@ export function createOperators(o) {
       m.leanK += (leanTarget - m.leanK) * kFast;
       if (ag.vaulting) m.vaultP = Math.min(1, m.vaultP + dt * 3.2);
       else m.vaultP = Math.max(0, m.vaultP - dt * 4.5);
+      // RFC #188 context evade: the phase follows the sim's evade_ticks, so replays and scrubbing stay in step
+      const evT = ag.evade_ticks | 0;
+      const evK = ag.evade_kind | 0;
+      if (evT > 0 && evK > 0 && evK < EV_DUR.length && (evK !== m.evKind || evT > m.evPrevT)) {
+        m.evKind = evK;
+        m.evDur = Math.max(EV_DUR[evK], evT);
+        m.evU = clamp(1 - evT / m.evDur, 0, 1);
+        m.evDir = sp > 0.5 ? Math.atan2(m.vz, m.vx) : aim;
+      }
+      // a move started from a standstill only gets its velocity a tick later: follow the actual travel line
+      if (m.evKind > 0 && evT > 0 && sp > 0.8) m.evDir = Math.atan2(m.vz, m.vx);
+      if (m.evKind > 0) {
+        const evTarget = evT > 0 ? clamp(1 - (evT - 1) / m.evDur, 0, 1) : 1;
+        m.evU += (Math.max(m.evU, evTarget) - m.evU) * Math.min(1, dt * 14);
+        if (evT === 0 && m.evU > 0.97) { m.evKind = 0; m.evU = 0; }
+        else if (m.evKind === EV_DIVE) m.proneK = Math.max(m.proneK, smooth01(m.evU)); // the dive is the drop to prone
+        else if (m.evKind === EV_SLIDE || m.evKind === EV_CROUCH_ROLL) m.crouchK = Math.max(m.crouchK, smooth01(m.evU * 3));
+      }
+      m.evPrevT = evT;
       if (m.vaultP > m.vaultPrev) m.vaultPrev = m.vaultP;
       else if (m.vaultP <= 0.05) {
         if (m.vaultPrev > 0.25) m.landT = 0;
@@ -3957,8 +3989,43 @@ export function createOperators(o) {
       }
       applyPose(rig.bones, P);
 
-      rig.body.position.y = lift;
-      rig.body.rotation.y = -m.torsoYaw;
+      // Context-evade overlay: the body group tumbles or leans about a pivot; the HUD and ground decals stay level
+      let evAng = 0;
+      let evPivY = 0;
+      let evLift = 0;
+      let evFwd = 0;
+      let evRollAxis = false;
+      if (m.evKind > 0) {
+        const u = m.evU;
+        const bell = Math.sin(Math.PI * clamp(u, 0, 1));
+        if (m.evKind === EV_CROUCH_ROLL) {
+          evAng = TAU * smooth01(u); evPivY = 0.42;
+        } else if (m.evKind === EV_PRONE_ROLL) {
+          const side = Math.sin(wrapPi(m.evDir - m.torsoYaw)) >= 0 ? 1 : -1;
+          evAng = side * TAU * smooth01(u); evPivY = 0.14; evRollAxis = true;
+        } else if (m.evKind === EV_DIVE) {
+          evLift = 0.3 * bell; evAng = 0.35 * bell; evPivY = 0.5;
+        } else if (m.evKind === EV_SLIDE) {
+          evAng = -0.36 * smooth01(Math.min(1, u * 4)) * (1 - smooth01((u - 0.8) / 0.2)); evLift = -0.04 * bell;
+        } else if (m.evKind === EV_RUSH) {
+          evAng = 0.26 * bell; evFwd = 0.16 * bell;
+        }
+      }
+      if (evAng !== 0 || evLift !== 0 || evFwd !== 0) {
+        const dx = Math.cos(m.evDir);
+        const dz = Math.sin(m.evDir);
+        // tumble toward the travel direction: axis = up x dir; a prone side roll turns about the body's long axis
+        if (evRollAxis) _evAxis.set(Math.cos(m.torsoYaw), 0, Math.sin(m.torsoYaw));
+        else _evAxis.set(dz, 0, -dx);
+        _qYaw.setFromAxisAngle(_yAxis, -m.torsoYaw);
+        _qEv.setFromAxisAngle(_evAxis, evAng);
+        rig.body.quaternion.copy(_qEv).multiply(_qYaw);
+        _evPiv.set(0, evPivY, 0).applyQuaternion(_qEv);
+        rig.body.position.set(dx * evFwd - _evPiv.x, lift + evLift + evPivY - _evPiv.y, dz * evFwd - _evPiv.z);
+      } else {
+        rig.body.position.set(0, lift, 0);
+        rig.body.rotation.set(0, -m.torsoYaw, 0);
+      }
       rig.mat.userData.u.uFlash.value = m.flinchT < 0.3 ? 0.85 * Math.exp(-m.flinchT * 20) : 0;
       const sk = smooth01(m.shieldK);
       rig.shieldGroup.visible = m.shieldK > 0.05 || shieldUp;
@@ -4042,7 +4109,11 @@ export function createOperators(o) {
         wedgeBatchPos[o9 + 7] = wy0;
         wedgeBatchPos[o9 + 8] = wz0 + Math.sin(a + sprd) * wLen;
         // Match exact legacy per-mesh opacity (0.12 tight / 0.07 wide) in sRGB additive output.
-        const vGain = sprd < 0.0524 ? 1.0 : 0.31;
+        let vGain = sprd < 0.0524 ? 1.0 : 0.31;
+        // RFC #188 steady aim: the cone brightens as focus builds and fades while the weapon is locked
+        // (both fields are 0 without TS_RULE_DYNAMIC_MOVEMENT, so the legacy look is unchanged)
+        if ((ag.gun_ready_cd | 0) > 0 || (ag.evade_ticks | 0) > 0) vGain *= 0.3;
+        else vGain = Math.min(1, vGain * (1 + 1.2 * clamp(ag.steady_focus || 0, 0, 1)));
         wedgeBatchCol[o9] = vGain; wedgeBatchCol[o9 + 1] = vGain; wedgeBatchCol[o9 + 2] = vGain;
         wedgeBatchCol[o9 + 3] = vGain; wedgeBatchCol[o9 + 4] = vGain; wedgeBatchCol[o9 + 5] = vGain;
         wedgeBatchCol[o9 + 6] = vGain; wedgeBatchCol[o9 + 7] = vGain; wedgeBatchCol[o9 + 8] = vGain;

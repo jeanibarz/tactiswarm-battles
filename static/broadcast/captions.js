@@ -521,6 +521,7 @@ function ensureCaptionDom(overlayEl, onRate) {
     speakerBadge,
     slowMoBadge,
     textEl,
+    actions,
     upBtn,
     downBtn,
     currentLine: null,
@@ -535,12 +536,12 @@ function ensureCaptionDom(overlayEl, onRate) {
  *
  * @param {HTMLElement | null} overlayEl
  * @param {{ line: object, progress: number, remainingS: number, isSlowMo: boolean, effectiveSpeed: number } | null} activeState
- * @param {{ enabled?: boolean, activeVote?: "up" | "down" | null, onRate?: (line: object, vote: "up" | "down") => void }} [opts]
+ * @param {{ enabled?: boolean, showRatings?: boolean, activeVote?: "up" | "down" | null, onRate?: (line: object, vote: "up" | "down") => void }} [opts]
  */
 export function renderCaptionOverlay(
   overlayEl,
   activeState,
-  { enabled = true, activeVote = null, onRate = null } = {}
+  { enabled = true, showRatings = true, activeVote = null, onRate = null } = {}
 ) {
   if (!overlayEl) return;
   if (!enabled || !activeState || !activeState.line) {
@@ -553,10 +554,13 @@ export function renderCaptionOverlay(
   }
 
   const parts = ensureCaptionDom(overlayEl, onRate);
+  if (parts.actions) {
+    parts.actions.hidden = !showRatings;
+  }
   const { line, isSlowMo, effectiveSpeed } = activeState;
   const voteKey = activeVote === "up" || activeVote === "down" ? activeVote : "";
   const speedTag = isSlowMo ? `${Math.round(effectiveSpeed * 100) / 100}x` : "";
-  const renderKey = `${line.id}|${line.speaker}|${line.emotion}|${line.text}|${voteKey}|${speedTag}`;
+  const renderKey = `${line.id}|${line.speaker}|${line.emotion}|${line.text}|${voteKey}|${speedTag}|${showRatings ? 1 : 0}`;
 
   parts.currentLine = line;
   if (overlayEl.hidden) overlayEl.hidden = false;

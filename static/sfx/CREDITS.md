@@ -20,7 +20,7 @@ Machine-readable provenance: `sources.json`. To add or replace a sound, see
 | `dmr_3.mp3` † | [Centerfire Rifle Gun Shot 02.wav](https://freesound.org/people/LilMati/sounds/483536/) | LilMati | CC0 |
 | `door_breach.mp3` | [Breaking through a wooden door.wav](https://freesound.org/people/ethanchase7744/sounds/441665/) | ethanchase7744 | CC0 |
 | `dry_click.mp3` † | [handgun-dryfire.wav](https://freesound.org/people/davdud101/sounds/119168/) | davdud101 | CC0 |
-| `explosion.mp3` | [Explosion](https://freesound.org/people/FlashTrauma/sounds/398283/) | FlashTrauma | CC0 |
+| `explosion.mp3` | [Blast.wav](https://freesound.org/people/Benboncan/sounds/73005/) | Benboncan | CC-BY-4.0 |
 | `flashbang.mp3` | [Flashbang](https://freesound.org/people/modusmogulus/sounds/737326/) | modusmogulus | CC0 |
 | `footstep_concrete_1.mp3` † | [ConcreteFootsteps.wav](https://freesound.org/people/JamGrif/sounds/554380/) | JamGrif | CC0 |
 | `footstep_concrete_2.mp3` † | [Hiking Boot Footsteps on Stone](https://freesound.org/people/Fission9/sounds/521590/) | Fission9 | CC0 |
@@ -63,4 +63,5 @@ CC0 recordings need no credit; they are listed for provenance.
 
 Required attributions (also shown in the public replay site's banner):
 
+- `explosion.mp3`: "Blast.wav" by Benboncan (freesound.org), licensed CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/). Page: https://freesound.org/people/Benboncan/sounds/73005/. Trimmed/converted.
 - `smoke_grenade.mp3`: "Dropping a smoke bomb on the ground" by pfranzen (freesound.org), licensed CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/). Page: https://freesound.org/people/pfranzen/sounds/583262/. Trimmed/converted.

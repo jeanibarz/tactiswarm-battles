@@ -1810,17 +1810,17 @@ function buildTierEmblemSvg(doc, tier) {
 }
 
 /**
- * Render the center-screen moment banner into `container`.
+ * Render the top-edge broadcast moment ribbon into `container`.
  * Strictly `textContent` + `createElementNS` (zero HTML string sinks).
  *
  * @param {HTMLElement | null} container
  * @param {object | null} active  Output of `selectActiveBanner`
- * @param {{ quiet?: boolean, reducedMotion?: boolean, roundBannerVisible?: boolean }} [opts]
+ * @param {{ quiet?: boolean, style?: "ribbon" | "pill", reducedMotion?: boolean, roundBannerVisible?: boolean }} [opts]
  */
 export function renderMomentBanner(
   container,
   active,
-  { quiet = false, reducedMotion = false, roundBannerVisible = false } = {}
+  { quiet = false, style = "ribbon", reducedMotion = false, roundBannerVisible = false } = {}
 ) {
   if (!container) return;
   if (quiet || !active || !active.stage || !active.stage.display) {
@@ -1838,6 +1838,7 @@ export function renderMomentBanner(
   const teamCls = disp.team === "red" ? "team-red" : disp.team === "blue" ? "team-blue" : "team-neutral";
 
   const classes = ["moment-banner", "visible", `tier-${tier}`, teamCls];
+  if (style === "pill") classes.push("mb-style-pill");
   if (active.upgraded) classes.push("is-upgraded");
   if (reducedMotion) classes.push("reduced-motion");
   if (roundBannerVisible) classes.push("above-round-end");

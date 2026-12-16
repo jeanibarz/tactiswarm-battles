@@ -4,15 +4,24 @@
  * Narrow state ownership contract:
  * - Owns DOM chrome only: popovers, capture-phase outside-click isolation,
  *   native <dialog> Quick Reference modal, collapsible 3-tab inspector drawer
- *   and 60dvh mobile Bottom Sheet, coach/follow indicators, showcase matchup
- *   drawer trigger, and minimal UI-only localStorage (`tactiswarm.ui.v1`).
+ *   and 60dvh mobile Bottom Sheet, Fullscreen API toggle, Cinema/Fullscreen
+ *   auto-hide chrome, ResizeObserver HUD density syncing, coach/follow
+ *   indicators, showcase matchup drawer trigger, and UI-only localStorage
+ *   (`tactiswarm.ui.v2` with automatic migration from `tactiswarm.ui.v1`).
  * - Never owns simulation, renderer, WebAudio, or replay state.
  */
 
-const UI_PREFS_KEY = "tactiswarm.ui.v1";
+import {
+  DISPLAY_MODE_META,
+  DISPLAY_PREFS_KEY,
+  LEGACY_PREFS_KEY,
+  computeEffectiveDensity,
+  migrateLegacyPrefs,
+} from "./display_modes.js";
 
 const POPOVER_PAIRS = [
   ["fowBtn", "fowPopover"],
+  ["modeBtn", "modePopover"],
   ["layersBtn", "layersPopover"],
   ["audioMenuBtn", "audioPopover"],
   ["speedBtn", "speedPopover"],
@@ -39,18 +48,37 @@ export function initChrome({ onAction = () => {} } = {}) {
   const floatingFollowChip = document.getElementById("floatingFollowChip");
   const labCoachDot = document.getElementById("labCoachDot");
   const panelCoachDot = document.getElementById("panelCoachDot");
+  const fullscreenBtn = document.getElementById("fullscreenBtn");
+  const settingsFullscreenBtn = document.getElementById("settingsFullscreenBtn");
+  const modeCustomizeBtn = document.getElementById("modeCustomizeBtn");
+  const cinemaExitPill = document.getElementById("cinemaExitPill");
+  const roundEndCardWrap = document.getElementById("roundEndCardWrap");
+  const arenaStage = document.getElementById("arenaStage");
 
-  // Minimal UI-only persistence (`tactiswarm.ui.v1`), bypassed under ?test=1
+  // UI-only persistence (`tactiswarm.ui.v2`, migrating from `tactiswarm.ui.v1`), bypassed under ?test=1
+  function readJsonStorage(key) {
+    if (testMode) return null;
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   function loadUiPrefs() {
     if (testMode) return {};
-    try {
-      const raw = localStorage.getItem(UI_PREFS_KEY);
-      if (!raw) return {};
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === "object" ? parsed : {};
-    } catch (_) {
-      return {};
-    }
+    const v2 = readJsonStorage(DISPLAY_PREFS_KEY);
+    if (v2) return v2;
+    const v1 = readJsonStorage(LEGACY_PREFS_KEY);
+    if (!v1) return {};
+    const migrated = migrateLegacyPrefs(v1);
+    return {
+      ...v1,
+      ...migrated,
+    };
   }
 
   let uiPrefs = loadUiPrefs();
@@ -59,14 +87,30 @@ export function initChrome({ onAction = () => {} } = {}) {
     if (testMode) return;
     uiPrefs = { ...uiPrefs, ...patch };
     try {
-      localStorage.setItem(UI_PREFS_KEY, JSON.stringify(uiPrefs));
+      localStorage.setItem(DISPLAY_PREFS_KEY, JSON.stringify(uiPrefs));
     } catch (_) {
       // Storage unavailable (private mode / quota)
     }
   }
 
+  function clearUiPrefs() {
+    uiPrefs = {};
+    if (testMode) return;
+    try {
+      localStorage.removeItem(DISPLAY_PREFS_KEY);
+      localStorage.removeItem(LEGACY_PREFS_KEY);
+    } catch (_) {}
+  }
+
   function getUiPrefs() {
     return testMode ? {} : { ...uiPrefs };
+  }
+
+  function getStorageSnapshots() {
+    return {
+      v2: readJsonStorage(DISPLAY_PREFS_KEY),
+      v1: readJsonStorage(LEGACY_PREFS_KEY),
+    };
   }
 
   let activePopover = null; // { trigger, panel }
@@ -120,6 +164,7 @@ export function initChrome({ onAction = () => {} } = {}) {
       try { trigger.focus(); } catch (_) {}
     }
     onAction({ type: "overlayChange", open: hasOpenOverlay() });
+    scheduleAutoHideCheck();
     return true;
   }
 
@@ -133,7 +178,15 @@ export function initChrome({ onAction = () => {} } = {}) {
     trigger.setAttribute("aria-expanded", "true");
     activePopover = { trigger, panel };
     clampPopoverPosition(panel);
+    revealAutoHideChrome();
     onAction({ type: "overlayChange", open: true });
+  }
+
+  function openSettingsPopover() {
+    const isMob = window.innerWidth < 900;
+    const trig = document.getElementById(isMob ? "mobileLayersBtn" : "layersBtn") || document.getElementById("layersBtn");
+    const panel = document.getElementById("layersPopover");
+    if (trig && panel) openPopover(trig, panel);
   }
 
   for (const { trigger, panel } of popoverPairs) {
@@ -143,6 +196,14 @@ export function initChrome({ onAction = () => {} } = {}) {
       e.stopPropagation();
       if (e.detail > 0) trigger.blur();
       openPopover(trigger, panel);
+    });
+  }
+
+  if (modeCustomizeBtn) {
+    modeCustomizeBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (e.detail > 0) modeCustomizeBtn.blur();
+      openSettingsPopover();
     });
   }
 
@@ -174,6 +235,7 @@ export function initChrome({ onAction = () => {} } = {}) {
       return;
     }
     closeAllPopovers(false);
+    revealAutoHideChrome();
     dialogReturnFocus = invoker || document.activeElement;
     try {
       helpDialog.showModal();
@@ -198,6 +260,7 @@ export function initChrome({ onAction = () => {} } = {}) {
     });
     helpDialog.addEventListener("close", () => {
       onAction({ type: "overlayChange", open: hasOpenOverlay() });
+      scheduleAutoHideCheck();
       const target = dialogReturnFocus;
       dialogReturnFocus = null;
       if (target && target instanceof HTMLElement && target.isConnected) {
@@ -205,6 +268,172 @@ export function initChrome({ onAction = () => {} } = {}) {
       }
     });
   }
+
+  // Fullscreen API controller (gracefully hidden when unsupported, e.g. iOS Safari)
+  const fullscreenSupported = Boolean(
+    document.fullscreenEnabled &&
+    typeof root.requestFullscreen === "function"
+  );
+  if (!fullscreenSupported) {
+    if (fullscreenBtn) fullscreenBtn.hidden = true;
+    if (settingsFullscreenBtn) settingsFullscreenBtn.hidden = true;
+  }
+
+  function isFullscreen() {
+    return Boolean(document.fullscreenElement);
+  }
+
+  function syncFullscreenUi() {
+    const fs = isFullscreen();
+    root.classList.toggle("is-fullscreen", fs);
+    if (fullscreenBtn) {
+      fullscreenBtn.classList.toggle("active", fs);
+      fullscreenBtn.setAttribute("aria-pressed", String(fs));
+    }
+    if (settingsFullscreenBtn) {
+      settingsFullscreenBtn.classList.toggle("on", fs);
+      settingsFullscreenBtn.setAttribute("aria-pressed", String(fs));
+      const st = settingsFullscreenBtn.querySelector("[data-state]");
+      if (st) st.textContent = fs ? "ON" : "OFF";
+    }
+    updateAutoHideEligibility();
+    onAction({ type: "fullscreenChange", fullscreen: fs });
+  }
+
+  async function toggleFullscreen() {
+    if (!fullscreenSupported) return false;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await root.requestFullscreen();
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  if (fullscreenBtn && fullscreenSupported) {
+    fullscreenBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) fullscreenBtn.blur();
+      toggleFullscreen();
+    });
+  }
+  if (settingsFullscreenBtn && fullscreenSupported) {
+    settingsFullscreenBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) settingsFullscreenBtn.blur();
+      toggleFullscreen();
+    });
+  }
+  document.addEventListener("fullscreenchange", syncFullscreenUi);
+
+  // Cinema & Fullscreen Auto-Hide Chrome Controller
+  let cinemaActive = false;
+  let autoHideInFullscreen = false;
+  let autoHideTimer = null;
+  let pointerOnChromeBar = false;
+
+  function isAutoHideEnabled() {
+    return cinemaActive || (isFullscreen() && autoHideInFullscreen);
+  }
+
+  function revealAutoHideChrome() {
+    root.classList.remove("chrome-hidden");
+    if (autoHideTimer !== null) {
+      clearTimeout(autoHideTimer);
+      autoHideTimer = null;
+    }
+  }
+
+  function scheduleAutoHideCheck() {
+    if (autoHideTimer !== null) {
+      clearTimeout(autoHideTimer);
+      autoHideTimer = null;
+    }
+    if (!isAutoHideEnabled() || testMode) {
+      root.classList.remove("chrome-hidden");
+      return;
+    }
+    if (hasOpenOverlay() || pointerOnChromeBar) {
+      root.classList.remove("chrome-hidden");
+      return;
+    }
+    autoHideTimer = setTimeout(() => {
+      autoHideTimer = null;
+      if (isAutoHideEnabled() && !hasOpenOverlay() && !pointerOnChromeBar) {
+        root.classList.add("chrome-hidden");
+      }
+    }, 1600);
+  }
+
+  function updateAutoHideEligibility() {
+    const enabled = isAutoHideEnabled();
+    root.classList.toggle("chrome-autohide", enabled);
+    if (!enabled) {
+      revealAutoHideChrome();
+    } else {
+      scheduleAutoHideCheck();
+    }
+    if (cinemaExitPill) {
+      cinemaExitPill.hidden = !cinemaActive;
+    }
+  }
+
+  const topbarEl = document.querySelector(".topbar");
+  const replayBarEl = document.getElementById("replayBar");
+  for (const bar of [topbarEl, replayBarEl]) {
+    if (!bar) continue;
+    bar.addEventListener("pointerenter", () => {
+      pointerOnChromeBar = true;
+      if (isAutoHideEnabled()) revealAutoHideChrome();
+    });
+    bar.addEventListener("pointerleave", () => {
+      pointerOnChromeBar = false;
+      if (isAutoHideEnabled()) scheduleAutoHideCheck();
+    });
+  }
+
+  window.addEventListener(
+    "pointermove",
+    (e) => {
+      if (!isAutoHideEnabled()) return;
+      const vh = window.innerHeight || 900;
+      if (e.clientY <= 56 || e.clientY >= vh - 64) {
+        revealAutoHideChrome();
+      } else if (!root.classList.contains("chrome-hidden")) {
+        scheduleAutoHideCheck();
+      }
+    },
+    { passive: true }
+  );
+
+  if (cinemaExitPill) {
+    cinemaExitPill.addEventListener("click", (e) => {
+      if (e.detail > 0) cinemaExitPill.blur();
+      onAction({ type: "exitCinema" });
+    });
+  }
+
+  // Stage-width ResizeObserver for HUD auto-density (< 1120px -> compact)
+  let requestedDensity = "auto";
+  let effectiveDensity = "standard";
+
+  function syncHudDensity() {
+    const stageW = arenaStage ? arenaStage.getBoundingClientRect().width : window.innerWidth;
+    const next = computeEffectiveDensity(requestedDensity, stageW);
+    if (next !== effectiveDensity || root.dataset.hudDensity !== next) {
+      effectiveDensity = next;
+      root.dataset.hudDensity = next;
+      onAction({ type: "densityChange", density: next, stageWidth: stageW });
+    }
+  }
+
+  if (typeof ResizeObserver === "function" && arenaStage) {
+    const stageRo = new ResizeObserver(() => syncHudDensity());
+    stageRo.observe(arenaStage);
+  }
+  window.addEventListener("resize", syncHudDensity, { passive: true });
 
   // 3-Tab Inspector Drawer & Mobile 60dvh Bottom Sheet
   const tabButtons = Array.from(document.querySelectorAll(".drawer-tab[data-tab]"));
@@ -305,6 +534,7 @@ export function initChrome({ onAction = () => {} } = {}) {
       panelCoachDot.hidden = !(!labCoachDot.hidden && !drawerOpen);
     }
     refreshFloatingFollow();
+    syncHudDensity();
     onAction({ type: "drawerChange", open: drawerOpen, userAction });
   }
 
@@ -343,6 +573,8 @@ export function initChrome({ onAction = () => {} } = {}) {
   if (!tabPanes.some((p) => p.dataset.pane === activeTab)) activeTab = "match";
   setTab(activeTab);
   setDrawerOpen(drawerOpen);
+  syncHudDensity();
+  syncFullscreenUi();
 
   // Auto-collapse drawer when crossing down into mobile (< 900px) so the Bottom Sheet starts closed
   let prevWasMobile = window.innerWidth < 900;
@@ -374,18 +606,59 @@ export function initChrome({ onAction = () => {} } = {}) {
       setDrawerOpen(false, { focusReturn: true });
       return true;
     }
+    if (roundEndCardWrap && !roundEndCardWrap.hidden) {
+      onAction({ type: "dismissRoundCard" });
+      return true;
+    }
     return false;
   }
 
   function sync(snapshot = {}) {
-    const layersCount = document.getElementById("layersCount");
-    const mobileLayersCount = document.getElementById("mobileLayersCount");
-    if (snapshot.layers) {
-      const { nameplates, ghosts, rings, radio, shake, pip, perf } = snapshot.layers;
-      const count = [nameplates, ghosts, rings, radio, shake, pip, perf].filter(Boolean).length + (snapshot.layers.gauges ? 1 : 0) + (snapshot.layers.captions ? 1 : 0) + (snapshot.layers.moments ? 1 : 0);
-      if (layersCount) layersCount.textContent = String(count);
-      if (mobileLayersCount) mobileLayersCount.textContent = String(count);
+    if (snapshot.displayMode) {
+      const dm = snapshot.displayMode;
+      root.dataset.uiMode = dm;
+      const meta = DISPLAY_MODE_META[dm] || DISPLAY_MODE_META.custom;
+      const modeLabel = document.getElementById("modeLabel");
+      const modeBtn = document.getElementById("modeBtn");
+      const settingsCustomBadge = document.getElementById("settingsCustomBadge");
+      if (modeLabel) modeLabel.textContent = meta.shortLabel;
+      if (modeBtn) {
+        modeBtn.classList.toggle("is-custom", dm === "custom");
+        modeBtn.classList.toggle("is-focus", dm === "focus");
+        modeBtn.classList.toggle("is-cinema", dm === "cinema");
+      }
+      if (settingsCustomBadge) {
+        settingsCustomBadge.hidden = dm !== "custom";
+      }
+      document.querySelectorAll(".mode-opt[data-ui-mode]").forEach((btn) => {
+        const active = btn.dataset.uiMode === dm;
+        btn.classList.toggle("active", active);
+        if (btn.getAttribute("role") === "menuitemradio") {
+          btn.setAttribute("aria-checked", String(active));
+        } else {
+          btn.setAttribute("aria-pressed", String(active));
+        }
+      });
+      cinemaActive = dm === "cinema";
+      if (typeof snapshot.autoHideChrome === "boolean") {
+        autoHideInFullscreen = snapshot.autoHideChrome;
+      }
+      updateAutoHideEligibility();
+    } else if (typeof snapshot.autoHideChrome === "boolean") {
+      autoHideInFullscreen = snapshot.autoHideChrome;
+      updateAutoHideEligibility();
     }
+
+    if (typeof snapshot.hudDensity === "string") {
+      requestedDensity = snapshot.hudDensity;
+      syncHudDensity();
+    }
+
+    const layersBtn = document.getElementById("layersBtn");
+    if (layersBtn && snapshot.displayMode) {
+      layersBtn.classList.toggle("has-custom", snapshot.displayMode === "custom");
+    }
+
     const fowBtn = document.getElementById("fowBtn");
     const fowLabel = document.getElementById("fowLabel");
     const mobileFowBtn = document.getElementById("mobileFowBtn");
@@ -432,6 +705,11 @@ export function initChrome({ onAction = () => {} } = {}) {
     dismissTopLayer,
     hasOpenOverlay,
     openHelp,
+    openSettingsPopover,
+    toggleFullscreen,
+    isFullscreen,
+    isFullscreenSupported: () => fullscreenSupported,
+    getEffectiveDensity: () => effectiveDensity,
     toggleDrawer,
     setDrawerOpen,
     isDrawerOpen: () => drawerOpen,
@@ -439,6 +717,8 @@ export function initChrome({ onAction = () => {} } = {}) {
     getActiveTab: () => activeTab,
     closeAllPopovers,
     getUiPrefs,
+    getStorageSnapshots,
     saveUiPrefs,
+    clearUiPrefs,
   };
 }

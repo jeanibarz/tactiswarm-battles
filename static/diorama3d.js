@@ -11,11 +11,11 @@
  *   (cos(aim), 0, sin(aim)) matching sim aim=0 (+X) and aim=+pi/2 (+Y / +Z).
  */
 import * as THREE from './vendor/three.module.min.js';
-import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/common.js?v=21';
-import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=21';
-import { createVfx } from './diorama/vfx.js?v=21';
-import { createEnvironment } from './diorama/environment.js?v=21';
-import { createOperators } from './diorama/operators.js?v=21';
+import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/common.js?v=22';
+import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=22';
+import { createVfx } from './diorama/vfx.js?v=22';
+import { createEnvironment } from './diorama/environment.js?v=22';
+import { createOperators } from './diorama/operators.js?v=22';
 
 // ================= TILE & RULE CONSTANTS =================
 const MAP_DEFAULT_W = 64;
@@ -1060,6 +1060,8 @@ export function createDiorama3D(canvas, opts = {}) {
     vfxCtx.humanSeat = typeof st.humanSeat === 'number' ? st.humanSeat : (frame.human_seat ?? -1);
     vfxCtx.humanAgentId = typeof st.humanAgentId === 'number' ? st.humanAgentId : -1;
     vfxCtx.showNameplates = st.showNameplates !== false;
+    vfxCtx.compactNameplates = Boolean(st.compactNameplates);
+    vfxCtx.showDeathMarkers = st.showDeathMarkers !== false;
     vfxCtx.showGhosts = showGhosts;
     vfxCtx.showRadio = showRadio;
     vfxCtx.showSoundRings = st.showSoundRings !== false;

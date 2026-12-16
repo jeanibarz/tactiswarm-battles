@@ -65,8 +65,12 @@
   }
 
   function compactCheckpointName(label) {
-    const s = String(label || "").replace(/\s*\([^)]*\)\s*$/, "").replace(/\.pt$/i, "");
-    return s || "model";
+    const s = String(label || "").replace(/\s*\([^)]*\)\s*$/, "").replace(/\.pt$/i, "").trim();
+    if (!s) return "model";
+    const stageMatch = s.match(/(?:^|[_\-\s])(s\d+)(?:[_\-\s]|$)/i);
+    if (stageMatch) return stageMatch[1].toLowerCase();
+    const compact = s.replace(/^aim[_\-\s]+/i, "").replace(/[_\-\s]+latest$/i, "");
+    return compact.length > 14 ? compact.slice(0, 13) + "…" : compact;
   }
 
   function updateBanner() {

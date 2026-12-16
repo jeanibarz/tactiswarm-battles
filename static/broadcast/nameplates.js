@@ -319,6 +319,7 @@ export function buildVisibleNameplates({
   registry = null,
   showNameplates = true,
   showRadio = true,
+  showDeathMarkers = true,
   pulsedAgents = null,
   deathTtlTicks = DEFAULT_DEATH_PLATE_TTL_TICKS,
   deathFadeTicks = DEFAULT_DEATH_PLATE_FADE_TICKS,
@@ -442,7 +443,7 @@ export function buildVisibleNameplates({
   }
 
   // 2. Recently fallen operators ("✕ Name" faded at death spot, strictly fog-gated)
-  if (showNameplates && Array.isArray(killEntries) && killEntries.length > 0) {
+  if (showNameplates && showDeathMarkers && Array.isArray(killEntries) && killEntries.length > 0) {
     const latestDeathByVictim = new Map();
     for (let i = 0; i < killEntries.length; i++) {
       const entry = killEntries[i];
