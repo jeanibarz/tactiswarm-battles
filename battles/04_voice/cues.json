@@ -1,0 +1,49 @@
+{
+ "schema_version": 1,
+ "schema_id": "tactiswarm.broadcast.voice_cues.v1",
+ "battle_file": "04.json.gz",
+ "audio_format": "mp3",
+ "bitrate": "64k",
+ "voice_version": "v2",
+ "synthesis_mode": "voice_clone",
+ "total_audio_s": 26.0,
+ "total_bytes": 210612,
+ "cues": [
+  {
+   "id": "r1_l001",
+   "file": "r1_l001.mp3",
+   "t_start": 0.8,
+   "duration_s": 6.24,
+   "speaker": "colour",
+   "emotion": "calm",
+   "bytes": 50541
+  },
+  {
+   "id": "r1_l002",
+   "file": "r1_l002.mp3",
+   "t_start": 6.15,
+   "duration_s": 7.76,
+   "speaker": "colour",
+   "emotion": "calm",
+   "bytes": 62829
+  },
+  {
+   "id": "r1_l003",
+   "file": "r1_l003.mp3",
+   "t_start": 13.42,
+   "duration_s": 8.16,
+   "speaker": "colour",
+   "emotion": "tense",
+   "bytes": 65901
+  },
+  {
+   "id": "r1_l004",
+   "file": "r1_l004.mp3",
+   "t_start": 21.08,
+   "duration_s": 3.84,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 31341
+  }
+ ]
+}
