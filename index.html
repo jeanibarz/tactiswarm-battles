@@ -794,9 +794,11 @@ import {
 import { MAX_SEATS_PER_TEAM, loadCallsigns } from "./static/broadcast/callsigns.js";
 import {
   buildKillFeedEntries,
+  countPriorCasualties,
   extractKillFeedEventsFromFrames,
   renderKillFeed,
   resolveKillFeedTargetAgentIds,
+  selectPriorKillEventsFromReplayMeta,
   selectVisibleKillFeed,
 } from "./static/broadcast/killfeed.js";
 import {
@@ -1222,6 +1224,11 @@ import {
   let liveKillEvents = [];
   let liveKillEntriesCache = null;
   let lastLiveKillTickRecorded = -1;
+  // Mid-round join/reload (#146): the first frame this client sees after a
+  // reset may already have dead agents whose kills it never received.
+  let liveKillFirstObservedTick = -1;
+  let liveKillFirstBloodTaken = false;
+  let liveKillHistoryGen = 0;
   const kfHoverAgentIds = new Set();
   const kfTapPulses = new Map(); // agentId -> expiresMs
   let last2DNameplateCount = 0;
@@ -1253,6 +1260,7 @@ import {
     frozenMarkers: [],
     frozenKillEvents: [],
     frozenKillEntries: null,
+    frozenKillFirstBloodTaken: false,
     frozenGaugeFrames: [],
     frozenGaugesAnalytics: null,
   };
@@ -5846,6 +5854,9 @@ import {
     liveKillEvents = [];
     liveKillEntriesCache = null;
     lastLiveKillTickRecorded = -1;
+    liveKillFirstObservedTick = -1;
+    liveKillFirstBloodTaken = false;
+    liveKillHistoryGen++;
     kfHoverAgentIds.clear();
     kfTapPulses.clear();
     if (!replayState.active && ui.killFeed) {
@@ -5857,6 +5868,10 @@ import {
     liveKillEvents = extractKillFeedEventsFromFrames(steps);
     liveKillEntriesCache = null;
     lastLiveKillTickRecorded = -1;
+    // The showcase timeline is complete from round start.
+    liveKillFirstObservedTick = 0;
+    liveKillFirstBloodTaken = false;
+    liveKillHistoryGen++;
     kfHoverAgentIds.clear();
     kfTapPulses.clear();
     if (!replayState.active && ui.killFeed) {
@@ -5871,8 +5886,6 @@ import {
       resetLiveKillFeed();
       invalidateGaugesAnalytics(true);
     }
-    if (!Array.isArray(msg.events) || msg.events.length === 0) return;
-    if (tick === lastLiveKillTickRecorded) return;
     const teamSize =
       Number.isInteger(msg.team_size) && msg.team_size > 0
         ? msg.team_size
@@ -5880,6 +5893,20 @@ import {
           ? Math.floor(msg.agents.length / 2)
           : undefined;
     const humanSeat = Number.isInteger(msg.human_seat) ? msg.human_seat : undefined;
+    if (liveKillFirstObservedTick < 0) {
+      liveKillFirstObservedTick = tick;
+      const priorCasualties = countPriorCasualties(msg);
+      if (priorCasualties > 0) {
+        // Joined mid-round: the opening kill already happened off-screen.
+        liveKillFirstBloodTaken = true;
+        liveKillEntriesCache = null;
+        const roundNum =
+          msg.scoreboard && Number.isInteger(msg.scoreboard.round_num) ? msg.scoreboard.round_num : null;
+        backfillLiveKillHistory(tick, priorCasualties, teamSize, humanSeat, roundNum);
+      }
+    }
+    if (!Array.isArray(msg.events) || msg.events.length === 0) return;
+    if (tick === lastLiveKillTickRecorded) return;
     let added = false;
     for (let i = 0; i < msg.events.length; i++) {
       const ev = msg.events[i];
@@ -5898,11 +5925,37 @@ import {
     }
   }
 
+  // Fetch the kills a mid-round joiner missed from the server's replay buffer
+  // so First Blood and multi-kill counts match the full round. Best effort:
+  // on failure the feed keeps First Blood suppressed and counts from join.
+  function backfillLiveKillHistory(firstTick, priorCasualties, teamSize, humanSeat, roundNum) {
+    const gen = liveKillHistoryGen;
+    fetch("/api/replay/meta?round=current")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((meta) => {
+        if (!meta || gen !== liveKillHistoryGen) return;
+        // The server may have started a new round before this response arrived.
+        if (roundNum !== null && Number.isInteger(meta.round_num) && meta.round_num !== roundNum) return;
+        if (typeof meta.tick_end !== "number" || meta.tick_end < firstTick) return;
+        const { events, priorKills } = selectPriorKillEventsFromReplayMeta(meta, firstTick, {
+          teamSize,
+          humanSeat,
+        });
+        if (events.length === 0) return;
+        liveKillEvents = events.concat(liveKillEvents);
+        // The replay window may no longer reach round start (long rounds).
+        if (priorKills >= priorCasualties) liveKillFirstBloodTaken = false;
+        liveKillEntriesCache = null;
+      })
+      .catch(() => {});
+  }
+
   function getActiveKillEntries() {
     if (replayState.active) {
       if (!replayState.frozenKillEntries) {
         replayState.frozenKillEntries = buildKillFeedEntries(replayState.frozenKillEvents, {
           registry: callsignRegistry,
+          firstBloodTaken: replayState.frozenKillFirstBloodTaken,
         });
       }
       return replayState.frozenKillEntries;
@@ -5910,6 +5963,7 @@ import {
     if (!liveKillEntriesCache) {
       liveKillEntriesCache = buildKillFeedEntries(liveKillEvents, {
         registry: callsignRegistry,
+        firstBloodTaken: liveKillFirstBloodTaken,
       });
     }
     return liveKillEntriesCache;
@@ -7450,6 +7504,7 @@ import {
       replayState.frozenMaps = new Map(mapTilesByVersion);
       replayState.frozenMarkers = liveReplayMarkers.slice();
       replayState.frozenKillEvents = liveKillEvents.slice();
+      replayState.frozenKillFirstBloodTaken = liveKillFirstBloodTaken;
       replayState.frozenKillEntries = null;
       replayState.frozenGaugeFrames = liveGaugeFrames.slice();
       replayState.frozenGaugesAnalytics = null;
@@ -7488,6 +7543,7 @@ import {
     replayState.frozenMaps = new Map();
     replayState.frozenMarkers = [];
     replayState.frozenKillEvents = [];
+    replayState.frozenKillFirstBloodTaken = false;
     replayState.frozenKillEntries = null;
     replayState.frozenGaugeFrames = [];
     replayState.frozenGaugesAnalytics = null;

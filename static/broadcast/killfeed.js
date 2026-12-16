@@ -208,6 +208,10 @@ function resolveParticipant({ agentId, team, role, teamSize, humanSeat, registry
  * multi-kills, trades (within `tradeWindowTicks`), gold framing, and
  * legacy victim-only fallback when `killer` is absent.
  *
+ * `options.firstBloodTaken: true` means the opening kill happened before the
+ * first event in `events` (a live client that joined mid-round), so no entry
+ * is marked First Blood.
+ *
  * @param {Array<object>} events
  * @param {object} [options]
  * @returns {Array<object>}
@@ -224,6 +228,9 @@ export function buildKillFeedEntries(events, options = {}) {
       : DEFAULT_TRADE_WINDOW_TICKS;
   const upToTick =
     typeof options.upToTick === "number" && Number.isFinite(options.upToTick) ? options.upToTick : Infinity;
+  // A live client that joined mid-round never saw the round's opening kill;
+  // the caller sets this so a later kill is not mislabelled First Blood.
+  const firstBloodTaken = options.firstBloodTaken === true;
 
   // Collect relevant events and ensure helmet_break precedes kills at the same tick
   // (viewer/server.py emits diff-derived kills before core helmet_break events).
@@ -263,7 +270,7 @@ export function buildKillFeedEntries(events, options = {}) {
 
   const helmetBrokenByVictim = new Map(); // victimId -> Set<shooterId>
   const enemyKillsByKiller = new Map(); // killerId -> count
-  let firstBloodAwarded = false;
+  let firstBloodAwarded = firstBloodTaken;
   let seq = 0;
   const entries = [];
 
@@ -466,12 +473,7 @@ export function extractKillFeedEventsFromFrames(frames) {
     const frame = item && item.frame ? item.frame : item;
     if (!frame || !Array.isArray(frame.events) || frame.events.length === 0) continue;
     const tick = typeof frame.tick === "number" && Number.isFinite(frame.tick) ? frame.tick : i;
-    const teamSize =
-      Number.isInteger(frame.team_size) && frame.team_size > 0
-        ? frame.team_size
-        : Array.isArray(frame.agents) && frame.agents.length >= 2
-          ? Math.floor(frame.agents.length / 2)
-          : undefined;
+    const teamSize = frameTeamSize(frame);
     const humanSeat = Number.isInteger(frame.human_seat) ? frame.human_seat : undefined;
     for (let k = 0; k < frame.events.length; k++) {
       const ev = frame.events[k];
@@ -485,6 +487,81 @@ export function extractKillFeedEventsFromFrames(frames) {
     }
   }
   return out;
+}
+
+function frameTeamSize(frame) {
+  return Number.isInteger(frame.team_size) && frame.team_size > 0
+    ? frame.team_size
+    : Array.isArray(frame.agents) && frame.agents.length >= 2
+      ? Math.floor(frame.agents.length / 2)
+      : undefined;
+}
+
+/**
+ * Count agents already dead in `frame` whose death is not explained by a
+ * kill/team_kill event carried by that same frame.
+ *
+ * Every agent spawns alive, so a positive count on the first frame a live
+ * client observes means it joined (or reloaded) mid-round and missed kills.
+ *
+ * @param {object} frame `{ agents: [{ id, alive }], events }`
+ * @returns {number}
+ */
+export function countPriorCasualties(frame) {
+  if (!frame || !Array.isArray(frame.agents)) return 0;
+  const killedNow = new Set();
+  if (Array.isArray(frame.events)) {
+    for (const ev of frame.events) {
+      if (!ev || (ev.kind !== "kill" && ev.kind !== "team_kill")) continue;
+      const victimId = parseOptionalNonNegInt(ev.victim !== undefined ? ev.victim : ev.id);
+      if (victimId !== null) killedNow.add(victimId);
+    }
+  }
+  let count = 0;
+  for (let i = 0; i < frame.agents.length; i++) {
+    const ag = frame.agents[i];
+    if (!ag || ag.alive !== false) continue;
+    const id = parseOptionalNonNegInt(ag.id) ?? i;
+    if (!killedNow.has(id)) count++;
+  }
+  return count;
+}
+
+/**
+ * Pick the kill-feed events a mid-round joiner missed out of a
+ * `/api/replay/meta` payload: kill, team_kill and helmet_break records with
+ * `tick < beforeTick`, tagged with the live frame's team size and human seat
+ * so they resolve the same way as live events.
+ *
+ * `priorKills` counts the kill/team_kill records returned; when it is lower
+ * than the casualties seen on the first live frame, the server's replay
+ * window no longer reaches round start and the history stays incomplete.
+ *
+ * @param {object} meta `{ events: [...] }` as served by /api/replay/meta
+ * @param {number} beforeTick first tick the live client observed
+ * @param {object} [options] `{ teamSize, humanSeat }`
+ * @returns {{ events: Array<object>, priorKills: number }}
+ */
+export function selectPriorKillEventsFromReplayMeta(meta, beforeTick, options = {}) {
+  const events = [];
+  let priorKills = 0;
+  if (!meta || !Array.isArray(meta.events)) return { events, priorKills };
+  if (typeof beforeTick !== "number" || !Number.isFinite(beforeTick)) return { events, priorKills };
+  const teamSize = Number.isInteger(options.teamSize) && options.teamSize > 0 ? options.teamSize : undefined;
+  const humanSeat = Number.isInteger(options.humanSeat) ? options.humanSeat : undefined;
+  for (const ev of meta.events) {
+    if (!ev || typeof ev !== "object") continue;
+    if (ev.kind !== "kill" && ev.kind !== "team_kill" && ev.kind !== "helmet_break") continue;
+    if (typeof ev.tick !== "number" || !Number.isFinite(ev.tick) || ev.tick >= beforeTick) continue;
+    events.push({
+      ...ev,
+      ...(teamSize !== undefined ? { team_size: teamSize } : {}),
+      ...(humanSeat !== undefined ? { human_seat: humanSeat } : {}),
+    });
+    if (ev.kind !== "helmet_break") priorKills++;
+  }
+  events.sort((a, b) => a.tick - b.tick);
+  return { events, priorKills };
 }
 
 /**
