@@ -1,8 +1,12 @@
 # TactiSwarm 2D — recorded AI battles
 
-Static site that autoplays recorded 5v5 battles between the best self-play
-reinforcement-learning checkpoints of TactiSwarm 2D, in the project's real
-2D radar / 2.5D isometric browser viewer (press `V` to switch views).
+Static site that replays one recorded season of a 5v5 league between
+self-play reinforcement-learning teams and scripted bots in TactiSwarm 2D,
+in the project's real 2D radar / 2.5D isometric browser viewer (press `V` to
+switch views). `battles/manifest.json` holds the season: teams, matches,
+round results, ratings and standings. `league.html` is the season hub (results,
+table, knockout); the viewer (`index.html`) plays the filmed matches in season
+order and shows each match result before moving on.
 
 Everything here is generated: `battles/*.json.gz` are recorded rounds and the
 viewer replays them in the browser. No server, no model inference at view time.

@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TactiSwarm League — season hub</title>
+<meta name="description" content="One recorded season of a 5v5 tactical league between AI teams: results, table, knockout and replays.">
+<style>
+:root{--bg:#060a10;--panel:#0c121e;--panel2:#111a2b;--line:#1c2a42;--line2:#2e4568;--text:#e2e8f0;--soft:#cbd5e1;--muted:#8ca0bc;
+  --accent:#38bdf8;--focus:#f59e0b;--win:#34d399;--loss:#fda4af;--mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 Inter,system-ui,-apple-system,'Segoe UI',sans-serif}
+a{color:var(--accent)}a:hover{color:#7dd3fc}
+a:focus-visible,button:focus-visible,[tabindex]:focus-visible,input:focus-visible{outline:3px solid var(--text);outline-offset:3px}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+header.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;padding:16px 32px;border-bottom:1px solid var(--line);background:var(--panel)}
+.brand{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.mark{width:34px;height:34px;border-radius:8px;background:#0b1322;border:1px solid var(--line2);display:flex;align-items:center;justify-content:center;font:800 13px var(--mono);color:var(--accent)}
+.brand b{font-weight:800;letter-spacing:.02em}.brand b span{color:var(--accent)}
+.pill{font:700 11px var(--mono);color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:5px 10px;letter-spacing:.04em}
+nav.top{display:flex;flex-wrap:wrap;gap:8px}
+.btn{display:inline-flex;align-items:center;gap:8px;text-decoration:none;font-weight:700;font-size:14px;padding:11px 16px;border-radius:10px;border:1px solid var(--line2);color:var(--text);background:transparent;cursor:pointer}
+.btn.primary{background:var(--accent);color:#06111c;border-color:var(--accent)}
+.btn.big{font-size:16px;font-weight:800;padding:14px 22px;border-radius:12px}
+main{max-width:1360px;margin:0 auto;padding:28px 32px 64px;display:flex;flex-direction:column;gap:32px}
+h1{margin:0;font-size:30px;line-height:1.2;font-weight:800}
+h2{margin:0;font-size:22px}h3{margin:0;font-size:16px}
+p{margin:0}
+.lead{font-size:16px;color:var(--soft);max-width:1040px}
+.row{display:flex;flex-wrap:wrap;gap:24px}
+.cards{display:flex;flex-wrap:wrap;gap:12px}
+.card{flex:1 1 260px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:6px}
+.kicker{font:700 12px var(--mono);letter-spacing:.08em;color:var(--muted);text-transform:uppercase}
+.card .txt{font-size:14px;color:var(--soft)}
+.hero{flex:2 1 620px;min-width:0;background:var(--panel);border:1px solid var(--line2);border-radius:16px;padding:26px;display:flex;flex-direction:column;gap:18px}
+.side{flex:1 1 340px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:26px;display:flex;flex-direction:column;gap:14px}
+.tag{font:800 11px var(--mono);letter-spacing:.1em;color:#06111c;background:#fb7185;border-radius:6px;padding:5px 8px}
+.vs{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:18px}
+.vs .name{font-size:30px;font-weight:800;overflow-wrap:break-word;line-height:1.15}
+.vs .sub{font:500 12px var(--mono);color:var(--muted)}
+.vs .r{text-align:right;align-items:flex-end}
+.vs .col{display:flex;flex-direction:column;gap:6px}
+.vs .score{font:800 42px var(--mono);letter-spacing:.04em;text-align:center}
+.vs .score span{color:#5c718f}
+.bar{height:8px;border-radius:99px;background:#475569;overflow:hidden;display:flex}
+.bar div{height:100%}
+.rounds{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.round{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:4px}
+.round.now{border-color:var(--accent)}.round.later{border-style:dashed;border-color:var(--line2)}
+.round .k{font:700 11px var(--mono);color:var(--muted);text-transform:uppercase}
+.stats3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.stats3 b{font:800 24px var(--mono);display:block}
+.stats3 span{font-size:12px;color:var(--muted)}
+.muted{color:var(--muted)}.small{font-size:13px}
+.chip{display:inline-block;font-weight:700;font-size:12px;color:var(--text);background:#1a2335;border:1px solid #475569;border-radius:999px;padding:2px 8px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px}
+.tile{color:var(--text);text-decoration:none;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:6px;min-height:156px}
+.tile.next{border:2px solid var(--accent)}.tile.later{border-style:dashed;border-color:#5b7699}
+.tile .opp{font-size:17px;font-weight:800;overflow-wrap:anywhere}
+.res{margin-top:auto;align-self:flex-start;font-weight:800;font-size:13px;padding:5px 9px;border-radius:6px;background:var(--panel2);color:var(--muted)}
+.res.win{background:#0f2e24;color:var(--win)}.res.loss{background:#3a1520;color:var(--loss)}.res.next{background:var(--accent);color:#06111c}
+.cta{font-size:12px;font-weight:700;color:#7dd3fc}
+.tree{background:#0b111c;border:1px solid var(--line);border-radius:16px;padding:20px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;align-items:start}
+.tree .col{display:flex;flex-direction:column;gap:10px}
+.node{background:var(--panel);border:1px solid var(--line2);border-radius:10px;padding:10px 14px;font-size:15px;line-height:1.4}
+.node.focus{background:#13202f;border:2px solid var(--focus);padding:9px 13px}
+.node.tbd{border-style:dashed;border-color:#5b7699;background:#0b111c;color:var(--soft);font-size:14px}
+.node .k{font:700 12px var(--mono);letter-spacing:.06em;color:var(--muted);text-transform:uppercase}
+.node .won{color:var(--win);font-weight:800}
+@media (max-width:900px){.tree{grid-template-columns:1fr}}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
+table.st{width:100%;min-width:620px;border-collapse:separate;border-spacing:0;font-size:14px;background:#0b111c}
+.st th,.st td{padding:11px 14px;border-bottom:1px solid var(--line);text-align:left}
+.st thead th{font:700 11px/1 var(--mono);letter-spacing:.08em;color:var(--muted);background:var(--panel);text-transform:uppercase}
+.st tbody tr:last-child td,.st tbody tr:last-child th{border-bottom:0}
+.st td.n{font-family:var(--mono)}
+.st tr.focus{background:#13202f}.st tr.focus th{color:var(--focus)}
+.st .desc{font:500 12px var(--mono);color:var(--muted)}
+.form{font:800 12px var(--mono)}
+.list{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:4px 18px}
+.list div{display:flex;justify-content:space-between;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);font-size:14px}
+.list div:last-child{border-bottom:0}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;gap:8px}
+label.toggle{display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer}
+#error{display:none;padding:24px;border:1px solid #fb7185;border-radius:12px}
+@media (max-width:760px){header.top{padding:14px 16px}main{padding:20px 16px 48px}.hero,.side{padding:18px}
+  .vs{grid-template-columns:minmax(0,1fr);gap:8px;text-align:center}.vs .col,.vs .r{align-items:center;text-align:center}
+  .vs .name{font-size:22px}.vs .score{font-size:30px}.rounds{grid-template-columns:minmax(0,1fr)}h1{font-size:24px}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="mark" aria-hidden="true">TS</div>
+    <b>TactiSwarm <span>League</span></b>
+    <span class="pill" id="seasonPill">SEASON</span>
+  </div>
+  <nav class="top" aria-label="Site">
+    <a class="btn primary" id="watchTop" href="./">Watch the season</a>
+    <a class="btn" href="#how">How it works</a>
+  </nav>
+</header>
+<main id="app" aria-busy="true">
+  <section style="display:flex;flex-direction:column;gap:16px">
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <h1>AI teams that taught themselves to fight, playing a full season</h1>
+      <p class="lead">Every team here is an AI. Two teams of 5 take turns attacking and defending a bomb site. Pick a match and watch it play out, round by round.</p>
+    </div>
+    <div class="cards" id="how">
+      <div class="card"><span class="kicker">The teams</span><span class="txt" id="howTeams">8 teams. Most learned by playing against themselves; 3 follow fixed scripts.</span></div>
+      <div class="card"><span class="kicker">A round</span><span class="txt">One side attacks and tries to set off a bomb. The other defends. Either side also wins by wiping out the other.</span></div>
+      <div class="card"><span class="kicker">A match</span><span class="txt">Played on one map, with the teams swapping sides each round. The first team to win 2 rounds wins the match. Each matchday uses a different map.</span></div>
+    </div>
+  </section>
+  <div id="error" role="alert">The season could not be loaded. <a href="./">Watch the recorded battles</a> instead.</div>
+  <section class="row" id="heroRow"></section>
+  <section id="seasonSec" style="display:flex;flex-direction:column;gap:16px"></section>
+  <section id="treeSec" aria-labelledby="treeTitle" style="display:flex;flex-direction:column;gap:14px"></section>
+  <section class="row" id="tableRow" style="align-items:flex-start"></section>
+</main>
+<script src="./static/league/league_common.js"></script>
+<script src="./static/league/league_hub.js"></script>
+</body>
+</html>

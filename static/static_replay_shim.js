@@ -92,11 +92,12 @@
     if (mobIdx) mobIdx.textContent = idxText;
     const matchupBtn = document.getElementById("showcaseMatchupBtn");
     if (matchupBtn) {
-      const shortMatch = `${compactCheckpointName(m.blue_label)} vs ${compactCheckpointName(m.red_label)}`;
+      const pairing = `${compactCheckpointName(m.blue_label)} vs ${compactCheckpointName(m.red_label)}`;
+      const shortMatch = m.map_name ? `${m.map_name} · ${pairing}` : pairing;
       const labelSpan = matchupBtn.querySelector("[data-k=matchup]");
       if (labelSpan) labelSpan.textContent = shortMatch;
       else matchupBtn.textContent = shortMatch;
-      matchupBtn.title = `${m.blue_label} vs ${m.red_label} — Click for battle info`;
+      matchupBtn.title = `${m.map_name ? m.map_name + ": " : ""}${m.blue_label} vs ${m.red_label} — Click for battle info`;
     }
     window.dispatchEvent(
       new CustomEvent("tactiswarm:showcase-battle", {
@@ -196,6 +197,15 @@
     const steps = player.battle.steps;
     if (player.idx >= steps.length) {
       stopTimer();
+      // A listener (the league overlay) may hold the next battle back, e.g. to show a
+      // match result first; it then calls window.TactiSwarmShowcase.next() itself.
+      const proceed = window.dispatchEvent(
+        new CustomEvent("tactiswarm:showcase-battle-end", {
+          cancelable: true,
+          detail: { pos: player.pos, battle: player.order[player.pos], meta: player.battle.meta },
+        })
+      );
+      if (!proceed) return;
       nextBattle().catch((err) => {
         console.error("Next battle failed to load:", err);
         setTimeout(() => nextBattle().catch(() => {}), 3000);
@@ -243,16 +253,30 @@
       throw new Error("No recorded battles in manifest");
     }
     // ?battle=K pins the start battle (no shuffle) and ?pause_at=T pauses at tick T,
-    // so screenshots of the renderer can be compared run to run.
+    // so screenshots of the renderer can be compared run to run. A league season is
+    // always played in season order: its battles are matches that follow each other.
     const q = new URLSearchParams(location.search);
     const pinned = parseInt(q.get("battle"), 10);
     player.pauseAt = parseInt(q.get("pause_at"), 10);
-    player.order = Number.isFinite(pinned)
+    const inOrder = Number.isFinite(pinned) || Boolean(player.manifest.league);
+    player.order = inOrder
       ? Array.from({ length: player.manifest.battles.length }, (_, i) => i)
       : shuffled(player.manifest.battles.length);
     if (Number.isFinite(pinned)) player.pos = Math.min(Math.max(pinned, 0), player.order.length - 1);
+    else if (player.manifest.league && window.TactiSwarmLeague) {
+      // Pick the season up where this visitor stopped watching.
+      player.pos = window.TactiSwarmLeague.resumePos(player.manifest);
+    }
     await loadBattle(player.pos);
   })();
+
+  // Small control surface for page scripts (the league overlay).
+  window.TactiSwarmShowcase = {
+    ready,
+    manifest: () => player.manifest,
+    pos: () => player.pos,
+    next: (delta = 1) => nextBattle(delta),
+  };
 
   function jsonResponse(obj) {
     return new Response(JSON.stringify(obj), {
