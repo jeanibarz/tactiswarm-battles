@@ -26,7 +26,7 @@
  * "R" the +Z side (trigger hand).
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, HDR, setOverlay } from './common.js?v=24';
+import { PALETTE, HDR, setOverlay } from './common.js?v=25';
 
 const TAU = Math.PI * 2;
 const HUD_TOP_PX = 9 + 13 * 0.5; // uOffset.y + uSize.y / 2: top of the bars above the anchor, css px
@@ -2908,7 +2908,7 @@ export function createOperators(o) {
       }
       const ag = agents[i];
       const alive = Boolean(ag.alive) && !ag.downed;
-      if (!alive || !isVisibleInView(ag.x, ag.y, ag.team)) {
+      if (!alive || !isVisibleInView(ag.x, ag.y, ag.team, ag)) {
         rig.root.visible = false;
         // positions are not tracked while hidden: restart motion state on reappearance
         const hid = ag.id ?? i;
@@ -3030,9 +3030,11 @@ export function createOperators(o) {
       }
       m.legYaw = approachAngle(m.legYaw, legTarget, kMed);
 
-      // Pose blends (including B10 channeling kneel when calm & shield-down inside an active site)
+      // Pose blends (including B10 channeling kneel when calm & shield-down inside an active site;
+      // #269: prone, posture-shifting, and diving operators never channel)
       let inSiteChan = false;
-      if (!ag.vaulting && !shieldUp && ag.last_act !== 1 && ag.last_act !== 2 && sp <= 2.05) {
+      const isDiving = (ag.evade_ticks | 0) > 0 && (ag.evade_kind | 0) === EV_DIVE;
+      if (!ag.vaulting && !ag.prone && !ag.posture_shift && !isDiving && !shieldUp && ag.last_act !== 1 && ag.last_act !== 2 && sp <= 2.05) {
         const sa = frame.site_a;
         const sb = frame.site_b;
         const inA = sa && Math.hypot(ag.x - sa[0], ag.y - sa[1]) <= (sa[2] || 3.5);
@@ -3055,7 +3057,7 @@ export function createOperators(o) {
       else m.proneK = Math.max(0, m.proneK - dt / PRONE_UP_S);
       m.moveK += (clamp((sp - 0.25) / 0.8, 0, 1) - m.moveK) * kMed;
       m.sprintK += (((ag.last_act === 1 && sp > 3.2) ? 1 : 0) - m.sprintK) * kMed;
-      const leanTarget = (!ag.vaulting && !shieldUp) ? clamp(ag.lean || 0, -1, 1) : 0;
+      const leanTarget = (!ag.vaulting && !ag.prone && !ag.posture_shift && !shieldUp) ? clamp(ag.lean || 0, -1, 1) : 0;
       m.leanK += (leanTarget - m.leanK) * kFast;
       if (ag.vaulting) m.vaultP = Math.min(1, m.vaultP + dt * 3.2);
       else m.vaultP = Math.max(0, m.vaultP - dt * 4.5);
@@ -3929,7 +3931,7 @@ export function createOperators(o) {
         let dyb = -0.35;
         if (tId >= 0 && tId < 32 && tId !== aid) {
           const target = _agById[tId];
-          if (target && target.alive && !target.downed && isVisibleInView(target.x, target.y, target.team)) {
+          if (target && target.alive && !target.downed && isVisibleInView(target.x, target.y, target.team, target)) {
             const wdx = target.x - ag.x;
             const wdz = target.y - ag.y;
             const wlen = Math.hypot(wdx, wdz);

@@ -18,9 +18,16 @@
  * Coordinates: sim (x, y) -> three (x, height, y).
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, SUN_DIR, HDR, setOverlay } from './common.js?v=24';
+import { PALETTE, SUN_DIR, HDR, setOverlay } from './common.js?v=25';
 import { buildVisibleNameplates, resolveNameplateLayout, resolveLabelTier, planQuietLabel } from '../broadcast/nameplates.js';
-import { TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR } from './env_bake.js?v=24';
+import { TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR } from './env_bake.js?v=25';
+import {
+  agentBoreZ,
+  computeBodyHitY,
+  FLASH_BURST_Z,
+  PRONE_MUZZLE_FLASH_Z,
+  SIGHT_Z_STAND,
+} from './vlos.js?v=27';
 
 // ---------- Thrown canisters follow their real flight ----------
 // The sim moves a thrown flashbang, smoke or HE canister on the floor plane only: frame.flashes
@@ -1362,6 +1369,7 @@ export function createVfx(deps) {
   const { scene, camera, isVisibleInView } = deps;
   const isSolidTile = typeof deps.isSolidTile === 'function' ? deps.isSolidTile : () => false;
   const tileAt = typeof deps.tileAt === 'function' ? deps.tileAt : () => -1;
+  const getMapTiles = typeof deps.getMapTiles === 'function' ? deps.getMapTiles : () => null;
   const getCorpseInfo = typeof deps.getCorpseInfo === 'function' ? deps.getCorpseInfo : null;
   const low = deps.quality === 'low';
   const amount = low ? 0.6 : 1.0; // particle count multiplier
@@ -1830,7 +1838,7 @@ export function createVfx(deps) {
     emit(layerAdd, K_RING, x, y, z, 0, 0, 0, life, c, gain, alpha, r0, r1, 0, 0, 0, 0, thickness, delay || 0);
   }
 
-  function impact(hitKind, x1, y1, ux, uz, weapon, delay) {
+  function impact(hitKind, x1, y1, ux, uz, weapon, delay, hitY) {
     const nx = -ux;
     const nz = -uz;
     const ix = x1 + nx * 0.08;
@@ -1852,9 +1860,11 @@ export function createVfx(deps) {
       addDecal(2, ix + nx * 0.3, 0.03, iz + nz * 0.3, rnd(0.28, 0.4), C.woodLight, 0.36, 0.6);
     } else if (hitKind === 3 || hitKind === 4) {
       // Flesh: white hit flash, dark crimson mist, arterial droplets, and directional floor blood splatter behind the victim.
-      emit(layerAdd, K_GLOW, x1, 1.05, y1, 0, 0, 0, 0.08, C.white, 2.2, 1, 0.14, 0.3, 0, 0, 0, 0, 0, delay);
-      emit(layerAlpha, K_PUFF, x1, 1.05, y1, ux * 1.4, 0.3, uz * 1.4, 0.36, C.bloodMist, 0.5, 0.5, 0.1, 0.36, 0, 3.0, Math.random(), 0, 0, delay);
-      chips(x1, 1.0, y1, ux, uz, n(hitKind === 4 ? 4 : 2), C.blood, 0.6, 0.02, 0.032, 1.0, 2.6, 1.1, delay);
+      const fy = Number.isFinite(hitY) ? hitY : 1.05;
+      const dropY = Math.max(0.12, fy - 0.05);
+      emit(layerAdd, K_GLOW, x1, fy, y1, 0, 0, 0, 0.08, C.white, 2.2, 1, 0.14, 0.3, 0, 0, 0, 0, 0, delay);
+      emit(layerAlpha, K_PUFF, x1, fy, y1, ux * 1.4, 0.3, uz * 1.4, 0.36, C.bloodMist, 0.5, 0.5, 0.1, 0.36, 0, 3.0, Math.random(), 0, 0, delay);
+      chips(x1, dropY, y1, ux, uz, n(hitKind === 4 ? 4 : 2), C.blood, 0.6, 0.02, 0.032, 1.0, 2.6, 1.1, delay);
       const hitAng = Math.atan2(uz, ux);
       const h0 = bloodHash01(x1, y1, hitKind * 17 + weapon * 7 + curTick);
       const h1 = bloodHash01(y1, x1, hitKind * 31 + curTick * 3);
@@ -1863,21 +1873,23 @@ export function createVfx(deps) {
       addBloodDecal(4, x1 + ux * sprayDist, 0.034, y1 + uz * sprayDist, sprayR, hitAng + (h0 - 0.5) * 0.35, h1, hitKind === 4 ? 0.88 : 0.72, 0.15);
       if (hitKind === 4) {
         ring(x1, 0.08, y1, C.crimson, 1.6, 0.9, 0.25, 1.25, 0.32, 0.1, delay);
-        sparks(x1, 1.05, y1, ux, uz, n(4), C.crimson, C.fireEdge, HDR.spark * 0.7, 4, delay);
+        sparks(x1, fy, y1, ux, uz, n(4), C.crimson, C.fireEdge, HDR.spark * 0.7, 4, delay);
         // Heavy lethal exit spatter: secondary far mist + trailing directional blood fan & arterial smear
-        chips(x1, 1.02, y1, ux, uz, n(5), C.bloodWet, 0.85, 0.024, 0.044, 1.15, 4.2, 1.6, delay);
+        chips(x1, Math.max(0.12, fy - 0.03), y1, ux, uz, n(5), C.bloodWet, 0.85, 0.024, 0.044, 1.15, 4.2, 1.6, delay);
         addBloodDecal(4, x1 + ux * (1.05 + h1 * 0.55), 0.035, y1 + uz * (1.05 + h1 * 0.55), 0.44 + h0 * 0.28, hitAng + (h1 - 0.5) * 0.48, h0, 0.82, 0.25);
         addBloodDecal(6, x1 + ux * 0.35, 0.036, y1 + uz * 0.35, 0.48 + h0 * 0.22, hitAng, bloodHash01(x1, y1, curTick + 99), 0.78, 0.35);
       }
     } else if (hitKind === 6) {
       // Helmet dink: silver sparks and a white ping.
-      sparks(x1, 1.4, y1, nx, nz, n(9), C.silver, C.fireCore, HDR.spark, 6.5, delay);
-      emit(layerAdd, K_STAR, x1, 1.4, y1, 0, 0, 0, 0.09, C.silver, HDR.spark, 1, 0.12, 0.42, 0, 0, Math.random(), 0, 4, delay);
+      const hy = Number.isFinite(hitY) ? hitY : 1.4;
+      sparks(x1, hy, y1, nx, nz, n(9), C.silver, C.fireCore, HDR.spark, 6.5, delay);
+      emit(layerAdd, K_STAR, x1, hy, y1, 0, 0, 0, 0.09, C.silver, HDR.spark, 1, 0.12, 0.42, 0, 0, Math.random(), 0, 4, delay);
       ring(x1, 0.08, y1, C.silver, 1.3, 0.8, 0.2, 1.3, 0.28, 0.08, delay);
     } else if (hitKind === 7) {
       // Shield deflection: cyan-white sparks thrown back at the shooter and a cool flash on the floor.
-      sparks(ix, 1.0, iz, nx, nz, n(11), C.shield, C.fireCore, HDR.spark, 7.5, delay);
-      emit(layerAdd, K_STAR, ix, 1.0, iz, 0, 0, 0, 0.1, C.shield, HDR.spark, 1, 0.16, 0.55, 0, 0, Math.random(), 0, 6, delay);
+      const syHit = Number.isFinite(hitY) ? hitY : 1.0;
+      sparks(ix, syHit, iz, nx, nz, n(11), C.shield, C.fireCore, HDR.spark, 7.5, delay);
+      emit(layerAdd, K_STAR, ix, syHit, iz, 0, 0, 0, 0.1, C.shield, HDR.spark, 1, 0.16, 0.55, 0, 0, Math.random(), 0, 6, delay);
       emit(layerAdd, K_POOL, ix, 0.045, iz, 0, 0, 0, 0.14, C.shield, 0.6, 1, 1.6, 2.0, 0, 0, 0, 0, 0, delay);
       ring(ix, 0.08, iz, C.shield, 1.4, 0.85, 0.22, 1.5, 0.28, 0.08, delay);
     } else if (hitKind === 8) {
@@ -1918,7 +1930,7 @@ export function createVfx(deps) {
   }
 
   const _muzzle = new Float32Array(3);
-  function spawnTracer(x0, y0, x1, y1, weapon, hitKind, team) {
+  function spawnTracer(x0, y0, x1, y1, weapon, hitKind, team, agents, nAgents, owner) {
     if (weapon === 4 || hitKind === 9 || hitKind === 10) return;
     const dx = x1 - x0;
     const dz = y1 - y0;
@@ -1929,13 +1941,50 @@ export function createVfx(deps) {
     const isPistol = weapon === 3;
     const speed = weapon === 2 ? 260 : weapon === 0 ? 170 : isPistol ? 190 : 210;
     const travel = clamp(len / speed, 0.04, 0.32);
+
+    // Resolve shooter (exact owner when present) & body-hit victim in one zero-alloc pass.
+    const hitsBody = hitKind === 3 || hitKind === 4 || hitKind === 6 || hitKind === 7;
+    let shooterAg = null;
+    let vicAg = null;
+    if (agents && nAgents > 0) {
+      const hasOwner = Number.isInteger(owner) && owner >= 0 && owner < 32;
+      let bestAttD2 = 1.25 * 1.25;
+      let bestVicD2 = 0.75 * 0.75;
+      for (let i = 0; i < nAgents; i++) {
+        const ag = agents[i];
+        if (!ag || !Number.isFinite(ag.x) || !Number.isFinite(ag.y)) continue;
+        const id = ag.id ?? i;
+        if ((ag.team || 0) === team && ag.alive && !ag.downed) {
+          if (hasOwner && id === owner) {
+            shooterAg = ag;
+          } else if (!hasOwner) {
+            const dxs = ag.x - x0;
+            const dys = ag.y - y0;
+            const d2 = dxs * dxs + dys * dys;
+            if (d2 <= bestAttD2) { bestAttD2 = d2; shooterAg = ag; }
+          }
+        } else if (hitsBody && (ag.team || 0) !== team) {
+          const dxv = ag.x - x1;
+          const dyv = ag.y - y1;
+          const d2 = dxv * dxv + dyv * dyv;
+          if (d2 <= bestVicD2) { bestVicD2 = d2; vicAg = ag; }
+        }
+      }
+    }
+    const vicTarget = vicAg || SIGHT_Z_STAND;
+    // Check shooter & impact visibility BEFORE computing posture-dependent heights so
+    // unseen shooters and victims never leak hidden posture through the 2.5D beam slope.
+    const shooterVisible = isVisibleInView(x0, y0, team, PRONE_MUZZLE_FLASH_Z);
+    const vicVisible = isVisibleInView(x1, y1, hitsBody ? 1 - team : team, vicTarget);
+
     // The round leaves the shooter's real muzzle when a posed operator stands at the tracer
-    // origin (prone and kneeling shooters fire from low down); otherwise from chest height.
+    // origin (prone and kneeling shooters fire from low down); otherwise from bore / chest height.
     const start = Math.min(0.9, len * 0.5);
+    const shooterZ = (shooterAg && shooterVisible) ? agentBoreZ(shooterAg) : TRACER_Y;
     let sx = x0 + ux * start;
-    let sy = TRACER_Y;
+    let sy = shooterZ;
     let sz = y0 + uz * start;
-    if (deps.muzzleNear && deps.muzzleNear(x0, y0, team, _muzzle)) {
+    if (shooterVisible && deps.muzzleNear && deps.muzzleNear(x0, y0, team, _muzzle)) {
       const along = (_muzzle[0] - x0) * ux + (_muzzle[2] - y0) * uz;
       if (along > 0 && along < len * 0.6) {
         sx = _muzzle[0];
@@ -1946,7 +1995,17 @@ export function createVfx(deps) {
     // A round stopped by waist-high cover ends on the barrier's face, below its top (0.9 m),
     // not in the air short of it where the sim ends the segment.
     const stop = hitKind === 2 ? classifyCoverStop(tileAt, x1, y1, ux, uz) : null;
-    const ey = stop ? rnd(stop.surface === 'crate' ? 0.3 : 0.38, stop.surface === 'crate' ? 0.78 : 0.74) : TRACER_Y;
+    let ey;
+    let bodyHitY = NaN;
+    if (stop) {
+      ey = rnd(stop.surface === 'crate' ? 0.3 : 0.38, stop.surface === 'crate' ? 0.78 : 0.74);
+    } else if (hitsBody && vicAg && vicVisible) {
+      const ms = deps.getMapSize ? deps.getMapSize() : [64, 64];
+      bodyHitY = computeBodyHitY(getMapTiles(), ms[0], ms[1], x0, y0, shooterZ, x1, y1, vicAg, hitKind, TRACER_Y);
+      ey = bodyHitY;
+    } else {
+      ey = TRACER_Y;
+    }
     const bx = (stop ? stop.x + stop.nx * 0.02 : x1) - sx;
     const by = ey - sy;
     const bz = (stop ? stop.z + stop.nz * 0.02 : y1) - sz;
@@ -1962,7 +2021,7 @@ export function createVfx(deps) {
 
     // Muzzle end and impact end are fog-tested separately: seeing a shooter must not
     // reveal what the round hit behind a wall, and vice versa.
-    if (isVisibleInView(x0, y0, team)) {
+    if (shooterVisible) {
       let dup = false;
       for (let i = 0; i < 8; i++) {
         if (recentMuzzles[i * 3 + 2] === curTick && Math.abs(recentMuzzles[i * 3] - x0) < 0.4 && Math.abs(recentMuzzles[i * 3 + 1] - y0) < 0.4) {
@@ -1977,17 +2036,46 @@ export function createVfx(deps) {
         muzzleFlash(sx, sy, sz, ux, uz, weapon);
       }
     }
-    const hitsBody = hitKind === 3 || hitKind === 4 || hitKind === 6 || hitKind === 7;
-    if (isVisibleInView(x1, y1, hitsBody ? 1 - team : team)) {
+    if (vicVisible) {
       if (stop) coverImpact(stop, ey, weapon, travel);
-      else impact(hitKind, x1, y1, ux, uz, weapon, travel);
+      else impact(hitKind, x1, y1, ux, uz, weapon, travel, bodyHitY);
     }
   }
 
   function spawnSlash(x0, y0, x1, y1, weapon, hitKind, team, agents, nAgents, owner) {
     if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(x1) || !Number.isFinite(y1)) return;
-    const visAtt = isVisibleInView(x0, y0, team);
-    const visVic = isVisibleInView(x1, y1, 1 - team);
+    // Resolve attacker & victim agents so a prone Quick-Knife swing behind LOW_COVER
+    // (which never triggers prone_reveal_ticks) stays hidden from upright observers.
+    let attAg = null;
+    let vicAg = null;
+    if (agents && nAgents > 0) {
+      const hasOwner = Number.isInteger(owner) && owner >= 0 && owner < 32;
+      let bestAttD2 = 1.25 * 1.25;
+      let bestVicD2 = 0.75 * 0.75;
+      for (let i = 0; i < nAgents; i++) {
+        const ag = agents[i];
+        if (!ag || !Number.isFinite(ag.x) || !Number.isFinite(ag.y)) continue;
+        const id = ag.id ?? i;
+        if ((ag.team || 0) === team && ag.alive && !ag.downed) {
+          if (hasOwner && id === owner) {
+            attAg = ag;
+          } else if (!hasOwner) {
+            const dx = ag.x - x0;
+            const dy = ag.y - y0;
+            const d2 = dx * dx + dy * dy;
+            if (d2 <= bestAttD2) { bestAttD2 = d2; attAg = ag; }
+          }
+        } else if ((ag.team || 0) !== team) {
+          const dx = ag.x - x1;
+          const dy = ag.y - y1;
+          const d2 = dx * dx + dy * dy;
+          if (d2 <= bestVicD2) { bestVicD2 = d2; vicAg = ag; }
+        }
+      }
+    }
+    const visAtt = isVisibleInView(x0, y0, team, attAg || SIGHT_Z_STAND);
+    const hasSlashVictim = hitKind === 9 || hitKind === 10 || (weapon === 4 && hitKind === 7);
+    const visVic = hasSlashVictim && isVisibleInView(x1, y1, 1 - team, vicAg || attAg || SIGHT_Z_STAND);
     if (!visAtt && !visVic) return;
 
     const dx = x1 - x0;
@@ -2046,7 +2134,7 @@ export function createVfx(deps) {
           const id = ag.id ?? i;
           if (!(id >= 0 && id < 32)) continue;
           if (hasOwner ? id !== owner : !(Math.hypot(ag.x - x0, ag.y - y0) <= 0.1)) continue;
-          if (!isVisibleInView(ag.x, ag.y, ag.team)) break;
+          if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) break;
           const vx = (ag.x - prevX[id]) / tickSpan;
           const vz = (ag.y - prevY[id]) / tickSpan;
           if (Number.isFinite(vx) && Number.isFinite(vz) && Math.hypot(vx, vz) <= ARC_MAX_SPEED) {
@@ -2102,7 +2190,7 @@ export function createVfx(deps) {
             if (!Number.isFinite(ag.x) || !Number.isFinite(ag.y)) continue;
             const d = Math.hypot(ag.x - x1, ag.y - y1);
             if (!(d <= 0.6)) continue;
-            if (!isVisibleInView(ag.x, ag.y, ag.team)) continue;
+            if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
             const id = ag.id ?? i;
             const hpNow = (ag.hp || 0) + (ag.armor || 0);
             const hasPrev = id >= 0 && id < 32 && prevHp[id] >= 0;
@@ -3085,7 +3173,7 @@ export function createVfx(deps) {
   }
 
   function redrawNameplate(slot, plate, pulsed, label, tier) {
-    const key = `${plate.kind}|${plate.team}|${label.text}|${label.statusText}|${tier}|${label.emphasized ? 1 : 0}|${plate.isHuman ? 1 : 0}|${plate.statusCategory}|${plate.statusEmergent ? 1 : 0}|${pulsed ? 1 : 0}`;
+    const key = `${plate.kind}|${plate.team}|${label.text}|${label.statusText}|${tier}|${label.emphasized ? 1 : 0}|${plate.isHuman ? 1 : 0}|${plate.statusCategory}|${plate.statusEmergent ? 1 : 0}|${plate.concealState || ''}|${pulsed ? 1 : 0}`;
     if (key === slot.lastKey) return;
     slot.lastKey = key;
 
@@ -3112,7 +3200,15 @@ export function createVfx(deps) {
       g.font = QUIET_STATUS_FONT;
       g.lineWidth = 5;
       g.strokeText(label.statusText, W * 0.5, statusY);
-      g.fillStyle = plate.statusEmergent ? '#ddd6fe' : (RADIO_CAT_CSS[plate.statusCategory] || '#c4b5fd');
+      if (plate.statusTag) {
+        g.fillStyle = plate.statusEmergent ? '#ddd6fe' : (RADIO_CAT_CSS[plate.statusCategory] || '#c4b5fd');
+      } else if (plate.concealState === 'revealed') {
+        g.fillStyle = '#fbbf24';
+      } else if (plate.concealState === 'concealed') {
+        g.fillStyle = '#34d399';
+      } else {
+        g.fillStyle = '#c4b5fd';
+      }
       g.fillText(label.statusText, W * 0.5, statusY);
     }
     if (hasName) {
@@ -3344,8 +3440,8 @@ export function createVfx(deps) {
           spawnSlash(tr.x0, tr.y0, tr.x1, tr.y1, weapon, hitKind, team, agents, nAgents, tr.owner);
           continue;
         }
-        if (!isVisibleInView(tr.x0, tr.y0, team) && !isVisibleInView(tr.x1, tr.y1, team)) continue;
-        spawnTracer(tr.x0, tr.y0, tr.x1, tr.y1, weapon, hitKind, team);
+        if (!isVisibleInView(tr.x0, tr.y0, team, PRONE_MUZZLE_FLASH_Z) && !isVisibleInView(tr.x1, tr.y1, team, SIGHT_Z_STAND)) continue;
+        spawnTracer(tr.x0, tr.y0, tr.x1, tr.y1, weapon, hitKind, team, agents, nAgents, tr.owner);
       }
     }
 
@@ -3415,7 +3511,7 @@ export function createVfx(deps) {
         if (fl.popped) continue;
         const kind = fl.kind === 'smoke' || fl.kind === 'he' ? fl.kind : 'flash';
         const ev = canTracker.observe(fl.id ?? i, kind, fl.x, fl.y, fl.ttl ?? 0, tick);
-        if (!isVisibleInView(fl.x, fl.y, fl.team)) continue;
+        if (!isVisibleInView(fl.x, fl.y, fl.team, FLASH_BURST_Z)) continue;
         if (ev.landed) dust(fl.x, CANISTER_REST_Y, fl.y, 0, 0, n(3), C.concreteDust, 0.4, 0.3, 0.16, 0.6, 0.6, 0.03);
         else if (ev.bounced) dust(ev.bx, ev.by, ev.bz, 0, 0, n(2), C.concreteDust, 0.35, 0.25, 0.12, 0.45, 0.5, 0.02);
       }
@@ -3425,7 +3521,7 @@ export function createVfx(deps) {
     const tickFrac = clamp((now - lastTickClock) / tickGap, 0, 1);
     for (let i = 0; i < flashes.length; i++) {
       const fl = flashes[i];
-      if (!isVisibleInView(fl.x, fl.y, fl.team)) continue;
+      if (!isVisibleInView(fl.x, fl.y, fl.team, FLASH_BURST_Z)) continue;
       const isSmokeCan = fl.kind === 'smoke';
       const isHeCan = fl.kind === 'he';
       if (fl.popped) {
@@ -3501,7 +3597,7 @@ export function createVfx(deps) {
       const alive = ag.alive && !ag.downed ? 1 : 0;
       const blind = ag.blind_ticks || 0;
       const reloading = (Boolean(ag.reloading) || (ag.reload_frac ?? ag.reload_prog ?? 0) > 0.01) ? 1 : 0;
-      const visAg = isVisibleInView(ag.x, ag.y, ag.team);
+      const visAg = isVisibleInView(ag.x, ag.y, ag.team, ag);
       if (ctx.newTick && smallStep && step > 0) {
         // Wounded operator bleeding trail: badly injured operators (< 45% HP) drip blood as they move
         if (alive && visAg && Number.isFinite(prevX[id]) && Number.isFinite(prevY[id])) {
@@ -3685,7 +3781,7 @@ export function createVfx(deps) {
       if (!healer.alive || tId < 0 || tId >= 32) continue;
       const target = ctx.agentById[tId];
       if (!target || !target.alive) continue;
-      if (!isVisibleInView(healer.x, healer.y, healer.team) && !isVisibleInView(target.x, target.y, target.team)) continue;
+      if (!isVisibleInView(healer.x, healer.y, healer.team, healer) && !isVisibleInView(target.x, target.y, target.team, target)) continue;
       const dx = target.x - healer.x;
       const dz = target.y - healer.y;
       const len = Math.hypot(dx, dz);
@@ -3788,7 +3884,7 @@ export function createVfx(deps) {
               if (!ag.alive || ag.downed || ag.team === honestTeam) continue;
               const dx = gh.x - ag.x;
               const dy = gh.y - ag.y;
-              if (dx * dx + dy * dy <= 1.6 * 1.6 && isVisibleInView(ag.x, ag.y, ag.team)) { suppress = true; break; }
+              if (dx * dx + dy * dy <= 1.6 * 1.6 && isVisibleInView(ag.x, ag.y, ag.team, ag)) { suppress = true; break; }
             }
           }
         }
@@ -3880,6 +3976,7 @@ export function createVfx(deps) {
         showRadio,
         showDeathMarkers,
         pulsedAgents: ctx.pulsedAgents || null,
+        includePostureTags: true,
       });
 
       const rawTier = resolveLabelTier(1 / Math.max(1e-4, uPx.value));
@@ -3905,7 +4002,7 @@ export function createVfx(deps) {
         for (let i = 0; i < opsList.length; i++) {
           const ag = opsList[i];
           if (!ag || !ag.alive || ag.downed) continue;
-          if (!isVisibleInView(ag.x, ag.y, ag.team)) continue;
+          if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
           const bodySy = 0.88 * RADIO_COS_PITCH - ag.y * RADIO_SIN_PITCH;
           obstacles.push({
             x: ag.x,

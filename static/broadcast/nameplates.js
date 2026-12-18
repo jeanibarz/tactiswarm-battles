@@ -80,11 +80,12 @@ export function resolveEffectiveViewMode(viewMode, humanActive = false) {
  * @param {number | string | null | undefined} params.team
  * @param {number} params.x
  * @param {number} params.y
- * @param {((x: number, y: number, teamCode: number) => boolean) | null | undefined} [params.isVisibleInView]
+ * @param {((x: number, y: number, teamCode: number, target?: object | number | null) => boolean) | null | undefined} [params.isVisibleInView]
+ * @param {object | number | null} [params.agent]
  * @param {boolean} [params.humanActive]
  * @returns {boolean}
  */
-export function canShowNameplate({ viewMode, team, x, y, isVisibleInView, humanActive = false }) {
+export function canShowNameplate({ viewMode, team, x, y, agent = null, isVisibleInView, humanActive = false }) {
   const mode = resolveEffectiveViewMode(viewMode, humanActive);
   if (mode === "xray") return true;
 
@@ -102,7 +103,7 @@ export function canShowNameplate({ viewMode, team, x, y, isVisibleInView, humanA
     return false;
   }
   const teamCode = teamCodeFromCanonical(canonicalTeam);
-  return isVisibleInView(x, y, teamCode) === true;
+  return isVisibleInView(x, y, teamCode, agent) === true;
 }
 
 /**
@@ -321,6 +322,7 @@ export function buildVisibleNameplates({
   showRadio = true,
   showDeathMarkers = true,
   pulsedAgents = null,
+  includePostureTags = false,
   deathTtlTicks = DEFAULT_DEATH_PLATE_TTL_TICKS,
   deathFadeTicks = DEFAULT_DEATH_PLATE_FADE_TICKS,
 } = {}) {
@@ -377,7 +379,7 @@ export function buildVisibleNameplates({
     if (!ag || !ag.alive || ag.downed) continue;
     const aid = parseOptionalNonNegInt(ag.id !== undefined ? ag.id : i);
     if (aid === null) continue;
-    if (!canShowNameplate({ viewMode, team: ag.team, x: ag.x, y: ag.y, isVisibleInView, humanActive })) {
+    if (!canShowNameplate({ viewMode, team: ag.team, x: ag.x, y: ag.y, agent: ag, isVisibleInView, humanActive })) {
       continue;
     }
 
@@ -394,6 +396,19 @@ export function buildVisibleNameplates({
       registry,
     });
     const pulse = pulsedAgents && typeof pulsedAgents.get === "function" ? pulsedAgents.get(aid) || null : null;
+    // #269 Item 12: optional posture concealment/reveal cue for 2.5D nameplates.
+    // Strict fail-closed FOW: `prone_revealed` is visible whenever the operator passed
+    // `canShowNameplate` above; `prone_concealed` (stationary non-firing prone, 0.45x spot
+    // range) is strictly limited to X-Ray or own team (`canShowRadioTag` semantics) so
+    // spotted enemies never leak their cooldown/speed state.
+    let concealState = "";
+    if (includePostureTags) {
+      if (ag.prone_revealed) {
+        concealState = "revealed";
+      } else if (ag.prone_concealed && canShowRadioTag({ viewMode, team: ag.team, humanActive })) {
+        concealState = "concealed";
+      }
+    }
 
     if (showNameplates) {
       plates.push({
@@ -412,6 +427,7 @@ export function buildVisibleNameplates({
         statusTag: radio ? radio.label : "",
         statusCategory: radio ? radio.category : "",
         statusEmergent: radio ? radio.emergent : false,
+        concealState,
         opacity: 1.0,
         pulseStrength: pulse ? pulse.strength : 0,
         pulseReason: pulse ? pulse.reason : "",
@@ -834,11 +850,33 @@ export function planQuietLabel(plate, tier) {
     const label = tier === "initials" ? initialsFor(name) : name;
     return { visible: true, text: `✕ ${label}`, statusText: "", alpha: opacity * 0.55, emphasized: false };
   }
-  const emphasized = pulsed || Boolean(plate.statusTag) || Boolean(plate.isHuman);
+  const conceal = plate.concealState || "";
+  const emphasized = pulsed || Boolean(plate.statusTag) || Boolean(plate.isHuman) || conceal === "revealed";
   if (emphasized) {
-    return { visible: true, text: name, statusText: plate.statusTag ? String(plate.statusTag) : "", alpha: opacity, emphasized: true };
+    const statusText = plate.statusTag
+      ? String(plate.statusTag)
+      : conceal === "revealed"
+        ? "REVEALED"
+        : conceal === "concealed"
+          ? "CONCEALED"
+          : "";
+    return { visible: true, text: name, statusText, alpha: opacity, emphasized: true };
   }
   if (tier === "dot") return hidden;
-  if (tier === "initials") return { visible: true, text: initialsFor(name), statusText: "", alpha: opacity * 0.72, emphasized: false };
-  return { visible: true, text: name, statusText: "", alpha: opacity * 0.82, emphasized: false };
+  if (tier === "initials") {
+    return {
+      visible: true,
+      text: initialsFor(name),
+      statusText: conceal === "concealed" ? "CNCL" : "",
+      alpha: opacity * (conceal === "concealed" ? 0.8 : 0.72),
+      emphasized: false,
+    };
+  }
+  return {
+    visible: true,
+    text: name,
+    statusText: conceal === "concealed" ? "CONCEALED" : "",
+    alpha: opacity * (conceal === "concealed" ? 0.88 : 0.82),
+    emphasized: false,
+  };
 }

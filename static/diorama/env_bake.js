@@ -12,7 +12,7 @@
  * SUN_DIR, exactly like the real-time key light.
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, SUN_DIR, makeRng } from './common.js?v=24';
+import { PALETTE, SUN_DIR, makeRng } from './common.js?v=25';
 
 export const TILE_WALL = 1;
 export const TILE_THIN_COVER = 2;

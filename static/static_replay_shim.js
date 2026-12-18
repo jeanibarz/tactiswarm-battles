@@ -27,6 +27,7 @@
     idx: 0,
     paused: false,
     pauseAt: NaN,
+    seekMap: null, // last map update skipped over by a ?t= start (sent to each new stream)
     speed: 1,
     timer: null,
     sources: new Set(),
@@ -189,8 +190,39 @@
       Number(bundle.schema_version) || Number(player.manifest && player.manifest.schema_version) || 1;
     player.battle = { ...bundle, voice, schema_version: schemaVersion, meta };
     player.idx = 0;
+    player.seekMap = null;
     updateBanner();
     syncBattleUrl(player.order[player.pos]);
+  }
+
+  // ?t=<seconds>: start the battle at that moment instead of tick 0, so a link can
+  // share a clutch moment. Clamped to the last step (past the end would skip the
+  // round). Doors broken in the skipped steps must still show broken, so the last
+  // map update before the start step is kept and sent right after the init map.
+  function seekTo(seconds) {
+    const steps = player.battle.steps;
+    if (!Array.isArray(steps) || steps.length === 0) return;
+    const start = Math.min(Math.round(seconds * POLICY_HZ), steps.length - 1);
+    player.idx = start;
+    player.seekMap = null;
+    for (let i = start - 1; i >= 0; i--) {
+      const map = steps[i].map;
+      if (map) {
+        player.seekMap = { ...map, map_version: remapMapVersion(map.map_version) };
+        break;
+      }
+    }
+    // A ?pause_at= tick before the start would pause before any frame is drawn:
+    // show the start frame, then pause.
+    if (Number.isFinite(player.pauseAt) && player.pauseAt < start) player.pauseAt = start;
+  }
+
+  // Seconds from ?t=, or NaN when absent, empty, non-numeric or negative.
+  function startSeconds(q) {
+    const raw = q.get("t");
+    if (raw === null || raw.trim() === "") return NaN;
+    const t = Number(raw);
+    return Number.isFinite(t) && t >= 0 ? t : NaN;
   }
 
   // Keep ?battle= on the battle on screen, so a copied address bar shares this match.
@@ -202,6 +234,8 @@
       const url = new URL(location.href);
       if (url.searchParams.get("battle") === String(battle)) return;
       url.searchParams.set("battle", String(battle));
+      // ?t= is the start moment of the battle it was shared with, not of this one.
+      url.searchParams.delete("t");
       window.history.replaceState(window.history.state, "", url.href);
     } catch (_) {
       // Best-effort: a sandboxed or file:// page that refuses replaceState still plays.
@@ -211,6 +245,13 @@
   function tick() {
     if (!player.battle || player.paused) return;
     const steps = player.battle.steps;
+    // Pause before the end-of-battle check, so a ?pause_at= on the last step (e.g. a
+    // ?t= past the round, clamped there) pauses on it instead of loading the next battle.
+    if (steps.length > 0 && Number.isFinite(player.pauseAt) && player.idx > player.pauseAt) {
+      player.paused = true;
+      emit("state", { type: "state", state: currentState() });
+      return;
+    }
     if (player.idx >= steps.length) {
       stopTimer();
       // A listener (the league overlay) may hold the next battle back, e.g. to show a
@@ -226,11 +267,6 @@
         console.error("Next battle failed to load:", err);
         setTimeout(() => nextBattle().catch(() => {}), 3000);
       });
-      return;
-    }
-    if (Number.isFinite(player.pauseAt) && player.idx > player.pauseAt) {
-      player.paused = true;
-      emit("state", { type: "state", state: currentState() });
       return;
     }
     const step = steps[player.idx++];
@@ -269,7 +305,8 @@
       throw new Error("No recorded battles in manifest");
     }
     // ?battle=K pins the start battle (no shuffle) and ?pause_at=T pauses at tick T,
-    // so screenshots of the renderer can be compared run to run. A league season is
+    // so screenshots of the renderer can be compared run to run. With a pinned battle,
+    // ?t=S starts that first battle S seconds in (later battles start at 0). A league season is
     // always played in season order: its battles are matches that follow each other.
     // loadBattle writes ?battle= back as battles change, so a reload stays on the
     // battle on screen (and, being pinned, plays in manifest order from there).
@@ -286,6 +323,8 @@
       player.pos = window.TactiSwarmLeague.resumePos(player.manifest);
     }
     await loadBattle(player.pos);
+    const t = startSeconds(q);
+    if (Number.isFinite(pinned) && Number.isFinite(t)) seekTo(t);
   })();
 
   // Small control surface for page scripts (the league overlay).
@@ -323,6 +362,7 @@
       }
       if (body.reset) {
         player.idx = 0;
+        player.seekMap = null;
         player.paused = false;
         player.pauseAt = NaN;
         player.shimMapVersionBase += 100;
@@ -364,6 +404,7 @@
             chip.title = "RECORDED REPLAY";
           }
           this._dispatch("map", JSON.stringify(currentInitMap()));
+          if (player.seekMap) this._dispatch("map", JSON.stringify(player.seekMap));
           startTimer();
         },
         (err) => {

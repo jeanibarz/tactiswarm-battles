@@ -11,11 +11,12 @@
  *   (cos(aim), 0, sin(aim)) matching sim aim=0 (+X) and aim=+pi/2 (+Y / +Z).
  */
 import * as THREE from './vendor/three.module.min.js';
-import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/common.js?v=24';
-import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=24';
-import { createVfx } from './diorama/vfx.js?v=24';
-import { createEnvironment } from './diorama/environment.js?v=24';
-import { createOperators } from './diorama/operators.js?v=24';
+import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/common.js?v=25';
+import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=25';
+import { createVfx } from './diorama/vfx.js?v=27';
+import { createEnvironment } from './diorama/environment.js?v=25';
+import { createOperators } from './diorama/operators.js?v=25';
+import { agentBoreZ, isPointVisibleToSquad, lowCoverOccludesZ, SIGHT_Z_STAND } from './diorama/vlos.js?v=27';
 
 // ================= TILE & RULE CONSTANTS =================
 const MAP_DEFAULT_W = 64;
@@ -117,33 +118,6 @@ function wrapPi(a) {
   let r = ((a + Math.PI) % (Math.PI * 2)) - Math.PI;
   if (r < -Math.PI) r += Math.PI * 2;
   return r;
-}
-
-function isPointVisibleToSquad(px, py, observers, obsCount, baseFovDeg, visRange) {
-  for (let i = 0; i < obsCount; i++) {
-    const ag = observers[i];
-    if (!ag || !ag.alive) continue;
-    const dx = px - ag.x;
-    const dy = py - ag.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist < 0.85) return true;
-    if (dist > visRange + 0.6) continue;
-    const fov = baseFovDeg + (ag.role === 2 ? 20 : 0);
-    const half = (fov * Math.PI) / 360;
-    const rel = wrapPi(Math.atan2(dy, dx) - ag.aim);
-    if (Math.abs(rel) > half + 0.05) continue;
-    const rays = ag.rays;
-    if (!rays || rays.length === 0) return true;
-    const frac = ((rel + half) / Math.max(1e-5, 2 * half)) * (rays.length - 1);
-    const i0 = clamp(Math.floor(frac), 0, rays.length - 1);
-    const i1 = clamp(i0 + 1, 0, rays.length - 1);
-    const al = clamp(frac - i0, 0, 1);
-    const d0 = Math.hypot(rays[i0][0] - ag.x, rays[i0][1] - ag.y);
-    const d1 = Math.hypot(rays[i1][0] - ag.x, rays[i1][1] - ag.y);
-    const rDist = d0 * (1 - al) + d1 * al;
-    if (dist <= rDist + 0.95) return true;
-  }
-  return false;
 }
 
 function soundVisualRadius(rawR) {
@@ -753,10 +727,12 @@ export function createDiorama3D(canvas, opts = {}) {
   let curObsCount = 0;
   let curFovDeg = 100;
   let curVisRange = 26;
-  function isVisibleInView(x, y, team) {
+  function isVisibleInView(x, y, team, targetOrZ = null) {
     if (curHonestTeam < 0) return true;
     if (team === curHonestTeam) return true;
-    return isPointVisibleToSquad(x, y, honestObsBuf, curObsCount, curFovDeg, curVisRange);
+    return isPointVisibleToSquad(
+      x, y, honestObsBuf, curObsCount, curFovDeg, curVisRange, prevTiles, curMapW, curMapH, targetOrZ,
+    );
   }
   let lastClockSec = performance.now() * 0.001;
   let lastProcessedTick = -1;
@@ -773,6 +749,7 @@ export function createDiorama3D(canvas, opts = {}) {
     isVisibleInView,
     isSolidTile,
     tileAt,
+    getMapTiles: () => prevTiles,
     getCorpseInfo: ops.getCorpseInfo,
     clipPlanes: arenaClipPlanes,
     dropWeaponGeoms: ops.dropWeaponGeoms,
@@ -991,7 +968,7 @@ export function createDiorama3D(canvas, opts = {}) {
     // Camera follow steering & smooth pan/zoom interpolation (strictly respects honest-view FoW)
     if (followAgentId !== null && followAgentId >= 0 && followAgentId < 32) {
       const followed = agentByIdSlot[followAgentId];
-      if (followed && followed.alive && !followed.downed && isVisibleInView(followed.x, followed.y, followed.team)) {
+      if (followed && followed.alive && !followed.downed && isVisibleInView(followed.x, followed.y, followed.team, followed)) {
         const aim = followed.aim || 0;
         const desiredX = clamp(followed.x + Math.cos(aim) * 1.4, 6, curMapW - 6);
         const desiredZ = clamp(followed.y + Math.sin(aim) * 1.4, 6, curMapH - 6);
@@ -1122,7 +1099,17 @@ export function createDiorama3D(canvas, opts = {}) {
         const dist = Math.hypot(dx, dz);
         if (dist > 0.2) {
           humanLaser.visible = true;
-          // the laser leaves at barrel height (lower when kneeling or prone)
+          // the laser leaves at barrel height (lower when kneeling or prone); tint amber if
+          // LOW_COVER blocks the weapon bore along the aim line ("head up to shoot", #269 Item 12)
+          const boreBlocked = Boolean(
+            prevTiles &&
+            lowCoverOccludesZ(
+              prevTiles, curMapW, curMapH,
+              humanAgent.x, humanAgent.y, agentBoreZ(humanAgent),
+              mx, mz, SIGHT_Z_STAND,
+            )
+          );
+          laserMat.color.setHex(boreBlocked ? 0xf97316 : 0x38bdf8);
           const laserY = ops.muzzleOf(humanAgent.id ?? humanIdx, _muzzlePos) ? _muzzlePos[1] : 0.85;
           humanLaser.position.set((humanAgent.x + mx) * 0.5, laserY, (humanAgent.y + mz) * 0.5);
           _v0.set(dx / dist, 0, dz / dist);

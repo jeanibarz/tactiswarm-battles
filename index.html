@@ -394,6 +394,8 @@
           <span class="human-shield-pill" id="humanShieldPill" style="display:none">SHD <b id="humanShield">80/80</b> · <b id="humanShieldState">UP</b></span>
           <span class="human-util-pill"><b id="humanUtilLabel">Flash</b> ×<b id="humanSmokes">2</b></span>
           <span class="human-stance-pill" id="humanCrouchKbd">WALK</span>
+          <span class="human-eye-pill" id="humanEyePill" title="Eye 1.60 m · Bore 1.52 m (clears 0.90 m low cover)">1.60m</span>
+          <span class="human-conceal-pill" id="humanConcealPill" title="Stationary non-firing prone cuts enemy spotting range to 0.45×" hidden>CONCEALED</span>
           <span class="human-kia-note" id="humanKiaNote" hidden>SPECTATING · NEXT ROUND OR ESC</span>
           <button type="button" class="human-help-btn" id="humanHudHelpBtn" aria-label="Controls and Shortcuts" title="Controls &amp; Shortcuts [?]">?</button>
         </div>
@@ -812,6 +814,15 @@
 </dialog>
 
 <script type="module">
+import {
+  FLASH_BURST_Z,
+  PRONE_MUZZLE_FLASH_Z,
+  SIGHT_Z_STAND,
+  agentBoreZ,
+  canShowConcealTag,
+  isPointVisibleToSquad as isPointVisibleToSquadVlos,
+  lowCoverOccludesZ,
+} from "./static/diorama/vlos.js?v=27";
 import { initChrome } from "./static/ui/chrome.js";
 import {
   applyPreset,
@@ -1184,6 +1195,8 @@ import {
     humanShield: document.getElementById("humanShield"),
     humanShieldState: document.getElementById("humanShieldState"),
     humanCrouchKbd: document.getElementById("humanCrouchKbd"),
+    humanEyePill: document.getElementById("humanEyePill"),
+    humanConcealPill: document.getElementById("humanConcealPill"),
     humanKiaNote: document.getElementById("humanKiaNote"),
     humanUtilLabel: document.getElementById("humanUtilLabel"),
     humanSmokes: document.getElementById("humanSmokes"),
@@ -4936,31 +4949,13 @@ import {
     return r;
   }
 
-  function isPointVisibleToSquad(px, py, observers, baseFovDeg, visRange) {
-    for (let i = 0; i < observers.length; i++) {
-      const ag = observers[i];
-      if (!ag.alive) continue;
-      const dx = px - ag.x;
-      const dy = py - ag.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist < 0.85) return true;
-      if (dist > visRange + 0.6) continue;
-      const fov = baseFovDeg + (ag.role === 2 ? 20 : 0);
-      const half = (fov * Math.PI) / 360;
-      const rel = wrapPi(Math.atan2(dy, dx) - ag.aim);
-      if (Math.abs(rel) > half + 0.05) continue;
-      const rays = ag.rays;
-      if (!rays || rays.length === 0) return true;
-      const frac = ((rel + half) / Math.max(1e-5, 2 * half)) * (rays.length - 1);
-      const i0 = clamp(Math.floor(frac), 0, rays.length - 1);
-      const i1 = clamp(i0 + 1, 0, rays.length - 1);
-      const al = clamp(frac - i0, 0, 1);
-      const d0 = Math.hypot(rays[i0][0] - ag.x, rays[i0][1] - ag.y);
-      const d1 = Math.hypot(rays[i1][0] - ag.x, rays[i1][1] - ag.y);
-      const rDist = d0 * (1 - al) + d1 * al;
-      if (dist <= rDist + 0.95) return true;
-    }
-    return false;
+  function isPointVisibleToSquad(px, py, observers, baseFovDeg, visRange, targetOrZ = null) {
+    const tiles = mapData && mapData.tiles ? mapData.tiles : null;
+    const mapW = (mapData && (mapData.w ?? mapData.width)) || MAP_W;
+    const mapH = (mapData && (mapData.h ?? mapData.height)) || MAP_H;
+    return isPointVisibleToSquadVlos(
+      px, py, observers, observers ? observers.length : 0, baseFovDeg, visRange, tiles, mapW, mapH, targetOrZ,
+    );
   }
 
   // ================= CANVAS SIZING, 2.5D DIORAMA & STATIC MAP BAKE =================
@@ -5062,7 +5057,7 @@ import {
     if (dioramaLoading) return dioramaLoading;
     dioramaLoading = (async () => {
       try {
-        const mod = await import("./static/diorama3d.js?v=24");
+        const mod = await import("./static/diorama3d.js?v=27");
         if (!mod || typeof mod.createDiorama3D !== "function") {
           throw new Error("createDiorama3D export missing");
         }
@@ -6787,6 +6782,7 @@ import {
         hit_kind: tr.hit_kind || 0,
         weapon: w,
         team: tr.team || 0,
+        owner: tr.owner,
         born: now,
         dur: isKnifeTracer(tr) ? KNIFE_SLASH_MS : w === 2 ? 150 : 130,
       });
@@ -7998,7 +7994,7 @@ import {
           honestObservers
           && !isOwnTeam
           && alive
-          && !isPointVisibleToSquad(ag.x, ag.y, honestObservers, fovDeg, visRange)
+          && !isPointVisibleToSquad(ag.x, ag.y, honestObservers, fovDeg, visRange, ag)
         );
         slot.masked = hiddenByFog;
 
@@ -8109,6 +8105,12 @@ import {
           } else if ((ag.healing_target ?? -1) >= 0) {
             badgeText = "HEAL";
             badgeCls = "st-heal";
+          } else if (ag.prone_revealed) {
+            badgeText = "RVLD";
+            badgeCls = "st-rvld";
+          } else if (ag.prone_concealed && isOwnTeam) {
+            badgeText = "CNCL";
+            badgeCls = "st-cncl";
           }
         }
         if (slot.badgeText !== badgeText) {
@@ -8172,7 +8174,7 @@ import {
       if (!ag.alive) continue;
       if (honestObservers) {
         const own = (viewMode === "blue" && ag.team === 1) || (viewMode === "red" && ag.team === 0);
-        if (!own && !isPointVisibleToSquad(ag.x, ag.y, honestObservers, fovDeg, visRange)) continue;
+        if (!own && !isPointVisibleToSquad(ag.x, ag.y, honestObservers, fovDeg, visRange, ag)) continue;
       }
       const d = Math.hypot(ag.x - wx, ag.y - wy);
       if (d <= bestDist) {
@@ -8245,7 +8247,10 @@ import {
         crouched: Boolean(ca.crouched),
         prone: Boolean(ca.prone),
         posture_shift: Boolean(ca.posture_shift),
+        prone_revealed: Boolean(ca.prone_revealed),
+        prone_concealed: Boolean(ca.prone_concealed),
         vaulting: Boolean(ca.vaulting),
+        in_smoke: Boolean(ca.in_smoke),
         blind_ticks: ca.blind_ticks ?? 0,
         healing_target: ca.healing_target ?? -1,
         med_pool: ca.med_pool ?? 0,
@@ -8701,10 +8706,10 @@ import {
     const visRange = displayFrame.vision_range || 26;
     const ruleFlags = displayFrame.rule_flags || 0;
     const honestObservers = viewMode === "blue" ? blueAgents : viewMode === "red" ? redAgents : null;
-    const isVisibleInView = (x, y, team) => {
+    const isVisibleInView = (x, y, team, targetOrZ = null) => {
       if (!honestObservers) return true;
       if ((viewMode === "blue" && team === 1) || (viewMode === "red" && team === 0)) return true;
-      return isPointVisibleToSquad(x, y, honestObservers, fovDeg, visRange);
+      return isPointVisibleToSquad(x, y, honestObservers, fovDeg, visRange, targetOrZ);
     };
 
     // 1. Paper Walls animated pulse on THIN_COVER
@@ -8765,7 +8770,7 @@ import {
           if (p >= 1) continue;
           alphaTr = clamp(1 - p, 0, 1) * 0.92;
         }
-        if (!isVisibleInView(tr.x0, tr.y0, tr.team) && !isVisibleInView(tr.x1, tr.y1, tr.team)) continue;
+        if (!isVisibleInView(tr.x0, tr.y0, tr.team, PRONE_MUZZLE_FLASH_Z) && !isVisibleInView(tr.x1, tr.y1, tr.team, SIGHT_Z_STAND)) continue;
         const wCls = tr.weapon ?? 1;
         if (isKnifeTracer(tr)) continue; // a knife slash is a 2 m crescent: too small for the minimap
         ctx.strokeStyle = wCls === 2
@@ -8805,7 +8810,7 @@ import {
       for (let i = 0; i < agents.length; i++) {
         const ag = agents[i];
         if (!ag.alive) continue;
-        if (!isVisibleInView(ag.x, ag.y, ag.team)) continue;
+        if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
         const isGold = (humanState.active && ag.id === humanAgentId) || (followAgentId !== null && ag.id === followAgentId);
         drawOperatorPiP(ctx, ag, opRad, isGold, tile);
       }
@@ -9022,7 +9027,7 @@ import {
       if (!healer.alive || (healer.healing_target ?? -1) < 0) continue;
       const target = agentById.get(healer.healing_target);
       if (!target || !target.alive) continue;
-      if (!isVisibleInView(healer.x, healer.y, healer.team) && !isVisibleInView(target.x, target.y, target.team)) continue;
+      if (!isVisibleInView(healer.x, healer.y, healer.team, healer) && !isVisibleInView(target.x, target.y, target.team, target)) continue;
       drawHealTether(ctx, healer, target, tile, now);
       if (!replayState.active && Math.random() < 0.22) {
         healParticles.push({
@@ -9043,7 +9048,7 @@ import {
         const mf = muzzleFlashes[i];
         const p = Math.max(0, (now - mf.born) / mf.dur);
         if (p >= 1) { muzzleFlashes.splice(i, 1); continue; }
-        if (!isVisibleInView(mf.x, mf.y, mf.team)) continue;
+        if (!isVisibleInView(mf.x, mf.y, mf.team, PRONE_MUZZLE_FLASH_Z)) continue;
         const bm = WEAPON_BARREL_M[mf.weapon] ?? 0.96;
         const fx = (mf.x + Math.cos(mf.aim) * (bm + 0.35)) * tile;
         const fy = (mf.y + Math.sin(mf.aim) * (bm + 0.35)) * tile;
@@ -9071,16 +9076,52 @@ import {
     for (let i = 0; i < agents.length; i++) {
       const ag = agents[i];
       if (!ag.alive) continue;
-      if (!isVisibleInView(ag.x, ag.y, ag.team)) continue;
+      if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
       drawOperator(ctx, ag, !replayState.active && humanState.active && ag.id === humanAgentId, tile, now, followAgentId !== null && ag.id === followAgentId, ruleFlags);
     }
 
     // 9. Incandescent Supersonic Hitscan Tracers
+    const isTracerVisible2D = (tr) => {
+      if (!isKnifeTracer(tr)) {
+        return (
+          isVisibleInView(tr.x0, tr.y0, tr.team, PRONE_MUZZLE_FLASH_Z) ||
+          isVisibleInView(tr.x1, tr.y1, tr.team, SIGHT_Z_STAND)
+        );
+      }
+      // Knife slashes never set prone_reveal_ticks: resolve attacker & (if hit) victim posture
+      // so a hidden prone enemy swinging behind LOW_COVER stays hidden in 2D Honest View.
+      let attAg = Number.isInteger(tr.owner) ? agentById.get(tr.owner) || null : null;
+      if (!attAg) {
+        let bestAttD2 = 1.25 * 1.25;
+        for (let k = 0; k < agents.length; k++) {
+          const ag = agents[k];
+          if (!ag || !ag.alive || ag.team !== tr.team) continue;
+          const dx = ag.x - tr.x0;
+          const dy = ag.y - tr.y0;
+          const d2 = dx * dx + dy * dy;
+          if (d2 <= bestAttD2) { bestAttD2 = d2; attAg = ag; }
+        }
+      }
+      if (isVisibleInView(tr.x0, tr.y0, tr.team, attAg || SIGHT_Z_STAND)) return true;
+      const hk = tr.hit_kind || 0;
+      if (hk !== 9 && hk !== 10 && hk !== 7) return false;
+      let vicAg = null;
+      let bestVicD2 = 0.75 * 0.75;
+      for (let k = 0; k < agents.length; k++) {
+        const ag = agents[k];
+        if (!ag || ag.team === tr.team) continue;
+        const dx = ag.x - tr.x1;
+        const dy = ag.y - tr.y1;
+        const d2 = dx * dx + dy * dy;
+        if (d2 <= bestVicD2) { bestVicD2 = d2; vicAg = ag; }
+      }
+      return isVisibleInView(tr.x1, tr.y1, 1 - tr.team, vicAg || attAg || SIGHT_Z_STAND);
+    };
     if (replayState.active) {
       const fTracers = displayFrame.tracers || [];
       for (let i = 0; i < fTracers.length; i++) {
         const tr = fTracers[i];
-        if (!isVisibleInView(tr.x0, tr.y0, tr.team) && !isVisibleInView(tr.x1, tr.y1, tr.team)) continue;
+        if (!isTracerVisible2D(tr)) continue;
         drawSupersonicTracer(ctx, tr, isKnifeTracer(tr) ? 0.45 : 0.22, tile); // a frozen slash shows its whole arc
       }
     } else {
@@ -9088,7 +9129,7 @@ import {
         const tr = activeTracers[i];
         const p = (now - tr.born) / tr.dur;
         if (p >= 1) { activeTracers.splice(i, 1); continue; }
-        if (!isVisibleInView(tr.x0, tr.y0, tr.team) && !isVisibleInView(tr.x1, tr.y1, tr.team)) continue;
+        if (!isTracerVisible2D(tr)) continue;
         drawSupersonicTracer(ctx, tr, p, tile);
       }
     }
@@ -9129,7 +9170,7 @@ import {
         const mf = muzzleFlashes[i];
         const p = (now - mf.born) / mf.dur;
         if (p >= 1) continue;
-        if (!isVisibleInView(mf.x, mf.y, mf.team)) continue;
+        if (!isVisibleInView(mf.x, mf.y, mf.team, PRONE_MUZZLE_FLASH_Z)) continue;
         drawMuzzleFlashCone(ctx, mf, p, tile);
       }
 
@@ -9202,7 +9243,7 @@ import {
     for (let i = 0; i < flashes.length; i++) {
       const fl = flashes[i];
       if (fl.popped) continue;
-      if (!isVisibleInView(fl.x, fl.y, fl.team)) continue;
+      if (!isVisibleInView(fl.x, fl.y, fl.team, FLASH_BURST_Z)) continue;
       drawFlashCanister(ctx, fl, tile, now);
     }
 
@@ -9365,14 +9406,38 @@ import {
       const mx = humanState.mouseX * tile;
       const my = humanState.mouseY * tile;
       if (hAg) {
+        const tiles2d = mapData && mapData.tiles ? mapData.tiles : null;
+        const mw2d = (mapData && (mapData.w ?? mapData.width)) || MAP_W;
+        const mh2d = (mapData && (mapData.h ?? mapData.height)) || MAP_H;
+        const boreBlocked2d = Boolean(
+          tiles2d &&
+          lowCoverOccludesZ(tiles2d, mw2d, mh2d, hAg.x, hAg.y, agentBoreZ(hAg), humanState.mouseX, humanState.mouseY, SIGHT_Z_STAND)
+        );
         ctx.save();
-        ctx.strokeStyle = "rgba(56, 189, 248, 0.28)";
+        ctx.strokeStyle = boreBlocked2d ? "rgba(251, 146, 60, 0.78)" : "rgba(56, 189, 248, 0.28)";
         ctx.setLineDash([4 * dpr, 4 * dpr]);
-        ctx.lineWidth = Math.max(1, dpr);
+        ctx.lineWidth = Math.max(1, boreBlocked2d ? dpr * 1.45 : dpr);
         ctx.beginPath();
         ctx.moveTo(hAg.x * tile, hAg.y * tile);
         ctx.lineTo(mx, my);
         ctx.stroke();
+        if (boreBlocked2d) {
+          const cf = Math.max(7.5, Math.round(7.8 * dpr));
+          ctx.font = `900 ${cf}px ui-monospace, monospace`;
+          const ctw = ctx.measureText("COVER").width + 6 * dpr;
+          const cth = cf + 3.5 * dpr;
+          const cty = my - 14 * dpr - cth;
+          ctx.setLineDash([]);
+          ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+          ctx.fillRect(mx - ctw * 0.5, cty, ctw, cth);
+          ctx.strokeStyle = "rgba(251, 146, 60, 0.85)";
+          ctx.lineWidth = Math.max(0.8, dpr * 0.8);
+          ctx.strokeRect(mx - ctw * 0.5, cty, ctw, cth);
+          ctx.fillStyle = "#fdba74";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("COVER", mx, cty + cth * 0.52);
+        }
         ctx.restore();
       }
       drawReticle(ctx, mx, my, dpr);
@@ -10708,9 +10773,12 @@ import {
       c.fillText("RLD", cx, ty + th * 0.52);
     }
 
-    // Crisp CRCH / PRNE micro-indicator below a crouched or prone operator (anti-overlap)
+    // Crisp CRCH / PRNE / CNCL / RVLD micro-indicator below a crouched or prone operator (anti-overlap)
     if (isCrouched) {
-      const postureTag = isProne ? "PRNE" : "CRCH";
+      const canShowConceal2d = canShowConcealTag(viewMode, ag.team, !replayState.active && humanState.active);
+      const isRvld = isProne && Boolean(ag.prone_revealed);
+      const isCncl = isProne && !isRvld && Boolean(ag.prone_concealed) && canShowConceal2d;
+      const postureTag = isRvld ? "PRNE · RVLD" : (isCncl ? "PRNE · CNCL" : (isProne ? "PRNE" : "CRCH"));
       const tagFont = Math.max(7, Math.round(7.2 * dpr));
       c.font = `900 ${tagFont}px ui-monospace, monospace`;
       const tw = c.measureText(postureTag).width + 5 * dpr;
@@ -10718,10 +10786,12 @@ import {
       const ty = placePosturePill2D(cx, bottomTagY, tw, th, by - th - 3 * dpr);
       c.fillStyle = "rgba(12, 18, 30, 0.88)";
       c.fillRect(cx - tw * 0.5, ty, tw, th);
-      c.strokeStyle = "rgba(148, 163, 184, 0.65)";
+      c.strokeStyle = isRvld
+        ? "rgba(251, 191, 36, 0.85)"
+        : (isCncl ? "rgba(52, 211, 153, 0.82)" : "rgba(148, 163, 184, 0.65)");
       c.lineWidth = Math.max(0.8, dpr * 0.75);
       c.strokeRect(cx - tw * 0.5, ty, tw, th);
-      c.fillStyle = "#cbd5e1";
+      c.fillStyle = isRvld ? "#fde047" : (isCncl ? "#6ee7b7" : "#cbd5e1");
       c.textAlign = "center";
       c.textBaseline = "middle";
       c.fillText(postureTag, cx, ty + th * 0.52);
@@ -10966,7 +11036,7 @@ import {
     for (let i = 0; i < agents.length; i++) {
       const ag = agents[i];
       if (!ag || !ag.alive || ag.downed) continue;
-      if (!isVisibleInView(ag.x, ag.y, ag.team)) continue;
+      if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
       const stanceScale = ag.vaulting ? 1.22 : (ag.prone ? 0.78 : (ag.crouched ? 0.90 : 1.0));
       const rad = baseRad * stanceScale;
       obstacles.push({ x: ag.x * tile, y: ag.y * tile, halfW: rad * 1.22, halfH: rad * 1.22 });
@@ -11338,6 +11408,51 @@ import {
         ui.humanCrouchKbd.textContent = hAg.posture_shift
           ? (humanState.prone ? "GOING PRONE" : "GETTING UP")
           : (isProneNow ? "PRONE" : (isCrch ? "CROUCH" : "WALK"));
+      }
+      // #269 Item 12: Drop-In sightline-height & bore-clearance cue + CONCEALED / REVEALED badge.
+      // Inline posture math so extracted-function unit tests with inert Proxies stay self-contained.
+      const eyeM = hAg.vaulting ? 1.60 : (hAg.prone ? 0.35 : (hAg.crouched ? 1.15 : 1.60));
+      const boreM = hAg.vaulting ? 1.52 : (hAg.prone ? 0.27 : (hAg.crouched ? 1.07 : 1.52));
+      let boreBlockedHud = false;
+      if (
+        hAg.alive &&
+        humanState.hasMouse &&
+        typeof lowCoverOccludesZ === "function" &&
+        typeof mapData !== "undefined" &&
+        mapData &&
+        mapData.tiles
+      ) {
+        const mwHud = (mapData.w ?? mapData.width) || MAP_W;
+        const mhHud = (mapData.h ?? mapData.height) || MAP_H;
+        boreBlockedHud = lowCoverOccludesZ(
+          mapData.tiles, mwHud, mhHud,
+          hAg.x, hAg.y, boreM,
+          humanState.mouseX, humanState.mouseY, 1.60,
+        );
+      }
+      if (ui.humanEyePill) {
+        ui.humanEyePill.textContent = boreBlockedHud ? `${eyeM.toFixed(2)}m BLK` : `${eyeM.toFixed(2)}m`;
+        ui.humanEyePill.classList.toggle("below-cover", eyeM < 0.90 && !boreBlockedHud);
+        ui.humanEyePill.classList.toggle("bore-blocked", boreBlockedHud);
+        ui.humanEyePill.title = boreBlockedHud
+          ? `Eye ${eyeM.toFixed(2)} m · Bore ${boreM.toFixed(2)} m — LOW COVER (0.90 m) blocks aim line; rise to shoot`
+          : (eyeM < 0.90
+            ? `Eye ${eyeM.toFixed(2)} m · Bore ${boreM.toFixed(2)} m — below 0.90 m LOW COVER (concealed behind barriers; stationary prone cuts enemy spot range to 0.45×)`
+            : `Eye ${eyeM.toFixed(2)} m · Bore ${boreM.toFixed(2)} m — clears 0.90 m LOW COVER`);
+      }
+      if (ui.humanConcealPill) {
+        const isHumanRvld = Boolean(hAg.alive && hAg.prone_revealed);
+        const isHumanCncl = Boolean(hAg.alive && !isHumanRvld && hAg.prone_concealed);
+        ui.humanConcealPill.hidden = !(isHumanRvld || isHumanCncl);
+        ui.humanConcealPill.classList.toggle("is-revealed", isHumanRvld);
+        ui.humanConcealPill.classList.toggle("is-concealed", isHumanCncl);
+        if (isHumanRvld) {
+          ui.humanConcealPill.textContent = "REVEALED";
+          ui.humanConcealPill.title = "Prone muzzle flash (1.05 m) briefly reveals position over low cover (0.20 s); 1.50 s cooldown before concealment re-engages";
+        } else if (isHumanCncl) {
+          ui.humanConcealPill.textContent = "CONCEALED";
+          ui.humanConcealPill.title = "Stationary non-firing prone: enemy spotting range cut to 0.45× (11.7 m default)";
+        }
       }
     }
 

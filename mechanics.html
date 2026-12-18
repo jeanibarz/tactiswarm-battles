@@ -223,6 +223,13 @@
         </div>
         <div class="controls">
           <div>
+            <div class="ctrl-row"><label>Cover Ruleset</label></div>
+            <div class="btn-row" id="liveRuleBtns">
+              <button class="chip active" data-rule="realism">Bit 12 Realism (3D Exposed Cover)</button>
+              <button class="chip" data-rule="legacy">Legacy (!Bit 12 Flat Cover)</button>
+            </div>
+          </div>
+          <div>
             <div class="ctrl-row"><label>Defender Setup</label></div>
             <div class="btn-row" id="liveDefBtns">
               <button class="chip active" data-def="breacher">Breacher (Shield Up)</button>
@@ -244,9 +251,9 @@
             <ul>
               <li><strong>1. Flank (<code>2.0×</code>):</strong> Outside target's front <code>120°</code> cone (<code>dot &lt; 0.5</code>); bypasses Shield &amp; Armor.</li>
               <li><strong>2. Shield (<code>±48°</code>):</strong> Absorbs <code>65%</code> frontal dmg into <code>80 HP</code> shield (mutually exclusive with cover).</li>
-              <li><strong>3. Low Cover:</strong> Shot crosses <code>LOW_COVER</code> ≤<code>1.45 m</code> from target &amp; ≥<code>1.50 m</code> from shooter → <code>0.50×</code> stand / <code>0.35×</code> crouch / <code>0.65×</code> DMR (under bit 12: shrunk <code>0.46 m</code>/<code>0.36 m</code> hitbox + <code>0.70×</code>/<code>0.55×</code>/<code>0.75×</code> dmg).</li>
-              <li><strong>4. Helmet (<code>0.50×</code> once):</strong> Non-shotgun hits with post-shield dmg ≥<code>38.0</code> shatter helmet at half damage.</li>
-              <li><strong>5. Armor:</strong> <code>0.70×</code> frontal HP passthrough with <code>0.45</code> combined cover×armor floor.</li>
+              <li><strong>3. Low Cover:</strong> Legacy: shot crosses <code>LOW_COVER</code> ≤<code>1.45 m</code> from target &amp; ≥<code>1.50 m</code> from shooter → full <code>0.65 m</code> hitbox with <code>0.50×</code> stand / <code>0.35×</code> crouch / <code>0.65×</code> DMR. Under bit 12 (<code>TS_RULE_TACTICAL_REALISM</code>): 3D bore-to-head shadow over <code>0.90 m</code> cover computes <code>z_min</code> and exposed fraction <code>f = clamp((T − z_min)/T, 0, 1)</code> (skipping upright own-cover ≤<code>1.50 m</code>, <code>&lt; 0.10</code> shin slivers, and vaulting targets) → hitbox <code>0.26 + 0.39·f</code> (<code>0.26 m</code> crown floor), dmg <code>(0.40 + 0.60·f)·(1 + 0.25·clamp((0.32 − f)/0.32, 0, 1))</code>, DMR retains <code>0.60</code> of cover reduction (<code>~0.81×</code>/<code>0.75×</code> at <code>7.5 m</code>); HE blasts keep <code>0.70×</code>/<code>0.55×</code> within <code>1.45 m</code>.</li>
+              <li><strong>4. Helmet (<code>0.50×</code> once):</strong> Non-shotgun hits with post-shield dmg ≥<code>38.0</code> — or under bit 12, any non-shotgun head-only cover hit (<code>f ≤ 0.28</code>) — shatter helmet at half damage.</li>
+              <li><strong>5. Armor:</strong> <code>0.70×</code> frontal HP passthrough with <code>0.45</code> combined cover×armor floor (capped at <code>cover_mult</code> under bit 12 so armor never raises HP damage).</li>
             </ul>
           </div>
         </div>
@@ -269,14 +276,14 @@
             <li><strong>Tactical Realism Opt-In (<code>TS_RULE_TACTICAL_REALISM</code>, bit 12):</strong> Forward-only sprint (<code>±15°/t</code> turn cap), <code>0.85×</code> strafe / <code>0.72×</code> backpedal, slew blur above <code>0.45 rad</code> (up to <code>0.65</code> cut), <code>100</code>-tick memory + 2-tick spin-by gate, <code>0.02</code>/t consecutive whip-turn drain, <code>100</code>-tick ping cd (<code>4.0 m</code> dedup, <code>4</code>-tick fire delay, <code>6</code>-tick shield drop, <code>6.0 m</code> voice ring <code>kind=6</code>), <code>40</code>-tick utility cd (<code>8</code>-tick holster, <code>10</code>-tick shield drop), <code>8</code>-tick shield hysteresis, allied blocking (<code>≤ 2.5 m</code> crouch shoot-over), and sharper moving/turning spread.</li>
             <li><strong>Smoke CQB LOS &amp; Tactile Bump (Opt-In <code>TS_RULE_SMOKE_CQB_LOS</code>, bit 21 — off by default):</strong> Replaces binary smoke blocking with a merged optical-depth chord threshold (<code>≤ 2.20 m</code> visible through smoke; inside-smoke fog cap tightens from <code>2.5 m</code> to <code>2.20 m</code>). Physical enemy body-contact emits a self-filtered tactile cue (<code>TS_SOUND_CQB_RUSTLE</code>, <code>kind = 8</code>, <code>2.20 m</code> radius, <code>ttl = 4</code> ticks) and enables 3-tier priority sound eviction so gunshots/explosions/alerts are never displaced by CQB rustles.</li>
             <li><strong>Wooden Doors (<code>TS_TILE_DOOR</code>):</strong> Blocks vision &amp; bullets; <code>3 HP</code> (1 shotgun blast or 3 rifle hits) or instant <strong>sprint kick-breach</strong> (emits <code>16 m</code> breach sound).</li>
-            <li><strong>Postures (Stand / Crouch / Prone):</strong> Lowering on purpose (<kbd>C</kbd> crouch, <kbd>Z</kbd> prone; AI operators do it by instinct in the viewer) trades speed for accuracy and a smaller target. Crouched: <code>0.60×</code> walk speed, <code>0.70×</code> spread, <code>0.52 m</code> hit radius. Prone: <code>0.25×</code> crawl, <code>0.45×</code> spread, <code>0.38 m</code> hit radius, no sprint / vault / lean and at most <code>15°</code> of turn per tick. Dropping prone takes <code>8 t</code> and getting up <code>10 t</code>, both at <code>1.60×</code> spread. Nobody plants or defuses while prone, dropping prone or getting up (a prone operator still contests the site); crouched operators channel normally, and AI operators kneel rather than go prone inside a site circle. Within <code>3.0 m</code> the shooter gets the full <code>0.65 m</code> hitbox.</li>
+            <li><strong>Postures (Stand / Crouch / Prone):</strong> Lowering on purpose (<kbd>C</kbd> crouch, <kbd>Z</kbd> prone; AI operators do it by instinct in the viewer) trades speed for accuracy and a smaller target. Crouched: <code>0.60×</code> walk speed, <code>0.70×</code> spread, <code>0.52 m</code> hit radius. Prone: <code>0.25×</code> crawl (emits a quiet <code>4.0 m</code> movement ring every <code>8 t</code>, <code>ttl = 8</code>, silenced by <code>TS_RULE_SILENT_STEPS</code>), <code>0.45×</code> spread, <code>0.38 m</code> hit radius, no sprint / vault / lean and at most <code>15°</code> of turn per tick. Dropping prone takes <code>8 t</code> and getting up <code>10 t</code>, both at <code>1.60×</code> spread. Nobody plants or defuses while prone, dropping prone or getting up (a prone operator still contests the site); crouched operators channel normally, and AI operators kneel rather than go prone inside a site circle. Within <code>3.0 m</code> the shooter gets the full <code>0.65 m</code> hitbox.</li>
             <li><strong>Context Evade (opt-in <code>TS_RULE_DYNAMIC_MOVEMENT</code>, <code>stance = 7</code>):</strong> One action for <code>0.25</code> stamina; the situation picks a shield bull-rush, vault, prone side-roll, knee-slide, combat roll or dive-to-prone. Every maneuver stays under <code>7.2 m/s</code>, locks the weapon for its whole length plus a <code>4</code>–<code>5 t</code> recovery, and caps aim turns. In the 2.5D view the operator tumbles, dives or slides along its path and kicks up dust (frost sparks on ice); the aim cone dims while the weapon is locked and brightens as steady-aim focus builds.</li>
-            <li><strong>Vertical Line of Sight &amp; Bore Height over Low Cover:</strong> Sightlines and shots have a height: eye/head heights sit at <code>1.60 m</code> standing, <code>1.15 m</code> crouched and <code>0.35 m</code> prone, and <code>LOW_COVER</code> is <code>0.90 m</code> tall. The straight eye-to-eye line is blocked where it dips below a sandbag top: sight is strictly reciprocal and gates vision, tactical pings, memory, crossfire, the reload <code>EXPOSED</code> flag and flashbangs (popping at <code>1.0 m</code>). Outgoing hitscan shots trace from a weapon bore <code>0.08 m</code> below the eye (<code>1.52 m</code> standing, <code>1.07 m</code> crouched, <code>0.27 m</code> prone) to the target's head: upright-vs-upright shots stay clear, while a grazing sightline involving a prone end can see over sandbags yet bury the round (and shotgun suppression) in the sandbag with a spark ("head up to shoot").</li>
+            <li><strong>Vertical Line of Sight &amp; Bore Height over Low Cover:</strong> Sightlines and shots have a height: eye/head heights sit at <code>1.60 m</code> standing, <code>1.15 m</code> crouched and <code>0.35 m</code> prone, and <code>LOW_COVER</code> is <code>0.90 m</code> tall. The straight eye-to-eye line is blocked where it dips below a sandbag top: sight is reciprocal over cover and gates vision, tactical pings, memory, crossfire, the reload <code>EXPOSED</code> flag, flashbangs (popping at <code>1.0 m</code>), and both 2D and 2.5D viewer fog-of-war (spectator team POV, Human Drop-In, roster masking, nameplates and belief ghosts). A stationary (<code>≤ 0.20 m/s</code>), non-firing prone enemy cuts an enemy observer's effective spotting range to <code>0.45×</code> (<code>11.7 m</code> at <code>26 m</code> default) across vision tokens, the 24-ray fan, pixel vision, honest pings, memory, reload exposure and viewer fog-of-war; crawling, rising or diving/vaulting restores full spotting range immediately, and firing any firearm (from any posture) holds a <code>30 t</code> (<code>1.50 s</code>) post-fire concealment cooldown before <code>0.45×</code> concealment re-engages (preventing mid-duel re-concealment while keeping cold first-shot ambushes intact). Firing a firearm from prone raises a <code>4 t</code> muzzle-flash plume at <code>1.05 m</code>, revealing the shooter over <code>LOW_COVER</code> in clear air to observers with clear wall/smoke LOS to <code>1.05 m</code> (vision tokens, memory, pixel vision, honest pings and viewer fog-of-war). Outgoing hitscan shots trace from a weapon bore <code>0.08 m</code> below the eye (<code>1.52 m</code> standing, <code>1.07 m</code> crouched, <code>0.27 m</code> prone) to the target's head: upright-vs-upright shots stay clear, while a grazing sightline involving a prone end can see over sandbags yet bury the round (and shotgun suppression) in the sandbag with a spark ("head up to shoot"). A shared lowest-visible-height helper (<code>ts_low_cover_min_z_ex</code> / <code>ts_visible_aim_z</code>, mirrored in <code>viewer/diorama/vlos.js</code>) projects <code>z_min</code> over crossed <code>LOW_COVER</code> tiles and aims at <code>max(z_min + 0.05, chest)</code> (<code>0.05 m</code> margin); under <code>TS_RULE_TACTICAL_REALISM</code>, <code>z_min</code> sets exposed fraction <code>f = clamp((T − z_min)/T, 0, 1)</code> (skipping <code>&lt; 0.10</code> shin slivers and upright own-cover ≤<code>1.50 m</code>), driving the <code>0.26 + 0.39·f</code> hit radius, <code>0.40 + 0.60·f</code> base damage with up to <code>+0.25</code> head boost below <code>f = 0.32</code>, <code>0.60</code> DMR mitigation retention, and head-only helmet dinks at <code>f ≤ 0.28</code>. In the 2.5D diorama, visible body-hit tracers and flesh/helmet/shield impacts strike that projected exposed height; the viewer also surfaces FOW-safe <code>CONCEALED</code> / <code>REVEALED</code> badges (2D, 2.5D nameplates, roster, Drop-In HUD) and a Drop-In <code>EYE</code> height &amp; amber cover-blocked bore cue.</li>
             <li><strong>Cardinal Vault:</strong> Sprint into adjacent <code>LOW_COVER</code> (or press <kbd>Space</kbd>) to vault in <code>6 t</code> for <code>0.25</code> stamina (<code>1.50×</code> spread while vaulting).</li>
             <li><strong>Suppression:</strong> Near-misses within <code>1.80 m</code> (<code>2.40 m</code> heavy) add up to <code>+8°</code> spread &amp; <code>-15%</code> speed; decays after <code>10</code> calm ticks.</li>
             <li><strong>Auto-Reload &amp; Scavenge:</strong> Auto-reloads on empty (<code>8 m</code> click) or calm walking &lt;75% mag; under opt-in <code>TS_RULE_SHOTGUN_SHELL_RELOAD</code> (bit 16), the pump shotgun reloads shell-by-shell (<code>9 t</code>/shell + <code>8 t</code> rack if started empty) and is interruptible by fire; auto-swaps dropped weapons within <code>1.50 m</code> when empty (or press <kbd>F</kbd>).</li>
             <li><strong>Ammo Economy, Sidearm Pistol &amp; Quick-Knife (Opt-In <code>TS_RULE_AMMO_CQB</code>, bit 22 — off by default):</strong> Finite primary reserves (<code>SG 8/16</code>, <code>AR 24/24</code>, <code>DMR 8/12</code>); backup <strong>Pistol</strong> (<code>weapon = 3</code>, <code>17 → 10</code> dmg, <code>8–20 / 24 m</code>, <code>5 t</code> fire cd, <code>12/12</code>, <code>24 t</code> reload, <code>5 t</code> draw, <code>1.05×</code> speed, <code>18 m</code> report, <code>0.07</code> suppression); <strong>Quick-Knife</strong> (<code>stance = 5</code> / <code>weapon = 4</code>, <code>2.15 m</code> <code>±45°</code>, <code>45.0</code> armor-piercing front / <code>120.0 × hp_mult</code> rear-<code>120°</code> backstab, <code>9 t</code> cd, <code>1.10×</code> dry speed, <code>5 m</code> stealth sound, <code>1.60 m / 0.5×</code> blind guard, <code>22.5</code> Breacher shield absorb); <code>SWITCH_SIDEARM</code> (<code>stance = 6</code>), empty auto-cascade (Primary → Pistol → Knife), and reserve-preserving primary scavenging. The viewer draws a slash as a crescent around the attacker in 2D and 2.5D; in 2D its colour tells the outcome (silver-white cut, crimson backstab, dim steel miss), and a pistol shot is a slimmer, paler streak than the rifles'.</li>
-            <li><strong>Explosive (HE) Grenades (<code>TS_RULE_HE_GRENADES</code>, bit 23 — ON BY DEFAULT in Classic 5v5 &amp; Presets <code>0..8</code>):</strong> Replaces Scout's smoke with <code>1×</code> bouncing HE grenade (<code>18.0 m/s</code> standing/braced, <code>10.0 m/s</code> voluntary crouch/prone lob, <code>2</code> bounces @ <code>0.65</code> restitution, <code>22</code>-tick / 1.10 s fuse; explicit <code>rule_flags = 0</code> restores legacy non-HE). Breaches visible doors within <code>3.0 m</code>, deals <code>80.0</code> → <code>15.0</code> radial dmg over <code>1.5</code>–<code>5.5 m</code> (<code>0.50</code> frontal Breacher shield absorb + stagger, floor-blast <code>LOW_COVER</code> reduction, Kevlar armor, up to <code>0.45</code> enemy suppression, always <code>1.0×</code> self-dmg), emits <code>7.5 m</code> <code>HE_WARN</code> (<code>ttl ≤ 15</code> or bounced) and a <code>30.0 m</code> <code>HE_BLAST</code> cue. Classic 5v5 eval benchmarks are re-baselined with HE ON by default; existing pre-HE checkpoints throw HE grenades through the utility head (<code>act_idx == 3</code>) they learned for the Scout's smoke until a retrain (<code>H3a</code>/<code>H3b</code>).</li>
+            <li><strong>Explosive (HE) Grenades (<code>TS_RULE_HE_GRENADES</code>, bit 23 — ON BY DEFAULT in Classic 5v5 &amp; Presets <code>0..8</code>):</strong> Replaces Scout's smoke with <code>1×</code> bouncing HE grenade (<code>18.0 m/s</code> standing/braced, <code>10.0 m/s</code> voluntary crouch/prone lob, <code>2</code> bounces @ <code>0.65</code> restitution, <code>22</code>-tick / 1.10 s fuse; explicit <code>rule_flags = 0</code> restores legacy non-HE). Breaches visible doors within <code>3.0 m</code>, deals <code>80.0</code> → <code>15.0</code> radial dmg over <code>1.5</code>–<code>5.5 m</code> (<code>0.50</code> frontal Breacher shield absorb + stagger; floor-blast <code>LOW_COVER</code> at <code>0.15 m</code> blast height vs <code>0.90 m</code> sandbags cuts damage to <code>0.70×</code> stand / <code>0.55×</code> crouch within <code>1.45 m</code> under realism, while prone/diving <code>0.35 m</code> bodies use 3D cover occlusion across the blast radius: <code>0.35×</code> hugging cover <code>≤ 1.45 m</code> smoothly ramping to <code>0.55×</code> at <code>≥ 3.0 m</code> behind cover under realism, or <code>0.25×</code> → <code>0.45×</code> legacy, non-stacking with the open-ground <code>0.60×</code> dynamic-movement dive cut; Kevlar armor caps at <code>cover_mult</code> so armor never raises HP damage; up to <code>0.45</code> enemy suppression; always <code>1.0×</code> self-dmg), emits <code>7.5 m</code> <code>HE_WARN</code> (<code>ttl ≤ 15</code> or bounced) and a <code>30.0 m</code> <code>HE_BLAST</code> cue. Classic 5v5 eval benchmarks are re-baselined with HE ON by default; existing pre-HE checkpoints throw HE grenades through the utility head (<code>act_idx == 3</code>) they learned for the Scout's smoke until a retrain (<code>H3a</code>/<code>H3b</code>).</li>
             <li><strong>Tactical Ping:</strong> Projects marker up to <code>22 m</code> (<code>80 t</code> TTL, <code>20 t</code> cd); stops on an enemy body only when the pinger can see that enemy (FOV, vision range, flash blind radius, smoke and vertical low-cover LOS) and otherwise continues to the wall or <code>22 m</code> cap; reveals allies outside radio range under <code>PROXIMITY_RADIO</code>.</li>
           </ul>
         </div>
@@ -368,7 +375,7 @@
 
     <section class="block" id="rfc-m8">
       <div class="sec-head">
-        <h2>M8 Interactive Lab — Reduced Cover Hitboxes &amp; Automatic Wall-Corner Leaning <span class="pill live">LIVE · BIT 12 (SLICE R4)</span></h2>
+        <h2>M8 Interactive Lab — Exposed-Fraction Cover Hitboxes &amp; Automatic Wall-Corner Leaning <span class="pill live">LIVE · BIT 12 (SLICE R4)</span></h2>
         <span class="pill">TS_RULE_TACTICAL_REALISM (bit 12)</span>
       </div>
       <div class="callout purple" style="margin-bottom:14px;">
@@ -377,14 +384,14 @@
       <div class="lab-grid">
         <div class="canvas-wrap">
           <canvas id="coverCanvas" width="760" height="440"></canvas>
-          <div class="hint">Drag the RED shooter anywhere to test Low-Cover shrunk hitboxes, grazing cover sparks, reciprocal-LOS Wall-Corner Lean, and flanking!</div>
+          <div class="hint">Drag the RED shooter anywhere to inspect live 3D z_min, exposed fraction f, r_eff(f), head-only helmet dink (f ≤ 0.28), grazing sparks, reciprocal-LOS Wall-Corner Lean, and flanking!</div>
         </div>
         <div class="controls">
           <div>
             <div class="ctrl-row"><label>Cover Mode</label></div>
             <div class="btn-row" id="m8ModeBtns">
-              <button class="chip active" data-mode="low_crouch">Low Cover (Crouched 0.36 m)</button>
-              <button class="chip" data-mode="low_stand">Low Cover (Standing 0.46 m)</button>
+              <button class="chip active" data-mode="low_crouch">Low Cover (Crouched · 1.15 m)</button>
+              <button class="chip" data-mode="low_stand">Low Cover (Standing · 1.60 m)</button>
               <button class="chip" data-mode="wall_lean">Wall-Corner Lean (0.40 m)</button>
               <button class="chip" data-mode="open">Exposed (0.65 m)</button>
             </div>
@@ -467,15 +474,15 @@ function switchTab(name) {
   const S = 70, OX = 390, OY = 210;
   const toPx = (wx, wy) => [OX + wx * S, OY - wy * S];
   const toW  = (px, py) => [(px - OX) / S, (OY - py) / S];
-  const st = { def: 'breacher', wep: 'dmr', sx: -3.5, sy: 0.4, drag: false };
+  const st = { rule: 'realism', def: 'breacher', wep: 'dmr', sx: -3.5, sy: 0.4, drag: false };
 
   function segRect(x0, y0, x1, y1, rx0, ry0, rx1, ry1) {
     let t0 = 0, t1 = 1, dx = x1 - x0, dy = y1 - y0;
     for (const [p, q] of [[-dx, x0 - rx0], [dx, rx1 - x0], [-dy, y0 - ry0], [dy, ry1 - y0]]) {
-      if (Math.abs(p) < 1e-8) { if (q < 0) return false; }
-      else { const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } }
+      if (Math.abs(p) < 1e-8) { if (q < 0) return null; }
+      else { const r = q / p; if (p < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; } }
     }
-    return true;
+    return [t0, t1];
   }
 
   function draw() {
@@ -510,27 +517,65 @@ function switchTab(name) {
       ctx.fillText('LOW COVER', (cx0 + cx1)/2, (cy0 + cy1)/2 + 3.5);
     }
 
-    // Defender body r = 0.65m
-    ctx.fillStyle = 'rgba(56,189,248,0.72)'; ctx.strokeStyle = '#e0f2fe'; ctx.lineWidth = 2.2;
-    ctx.beginPath(); ctx.arc(dx0, dy0, 0.65 * S, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.moveTo(dx0, dy0); ctx.lineTo(dx0 - 0.65 * S, dy0); ctx.stroke();
-
-    // Compute exact 5-stage live damage
+    // Compute exact 5-stage live damage (Legacy vs Bit 12 Realism)
     const dist = Math.hypot(st.sx, st.sy) || 1e-6;
     const dotFront = (-1) * (st.sx / dist);
     const isFlank = dotFront < 0.5;
     const shieldHit = isBreacher && !isFlank && dotFront >= Math.cos(48 * Math.PI / 180);
-    const covCross = isCover && Math.hypot(st.sx - (-1.25), st.sy) >= 1.50 && segRect(st.sx, st.sy, 0, 0, -1.7, -0.55, -0.8, 0.55);
+    const covSeg = (isCover && Math.hypot(st.sx - (-1.25), st.sy) >= 1.50)
+      ? segRect(st.sx, st.sy, 0, 0, -1.7, -0.55, -0.8, 0.55)
+      : null;
+
+    const isRealism = st.rule === 'realism';
+    let covCross = false, covMult = 1.0, effR = 0.65, zMin = 0.0, fExp = 1.0, headOnlyDink = false;
+    if (covSeg !== null) {
+      if (isRealism) {
+        const t1 = Math.max(covSeg[1], 1e-4);
+        zMin = Math.max(0, 1.52 + (0.90 - 1.52) / t1);
+        const T = st.def === 'cover_crouch' ? 1.15 : 1.60;
+        const fRaw = Math.max(0, Math.min(1, (T - zMin) / T));
+        fExp = fRaw > 0.90 ? 1.0 : fRaw;
+        if (fExp < 1.0) {
+          covCross = true;
+          effR = 0.26 + 0.39 * fExp;
+          const headRamp = Math.max(0, Math.min(1, (0.32 - fExp) / 0.32));
+          const cmStd = (0.40 + 0.60 * fExp) * (1.0 + 0.25 * headRamp);
+          covMult = st.wep === 'dmr' ? (1.0 - 0.60 * (1.0 - cmStd)) : cmStd;
+          headOnlyDink = fExp <= 0.28;
+        }
+      } else {
+        covCross = true;
+        covMult = st.wep === 'dmr' ? 0.65 : (st.def === 'cover_crouch' ? 0.35 : 0.50);
+      }
+    }
+
+    // Defender body r = 0.65m (dashed outline + shrunk effR core under Realism cover)
+    if (isRealism && covCross) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(245,158,11,0.16)'; ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.arc(dx0, dy0, 0.65 * S, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = 'rgba(56,189,248,0.72)'; ctx.strokeStyle = '#e0f2fe'; ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.arc(dx0, dy0, effR * S, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    } else {
+      ctx.fillStyle = 'rgba(56,189,248,0.72)'; ctx.strokeStyle = '#e0f2fe'; ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.arc(dx0, dy0, 0.65 * S, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(dx0, dy0); ctx.lineTo(dx0 - effR * S, dy0); ctx.stroke();
 
     const raw = st.wep === 'dmr' ? 46 : (st.wep === 'carbine' ? 22 : 13);
     const pellets = st.wep === 'shotgun' ? 5 : 1;
     const afterShield = shieldHit ? raw * 0.35 : raw;
     const flankMult = isFlank ? 2.0 : 1.0;
-    const covMult = covCross ? (st.wep === 'dmr' ? 0.65 : (st.def === 'cover_crouch' ? 0.35 : 0.50)) : 1.0;
-    const helm = (st.wep !== 'shotgun' && afterShield * flankMult >= 38.0) ? 0.50 : 1.0;
+    const helmByDmg = st.wep !== 'shotgun' && afterShield * flankMult >= 38.0;
+    const helmByHead = isRealism && st.wep !== 'shotgun' && headOnlyDink;
+    const helm = (helmByDmg || helmByHead) ? 0.50 : 1.0;
     const preArmor = afterShield * flankMult * helm;
-    const finalPerPellet = !isFlank ? preArmor * Math.max(0.45, covMult * 0.70) : preArmor * covMult;
+    const armorMult = isRealism
+      ? Math.min(covMult, Math.max(0.45, covMult * 0.70))
+      : Math.max(0.45, covMult * 0.70);
+    const finalPerPellet = !isFlank ? preArmor * armorMult : preArmor * covMult;
 
     // Shot line
     const [spx, spy] = toPx(st.sx, st.sy);
@@ -548,10 +593,22 @@ function switchTab(name) {
     ctx.fillStyle = '#7dd3fc';
     ctx.fillText('FRONT 120°', OX - 2.05 * S, 24);
 
+    const covInfo = shieldHit
+      ? '<span style="color:var(--blue)">SHIELD BLOCK (-65%)</span>'
+      : (covCross
+          ? (isRealism
+              ? `<span style="color:var(--amber)">z_min=${zMin.toFixed(2)}m · f=${Math.round(fExp*100)}% · r=${effR.toFixed(2)}m · ${covMult.toFixed(2)}×</span>`
+              : `<span style="color:var(--amber)">LEGACY LOW COVER (${covMult.toFixed(2)}×)</span>`)
+          : 'None');
+    const helmInfo = helm < 1
+      ? (helmByHead && !helmByDmg
+          ? '<span style="color:var(--emerald)">YES (0.50× · HEAD-ONLY f ≤ 0.28)</span>'
+          : '<span style="color:var(--emerald)">YES (0.50× once)</span>')
+      : 'No';
     document.getElementById('liveCombatReadout').innerHTML = `
       <div class="rline"><span class="rk">Angle / Zone</span><span class="rv" style="color:${isFlank ? 'var(--purple)' : 'var(--blue)'}">${isFlank ? 'FLANK (2.0×, ignores shield & armor!)' : 'FRONTAL 120°'}</span></div>
-      <div class="rline"><span class="rk">Shield / Cover</span><span class="rv">${shieldHit ? '<span style="color:var(--blue)">SHIELD BLOCK (-65%)</span>' : (covCross ? `<span style="color:var(--amber)">LOW COVER (${covMult.toFixed(2)}×)</span>` : 'None')}</span></div>
-      <div class="rline"><span class="rk">Helmet Dink (≥38)</span><span class="rv">${helm < 1 ? '<span style="color:var(--emerald)">YES (0.50× once)</span>' : 'No'}</span></div>
+      <div class="rline"><span class="rk">Shield / Cover</span><span class="rv">${covInfo}</span></div>
+      <div class="rline"><span class="rk">Helmet Dink</span><span class="rv">${helmInfo}</span></div>
       <div class="rline"><span class="rk">Final HP Damage</span><span class="rv" style="color:var(--red)">${(finalPerPellet * pellets).toFixed(1)} HP ${pellets > 1 ? `(${pellets}×${finalPerPellet.toFixed(1)})` : ''}</span></div>
     `;
   }
@@ -560,6 +617,9 @@ function switchTab(name) {
   cv.addEventListener('pointerdown', e => { st.drag = true; const [x, y] = ptr(e); st.sx = Math.max(-5, Math.min(4.8, x)); st.sy = Math.max(-2.6, Math.min(2.6, y)); cv.setPointerCapture(e.pointerId); draw(); });
   cv.addEventListener('pointermove', e => { if (!st.drag) return; const [x, y] = ptr(e); st.sx = Math.max(-5, Math.min(4.8, x)); st.sy = Math.max(-2.6, Math.min(2.6, y)); draw(); });
   cv.addEventListener('pointerup', () => { st.drag = false; });
+  document.querySelectorAll('#liveRuleBtns button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#liveRuleBtns button').forEach(x => x.classList.remove('active')); b.classList.add('active'); st.rule = b.dataset.rule; draw();
+  }));
   document.querySelectorAll('#liveDefBtns button').forEach(b => b.addEventListener('click', () => {
     document.querySelectorAll('#liveDefBtns button').forEach(x => x.classList.remove('active')); b.classList.add('active'); st.def = b.dataset.def; draw();
   }));
@@ -615,7 +675,7 @@ function switchTab(name) {
       if (Math.abs(p) < 1e-8) { if (q < 0) return null; }
       else { const r = q / p; if (p < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; } }
     }
-    return t0;
+    return [t0, t1];
   }
   function rayCircleHit(x0, y0, ux, uy, cx, cy, r) {
     const ox = x0 - cx, oy = y0 - cy, c = ox*ox + oy*oy - r*r;
@@ -636,8 +696,10 @@ function switchTab(name) {
     if (isLow) {
       coverRect = [3.0, -0.5, 4.0, 0.5];
       const [ccx, ccy] = toPx(3.5, 0);
-      ctx.save(); ctx.strokeStyle = 'rgba(251,191,36,0.45)'; ctx.setLineDash([5,5]); ctx.lineWidth = 1.4;
+      ctx.save(); ctx.strokeStyle = 'rgba(251,191,36,0.38)'; ctx.setLineDash([5,5]); ctx.lineWidth = 1.3;
       ctx.beginPath(); ctx.arc(ccx, ccy, 1.45 * SCALE, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+      ctx.fillStyle = 'rgba(251,191,36,0.75)'; ctx.font = 'bold 9.5px monospace'; ctx.textAlign = 'center';
+      ctx.fillText('1.45 m in_cover brace', ccx, ccy - 1.45 * SCALE - 5);
       const [x0, y1] = toPx(3.0, 0.5), [x1, y0] = toPx(4.0, -0.5);
       ctx.fillStyle = '#92400e'; ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.4;
       ctx.beginPath(); ctx.roundRect(x0, y1, x1 - x0, y0 - y1, 8); ctx.fill(); ctx.stroke();
@@ -654,15 +716,27 @@ function switchTab(name) {
     }
 
     const sx = state.shooter.x, sy = state.shooter.y;
-    let coverActive = false, wallBlocked = false, effR = 0.65, hcx = tx, hcy = ty, dmgM = 1.0, suppM = 1.35;
+    let coverActive = false, wallBlocked = false, effR = 0.65, hcx = tx, hcy = ty, dmgM = 1.0, dmrDmgM = 1.0, suppM = 1.35;
+    let zMin = 0.0, fExp = 1.0, headOnlyDink = false;
     const distST = Math.hypot(sx - tx, sy - ty) || 1e-6;
     const isFlank = (-1) * ((sx - tx) / distST) < 0.5;
     if (isLow) {
-      if (Math.hypot(sx - 3.5, sy) >= 1.50 && segRectHit(sx, sy, tx, ty, ...coverRect) !== null) {
-        coverActive = true;
-        effR = state.mode === 'low_crouch' ? 0.36 : 0.46;
-        dmgM = state.mode === 'low_crouch' ? 0.55 : 0.70;
-        suppM = 0.65;
+      const hit = Math.hypot(sx - 3.5, sy) >= 1.50 ? segRectHit(sx, sy, tx, ty, ...coverRect) : null;
+      if (hit !== null) {
+        const t1 = Math.max(hit[1], 1e-4);
+        zMin = Math.max(0, 1.52 + (0.90 - 1.52) / t1);
+        const T = state.mode === 'low_crouch' ? 1.15 : 1.60;
+        const fRaw = Math.max(0, Math.min(1, (T - zMin) / T));
+        fExp = fRaw > 0.90 ? 1.0 : fRaw;
+        if (fExp < 1.0) {
+          coverActive = true;
+          effR = 0.26 + 0.39 * fExp;
+          const headRamp = Math.max(0, Math.min(1, (0.32 - fExp) / 0.32));
+          dmgM = (0.40 + 0.60 * fExp) * (1.0 + 0.25 * headRamp);
+          dmrDmgM = 1.0 - 0.60 * (1.0 - dmgM);
+          headOnlyDink = fExp <= 0.28;
+          suppM = 0.65;
+        }
       }
     } else if (isWall) {
       wallBlocked = segRectHit(sx, sy, leanX, leanY, ...coverRect) !== null;
@@ -670,7 +744,7 @@ function switchTab(name) {
         coverActive = true; effR = 0.40; hcx = leanX; hcy = leanY; suppM = 0.65;
       }
     }
-    if (isFlank && !coverActive) dmgM = 2.0;
+    if (isFlank && !coverActive) { dmgM = 2.0; dmrDmgM = 2.0; }
 
     const [tpx, tpy] = toPx(tx, ty), [hpx, hpy] = toPx(hcx, hcy);
     ctx.save();
@@ -699,7 +773,7 @@ function switchTab(name) {
       const ang = baseA + ((i / (N - 1)) * 2 - 1) * spR, ux = Math.cos(ang), uy = Math.sin(ang);
       let ex = sx + ux * 12, ey = sy + uy * 12, col = 'rgba(148,163,184,0.28)', spk = null;
       const tw = isWall ? segRectHit(sx, sy, ex, ey, ...coverRect) : null;
-      const tWall = tw !== null ? tw * 12 : null;
+      const tWall = tw !== null ? tw[0] * 12 : null;
       const tHit = rayCircleHit(sx, sy, ux, uy, hcx, hcy, effR);
       const tFull = rayCircleHit(sx, sy, ux, uy, tx, ty, 0.65);
       if (tWall !== null && (tHit < 0 || tWall < tHit)) {
@@ -708,7 +782,7 @@ function switchTab(name) {
         ex = sx + ux * tHit; ey = sy + uy * tHit; col = (isFlank && !coverActive) ? 'rgba(167,139,250,0.92)' : 'rgba(251,113,133,0.92)'; hits++;
       } else if (isLow && coverActive && tFull >= 0) {
         const tc = segRectHit(sx, sy, sx + ux * tFull, sy + uy * tFull, ...coverRect);
-        const ds = tc !== null ? tc * tFull : tFull;
+        const ds = tc !== null ? tc[0] * tFull : tFull;
         ex = sx + ux * ds; ey = sy + uy * ds; col = 'rgba(251,191,36,0.95)'; spk = [ex, ey]; blocked++;
       }
       const [p0x, p0y] = toPx(sx, sy), [p1x, p1y] = toPx(ex, ey);
@@ -722,9 +796,14 @@ function switchTab(name) {
     ctx.fillStyle = '#ffe4e6'; ctx.font = 'bold 10px monospace'; ctx.textAlign = 'center';
     ctx.fillText('DRAG', spx, spy + 3.5);
 
+    const lowRows = isLow ? `
+      <div class="rline"><span class="rk">3D Shadow z_min / f</span><span class="rv" style="color:${coverActive ? 'var(--amber)' : 'var(--muted)'}">${coverActive ? `${zMin.toFixed(2)} m · f = ${Math.round(fExp*100)}%` : (zMin > 0 ? `${zMin.toFixed(2)} m · f = 100% (<10% sliver)` : 'Uncovered · f = 100%')}</span></div>
+      <div class="rline"><span class="rk">Helmet (f ≤ 0.28)</span><span class="rv">${headOnlyDink ? '<span style="color:var(--emerald)">HEAD-ONLY HELMET DINK (0.50×)</span>' : 'Standard (≥38 dmg)'}</span></div>
+    ` : '';
     document.getElementById('m8Readout').innerHTML = `
-      <div class="rline"><span class="rk">Hit Radius</span><span class="rv" style="color:var(--blue)">${effR.toFixed(2)} m (${Math.round(effR/0.65*100)}% width)</span></div>
-      <div class="rline"><span class="rk">Dmg / Suppression</span><span class="rv">${dmgM.toFixed(2)}× dmg · ${suppM.toFixed(2)}× supp</span></div>
+      <div class="rline"><span class="rk">Hit Radius r_eff</span><span class="rv" style="color:var(--blue)">${effR.toFixed(2)} m (${Math.round(effR/0.65*100)}% width)</span></div>
+      ${lowRows}
+      <div class="rline"><span class="rk">Dmg / Suppression</span><span class="rv">${dmgM.toFixed(2)}×${isLow && coverActive ? ` (DMR ${dmrDmgM.toFixed(2)}×)` : ''} · ${suppM.toFixed(2)}× supp</span></div>
       <div class="rline"><span class="rk">15-Pellet Fan</span><span class="rv"><span style="color:var(--red)">${hits} hit (${Math.round(hits/N*100)}%)</span> · <span style="color:var(--amber)">${blocked} cover-blocked</span></span></div>
     `;
   }
