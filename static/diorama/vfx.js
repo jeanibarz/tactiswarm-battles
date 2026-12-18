@@ -18,8 +18,228 @@
  * Coordinates: sim (x, y) -> three (x, height, y).
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, SUN_DIR, HDR, setOverlay } from './common.js?v=22';
+import { PALETTE, SUN_DIR, HDR, setOverlay } from './common.js?v=24';
 import { buildVisibleNameplates, resolveNameplateLayout, resolveLabelTier, planQuietLabel } from '../broadcast/nameplates.js';
+import { TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR } from './env_bake.js?v=24';
+
+// ---------- Thrown canisters follow their real flight ----------
+// The sim moves a thrown flashbang, smoke or HE canister on the floor plane only: frame.flashes
+// carries x, y and the fuse ticks left (ttl), never a height. The recorded speeds say how each one
+// flies. A smoke canister keeps ~12 m/s until it pops, so it is airborne the whole way and pops as
+// it lands. A flashbang keeps ~14-18 m/s and pops in the air, where flashBurst() draws its flash
+// (1.1 m). An HE grenade slows from 16 m/s to ~4 m/s, so it lands halfway, hops once and rolls.
+// canisterHeight() turns the fuse time elapsed into that height; createCanisterTracker() keeps one
+// canister's last two ticks so the view can glide between them and spin the can by the distance
+// it covers. Both depend only on the recorded ticks and the tick fraction, never on wall time:
+// a paused replay shows a canister frozen where the sim left it.
+export const CANISTER_FUSE_TICKS = { smoke: 14, flash: 12, he: 22 };
+export const CANISTER_REST_Y = 0.114; // crimp-ring radius: the axis height of a can lying on its side
+export const CANISTER_RELEASE_Y = 1.35; // hand height at release
+const CAN_FLASH_POP_Y = 1.05; // a flashbang ends its arc where flashBurst() draws the flash
+const CAN_G = 9.81; // m/s^2
+const CAN_TICK_S = 0.05; // one sim tick
+const HE_LAND_TICKS = 11; // a low HE throw falls 1.24 m in ~0.55 s...
+const HE_HOP_TICKS = 6; // ...bounces once for 0.3 s (an 11 cm hop), then rolls on the floor
+const CAN_AIR_SPIN = 1.1; // radians per tick while airborne (about 3.5 turns a second)
+const CAN_MAX_SPAN = 8; // ticks between two observations of one flight; more is a scrub
+
+/** Last fuse tick drawn before the pop: the canister shows its final position at ttl 1. */
+function canisterLastTick(fuse) {
+  return Math.max(1, fuse - 1);
+}
+
+/** Ticks after release at which the canister first touches the floor (Infinity: it never does). */
+export function canisterLandTick(kind, fuse) {
+  if (kind === 'he') return Math.min(HE_LAND_TICKS, canisterLastTick(fuse));
+  if (kind === 'smoke') return canisterLastTick(fuse);
+  return Infinity;
+}
+
+/**
+ * Height (m) of a thrown canister's centre, `elapsed` ticks (fractional) after its release.
+ * kind: 'smoke' | 'flash' | 'he'; fuse: its full fuse in ticks.
+ */
+export function canisterHeight(kind, elapsed, fuse) {
+  const e = Math.max(0, Number.isFinite(elapsed) ? elapsed : 0);
+  const last = canisterLastTick(fuse > 0 ? fuse : (CANISTER_FUSE_TICKS[kind] || 14));
+  // Ballistic arc from the hand that reaches height y1 after `ticks` ticks.
+  const arc = (te, ticks, y1) => {
+    const T = ticks * CAN_TICK_S;
+    const t = Math.min(te, ticks) * CAN_TICK_S;
+    const vy = (y1 - CANISTER_RELEASE_Y + 0.5 * CAN_G * T * T) / T;
+    return CANISTER_RELEASE_Y + vy * t - 0.5 * CAN_G * t * t;
+  };
+  if (kind === 'he') {
+    const land = Math.min(HE_LAND_TICKS, last);
+    if (e < land) return arc(e, land, CANISTER_REST_Y);
+    const t = (e - land) * CAN_TICK_S;
+    const T = HE_HOP_TICKS * CAN_TICK_S;
+    if (t < T) return CANISTER_REST_Y + 0.5 * CAN_G * t * (T - t);
+    return CANISTER_REST_Y;
+  }
+  if (kind === 'flash') return arc(e, last, CAN_FLASH_POP_Y);
+  return arc(e, last, CANISTER_REST_Y);
+}
+
+/**
+ * Per-canister flight state across sim ticks. observe() is called once per new sim tick for
+ * every canister still in flight; pose() is called every rendered frame with the fraction of the
+ * tick interval elapsed since that tick (0..1, 1 when paused). The display trails the sim by up
+ * to one tick, as the operators do, so it can glide from the previous tick to the current one.
+ * A key reused for a new throw (another kind, or a ttl that does not match the ticks passed)
+ * starts a fresh flight.
+ */
+export function createCanisterTracker() {
+  const flights = new Map();
+  const out = { x: 0, y: 0, z: 0, dirX: 1, dirZ: 0, spin: 0, elapsed: 0 };
+  const ev = { landed: false, bounced: false, bx: 0, by: 0, bz: 0 };
+  return {
+    /**
+     * Records tick `tick` of canister `key`. Returns this tick's events: landed, and bounced with
+     * the turn point (bx, by, bz): the previous tick's position, where the canister met the wall.
+     */
+    observe(key, kind, x, z, ttl, tick) {
+      let f = flights.get(key);
+      // Same flight: same kind and the fuse ran down by exactly the ticks that passed. A slow
+      // renderer (SwiftShader under load draws a few frames a second) sees several ticks at once;
+      // a longer jump is a scrub, and anything else is a new throw in this slot.
+      const span = f ? tick - f.tick : 0;
+      const fresh = !f || f.kind !== kind || span < 1 || span > CAN_MAX_SPAN || f.ttl - ttl !== span;
+      if (fresh) {
+        const fuse = Math.max(CANISTER_FUSE_TICKS[kind] || ttl, ttl);
+        f = { kind, fuse, ttl, tick, px: x, pz: z, cx: x, cz: z, dirX: f ? f.dirX : 1, dirZ: f ? f.dirZ : 0,
+          span: 1, prevStepX: 0, prevStepZ: 0, groundPrev: 0, groundCur: 0, hasPrev: false };
+        flights.set(key, f);
+        ev.landed = false; ev.bounced = false;
+        return ev;
+      }
+      const sx = x - f.cx;
+      const sz = z - f.cz;
+      const len = Math.hypot(sx, sz);
+      let bounced = false;
+      if (len > 1e-4) {
+        const pl = Math.hypot(f.prevStepX, f.prevStepZ);
+        // A wall bounce turns the canister: more than 35 degrees between two consecutive steps.
+        if (pl > 0.05 && len > 0.05 && (sx * f.prevStepX + sz * f.prevStepZ) / (len * pl) < 0.82) bounced = true;
+        f.dirX = sx / len;
+        f.dirZ = sz / len;
+      }
+      const ePrev = f.fuse - f.ttl;
+      const eCur = f.fuse - ttl;
+      const land = canisterLandTick(kind, f.fuse);
+      f.groundPrev = f.groundCur;
+      if (eCur > land) f.groundCur += len * Math.min(1, (eCur - land) / Math.max(1e-6, eCur - ePrev));
+      f.prevStepX = sx;
+      f.prevStepZ = sz;
+      f.px = f.cx; f.pz = f.cz;
+      f.cx = x; f.cz = z;
+      f.ttl = ttl;
+      f.tick = tick;
+      f.span = span;
+      f.hasPrev = true;
+      const hopEnd = land + HE_HOP_TICKS;
+      ev.landed = (ePrev < land && eCur >= land) || (kind === 'he' && ePrev < hopEnd && eCur >= hopEnd);
+      ev.bounced = bounced;
+      ev.bx = f.px; ev.bz = f.pz;
+      ev.by = canisterHeight(kind, ePrev, f.fuse);
+      return ev;
+    },
+    /** Display pose of canister `key` at tick fraction `frac`, or null if it is not tracked. */
+    pose(key, frac) {
+      const f = flights.get(key);
+      if (!f) return null;
+      const k = f.hasPrev ? Math.min(1, Math.max(0, Number.isFinite(frac) ? frac : 1)) : 1;
+      const elapsed = Math.max(0, f.fuse - f.ttl - (f.hasPrev ? (1 - k) * f.span : 0));
+      const land = canisterLandTick(f.kind, f.fuse);
+      out.x = f.px + (f.cx - f.px) * k;
+      out.z = f.pz + (f.cz - f.pz) * k;
+      out.y = canisterHeight(f.kind, elapsed, f.fuse);
+      out.dirX = f.dirX;
+      out.dirZ = f.dirZ;
+      out.spin = CAN_AIR_SPIN * Math.min(elapsed, land)
+        + (f.groundPrev + (f.groundCur - f.groundPrev) * k) / CANISTER_REST_Y;
+      out.elapsed = elapsed;
+      return out;
+    },
+    /** Forgets every canister not observed at `tick`. */
+    prune(tick) {
+      for (const [key, f] of flights) if (f.tick !== tick) flights.delete(key);
+    },
+    clear() { flights.clear(); },
+    size() { return flights.size; },
+  };
+}
+
+// ---------- Rounds stopped by waist-high cover ----------
+// The sim reports three different stops as hit kind 2 ("thin cover"): a penetrable wall, a door,
+// and a round that grazes a target crouched behind LOW_COVER. That last one ends the tracer up to
+// 0.35 m short of the barrier (cov_hit_t - 0.35 in sim/tactiswarm_core.c), in mid-air.
+// classifyCoverStop() finds the barrier the round really struck, so the view can put the impact
+// on its face, below its top, with debris of the material that is drawn there.
+export const COVER_STOP_REACH = 0.6; // metres searched past the tracer end to find the blocking tile
+const COVER_STOP_STEP = 0.02;
+const COVER_STOP_INSIDE = 1.0; // metres searched inside the tile for the drawn barrier's footprint
+// Footprints of the meshes environment.js draws on a LOW_COVER tile (env_walls.js geometry):
+// a run of tiles is a concrete Jersey barrier, about 0.21 m either side of its axis at mid
+// height; a lone tile is an olive polymer crate stack, about 0.44 m either side of its centre.
+export const JERSEY_FACE_HALF = 0.21;
+export const CRATE_FACE_HALF = 0.42;
+
+/**
+ * Where a hit kind 2 tracer ending at (x1, y1) and travelling along the unit vector (ux, uz)
+ * struck waist-high cover, or null when the first blocking tile ahead is not LOW_COVER (thin
+ * cover, a door or a wall keep their own effect) or none lies within COVER_STOP_REACH.
+ *
+ * tileAt(tx, ty) returns the tile id at integer tile coordinates, or -1 off the map.
+ * Returns { surface: 'jersey' | 'crate', x, z, nx, nz }: the strike point on the drawn barrier's
+ * face (its tile entry point when the line misses the footprint) and the outward face normal.
+ */
+export function classifyCoverStop(tileAt, x1, y1, ux, uz) {
+  if (![x1, y1, ux, uz].every(Number.isFinite) || Math.abs(ux) + Math.abs(uz) < 1e-6) return null;
+  const nSteps = Math.round(COVER_STOP_REACH / COVER_STOP_STEP);
+  // Start one step past the end: a stop on a tile boundary would otherwise read the tile the
+  // round has just crossed (for -x / -y travel) and call a thin-cover or door hit a cover strike.
+  for (let i = 1; i <= nSteps; i++) {
+    const d = i * COVER_STOP_STEP;
+    const tx = Math.floor(x1 + ux * d);
+    const ty = Math.floor(y1 + uz * d);
+    const t = tileAt(tx, ty);
+    if (t === TILE_LOW_COVER) return coverFace(tileAt, tx, ty, x1, y1, ux, uz, d);
+    if (t < 0 || t === TILE_WALL || t === TILE_THIN_COVER || t === TILE_DOOR) return null;
+  }
+  return null;
+}
+
+function coverFace(tileAt, tx, ty, x1, y1, ux, uz, dEntry) {
+  const low = (x, y) => tileAt(x, y) === TILE_LOW_COVER;
+  const l = low(tx - 1, ty), r = low(tx + 1, ty), u = low(tx, ty - 1), dn = low(tx, ty + 1);
+  const run = l || r || u || dn;
+  // Same orientation rule as environment.js: a run lies along z only without x neighbours.
+  const alongZ = run && (u || dn) && !(l || r);
+  const hx = run ? (alongZ ? JERSEY_FACE_HALF : 0.5) : CRATE_FACE_HALF;
+  const hz = run ? (alongZ ? 0.5 : JERSEY_FACE_HALF) : CRATE_FACE_HALF;
+  const cx = tx + 0.5;
+  const cz = ty + 0.5;
+  const surface = run ? 'jersey' : 'crate';
+  const nIn = Math.round(COVER_STOP_INSIDE / COVER_STOP_STEP);
+  for (let i = 0; i <= nIn; i++) {
+    const d = dEntry + i * COVER_STOP_STEP;
+    const x = x1 + ux * d;
+    const z = y1 + uz * d;
+    const ox = x - cx;
+    const oz = z - cz;
+    if (Math.abs(ox) <= hx && Math.abs(oz) <= hz) {
+      // Outward normal of the face the line crossed: the axis it is deepest along, relative to size.
+      const crossedXFace = hx - Math.abs(ox) < hz - Math.abs(oz);
+      return crossedXFace
+        ? { surface, x, z, nx: ux > 0 ? -1 : 1, nz: 0 }
+        : { surface, x, z, nx: 0, nz: uz > 0 ? -1 : 1 };
+    }
+  }
+  const x = x1 + ux * dEntry;
+  const z = y1 + uz * dEntry;
+  return { surface, x, z, nx: -ux, nz: -uz };
+}
 
 // ---- Particle kinds (per-instance float, branched on in the shader).
 const K_GLOW = 0; // camera-facing soft disc
@@ -1141,6 +1361,7 @@ function createWeaponTagTexture(label) {
 export function createVfx(deps) {
   const { scene, camera, isVisibleInView } = deps;
   const isSolidTile = typeof deps.isSolidTile === 'function' ? deps.isSolidTile : () => false;
+  const tileAt = typeof deps.tileAt === 'function' ? deps.tileAt : () => -1;
   const getCorpseInfo = typeof deps.getCorpseInfo === 'function' ? deps.getCorpseInfo : null;
   const low = deps.quality === 'low';
   const amount = low ? 0.6 : 1.0; // particle count multiplier
@@ -1172,6 +1393,8 @@ export function createVfx(deps) {
     wood: lin(PALETTE.coverWood),
     woodLight: lin(0xc49a6c),
     woodDust: lin(0xb39a7c),
+    jersey: lin(PALETTE.coverConcrete),
+    polymer: lin(0x4f564a), // crate stack body (env_walls.js createCrateStackGeometry)
     brass: lin(0xd9a441),
     blood: lin(0x7f1d2a),
     bloodDark: lin(0x460910),
@@ -1191,6 +1414,12 @@ export function createVfx(deps) {
   const uSkyCol = { value: new THREE.Color(PALETTE.skyFill) };
   let timeBase = -1;
   let lastTickClock = 0;
+  let tickGap = 0.05; // seconds between sim ticks (20 Hz at 1x)
+  const canTracker = createCanisterTracker();
+  const _canUp = new THREE.Vector3(0, 1, 0);
+  const _canAxis = new THREE.Vector3();
+  const _canQ = new THREE.Quaternion();
+  const _canSpinQ = new THREE.Quaternion();
   const HOLD_SEC = (() => {
     const v = parseFloat(new URLSearchParams(window.location.search).get('vfx_hold'));
     return Number.isFinite(v) ? v : -1;
@@ -1662,6 +1891,32 @@ export function createVfx(deps) {
     }
   }
 
+  // A round stopped by waist-high cover (see classifyCoverStop): the debris matches the drawn
+  // barrier. Concrete Jersey: grey chips, pale dust and a short spark. Polymer crate: dark olive
+  // shards and a small dull puff, no spark. Both leave a pock on the face and specks on the floor.
+  function coverImpact(stop, y, weapon, delay) {
+    const { nx, nz } = stop;
+    const ix = stop.x + nx * 0.04;
+    const iz = stop.z + nz * 0.04;
+    const heavy = weapon === 2 ? 1.3 : weapon === 3 ? 0.7 : 1.0;
+    // The struck face is often turned away from the north-up camera (rounds from the north), so
+    // a puff also rises over the barrier's top edge: the hit reads from either side.
+    if (stop.surface === 'jersey') {
+      chips(ix, y, iz, nx, nz, n(5), C.jersey, 0.8, 0.025, 0.05, 1.4, 2.8 * heavy, 2.2, delay);
+      dust(ix, y, iz, nx, nz, 1, C.concreteDust, 0.5, 0.5, 0.12, 0.55 * heavy, 0.75, delay);
+      dust(ix, 0.92, iz, nx * 0.5, nz * 0.5, n(2), C.concreteDust, 0.7, 0.55, 0.14, 0.5 * heavy, 0.9, delay);
+      sparks(ix, y, iz, nx, nz, n(2), C.fireCore, C.fireEdge, HDR.spark, 3.6, delay);
+      addDecal(0, ix, y, iz, rnd(0.08, 0.12) * heavy, C.soot, 0.9, 0.85);
+      addDecal(2, ix + nx * 0.32, 0.03, iz + nz * 0.32, rnd(0.25, 0.36), C.concreteDust, 0.3, 0.55);
+    } else {
+      chips(ix, y, iz, nx, nz, n(4), C.polymer, 0.85, 0.018, 0.036, 2.2, 2.4 * heavy, 2.0, delay);
+      dust(ix, y, iz, nx, nz, 1, C.powder, 0.45, 0.35, 0.1, 0.42 * heavy, 0.6, delay);
+      dust(ix, 0.92, iz, nx * 0.5, nz * 0.5, 1, C.powder, 0.55, 0.45, 0.12, 0.4 * heavy, 0.8, delay);
+      addDecal(0, ix, y, iz, rnd(0.06, 0.09) * heavy, C.soot, 0.8, 0.9);
+      addDecal(2, ix + nx * 0.28, 0.03, iz + nz * 0.28, rnd(0.18, 0.26), C.polymer, 0.6, 0.5);
+    }
+  }
+
   const _muzzle = new Float32Array(3);
   function spawnTracer(x0, y0, x1, y1, weapon, hitKind, team) {
     if (weapon === 4 || hitKind === 9 || hitKind === 10) return;
@@ -1688,9 +1943,13 @@ export function createVfx(deps) {
         sz = _muzzle[2];
       }
     }
-    const bx = x1 - sx;
-    const by = TRACER_Y - sy;
-    const bz = y1 - sz;
+    // A round stopped by waist-high cover ends on the barrier's face, below its top (0.9 m),
+    // not in the air short of it where the sim ends the segment.
+    const stop = hitKind === 2 ? classifyCoverStop(tileAt, x1, y1, ux, uz) : null;
+    const ey = stop ? rnd(stop.surface === 'crate' ? 0.3 : 0.38, stop.surface === 'crate' ? 0.78 : 0.74) : TRACER_Y;
+    const bx = (stop ? stop.x + stop.nx * 0.02 : x1) - sx;
+    const by = ey - sy;
+    const bz = (stop ? stop.z + stop.nz * 0.02 : y1) - sz;
 
     // Head colour keeps the hit-kind semantics; the tail carries the shooter's team.
     const head = hitKind === 8 ? C.powder : hitKind === 7 ? C.shield : hitKind === 6 ? C.silver : hitKind === 4 ? C.crimson : weapon === 0 ? C.fireEdge : C.fireCore;
@@ -1720,7 +1979,8 @@ export function createVfx(deps) {
     }
     const hitsBody = hitKind === 3 || hitKind === 4 || hitKind === 6 || hitKind === 7;
     if (isVisibleInView(x1, y1, hitsBody ? 1 - team : team)) {
-      impact(hitKind, x1, y1, ux, uz, weapon, travel);
+      if (stop) coverImpact(stop, ey, weapon, travel);
+      else impact(hitKind, x1, y1, ux, uz, weapon, travel);
     }
   }
 
@@ -2995,7 +3255,12 @@ export function createVfx(deps) {
   function update(frame, ctx) {
     if (timeBase < 0) timeBase = ctx.nowSec;
     now = ctx.nowSec - timeBase;
-    if (ctx.newTick) lastTickClock = now;
+    if (ctx.newTick) {
+      // Interval between sim ticks, for the canisters' tick fraction (long gaps are pauses).
+      const gap = now - lastTickClock;
+      if (gap > 1e-3 && gap < 0.6) tickGap = gap;
+      lastTickClock = now;
+    }
     // Debug aid for screenshots (?vfx_hold=0.06): the effect clock stops that many seconds
     // after the last sim tick, so a paused sim shows tracers frozen in flight.
     if (HOLD_SEC >= 0) now = Math.min(now, lastTickClock + HOLD_SEC);
@@ -3025,6 +3290,7 @@ export function createVfx(deps) {
       clearShotgunHulls();
       clearDoorPlanks();
       clearAllGibs();
+      // canTracker keeps its flights: it tells a scrub from a slow frame by the fuse itself.
       prevReload.fill(0);
       prevEvT.fill(0);
       prevEvK.fill(0);
@@ -3053,6 +3319,7 @@ export function createVfx(deps) {
       if (newRound) {
         prevReload.fill(0);
         prevHp.fill(-1);
+        canTracker.clear(); // a canister of the next round never continues one of this round
       }
     }
     prevRound = round;
@@ -3141,6 +3408,21 @@ export function createVfx(deps) {
     let smCanUsed = 0;
     let heUsed = 0;
     const maxSmokeCans = MAX_SMOKES + MAX_FLASH_CANISTERS;
+    if (ctx.newTick) {
+      // Track every canister still in flight (fogged ones too, so they glide in when revealed).
+      for (let i = 0; i < flashes.length; i++) {
+        const fl = flashes[i];
+        if (fl.popped) continue;
+        const kind = fl.kind === 'smoke' || fl.kind === 'he' ? fl.kind : 'flash';
+        const ev = canTracker.observe(fl.id ?? i, kind, fl.x, fl.y, fl.ttl ?? 0, tick);
+        if (!isVisibleInView(fl.x, fl.y, fl.team)) continue;
+        if (ev.landed) dust(fl.x, CANISTER_REST_Y, fl.y, 0, 0, n(3), C.concreteDust, 0.4, 0.3, 0.16, 0.6, 0.6, 0.03);
+        else if (ev.bounced) dust(ev.bx, ev.by, ev.bz, 0, 0, n(2), C.concreteDust, 0.35, 0.25, 0.12, 0.45, 0.5, 0.02);
+      }
+      canTracker.prune(tick);
+    }
+    // Tick fraction since the last sim tick (1 once paused): the canisters glide between ticks.
+    const tickFrac = clamp((now - lastTickClock) / tickGap, 0, 1);
     for (let i = 0; i < flashes.length; i++) {
       const fl = flashes[i];
       if (!isVisibleInView(fl.x, fl.y, fl.team)) continue;
@@ -3150,34 +3432,21 @@ export function createVfx(deps) {
         if (ctx.newTick && !isSmokeCan && !isHeCan) flashBurst(fl.x, fl.y);
         continue;
       }
-      const phase = ctx.nowSec * 12 + (fl.id ?? i) * 2.1;
-      const canH = 0.22 + Math.abs(Math.sin(phase * 0.65)) * (isSmokeCan ? 0.52 : (isHeCan ? 0.48 : 0.65));
-      if (isSmokeCan) {
-        if (smCanUsed < MAX_FLASH_CANISTERS) {
-          _magDummy.position.set(fl.x, canH, fl.y);
-          _magDummy.rotation.set(phase, phase * 0.7, phase * 0.5);
-          _magDummy.scale.setScalar(1);
-          _magDummy.updateMatrix();
-          smokeCanInst.setMatrixAt(smCanUsed++, _magDummy.matrix);
-        }
-        if (ctx.newTick) {
-          dust(fl.x, canH, fl.y, 0, 0.35, 1, C.concreteDust, 0.35, 0.28, 0.18, 0.65, 0.7, 0.03);
-        }
-      } else if (isHeCan) {
-        if (heUsed < MAX_FLASH_CANISTERS) {
-          _magDummy.position.set(fl.x, canH, fl.y);
-          _magDummy.rotation.set(phase, phase * 0.7, phase * 0.5);
-          _magDummy.scale.setScalar(1);
-          _magDummy.updateMatrix();
-          heCanInst.setMatrixAt(heUsed++, _magDummy.matrix);
-        }
-      } else if (flUsed < MAX_FLASH_CANISTERS) {
-        _magDummy.position.set(fl.x, canH, fl.y);
-        _magDummy.rotation.set(phase, phase * 0.7, phase * 0.5);
-        _magDummy.scale.setScalar(1);
-        _magDummy.updateMatrix();
-        flashCanInst.setMatrixAt(flUsed++, _magDummy.matrix);
-      }
+      const pose = canTracker.pose(fl.id ?? i, tickFrac);
+      if (!pose) continue;
+      if (isSmokeCan ? smCanUsed >= MAX_FLASH_CANISTERS : isHeCan ? heUsed >= MAX_FLASH_CANISTERS : flUsed >= MAX_FLASH_CANISTERS) continue;
+      // Long axis level and square to the travel direction, spun about itself: it spins in
+      // the air and rolls on the floor.
+      _canAxis.set(pose.dirZ, 0, -pose.dirX);
+      _canQ.setFromUnitVectors(_canUp, _canAxis);
+      _canSpinQ.setFromAxisAngle(_canAxis, pose.spin);
+      _magDummy.quaternion.multiplyQuaternions(_canSpinQ, _canQ);
+      _magDummy.position.set(pose.x, pose.y, pose.z);
+      _magDummy.scale.setScalar(1);
+      _magDummy.updateMatrix();
+      if (isSmokeCan) smokeCanInst.setMatrixAt(smCanUsed++, _magDummy.matrix);
+      else if (isHeCan) heCanInst.setMatrixAt(heUsed++, _magDummy.matrix);
+      else flashCanInst.setMatrixAt(flUsed++, _magDummy.matrix);
     }
     const activeSmokes = frame.smokes || [];
     const nSmCan = Math.min(activeSmokes.length, MAX_SMOKES);

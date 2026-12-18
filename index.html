@@ -265,6 +265,15 @@
       <div class="canvas-frame" id="canvasFrame">
       <canvas id="arenaCanvas3D"></canvas>
       <canvas id="arenaCanvas" title="Click minimap to return to 2D Radar [V]"></canvas>
+      <svg class="dropin-cues" id="dropInCues" aria-hidden="true" hidden>
+        <path class="cue-smoke-veil" data-cue="veil" d=""></path>
+        <path class="cue-smoke-edge" data-cue="edge" d=""></path>
+        <path class="cue-rustle" data-cue="rustle" d=""></path>
+        <g data-cue="hits"></g>
+        <path class="cue-turn-arc" data-cue="arc" d=""></path>
+        <circle class="cue-ghost" data-cue="ghost" r="7" cx="-99" cy="-99"></circle>
+        <text class="cue-killer" data-cue="killer" x="-99" y="-99"></text>
+      </svg>
       <div class="pip-badge" id="pipBadge">2D [V]</div>
       <button type="button" class="pip-min-btn" id="pipMinBtn" aria-label="Minimize 2D Minimap" title="Minimize 2D Minimap">×</button>
       <button type="button" class="pip-restore-btn" id="pipRestoreBtn" aria-label="Expand 2D Minimap" title="Expand 2D Minimap">2D ↗</button>
@@ -379,7 +388,8 @@
       <div class="human-hud" id="humanHud">
         <div class="human-hud-dock">
           <span class="human-hp-pill" id="humanHpPill">HP <b id="humanHp">100</b><span class="human-hp-bar"><span class="human-hp-fill" id="humanHpFill"></span></span></span>
-          <span class="human-ammo-pill" id="humanAmmoPill"><b id="humanWeapon">SG</b> · <span id="humanAmmoText"><b id="humanAmmo">8/8</b></span></span>
+          <span class="human-ammo-pill" id="humanAmmoPill"><span class="human-draw-ring" id="humanDrawRing" title="Drawing weapon" hidden></span><b id="humanWeapon">SG</b> · <span id="humanAmmoText"><b id="humanAmmo">8/8</b></span></span>
+          <span class="human-slot-strip" id="humanSlotStrip" hidden><span class="human-slot" id="humanSlotPrimary"><span class="kbd">1</span><b data-slot-name>AR</b><span data-slot-ammo>24/24</span></span><span class="human-slot" id="humanSlotPistol"><span class="kbd">2</span><b data-slot-name>PIS</b><span data-slot-ammo>12/12</span></span></span>
           <span class="human-armor-pill" id="humanArmorPill">A<b id="humanArmor">60</b> · <b id="humanHelmet">HLM</b></span>
           <span class="human-shield-pill" id="humanShieldPill" style="display:none">SHD <b id="humanShield">80/80</b> · <b id="humanShieldState">UP</b></span>
           <span class="human-util-pill"><b id="humanUtilLabel">Flash</b> ×<b id="humanSmokes">2</b></span>
@@ -789,6 +799,7 @@
           <li><span>Throw Utility (Flash / Smoke)</span><span class="kbd">E</span></li>
           <li><span>Tactical Ping</span><span class="kbd">Q</span></li>
           <li><span>Reload / Swap Weapon</span><span><span class="kbd">R</span> / <span class="kbd">F</span></span></li>
+          <li><span>Primary / Pistol / Quick-Knife (Ammo &amp; CQB rules)</span><span><span class="kbd">1</span> / <span class="kbd">2</span> / <span class="kbd">X</span></span></li>
           <li><span>Dismiss Overlay / Exit Play</span><span class="kbd">Esc</span></li>
         </ul>
       </div>
@@ -900,8 +911,127 @@ import {
   const ROLE_GLYPH = ["B", "S", "R"]; // Breacher, Smoker, Scout(Recon)
   const ROLE_LABEL = ["Breacher", "Smoker", "Scout"];
   const WEAPON_TAG = ["SHOTGUN", "CARBINE", "DMR"];
-  const WEAPON_SHORT = ["SG", "AR", "DMR"];
-  const WEAPON_BARREL_M = [0.76, 0.96, 1.24]; // barrel tip offset in meters
+  const WEAPON_SHORT = ["SG", "AR", "DMR", "PIS", "KNF"]; // 3 Pistol, 4 Knife (RFC #128 sidearms)
+  const RULE_AMMO_CQB = 1 << 22;
+  const RULE_HUMAN_CONT_AIM = 1 << 20;
+  const RULE_SMOKE_CQB_LOS = 1 << 21;
+  // RFC #128 Drop-In cues (constants from sim/tactiswarm_core.h)
+  const SMOKE_CQB_SIGHT_M = 2.20;   // TS_RULE_SMOKE_CQB_LOS: inside smoke an operator sees this far
+  const SOUND_CQB_RUSTLE = 8;       // TS_SOUND_CQB_RUSTLE, the tactile body-bump
+  const CUE_HIT_KINDS = new Set([3, 4, 6, 7, 9, 10]); // flesh, flank, helmet, shield, knife slash, backstab
+  const CUE_HIT_MS = 1400;
+  const CUE_KILL_MS = 4000;
+  const CUE_RUSTLE_MS = 520;
+
+  function wrapAngle(a) {
+    let r = (a + Math.PI) % (Math.PI * 2);
+    if (r < 0) r += Math.PI * 2;
+    return r - Math.PI;
+  }
+
+  // Bearings (radians, world frame) from the Drop-In operator to whoever hit them this frame: the
+  // origin of every enemy tracer that struck within 1.2 m of them (a knife tracer ends on its victim).
+  function cueHitBearings(frame, me) {
+    const out = [];
+    const trs = (frame && frame.tracers) || [];
+    for (let i = 0; i < trs.length; i++) {
+      const tr = trs[i];
+      if (!CUE_HIT_KINDS.has(tr.hit_kind) || tr.team === me.team) continue;
+      if (Math.hypot(tr.x1 - me.x, tr.y1 - me.y) > 1.2) continue;
+      const dx = tr.x0 - me.x;
+      const dy = tr.y0 - me.y;
+      if (Math.hypot(dx, dy) < 0.05) continue;
+      const ang = Math.atan2(dy, dx);
+      // Shotgun pellets from one blast land as one arc, not five stacked ones
+      if (out.some((o) => Math.abs(wrapAngle(o.ang - ang)) < 0.12)) continue;
+      out.push({ ang, weapon: tr.weapon, backstab: tr.hit_kind === 10, melee: tr.hit_kind === 9 || tr.hit_kind === 10 });
+    }
+    return out;
+  }
+
+  // What killed the Drop-In operator and from where: the kill event names the killer and its weapon
+  // (KNIFE / PIS / SG / AR / DMR / HE); the bearing comes from the killer's position, else from a
+  // tracer that struck the operator on that tick.
+  function cueKillReveal(ev, frame, me) {
+    const flags = Array.isArray(ev.flags) ? ev.flags : [];
+    const weapon = typeof ev.weapon === "string" && ev.weapon ? ev.weapon : "";
+    const label = [weapon, flags.includes("backstab") ? "BACKSTAB" : "", flags.includes("headshot") ? "HEADSHOT" : ""]
+      .filter(Boolean).join(" · ");
+    let ang = null;
+    const killer = typeof ev.killer === "number" ? ((frame && frame.agents) || []).find((a) => a.id === ev.killer) : null;
+    if (killer && killer.id !== me.id && Math.hypot(killer.x - me.x, killer.y - me.y) > 0.05) {
+      ang = Math.atan2(killer.y - me.y, killer.x - me.x);
+    } else {
+      const hits = cueHitBearings(frame, me);
+      if (hits.length) ang = hits[0].ang;
+    }
+    return { ang, label: label ? `KILLED BY ${label}` : "KILLED" };
+  }
+
+  // Aim lag under TS_RULE_HUMAN_CONT_AIM: how far the gun still is from the mouse, and whether the
+  // sim capped the last turn. The cap is read from the turns themselves (sprint, prone and
+  // suppression lower it), so no turn-rate constant is copied here: a turn that fell more than 1 deg
+  // short of what was left to turn hit the cap.
+  function cueAimLag(prev, aim, desired) {
+    const residual = wrapAngle(desired - aim);
+    let saturated = false;
+    if (prev && Number.isFinite(prev.aim) && Number.isFinite(prev.residual)) {
+      const turned = Math.abs(wrapAngle(aim - prev.aim));
+      const wanted = Math.abs(prev.residual);
+      saturated = wanted > (2 * Math.PI) / 180 && turned < wanted - Math.PI / 180;
+    }
+    return { aim, residual, saturated };
+  }
+
+  // A tactile body-bump the operator would feel: a rustle sound that newly appeared this frame within
+  // its radius of them (a ttl of 4 means it was emitted on this tick).
+  function cueRustleNear(frame, me, prevFrame) {
+    const prevBy = new Map();
+    for (const sn of (prevFrame && prevFrame.sounds) || []) {
+      if (sn.kind === SOUND_CQB_RUSTLE) prevBy.set(`${sn.id}:${sn.x}:${sn.y}`, Number(sn.ttl) || 0);
+    }
+    const snds = (frame && frame.sounds) || [];
+    for (let i = 0; i < snds.length; i++) {
+      const sn = snds[i];
+      if (sn.kind !== SOUND_CQB_RUSTLE) continue;
+      // A slot seen last tick is the same bump unless its ttl was refilled (a new bump in place)
+      const key = `${sn.id}:${sn.x}:${sn.y}`;
+      if (prevBy.has(key) && !((Number(sn.ttl) || 0) > prevBy.get(key))) continue;
+      if (Math.hypot(sn.x - me.x, sn.y - me.y) <= Math.max(SMOKE_CQB_SIGHT_M, sn.r || 0)) return true;
+    }
+    return false;
+  }
+
+  // RFC #128 Drop-In weapon HUD under the ammo/CQB rules: the held weapon's magazine and reserve, red DRY
+  // once both are empty, the [1] primary / [2] pistol slot strip, and how far the draw lockout has run.
+  // Pre-C2 frames carry no reserves (the server reports 0), so callers use this only under RULE_AMMO_CQB.
+  // drawPeak is the largest draw_cd seen since the lockout began: the sim's draw times are not hardcoded.
+  function humanArmsHud(ag, drawPeak) {
+    const slot = Number(ag.active_slot) || 0;
+    const primaryW = Number.isFinite(ag.primary_weapon) ? ag.primary_weapon : 1;
+    const held = ag.weapon ?? (slot === 1 ? 3 : slot === 2 ? 4 : primaryW);
+    const mag = Math.max(0, ag.ammo ?? 0);
+    const reserve = slot === 0 ? (ag.primary_reserve ?? 0) : slot === 1 ? (ag.pistol_reserve ?? 0) : 0;
+    const primaryMag = slot === 0 ? mag : (ag.primary_mag ?? 0);
+    const pistolMag = slot === 1 ? mag : (ag.pistol_mag ?? 0);
+    const primaryLeft = primaryMag + (ag.primary_reserve ?? 0);
+    const pistolLeft = pistolMag + (ag.pistol_reserve ?? 0);
+    const drawCd = Math.max(0, ag.draw_cd ?? 0);
+    return {
+      weapon: WEAPON_SHORT[held] || "AR",
+      knife: slot === 2,
+      ammoText: slot === 2 ? "KNIFE" : `${mag} / ${reserve}`,
+      // The knife slot is the dry cascade: both firearms ran empty
+      dry: slot === 2 || (mag === 0 && reserve === 0),
+      slots: [
+        { name: WEAPON_SHORT[primaryW] || "AR", ammo: `${primaryMag}/${ag.primary_reserve ?? 0}`, active: slot === 0, empty: primaryLeft <= 0 },
+        { name: "PIS", ammo: `${pistolMag}/${ag.pistol_reserve ?? 0}`, active: slot === 1, empty: pistolLeft <= 0 },
+      ],
+      drawFrac: drawCd > 0 ? clamp(1 - drawCd / Math.max(drawCd, drawPeak || 0, 1), 0, 1) : null,
+    };
+  }
+  // Barrel (or blade) tip offset in meters, matching the 2D glyphs: past the 0.58 m operator disc for every weapon
+  const WEAPON_BARREL_M = [0.76, 0.96, 1.24, 0.74, 0.90];
   const TIGHT_SPREAD_RAD = (3.0 * Math.PI) / 180.0; // < 3 deg = steady laser
 
   // ================= DOM REFERENCES =================
@@ -1040,6 +1170,10 @@ import {
     humanHp: document.getElementById("humanHp"),
     humanHpFill: document.getElementById("humanHpFill"),
     humanAmmoPill: document.getElementById("humanAmmoPill"),
+    humanDrawRing: document.getElementById("humanDrawRing"),
+    humanSlotStrip: document.getElementById("humanSlotStrip"),
+    humanSlotPrimary: document.getElementById("humanSlotPrimary"),
+    humanSlotPistol: document.getElementById("humanSlotPistol"),
     humanWeapon: document.getElementById("humanWeapon"),
     humanAmmoText: document.getElementById("humanAmmoText"),
     humanAmmo: document.getElementById("humanAmmo"),
@@ -1376,6 +1510,7 @@ import {
 
   // Human Drop-In input state
   const keys = new Set();
+  let humanDrawPeak = 0; // largest draw_cd of the Drop-In player's current draw lockout (HUD ring)
   const humanState = {
     active: false,
     mouseX: 32,
@@ -4927,7 +5062,7 @@ import {
     if (dioramaLoading) return dioramaLoading;
     dioramaLoading = (async () => {
       try {
-        const mod = await import("./static/diorama3d.js?v=22");
+        const mod = await import("./static/diorama3d.js?v=24");
         if (!mod || typeof mod.createDiorama3D !== "function") {
           throw new Error("createDiorama3D export missing");
         }
@@ -6653,7 +6788,7 @@ import {
         weapon: w,
         team: tr.team || 0,
         born: now,
-        dur: w === 2 ? 150 : 130,
+        dur: isKnifeTracer(tr) ? KNIFE_SLASH_MS : w === 2 ? 150 : 130,
       });
     }
     if (activeTracers.length > 120) activeTracers.splice(0, activeTracers.length - 120);
@@ -6753,16 +6888,11 @@ import {
         SFX.playReload(ev.weapon, ev.x, { y: ev.y });
       } else if (ev.kind === "tracer") {
         const hk = ev.hit_kind || 0;
-        if (ev.weapon === 4 || hk === 9 || hk === 10) {
-          // Quick-Knife: every slash whooshes. The sim reports a missed slash and a frontal hit
-          // with the same hit kind (9), so a 9 only "lands" when this frame also damages or
-          // kills an operator where the blade ended (a hit ends on the victim). 10 is a backstab.
+        if (ev.weapon === 4 || hk === 9 || hk === 10 || hk === 11) {
+          // Quick-Knife: every slash whooshes. The sim codes a landed frontal cut 9, a backstab 10
+          // and a slash that struck nobody 11 (TS_TRACER_MELEE_MISS), so only 9 and 10 land.
           SFX.playKnifeSwing(ev.x0, { y: ev.y0 });
-          const landed = hk === 10 || (hk === 9 && events.some((o) =>
-            o && (o.kind === "dmg" || o.kind === "kill" || o.kind === "team_kill")
-            && Number.isFinite(o.x) && Number.isFinite(o.y)
-            && Math.hypot(o.x - ev.x1, o.y - ev.y1) <= 1.0));
-          if (landed) SFX.playKnifeHit(hk === 10, ev.x1, { y: ev.y1 });
+          if (hk === 9 || hk === 10) SFX.playKnifeHit(hk === 10, ev.x1, { y: ev.y1 });
         }
         const tdx = ev.x1 - ev.x0;
         const tdy = ev.y1 - ev.y0;
@@ -7517,6 +7647,7 @@ import {
       if (liveReplayBuf.length === 0) return;
       replayState.active = true;
       SFX.clearDropIn();
+      resetDropInCues();
       replayState.frozenBuf = liveReplayBuf.slice();
       replayState.frozenMaps = new Map(mapTilesByVersion);
       replayState.frozenMarkers = liveReplayMarkers.slice();
@@ -8327,6 +8458,214 @@ import {
         renderedFrameCount++;
       }
     }
+    updateDropInCues(now, displayFrame, agents, humanAgentId);
+  }
+
+  // ================= RFC #128 DROP-IN CUES (2D and 2.5D) =================
+  // One SVG over the arena draws the player's own cues in either view: the ghost of where the gun
+  // really points and the arc it still has to turn (TS_RULE_HUMAN_CONT_AIM), damage arcs toward the
+  // shooter and the killer's weapon, the 2.20 m sight edge inside smoke and the body-bump pulse
+  // (TS_RULE_SMOKE_CQB_LOS). Ground points go through diorama.worldToScreen in 2.5D.
+  const dropInCues = { hits: [], kill: null, rustleT0: -1e9, lag: null, lagTick: -1, humanId: -1 };
+  const cueSvg = document.getElementById("dropInCues");
+  const cueEls = {};
+  if (cueSvg) cueSvg.querySelectorAll("[data-cue]").forEach((el) => { cueEls[el.dataset.cue] = el; });
+
+  function humanAgentOf(frame) {
+    if (!frame || !(frame.human_seat >= 0)) return null;
+    const mine = (frame.agents || []).filter((a) => a.team === 0);
+    return mine[frame.human_seat] || null;
+  }
+
+  function resetDropInCues() {
+    dropInCues.hits.length = 0;
+    dropInCues.kill = null;
+    dropInCues.rustleT0 = -1e9;
+    dropInCues.lag = null;
+    dropInCues.lagTick = -1;
+    dropInCues.humanId = -1;
+  }
+
+  function ingestDropInCues(frame, prev) {
+    const me = humanState.active ? humanAgentOf(frame) : null;
+    if (!me || (prev && Number(frame.tick) < Number(prev.tick)) || me.id !== dropInCues.humanId) {
+      resetDropInCues();
+      dropInCues.humanId = me ? me.id : -1;
+      if (!me) return;
+    }
+    const now = performance.now();
+    const rf = Number(frame.rule_flags) || 0;
+    const evs = frame.events || [];
+    for (let i = 0; i < evs.length; i++) {
+      const ev = evs[i];
+      if (ev.kind === "dmg" && ev.id === me.id) {
+        const hits = cueHitBearings(frame, me);
+        for (let k = 0; k < hits.length; k++) dropInCues.hits.push({ ...hits[k], t0: now });
+      } else if ((ev.kind === "kill" || ev.kind === "team_kill") && ev.victim === me.id) {
+        dropInCues.kill = { ...cueKillReveal(ev, frame, me), x: me.x, y: me.y, t0: now };
+      }
+    }
+    if (dropInCues.hits.length > 8) dropInCues.hits.splice(0, dropInCues.hits.length - 8);
+    if ((rf & RULE_SMOKE_CQB_LOS) && me.alive && cueRustleNear(frame, me, prev)) dropInCues.rustleT0 = now;
+    if ((rf & RULE_HUMAN_CONT_AIM) && me.alive && humanState.hasMouse && frame.tick !== dropInCues.lagTick) {
+      const desired = Math.atan2(humanState.mouseY - me.y, humanState.mouseX - me.x);
+      dropInCues.lag = cueAimLag(dropInCues.lag, me.aim || 0, desired);
+      dropInCues.lagTick = frame.tick;
+    } else if (!(rf & RULE_HUMAN_CONT_AIM) || !me.alive) {
+      dropInCues.lag = null;
+    }
+  }
+
+  // Maps ground meters to the overlay's pixels. Every layout read is made here, once per frame and before any
+  // SVG write. The overlay's box is measured on its parent (it fills the frame's padding box), so it is right
+  // even while the overlay is still display:none. Returns null when nothing can be projected: in 2.5D while the
+  // diorama is (re)loading, #arenaCanvas is only the PiP minimap and must not be used.
+  function cueProjector() {
+    const host = cueSvg && cueSvg.parentElement;
+    if (!host) return null;
+    const hr = host.getBoundingClientRect();
+    const left = hr.left + host.clientLeft;
+    const top = hr.top + host.clientTop;
+    const w = host.clientWidth;
+    const h = host.clientHeight;
+    if (w <= 0 || h <= 0) return null;
+    if (renderMode === "2.5d") {
+      if (!diorama || typeof diorama.worldToScreen !== "function" || typeof diorama.screenRect !== "function") return null;
+      const r = diorama.screenRect();
+      if (!r || r.width <= 0 || r.height <= 0) return null;
+      return { w, h, proj: (x, y) => {
+        const p = diorama.worldToScreen(x, y, 0, r);
+        return [p.x - left, p.y - top];
+      } };
+    }
+    const r = canvas.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return null;
+    return { w, h, proj: (x, y) => [r.left - left + (x / MAP_W) * r.width, r.top - top + (y / MAP_H) * r.height] };
+  }
+
+  // SVG path through the projected ground points of an arc (radius m, angles a0..a1) around (cx, cy)
+  function cueArcPath(proj, cx, cy, radius, a0, a1, closed) {
+    const steps = Math.max(6, Math.ceil(Math.abs(a1 - a0) / 0.09));
+    let d = "";
+    for (let i = 0; i <= steps; i++) {
+      const a = a0 + ((a1 - a0) * i) / steps;
+      const [px, py] = proj(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius);
+      d += `${i ? "L" : "M"}${px.toFixed(1)},${py.toFixed(1)}`;
+    }
+    return closed ? `${d}Z` : d;
+  }
+
+  function cueHide(el) {
+    if (el && el.getAttribute("d") !== "") el.setAttribute("d", "");
+  }
+
+  function updateDropInCues(now, displayFrame, agents, humanAgentId) {
+    if (!cueSvg) return;
+    // Live Drop-In only: never over a replay, a spectator view, or a frame from before the player sat down
+    const live = Boolean(!replayState.active && humanState.active && displayFrame);
+    const me = live ? agents.find((a) => a.id === humanAgentId) : null;
+    const anyKill = Boolean(live && dropInCues.kill && now - dropInCues.kill.t0 < CUE_KILL_MS);
+    const pj = (me || anyKill) ? cueProjector() : null;
+    // An SVG element has no .hidden property: set the attribute itself
+    cueSvg.toggleAttribute("hidden", !pj);
+    if (!pj) return;
+    const proj = pj.proj;
+    const fr = { width: pj.w, height: pj.h };
+    const rf = Number(displayFrame.rule_flags) || 0;
+    const alive = Boolean(me && me.alive);
+    const cx = me ? me.x : dropInCues.kill.x;
+    const cy = me ? me.y : dropInCues.kill.y;
+
+    // Smoke sight edge: everything past 2.20 m is hidden from an operator standing in smoke
+    const inSmoke = alive && (rf & RULE_SMOKE_CQB_LOS) && me.in_smoke;
+    if (inSmoke) {
+      const ring = cueArcPath(proj, cx, cy, SMOKE_CQB_SIGHT_M, 0, Math.PI * 2, true);
+      cueEls.veil.setAttribute("d", `M0,0H${fr.width.toFixed(0)}V${fr.height.toFixed(0)}H0Z${ring}`);
+      cueEls.edge.setAttribute("d", ring);
+    } else {
+      cueHide(cueEls.veil);
+      cueHide(cueEls.edge);
+    }
+
+    // Body-bump pulse: a ring running out to the contact radius
+    const rp = (now - dropInCues.rustleT0) / CUE_RUSTLE_MS;
+    if (alive && rp >= 0 && rp < 1) {
+      cueEls.rustle.setAttribute("d", cueArcPath(proj, cx, cy, 0.4 + rp * (SMOKE_CQB_SIGHT_M - 0.4), 0, Math.PI * 2, true));
+      cueEls.rustle.style.opacity = (1 - rp).toFixed(2);
+    } else {
+      cueHide(cueEls.rustle);
+    }
+
+    // Damage arcs (and the killer's bearing), fading on a ring around the operator
+    const arcs = [];
+    for (let i = 0; i < dropInCues.hits.length; i++) {
+      const h = dropInCues.hits[i];
+      const p = (now - h.t0) / CUE_HIT_MS;
+      if (p >= 0 && p < 1) arcs.push({ ang: h.ang, op: 1 - p, melee: h.melee, kill: false });
+    }
+    if (anyKill && dropInCues.kill.ang !== null) {
+      arcs.push({ ang: dropInCues.kill.ang, op: 1 - (now - dropInCues.kill.t0) / CUE_KILL_MS, melee: false, kill: true });
+    }
+    // Keep the damage ring readable at any zoom: at least 26 px out and 11 px thick on screen
+    const [ox, oy] = proj(cx, cy);
+    const [ux, uy] = proj(cx + 1, cy);
+    const pxPerM = Math.max(1, Math.hypot(ux - ox, uy - oy));
+    const ringIn = Math.max(1.4, 26 / pxPerM);
+    const ringOut = ringIn + Math.max(0.6, 11 / pxPerM);
+    const hitsEl = cueEls.hits;
+    while (hitsEl.childElementCount < arcs.length) hitsEl.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "path"));
+    for (let i = 0; i < hitsEl.childElementCount; i++) {
+      const el = hitsEl.children[i];
+      const a = arcs[i];
+      if (!a) { el.setAttribute("d", ""); continue; }
+      const half = a.kill ? 0.42 : 0.32;
+      const inner = cueArcPath(proj, cx, cy, ringIn, a.ang - half, a.ang + half, false);
+      const outerPts = cueArcPath(proj, cx, cy, ringOut, a.ang + half, a.ang - half, false).replace(/^M/, "L");
+      el.setAttribute("d", `${inner}${outerPts}Z`);
+      el.setAttribute("class", a.kill ? "cue-hit cue-hit-kill" : a.melee ? "cue-hit cue-hit-melee" : "cue-hit");
+      el.style.opacity = clamp(a.op, 0, 1).toFixed(2);
+    }
+
+    // Killer weapon reveal next to where the operator fell
+    const kEl = cueEls.killer;
+    if (anyKill) {
+      // Below the operator: the kill marker already labels the spot above it
+      kEl.setAttribute("x", clamp(ox, 110, Math.max(110, fr.width - 110)).toFixed(1));
+      kEl.setAttribute("y", clamp(oy + ringOut * pxPerM + 16, 18, Math.max(18, fr.height - 10)).toFixed(1));
+      if (kEl.textContent !== dropInCues.kill.label) kEl.textContent = dropInCues.kill.label;
+      kEl.style.opacity = clamp(1.4 - (now - dropInCues.kill.t0) / CUE_KILL_MS, 0, 1).toFixed(2);
+    } else if (kEl.textContent) {
+      kEl.textContent = "";
+    }
+
+    // Ghost of the real aim at the mouse's distance, and the arc the gun still has to turn
+    const lag = dropInCues.lag;
+    const showAim = alive && (rf & RULE_HUMAN_CONT_AIM) && humanState.hasMouse && lag;
+    const ghost = cueEls.ghost;
+    if (showAim) {
+      const aim = me.aim || 0;
+      const dist = clamp(Math.hypot(humanState.mouseX - cx, humanState.mouseY - cy), 0.6, 60);
+      const desired = Math.atan2(humanState.mouseY - cy, humanState.mouseX - cx);
+      const residual = wrapAngle(desired - aim);
+      const [gx, gy] = proj(cx + Math.cos(aim) * dist, cy + Math.sin(aim) * dist);
+      const lagging = Math.abs(residual) > (1.5 * Math.PI) / 180;
+      // A paused sim turns nothing, so nothing is being capped
+      const capped = lagging && lag.saturated && !displayFrame.paused;
+      ghost.setAttribute("cx", gx.toFixed(1));
+      ghost.setAttribute("cy", gy.toFixed(1));
+      ghost.classList.toggle("lagging", lagging);
+      ghost.classList.toggle("saturated", capped);
+      if (lagging) {
+        cueEls.arc.setAttribute("d", cueArcPath(proj, cx, cy, Math.min(dist, 2.6), aim, aim + residual, false));
+        cueEls.arc.classList.toggle("saturated", capped);
+      } else {
+        cueHide(cueEls.arc);
+      }
+    } else {
+      ghost.setAttribute("cx", "-99");
+      ghost.setAttribute("cy", "-99");
+      cueHide(cueEls.arc);
+    }
   }
 
   function render2DCanvas(now, displayFrame, agents, blueAgents, redAgents, humanAgentId, isPiP) {
@@ -8428,6 +8767,7 @@ import {
         }
         if (!isVisibleInView(tr.x0, tr.y0, tr.team) && !isVisibleInView(tr.x1, tr.y1, tr.team)) continue;
         const wCls = tr.weapon ?? 1;
+        if (isKnifeTracer(tr)) continue; // a knife slash is a 2 m crescent: too small for the minimap
         ctx.strokeStyle = wCls === 2
           ? `rgba(125, 211, 252, ${alphaTr.toFixed(2)})`
           : wCls === 0
@@ -8631,7 +8971,7 @@ import {
           ctx.fillRect(cl * 0.18, -cw * 0.5, cl * 0.32, cw);
         } else {
           // Golden brass rifle casing
-          const cl = Math.max(2.8, tile * (bc.weapon === 2 ? 0.24 : 0.19));
+          const cl = Math.max(2.2, tile * (bc.weapon === 2 ? 0.24 : bc.weapon === 3 ? 0.13 : 0.19));
           const cw = Math.max(1.2, tile * 0.08);
           ctx.fillStyle = "#fcd34d";
           ctx.fillRect(-cl * 0.5, -cw * 0.5, cl, cw);
@@ -8707,7 +9047,7 @@ import {
         const bm = WEAPON_BARREL_M[mf.weapon] ?? 0.96;
         const fx = (mf.x + Math.cos(mf.aim) * (bm + 0.35)) * tile;
         const fy = (mf.y + Math.sin(mf.aim) * (bm + 0.35)) * tile;
-        const glowR = tile * (mf.weapon === 0 ? 4.4 : mf.weapon === 2 ? 3.8 : 3.0);
+        const glowR = tile * (mf.weapon === 0 ? 4.4 : mf.weapon === 2 ? 3.8 : mf.weapon === 3 ? 2.0 : 3.0);
         const fade = 1 - p;
         const glowCol = mf.weapon === 2
           ? `rgba(125, 211, 252, ${(0.28 * fade).toFixed(3)})`
@@ -8741,7 +9081,7 @@ import {
       for (let i = 0; i < fTracers.length; i++) {
         const tr = fTracers[i];
         if (!isVisibleInView(tr.x0, tr.y0, tr.team) && !isVisibleInView(tr.x1, tr.y1, tr.team)) continue;
-        drawSupersonicTracer(ctx, tr, 0.22, tile);
+        drawSupersonicTracer(ctx, tr, isKnifeTracer(tr) ? 0.45 : 0.22, tile); // a frozen slash shows its whole arc
       }
     } else {
       for (let i = activeTracers.length - 1; i >= 0; i--) {
@@ -9505,7 +9845,61 @@ import {
     c.restore();
   }
 
+  // RFC #128: a quick-knife slash is drawn as a crescent, never as a bullet streak. The sim codes a
+  // landed frontal cut 9, a backstab 10 and a slash that struck nobody 11 (TS_TRACER_MELEE_MISS).
+  const KNIFE_SLASH_MS = 260;
+  function isKnifeTracer(tr) {
+    const hk = tr.hit_kind || 0;
+    return tr.weapon === 4 || hk === 9 || hk === 10 || hk === 11;
+  }
+
+  // Crescent swept by the blade tip around the attacker: +-45 deg either side of the cut, at the
+  // tracer's reach. The head crosses the arc in the first 45% of the life and the trail fades after.
+  // Silver-white for a frontal cut, crimson for a backstab, dim steel for a miss.
+  function drawKnifeSlash(c, tr, p, tile) {
+    const hk = tr.hit_kind || 0;
+    const ax = tr.x0 * tile;
+    const ay = tr.y0 * tile;
+    const dx = tr.x1 - tr.x0;
+    const dy = tr.y1 - tr.y0;
+    const reach = Math.max(0.9, Math.min(2.4, Math.hypot(dx, dy) || 1.6)) * tile;
+    const mid = Math.atan2(dy, dx);
+    const half = Math.PI / 4;
+    const sweep = clamp(p / 0.45, 0, 1);
+    const a0 = mid - half;
+    const a1 = mid - half + 2 * half * sweep;
+    const fade = p < 0.45 ? 1 : clamp(1 - (p - 0.45) / 0.55, 0, 1);
+    const rgb = hk === 10 ? "239, 68, 68" : hk === 11 ? "148, 163, 184" : "241, 245, 249";
+    const width = Math.max(2.2, tile * (hk === 11 ? 0.12 : 0.2));
+
+    c.save();
+    c.lineCap = "round";
+    // Crescent body: a wide faint band under a crisp edge
+    c.strokeStyle = `rgba(${rgb}, ${(fade * (hk === 11 ? 0.22 : 0.32)).toFixed(3)})`;
+    c.lineWidth = width * 2.2;
+    c.beginPath();
+    c.arc(ax, ay, reach * 0.86, a0, a1);
+    c.stroke();
+    c.strokeStyle = `rgba(${rgb}, ${(fade * (hk === 11 ? 0.55 : 0.95)).toFixed(3)})`;
+    c.lineWidth = width;
+    c.beginPath();
+    c.arc(ax, ay, reach, a0, a1);
+    c.stroke();
+    // Blade-tip glint while the head is still sweeping
+    if (sweep < 1) {
+      c.fillStyle = `rgba(255, 255, 255, ${(0.9 * fade).toFixed(3)})`;
+      c.beginPath();
+      c.arc(ax + Math.cos(a1) * reach, ay + Math.sin(a1) * reach, width * 0.8, 0, Math.PI * 2);
+      c.fill();
+    }
+    c.restore();
+  }
+
   function drawSupersonicTracer(c, tr, p, tile) {
+    if (isKnifeTracer(tr)) {
+      drawKnifeSlash(c, tr, p, tile);
+      return;
+    }
     const x0 = tr.x0 * tile;
     const y0 = tr.y0 * tile;
     const x1 = tr.x1 * tile;
@@ -9531,6 +9925,12 @@ import {
       coreCol = `rgba(240, 249, 255, ${(fade * 1.0).toFixed(3)})`;
       outerW = Math.max(3.2, tile * 0.28);
       coreW = Math.max(1.3, tile * 0.095);
+    } else if (w === 3) {
+      // Pistol: slim pale-gold subsonic streak, thinner than the carbine
+      outerRgb = "253, 230, 138";
+      coreCol = `rgba(255, 251, 235, ${(fade * 0.9).toFixed(3)})`;
+      outerW = Math.max(1.6, tile * 0.13);
+      coreW = Math.max(0.8, tile * 0.055);
     }
 
     c.save();
@@ -9582,8 +9982,8 @@ import {
     const fx = (mf.x + Math.cos(mf.aim) * bm) * tile;
     const fy = (mf.y + Math.sin(mf.aim) * bm) * tile;
     const fade = 1 - p;
-    const len = tile * (w === 0 ? 1.45 : w === 2 ? 1.55 : 1.05) * (1 - p * 0.25);
-    const spread = tile * (w === 0 ? 0.62 : w === 2 ? 0.26 : 0.36);
+    const len = tile * (w === 0 ? 1.45 : w === 2 ? 1.55 : w === 3 ? 0.62 : 1.05) * (1 - p * 0.25);
+    const spread = tile * (w === 0 ? 0.62 : w === 2 ? 0.26 : w === 3 ? 0.24 : 0.36);
 
     c.save();
     c.translate(fx, fy);
@@ -10070,7 +10470,7 @@ import {
     // Tight green/cyan laser (< 3 deg) when counter-strafed; flares warm amber when moving/bloomed!
     if (reloadProg <= 0.01) {
       const bm = (WEAPON_BARREL_M[weapon] ?? 0.96) * tile;
-      const wedgeLen = tile * (weapon === 2 ? 5.6 : weapon === 0 ? 3.2 : 4.2);
+      const wedgeLen = tile * (weapon === 2 ? 5.6 : weapon === 0 ? 3.2 : weapon === 3 ? 3.0 : weapon === 4 ? 1.6 : 4.2);
       const steady = spreadRad < TIGHT_SPREAD_RAD;
       const bloomT = clamp((spreadRad - TIGHT_SPREAD_RAD) / (0.14 - TIGHT_SPREAD_RAD), 0, 1);
       const tickRgb = steady
@@ -10139,6 +10539,24 @@ import {
       c.fillRect(rad * 0.42, -rad * 0.09, rad * 0.32, rad * 0.18);
       c.fillStyle = "#0f172a";
       c.fillRect(rad * 1.88, -rad * 0.13, rad * 0.24, rad * 0.26);
+    } else if (weapon === 3) {
+      // PISTOL (RFC #128 sidearm): a short slide held out in both hands, the shortest gun past the body disc
+      c.fillStyle = "#cbd5e1";
+      c.fillRect(rad * 0.55, -rad * 0.16, rad * 0.62, rad * 0.32);
+      c.fillStyle = "#0f172a";
+      c.fillRect(rad * 1.13, -rad * 0.11, rad * 0.15, rad * 0.22);
+    } else if (weapon === 4) {
+      // KNIFE (dry cascade): a dark grip at the hand, a thin steel blade out past the body disc
+      c.fillStyle = "#1e293b";
+      c.fillRect(rad * 0.62, -rad * 0.11, rad * 0.38, rad * 0.22);
+      c.fillStyle = "#e2e8f0";
+      c.beginPath();
+      c.moveTo(rad * 1.00, -rad * 0.10);
+      c.lineTo(rad * 1.48, -rad * 0.03);
+      c.lineTo(rad * 1.56, rad * 0.02);
+      c.lineTo(rad * 1.00, rad * 0.10);
+      c.closePath();
+      c.fill();
     } else {
       // CARBINE: Medium balanced tactical rifle + muzzle brake
       c.fillStyle = "#e2e8f0";
@@ -10851,7 +11269,36 @@ import {
       const maxAmmo = Math.max(1, hAg.max_ammo ?? 24);
       const rld = hAg.reload_prog ?? 0;
       ui.humanWeapon.textContent = WEAPON_SHORT[w] || "AR";
-      if (rld > 0.005) {
+      const armsHud = (rf & RULE_AMMO_CQB) !== 0 ? humanArmsHud(hAg, humanDrawPeak) : null;
+      const drawCdNow = armsHud ? Math.max(0, hAg.draw_cd ?? 0) : 0;
+      humanDrawPeak = drawCdNow > 0 ? Math.max(drawCdNow, humanDrawPeak) : 0;
+      if (ui.humanSlotStrip) ui.humanSlotStrip.hidden = !armsHud;
+      if (ui.humanDrawRing) {
+        ui.humanDrawRing.hidden = !armsHud || armsHud.drawFrac === null;
+        if (armsHud && armsHud.drawFrac !== null) ui.humanDrawRing.style.setProperty("--draw-frac", armsHud.drawFrac.toFixed(3));
+      }
+      if (armsHud) {
+        ui.humanWeapon.textContent = armsHud.weapon;
+        const slotEls = [ui.humanSlotPrimary, ui.humanSlotPistol];
+        for (let si = 0; si < 2; si++) {
+          const el = slotEls[si];
+          const sl = armsHud.slots[si];
+          if (!el) continue;
+          el.classList.toggle("active", sl.active);
+          el.classList.toggle("empty", sl.empty);
+          const nameEl = el.querySelector("[data-slot-name]");
+          const ammoEl = el.querySelector("[data-slot-ammo]");
+          if (nameEl) nameEl.textContent = sl.name;
+          if (ammoEl) ammoEl.textContent = sl.ammo;
+        }
+      }
+      ui.humanAmmoPill.classList.toggle("dry", Boolean(armsHud && armsHud.dry && rld <= 0.005));
+      if (armsHud && armsHud.dry && rld <= 0.005) {
+        ui.humanAmmoPill.classList.remove("reloading", "low");
+        const dryBold = document.createElement("b");
+        dryBold.textContent = "DRY";
+        ui.humanAmmoText.replaceChildren(armsHud.knife ? "KNIFE " : "0 / 0 ", dryBold);
+      } else if (rld > 0.005) {
         ui.humanAmmoPill.classList.add("reloading");
         ui.humanAmmoPill.classList.remove("low");
         const rldBold = document.createElement("b");
@@ -10861,7 +11308,7 @@ import {
         ui.humanAmmoPill.classList.remove("reloading");
         ui.humanAmmoPill.classList.toggle("low", ammo <= Math.ceil(maxAmmo * 0.25));
         const ammoBold = document.createElement("b");
-        ammoBold.textContent = `${ammo}/${maxAmmo}`;
+        ammoBold.textContent = armsHud ? armsHud.ammoText : `${ammo}/${maxAmmo}`;
         ui.humanAmmoText.replaceChildren(ammoBold);
       }
       const armVal = Math.round(hAg.armor ?? 0);
@@ -11165,12 +11612,15 @@ import {
           ["Q", "Ping"],
           ["R", "Reload"],
           ["F", "Swap"],
+          ...(ammoCqbOn() ? [["1/2", "Primary/Pistol"], ["X", "Knife"]] : []),
           ["?", "Help"],
         ], 4200);
       }
       resizeArena();
     } else if (wasHuman && !humanState.active) {
       SFX.clearDropIn();
+      humanDrawPeak = 0;
+      resetDropInCues();
       document.documentElement.classList.remove("human-mode");
       canvasFrame.classList.remove("pip-auto-min");
       if (drawerOpenBeforeHuman !== null) {
@@ -11403,6 +11853,7 @@ import {
       if (!replayState.active) {
         processFrameEvents(msg);
         updateHudFromFrame(msg);
+        ingestDropInCues(msg, prevFrame);
       }
     } else if (msg.type === "state" && msg.state) {
       applyStateUI(msg.state);
@@ -11496,6 +11947,10 @@ import {
   }
 
   // RFC #188: TS_RULE_DYNAMIC_MOVEMENT (bit 24) is on in the live match
+  function ammoCqbOn() {
+    return Boolean(currFrame && ((Number(currFrame.rule_flags) || 0) & RULE_AMMO_CQB));
+  }
+
   function dynamicMovementOn() {
     return Boolean(currFrame && ((Number(currFrame.rule_flags) || 0) & (1 << 24)));
   }
@@ -11779,6 +12234,16 @@ import {
     } else if (e.code === "KeyR" && !e.repeat) {
       e.preventDefault();
       sendHumanInput({ reload: true }, true);
+    } else if ((e.code === "Digit1" || e.code === "Digit2") && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // Shift is sprint in Drop-In, so a weapon key must work while it is held
+      // RFC #128: [1] primary, [2] pistol. The server resolves the slot against the one held at that
+      // tick, so a stale frame never toggles away; without the ammo/CQB rules it ignores the key.
+      e.preventDefault();
+      sendHumanInput({ slot: e.code === "Digit1" ? 0 : 1 }, true);
+    } else if (e.code === "KeyX" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // RFC #128 quick-knife: one slash, then back to the held firearm
+      e.preventDefault();
+      sendHumanInput({ melee: true }, true);
     }
   });
 

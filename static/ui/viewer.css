@@ -2413,6 +2413,51 @@ html.mode-2d #pipToggle {
   color: #fef08a;
   animation: pulseText 0.45s infinite alternate;
 }
+/* RFC #128 ammo/CQB rules: red DRY once magazine and reserve are both empty */
+.human-ammo-pill.dry {
+  background: rgba(127,29,29,0.42);
+  border-color: rgba(248,113,113,0.9);
+  color: #fecaca;
+}
+.human-ammo-pill.dry b:last-child { color: #f87171; }
+/* Draw lockout: a ring that fills while the weapon comes up (fraction set in --draw-frac) */
+.human-draw-ring {
+  --draw-frac: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex: none;
+  background: conic-gradient(#fbbf24 calc(var(--draw-frac) * 360deg), rgba(148,163,184,0.28) 0);
+  -webkit-mask: radial-gradient(circle, transparent 3px, #000 3.5px);
+  mask: radial-gradient(circle, transparent 3px, #000 3.5px);
+}
+.human-draw-ring[hidden] { display: none; }
+.human-slot-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.human-slot-strip[hidden] { display: none; }
+.human-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px 1px 2px;
+  border-radius: 5px;
+  border: 1px solid rgba(100,116,139,0.45);
+  background: rgba(15,23,42,0.55);
+  color: #94a3b8;
+  font-weight: 700;
+  font-size: 0.92em;
+}
+.human-slot .kbd { min-width: 0; padding: 0 4px; font-size: 0.85em; }
+.human-slot.active {
+  border-color: rgba(56,189,248,0.8);
+  background: rgba(56,189,248,0.18);
+  color: #e0f2fe;
+}
+.human-slot.empty { color: #f87171; border-color: rgba(248,113,113,0.5); }
+.human-hud.is-kia .human-slot-strip { display: none !important; }
 
 /* Round End Broadcast Banner */
 .round-banner {
@@ -5391,3 +5436,40 @@ html.is-fullscreen #fullscreenBtn .icon-fs-exit { display: inline; }
     max-height: calc(64dvh - 78px);
   }
 }
+
+/* RFC #128 Drop-In cues: one SVG over the arena, drawn in frame-local px for 2D and 2.5D alike.
+   Under the HUD (z 11) and the 2.5D minimap (z 12), over both canvases. */
+.dropin-cues {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 10;
+  overflow: visible;
+}
+.dropin-cues[hidden] { display: none; }
+.dropin-cues path, .dropin-cues circle { vector-effect: non-scaling-stroke; }
+/* Inside smoke the operator sees 2.20 m: the rest of the arena dims */
+.cue-smoke-veil { fill: rgba(148, 163, 184, 0.30); fill-rule: evenodd; }
+.cue-smoke-edge { fill: none; stroke: rgba(226, 232, 240, 0.55); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.cue-rustle { fill: none; stroke: #fbbf24; stroke-width: 2.5; }
+.cue-hit { fill: rgba(239, 68, 68, 0.85); stroke: rgba(254, 202, 202, 0.95); stroke-width: 1.2; }
+.cue-hit-melee { fill: rgba(226, 232, 240, 0.82); stroke: #f87171; stroke-width: 1.5; }
+.cue-hit-kill { fill: rgba(185, 28, 28, 0.9); stroke: #fecaca; stroke-width: 1.5; }
+.cue-killer {
+  fill: #fecaca;
+  font: 800 12px var(--mono, ui-monospace, monospace);
+  letter-spacing: 0.08em;
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: rgba(4, 7, 13, 0.92);
+  stroke-width: 3.5px;
+}
+/* Ghost of the real aim (TS_RULE_HUMAN_CONT_AIM): hollow when on target, cyan while turning,
+   amber while a turn cap (sprint, prone, suppression) holds the gun back */
+.cue-ghost { fill: none; stroke: rgba(226, 232, 240, 0.0); stroke-width: 1.5; }
+.cue-ghost.lagging { stroke: rgba(56, 189, 248, 0.85); stroke-dasharray: 3 2; }
+.cue-ghost.saturated { stroke: #f59e0b; }
+.cue-turn-arc { fill: none; stroke: rgba(56, 189, 248, 0.7); stroke-width: 2.5; stroke-linecap: round; }
+.cue-turn-arc.saturated { stroke: #f59e0b; stroke-width: 3.5; }

@@ -11,11 +11,11 @@
  *   (cos(aim), 0, sin(aim)) matching sim aim=0 (+X) and aim=+pi/2 (+Y / +Z).
  */
 import * as THREE from './vendor/three.module.min.js';
-import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/common.js?v=22';
-import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=22';
-import { createVfx } from './diorama/vfx.js?v=22';
-import { createEnvironment } from './diorama/environment.js?v=22';
-import { createOperators } from './diorama/operators.js?v=22';
+import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/common.js?v=24';
+import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=24';
+import { createVfx } from './diorama/vfx.js?v=24';
+import { createEnvironment } from './diorama/environment.js?v=24';
+import { createOperators } from './diorama/operators.js?v=24';
 
 // ================= TILE & RULE CONSTANTS =================
 const MAP_DEFAULT_W = 64;
@@ -99,6 +99,7 @@ const _raycaster = new THREE.Raycaster();
 const _ndc = new THREE.Vector2();
 const _aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.85);
 const _hitPt = new THREE.Vector3();
+const _projPt = new THREE.Vector3();
 // Arena clipping planes keep sound/pulse rings strictly inside [0, curMapW] x [0, curMapH]
 const arenaClipPlanes = [
   new THREE.Plane(new THREE.Vector3(1, 0, 0), 0),
@@ -626,6 +627,11 @@ export function createDiorama3D(canvas, opts = {}) {
     const t = prevTiles[ty * curMapW + tx];
     return t === TILE_WALL || t === TILE_THIN_COVER || t === TILE_DOOR;
   }
+  // Tile id at integer tile coordinates, -1 off the map or before the first map arrives.
+  function tileAt(tx, ty) {
+    if (!prevTiles || tx < 0 || ty < 0 || tx >= curMapW || ty >= curMapH) return -1;
+    return prevTiles[ty * curMapW + tx];
+  }
 
   // 6. Operators slice (viewer/diorama/operators.js): rigs, corpses (downed pool), ground
   // decals, see-through silhouettes, constant-pixel HUD bars and team vision cones.
@@ -766,6 +772,7 @@ export function createDiorama3D(canvas, opts = {}) {
     quality,
     isVisibleInView,
     isSolidTile,
+    tileAt,
     getCorpseInfo: ops.getCorpseInfo,
     clipPlanes: arenaClipPlanes,
     dropWeaponGeoms: ops.dropWeaponGeoms,
@@ -1215,6 +1222,23 @@ export function createDiorama3D(canvas, opts = {}) {
     };
   }
 
+  // Client (CSS px) position of a ground point (world x, y at height h metres), the inverse of
+  // screenToWorld. The page draws 2D-and-2.5D Drop-In cues (aim lag, damage arcs) in DOM with it.
+  // Client-pixel position of a world point. Callers projecting many points pass rect = screenRect(),
+  // read once, so a frame of overlay drawing costs one layout read.
+  function screenRect() {
+    return canvas.getBoundingClientRect();
+  }
+
+  function worldToScreen(x, y, h = 0, rect = null) {
+    if (!rect) rect = canvas.getBoundingClientRect();
+    _projPt.set(x, h, y).project(camera);
+    return {
+      x: rect.left + (_projPt.x + 1) * 0.5 * rect.width,
+      y: rect.top + (1 - _projPt.y) * 0.5 * rect.height,
+    };
+  }
+
   function handleWheel(deltaY) {
     const clamped = clamp(Number(deltaY) || 0, -240, 240);
     const factor = Math.exp(-clamped * 0.0014);
@@ -1356,6 +1380,8 @@ export function createDiorama3D(canvas, opts = {}) {
     onEvent,
     render,
     screenToWorld,
+    worldToScreen,
+    screenRect,
     handleWheel,
     panByScreenDelta,
     resetCamera,
