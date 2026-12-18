@@ -75,6 +75,74 @@
     return h("div", { class: "box", id: "endingsBox" }, h("div", { class: "kicker" }, "How rounds ended"), body);
   }
 
+  // Regular-season results, team against team (issue #305): one row per team of `order`,
+  // one cell per opponent, read from the row team's side. A result fills its cell only when
+  // its match is in `rev.shown`, the set the standings are built from, so the grid shows
+  // nothing the table does not already count. Knockout matches are left out (#283).
+  // Cell kinds: "self" (diagonal), "none" (the two never meet), "hidden" (not watched yet),
+  // "result" ({ scored, conceded, outcome: win|loss|draw, battle: first filmed round or null }).
+  function resultsGrid(idx, rev, order) {
+    const byPair = new Map();
+    for (const m of idx.league.matches) {
+      if (m.stage !== "regular") continue;
+      byPair.set(`${m.home}\u0000${m.away}`, m);
+      byPair.set(`${m.away}\u0000${m.home}`, m);
+    }
+    return order.map((row) => order.map((col) => {
+      if (row === col) return { kind: "self" };
+      const m = byPair.get(`${row}\u0000${col}`);
+      if (!m) return { kind: "none" };
+      if (!rev.shown.has(m.id)) return { kind: "hidden", matchday: m.matchday };
+      const first = L.filmedBattles(m)[0];
+      return {
+        kind: "result",
+        matchday: m.matchday,
+        scored: m.score[row],
+        conceded: m.score[col],
+        outcome: m.winner === row ? "win" : m.winner === col ? "loss" : "draw",
+        battle: Number.isInteger(first) ? first : null,
+      };
+    }));
+  }
+
+  // Shortest upper-case prefixes (3 letters or more) that tell the teams apart.
+  function shortNames(names) {
+    for (let n = 3; ; n++) {
+      const short = names.map((s) => s.slice(0, n).toUpperCase());
+      if (new Set(short).size === short.length || names.every((s) => s.length <= n)) return short;
+    }
+  }
+
+  function gridBox(idx, rev, order, name, focus) {
+    const grid = resultsGrid(idx, rev, order);
+    const short = shortNames(order.map(name));
+    const body = order.map((row, i) => h("tr", { class: row === focus ? "focus" : null },
+      h("th", { scope: "row" }, name(row)),
+      grid[i].map((c, j) => {
+        const vs = name(order[j]);
+        if (c.kind === "self") return h("td", { class: "self" });
+        // Cell classes carry the state for the CSS and for the page tests.
+        if (c.kind === "none") return h("td", { class: "none", title: `${name(row)} and ${vs} do not meet` }, "");
+        if (c.kind === "hidden") {
+          return h("td", { class: "hidden", title: `Matchday ${c.matchday}: not watched yet` },
+            h("span", { "aria-hidden": "true" }, "·"), h("span", { class: "sr-only" }, "not watched yet"));
+        }
+        const text = `${c.scored}–${c.conceded}`;
+        const label = `${name(row)} ${text} ${vs}, matchday ${c.matchday}`;
+        return h("td", { class: c.outcome, title: label },
+          c.battle != null ? h("a", { href: watchHref(c.battle), "aria-label": `${label}: watch the replay` }, text) : text);
+      })));
+    return h("div", { style: "display:flex;flex-direction:column;gap:10px" },
+      h("h2", { id: "gridTitle" }, "Results, team against team"),
+      h("div", { class: "tablewrap" }, h("table", { class: "xt", id: "resultsGrid", "aria-labelledby": "gridTitle" },
+        h("thead", {}, h("tr", {}, h("th", { scope: "col" }, h("span", { class: "sr-only" }, "Team")),
+          order.map((id, j) => h("th", { scope: "col", title: name(id) },
+            h("span", { "aria-hidden": "true" }, short[j]), h("span", { class: "sr-only" }, name(id)))))),
+        h("tbody", {}, body))),
+      h("div", { class: "small muted" },
+        "Regular season. Each row reads from that team's side. · = not watched yet. Underlined scores are filmed: they open the replay."));
+  }
+
   function render(manifest) {
     const idx = L.index(manifest);
     const league = idx.league;
@@ -363,7 +431,8 @@
         h("div", { class: "tablewrap" }, h("table", { class: "st" },
           h("thead", {}, h("tr", {}, ["#", "Team · training run", "Rating", "W–L", "Rounds ±", "Last 3"].map((t) => h("th", { scope: "col" }, t)))),
           tbody)),
-        h("div", { class: "small muted" }, "Ranked by matches won, then rounds won minus lost, then rounds won, then rating. The top 4 reach the knockout.")),
+        h("div", { class: "small muted" }, "Ranked by matches won, then rounds won minus lost, then rounds won, then rating. The top 4 reach the knockout."),
+        gridBox(idx, rev, rows.map((r) => r.team), name, focus)),
       h("div", { style: "flex:1 1 340px;min-width:0;display:flex;flex-direction:column;gap:14px" },
         elsewhere.length ? h("h2", {}, `Elsewhere on matchday ${rev.day}`) : null,
         elsewhere.length ? h("div", { class: "list" }, elsewhere.map((m) => h("div", {},
@@ -395,6 +464,6 @@
       app.setAttribute("aria-busy", "false");
     }
   }
-  window.TactiSwarmLeagueHub = { roundEndings };
+  window.TactiSwarmLeagueHub = { roundEndings, resultsGrid };
   if (typeof document !== "undefined") main();
 })();

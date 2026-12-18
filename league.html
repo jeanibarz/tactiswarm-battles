@@ -77,6 +77,16 @@ table.st{width:100%;min-width:620px;border-collapse:separate;border-spacing:0;fo
 .st tr.focus{background:#13202f}.st tr.focus th{color:var(--focus)}
 .st .desc{font:500 12px var(--mono);color:var(--muted)}
 .form{font:800 12px var(--mono)}
+table.xt{width:100%;min-width:480px;border-collapse:separate;border-spacing:0;background:#0b111c;font:700 13px var(--mono)}
+.xt th,.xt td{padding:9px 6px;border-bottom:1px solid var(--line);text-align:center;white-space:nowrap}
+.xt thead th{font:700 11px/1 var(--mono);letter-spacing:.06em;color:var(--muted);background:var(--panel)}
+.xt thead th:first-child{position:sticky;left:0;z-index:2}
+.xt th[scope=row]{position:sticky;left:0;z-index:1;text-align:left;padding:9px 12px;background:var(--panel);font:600 14px Inter,system-ui,sans-serif}
+.xt tr.focus th[scope=row]{color:var(--focus)}
+.xt tbody tr:last-child>*{border-bottom:0}
+.xt td a{color:inherit;text-decoration:underline}.xt td a:hover{text-decoration-thickness:3px}
+.xt td.win{color:var(--win)}.xt td.loss{color:var(--loss)}.xt td.draw{color:var(--soft)}
+.xt td.hidden{color:var(--muted)}.xt td.self{background:#0f1726}
 .list{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:4px 18px}
 .list div{display:flex;justify-content:space-between;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);font-size:14px}
 .list div:last-child{border-bottom:0}

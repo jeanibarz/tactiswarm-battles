@@ -190,6 +190,22 @@
     player.battle = { ...bundle, voice, schema_version: schemaVersion, meta };
     player.idx = 0;
     updateBanner();
+    syncBattleUrl(player.order[player.pos]);
+  }
+
+  // Keep ?battle= on the battle on screen, so a copied address bar shares this match.
+  // It is the manifest index (not player.pos, which differs in a shuffled order).
+  // replaceState, not pushState: Back still leaves the viewer. Other parameters stay.
+  function syncBattleUrl(battle) {
+    try {
+      if (!window.history || typeof window.history.replaceState !== "function") return;
+      const url = new URL(location.href);
+      if (url.searchParams.get("battle") === String(battle)) return;
+      url.searchParams.set("battle", String(battle));
+      window.history.replaceState(window.history.state, "", url.href);
+    } catch (_) {
+      // Best-effort: a sandboxed or file:// page that refuses replaceState still plays.
+    }
   }
 
   function tick() {
@@ -255,6 +271,8 @@
     // ?battle=K pins the start battle (no shuffle) and ?pause_at=T pauses at tick T,
     // so screenshots of the renderer can be compared run to run. A league season is
     // always played in season order: its battles are matches that follow each other.
+    // loadBattle writes ?battle= back as battles change, so a reload stays on the
+    // battle on screen (and, being pinned, plays in manifest order from there).
     const q = new URLSearchParams(location.search);
     const pinned = parseInt(q.get("battle"), 10);
     player.pauseAt = parseInt(q.get("pause_at"), 10);

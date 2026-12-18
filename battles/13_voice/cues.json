@@ -6,80 +6,71 @@
  "bitrate": "64k",
  "voice_version": "v2",
  "synthesis_mode": "voice_clone",
- "total_audio_s": 26.0,
- "total_bytes": 213480,
+ "total_audio_s": 29.36,
+ "total_bytes": 239547,
  "cues": [
   {
    "id": "r1_l001",
    "file": "r1_l001.mp3",
-   "t_start": 2.9,
-   "duration_s": 3.76,
+   "t_start": 0.8,
+   "duration_s": 5.68,
    "speaker": "colour",
    "emotion": "calm",
-   "bytes": 30765
+   "bytes": 46125
   },
   {
    "id": "r1_l002",
    "file": "r1_l002.mp3",
-   "t_start": 6.06,
-   "duration_s": 2.96,
+   "t_start": 8.1,
+   "duration_s": 3.36,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 24429
+   "bytes": 27501
   },
   {
    "id": "r1_l003",
    "file": "r1_l003.mp3",
-   "t_start": 8.73,
-   "duration_s": 3.12,
+   "t_start": 11.68,
+   "duration_s": 3.76,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 25581
+   "bytes": 30765
   },
   {
    "id": "r1_l004",
    "file": "r1_l004.mp3",
-   "t_start": 13.1,
+   "t_start": 14.14,
+   "duration_s": 5.04,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 40941
+  },
+  {
+   "id": "r1_l005",
+   "file": "r1_l005.mp3",
+   "t_start": 18.03,
    "duration_s": 3.28,
    "speaker": "pbp",
    "emotion": "hype",
    "bytes": 26925
   },
   {
-   "id": "r1_l005",
-   "file": "r1_l005.mp3",
-   "t_start": 14.99,
-   "duration_s": 2.88,
-   "speaker": "pbp",
-   "emotion": "hype",
-   "bytes": 23661
-  },
-  {
    "id": "r1_l006",
    "file": "r1_l006.mp3",
-   "t_start": 17.24,
-   "duration_s": 2.08,
+   "t_start": 20.49,
+   "duration_s": 3.92,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 17325
+   "bytes": 32109
   },
   {
    "id": "r1_l007",
    "file": "r1_l007.mp3",
-   "t_start": 18.84,
-   "duration_s": 3.84,
+   "t_start": 22.95,
+   "duration_s": 4.32,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 31341
-  },
-  {
-   "id": "r1_l008",
-   "file": "r1_l008.mp3",
-   "t_start": 22.03,
-   "duration_s": 4.08,
-   "speaker": "colour",
-   "emotion": "calm",
-   "bytes": 33453
+   "bytes": 35181
   }
  ]
 }
