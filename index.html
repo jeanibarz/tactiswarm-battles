@@ -7,6 +7,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1322'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='bold' font-size='14' fill='%2338bdf8'%3ETS%3C/text%3E%3C/svg%3E" />
 <link rel="stylesheet" href="./static/ui/viewer.css" />
 <meta name="description" content="One recorded season of a 5v5 tactical league between self-play reinforcement-learning teams and scripted bots, one map per matchday, replayed in the real browser viewer.">
+<link rel="canonical" href="https://www.jean-ibarz.com/tactiswarm/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="TactiSwarm League">
 <meta property="og:title" content="TactiSwarm League — a season of AI teams">
@@ -44,6 +45,7 @@
         <button type="button" class="step-btn" id="showcasePrevBtn" data-showcase-prev aria-label="Previous battle" title="Previous battle">◀</button>
         <span class="step-idx" id="showcaseIdx">1/1</span>
         <button type="button" class="step-btn" id="showcaseNextBtn" data-showcase-next aria-label="Next battle" title="Next battle">▶</button>
+        <button type="button" class="step-btn" id="showcaseShareBtn" data-showcase-share aria-label="Copy link to this moment" title="Copy link to this moment"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></button>
       </div>
       <button type="button" class="showcase-matchup-btn" id="showcaseMatchupBtn" data-showcase-only title="Battle info &amp; credits">
         <span data-k="matchup">Recorded AI battle</span><span class="caret">▾</span>
@@ -54,20 +56,34 @@
     </div>
 
     <div class="scoreboard">
-      <div class="team-block">
+      <button type="button" class="team-block team-blue" id="blueTeamBlock" title="Blue (CT · Defend) — click for team &amp; model info">
         <div class="alive-pips" id="bluePips"></div>
-        <div class="team-label blue">BLUE</div>
+        <div class="team-id team-id-blue">
+          <div class="team-id-top">
+            <span class="team-side-tag blue">CT</span>
+            <span class="team-label blue" id="blueTeamName">BLUE</span>
+            <span class="team-elo blue" id="blueTeamElo" hidden></span>
+          </div>
+          <div class="team-model-line" id="blueTeamModel" hidden></div>
+        </div>
         <div class="team-score blue" id="blueScore">0</div>
-      </div>
+      </button>
       <div class="clock-block">
         <div class="clock-time" id="roundClock">35.0s</div>
         <div class="clock-sub" id="roundPhase">ROUND 1 · LIVE</div>
       </div>
-      <div class="team-block">
+      <button type="button" class="team-block team-red" id="redTeamBlock" title="Red (T · Attack) — click for team &amp; model info">
         <div class="team-score red" id="redScore">0</div>
-        <div class="team-label red">RED</div>
+        <div class="team-id team-id-red">
+          <div class="team-id-top">
+            <span class="team-elo red" id="redTeamElo" hidden></span>
+            <span class="team-label red" id="redTeamName">RED</span>
+            <span class="team-side-tag red">T</span>
+          </div>
+          <div class="team-model-line" id="redTeamModel" hidden></div>
+        </div>
         <div class="alive-pips" id="redPips"></div>
-      </div>
+      </button>
     </div>
 
     <div class="hud-controls">
@@ -138,11 +154,14 @@
               <button type="button" class="mode-seg-btn mode-opt" data-ui-mode="focus" aria-pressed="false" title="Focus [H]">Focus</button>
               <button type="button" class="mode-seg-btn mode-opt" data-ui-mode="cinema" aria-pressed="false" title="Cinema [U]">Cinema</button>
             </div>
+            <button type="button" class="popover-item on" id="autoCamToggle" data-setting="autoCam" title="Automatic broadcast camera that smoothly follows firefights &amp; bomb plays in 2.5D [A]" aria-pressed="true">
+              <span>Auto-Cam Focus (2.5D)</span><span class="item-right"><kbd class="item-key">A</kbd><span class="item-state" data-state>ON</span></span>
+            </button>
             <button type="button" class="popover-item" id="settingsFullscreenBtn" title="Toggle browser fullscreen [F]" aria-pressed="false">
               <span>Fullscreen</span><span class="item-right"><kbd class="item-key">F</kbd><span class="item-state" data-state>OFF</span></span>
             </button>
-            <button type="button" class="popover-item" id="autoHideToggle" data-setting="autoHideChrome" title="Slide the top and bottom bars away while watching fullscreen (Cinema always auto-hides)" aria-pressed="false">
-              <span>Auto-Hide Bars in Fullscreen</span><span class="item-state" data-state>OFF</span>
+            <button type="button" class="popover-item on" id="autoHideToggle" data-setting="autoHideChrome" title="Slide the top and bottom bars away while watching fullscreen (Cinema always auto-hides)" aria-pressed="true">
+              <span>Auto-Hide Bars in Fullscreen</span><span class="item-state" data-state>ON</span>
             </button>
             <button type="button" class="popover-item" id="densityToggle" data-setting="hudDensity" title="HUD density: Auto compacts overlays when the arena is narrow">
               <span>HUD Density</span><span class="item-state" data-state>AUTO</span>
@@ -302,6 +321,7 @@
           <div class="bg-teams-row">
             <div class="bg-team blue">
               <div class="bg-team-top">
+                <span class="bg-team-tag blue" id="bgBlueTeamTag">CT · BLUE</span>
                 <span class="bg-pips" id="bgBluePips"></span>
                 <span class="bg-status" id="bgBlueStatus" hidden></span>
               </div>
@@ -327,6 +347,7 @@
               <div class="bg-team-top">
                 <span class="bg-status" id="bgRedStatus" hidden></span>
                 <span class="bg-pips" id="bgRedPips"></span>
+                <span class="bg-team-tag red" id="bgRedTeamTag">RED · T</span>
               </div>
               <div class="bg-bars">
                 <div class="bg-metric" title="Red effective HP (HP + armor + shield)">
@@ -401,7 +422,7 @@
         </div>
       </div>
 
-      <div class="viewer-toast" id="viewerToast"></div>
+      <div class="viewer-toast" id="viewerToast" role="status" aria-live="polite"></div>
       <div class="engine-banner" id="engineBanner"></div>
     </div>
     </div>
@@ -421,6 +442,10 @@
       </div>
       <span class="replay-time" id="replayTime">0.0/35.0s</span>
       <button type="button" class="replay-btn live-btn" id="replayLiveBtn" title="Jump to Live [L]">LIVE ⏭</button>
+      <button type="button" class="replay-btn autocam-btn active" id="autoCamBtn" aria-pressed="true" title="Automatic Broadcast Camera Focus (2.5D) [A]">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+        <span class="autocam-lbl">Auto</span>
+      </button>
       <div class="popover-wrap popover-up">
         <button type="button" class="replay-btn" id="speedBtn" title="Playback Speed &amp; Clutch Slow-Mo">
           <span id="speedLabel">1×</span><span class="caret">▾</span>
@@ -461,6 +486,7 @@
         <button type="button" id="mobilePrevBtn" data-showcase-prev aria-label="Previous battle">◀</button>
         <span id="mobileShowcaseIdx">1/1</span>
         <button type="button" id="mobileNextBtn" data-showcase-next aria-label="Next battle">▶</button>
+        <button type="button" id="mobileShareBtn" data-showcase-share aria-label="Copy link to this moment" title="Copy link to this moment"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></button>
       </div>
       <button type="button" class="mob-btn" id="mobileSheetBtn" aria-expanded="false" aria-label="Open Inspector Drawer">
         <span>▴</span><span id="mobileSheetLabel">Match</span>
@@ -498,7 +524,9 @@
             </div>
           </div>
           <div class="shim-row"><b class="blue">BLUE (CT)</b> <span data-k="blue">…</span></div>
+          <div class="shim-sub" data-k="blue-meta"></div>
           <div class="shim-row"><b class="red">RED (T)</b> <span data-k="red">…</span></div>
+          <div class="shim-sub" data-k="red-meta"></div>
           <div class="shim-meta">
             Self-play RL checkpoints, replayed in the real viewer. Press V for 2D radar.
             <a href="https://www.jean-ibarz.com/" target="_blank" rel="noopener" title="Back to the CV">by Jean Ibarz</a>
@@ -531,6 +559,16 @@
               <div class="roster-summary-fill-red" id="rosterRedBar" style="width:50%"></div>
             </div>
             <span class="sum-red" id="rosterRedHp">500 HP</span>
+          </div>
+          <div class="roster-team-headers" id="rosterTeamHeaders">
+            <div class="roster-team-hdr blue" id="rosterBlueHdr" title="Blue (CT · Defend)">
+              <span class="rth-name" id="rosterBlueName">CT · BLUE</span>
+              <span class="rth-elo" id="rosterBlueElo"></span>
+            </div>
+            <div class="roster-team-hdr red" id="rosterRedHdr" title="Red (T · Attack)">
+              <span class="rth-name" id="rosterRedName">T · RED</span>
+              <span class="rth-elo" id="rosterRedElo"></span>
+            </div>
           </div>
           <div class="roster-grid" id="rosterBody">
             <div class="roster-col" id="rosterBlueCol"></div>
@@ -771,7 +809,8 @@
           <li><span>Mute / Enable Audio</span><span class="kbd">M</span></li>
           <li><span>Mute / Unmute Caster Voice</span><span><span class="kbd">Shift</span>+<span class="kbd">M</span></span></li>
           <li><span>Fog-of-War (X-Ray / Blue / Red)</span><span><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span></span></li>
-          <li><span>Operator Nameplates</span><span class="kbd">N</span></li>
+          <li><span>Operator Nameplates (Shift+N cycles)</span><span class="kbd">N</span></li>
+          <li><span>Auto-Cam Broadcast Focus (2.5D)</span><span class="kbd">A</span></li>
           <li><span>Commentary Captions</span><span class="kbd">C</span></li>
           <li><span>Radio Callout Bubbles</span><span class="kbd">B</span></li>
           <li><span>Toggle Broadcast Gauges</span><span class="kbd">G</span></li>
@@ -787,7 +826,7 @@
           <li><span>Quick Reference Modal</span><span class="kbd">?</span></li>
         </ul>
       </div>
-      <div class="dialog-col">
+      <div class="dialog-col" data-live-only>
         <h3>Human Drop-In (Red #1 · T)</h3>
         <ul class="shortcut-list">
           <li><span>Move 8-Way</span><span class="kbd">W A S D</span></li>
@@ -1062,12 +1101,30 @@ import {
     brandSub: document.getElementById("brandSub"),
     bluePips: document.getElementById("bluePips"),
     redPips: document.getElementById("redPips"),
+    blueTeamBlock: document.getElementById("blueTeamBlock"),
+    redTeamBlock: document.getElementById("redTeamBlock"),
+    blueTeamName: document.getElementById("blueTeamName"),
+    redTeamName: document.getElementById("redTeamName"),
+    blueTeamElo: document.getElementById("blueTeamElo"),
+    redTeamElo: document.getElementById("redTeamElo"),
+    blueTeamModel: document.getElementById("blueTeamModel"),
+    redTeamModel: document.getElementById("redTeamModel"),
+    bgBlueTeamTag: document.getElementById("bgBlueTeamTag"),
+    bgRedTeamTag: document.getElementById("bgRedTeamTag"),
+    rosterBlueHdr: document.getElementById("rosterBlueHdr"),
+    rosterRedHdr: document.getElementById("rosterRedHdr"),
+    rosterBlueName: document.getElementById("rosterBlueName"),
+    rosterRedName: document.getElementById("rosterRedName"),
+    rosterBlueElo: document.getElementById("rosterBlueElo"),
+    rosterRedElo: document.getElementById("rosterRedElo"),
     blueScore: document.getElementById("blueScore"),
     redScore: document.getElementById("redScore"),
     roundClock: document.getElementById("roundClock"),
     roundPhase: document.getElementById("roundPhase"),
     btnMode2D: document.getElementById("btnMode2D"),
     btnMode25D: document.getElementById("btnMode25D"),
+    autoCamToggle: document.getElementById("autoCamToggle"),
+    autoCamBtn: document.getElementById("autoCamBtn"),
     nameplatesToggle: document.getElementById("nameplatesToggle"),
     captionsToggle: document.getElementById("captionsToggle"),
     ghostToggle: document.getElementById("ghostToggle"),
@@ -1350,6 +1407,7 @@ import {
 
   // 2.5D Diorama lazy state
   let renderMode = "2d"; // "2d" | "2.5d"
+  document.documentElement.dataset.renderMode = renderMode;
   let diorama = null;
   let dioramaLoading = null;
   let dioramaUnavailable = false;
@@ -1367,6 +1425,14 @@ import {
     });
   }
   let shakeEnabled = !prefersReducedMotion;
+  let autoCamEnabled = !prefersReducedMotion;
+  let autoCamPaused = false;
+  const teamIdentity = {
+    source: "default",
+    blue: { name: "BLUE", role: "CT", model: "", modelFull: "", kind: "", elo: null, winOddsPct: null, seriesScore: null, custom: false },
+    red: { name: "RED", role: "T", model: "", modelFull: "", kind: "", elo: null, winOddsPct: null, seriesScore: null, custom: false },
+    league: null,
+  };
   const shakeState = { amp: 0, x3d: 0, y3d: 0, x2d: 0, y2d: 0, seed: 1.73 };
   if (ui.shakeToggle) {
     ui.shakeToggle.classList.toggle("shake-on", shakeEnabled);
@@ -4539,6 +4605,7 @@ import {
     quietMode = ds.momentAlerts === "off";
     momentStyle = ds.momentAlerts === "pill" ? "pill" : "ribbon";
     shakeEnabled = ds.cameraShake && !prefersReducedMotion;
+    autoCamEnabled = Boolean(ds.autoCam) && !prefersReducedMotion;
     showDeathMarkers = ds.deathMarkers;
     showTicker = ds.eventTicker;
     showKillFeed = ds.killFeed;
@@ -4583,6 +4650,7 @@ import {
 
   function commitDisplayState(next, { persist = true } = {}) {
     const prevMode = displayState.mode;
+    autoCamPaused = false;
     displayState = next;
     applyDisplayVars();
     if (persist) persistDisplayState();
@@ -4644,6 +4712,10 @@ import {
     killFeedMaxRows: [5, 3],
   };
   function cycleSetting(key) {
+    if (key === "autoCam") {
+      toggleAutoCam();
+      return;
+    }
     const cur = displayState.settings[key];
     const cycle = SETTING_CYCLES[key];
     if (cycle) {
@@ -4654,8 +4726,196 @@ import {
     }
   }
 
+  function toggleAutoCam() {
+    if (humanState.active) return;
+    if (autoCamEnabled && autoCamPaused) {
+      autoCamPaused = false;
+      if (followAgentId !== null) setFollowTarget(null);
+      syncChrome();
+      showToast("Auto-Cam Focus ON (2.5D)", 2000);
+      return;
+    }
+    const next = !autoCamEnabled;
+    autoCamPaused = false;
+    if (next && followAgentId !== null) setFollowTarget(null);
+    patchDisplay({ autoCam: next });
+    if (!next && renderMode === "2.5d" && diorama && typeof diorama.resetCamera === "function") {
+      try { diorama.resetCamera(); } catch (_) {}
+    }
+    showToast(next ? "Auto-Cam Focus ON (2.5D)" : "Auto-Cam Focus OFF — overview camera", 2000);
+  }
+
+  function yieldAutoCam() {
+    if (!autoCamEnabled || autoCamPaused) return;
+    autoCamPaused = true;
+    syncChrome();
+    showToast("Auto-Cam paused · press A to re-enable", 2200);
+  }
+
+  function parseControllerFallback(rawCtrl, rawLabel, defaultName) {
+    const labelStr = String(rawLabel || "").trim();
+    const ctrlStr = String(rawCtrl || "").trim();
+    const src = labelStr || ctrlStr;
+    if (!src) {
+      return { name: defaultName, model: "", modelFull: "", kind: "", elo: null, winOddsPct: null, seriesScore: null, custom: false };
+    }
+    const low = src.toLowerCase();
+    const botNames = { tactical: "Tacticians", hold: "Bunker", rush: "Blitz" };
+    if (low in botNames) {
+      return {
+        name: botNames[low],
+        model: `BOT · ${low}`,
+        modelFull: `Scripted ${low} bot`,
+        kind: "scripted",
+        elo: 1400,
+        winOddsPct: null,
+        seriesScore: null,
+        custom: true,
+      };
+    }
+    const cleanLabel = src.replace(/\s*\([^)]*\)\s*$/, "").trim();
+    const wrMatch = src.match(/(\d+(?:\.\d+)?)\s*%\s*WR/i);
+    const wrPct = wrMatch ? parseFloat(wrMatch[1]) : null;
+    let elo = null;
+    if (wrPct !== null && Number.isFinite(wrPct)) {
+      const p = Math.max(0.01, Math.min(0.99, wrPct / 100));
+      elo = Math.round(1400 + 400 * Math.log10(p / (1 - p)));
+    }
+    const isPt = /\.pt$/i.test(cleanLabel) || /\.pt$/i.test(ctrlStr);
+    const baseName = cleanLabel
+      .replace(/^.*\//, "")
+      .replace(/(_latest|_best)?\.pt$/i, "")
+      .trim() || defaultName;
+    const ctrlFile = ctrlStr ? ctrlStr.replace(/^.*\//, "") : cleanLabel;
+    let model = "";
+    if (ctrlStr && ctrlStr.toLowerCase() in botNames) {
+      model = `BOT · ${ctrlStr.toLowerCase()}`;
+      if (elo === null) elo = 1400;
+    } else if (isPt) {
+      const lineage = baseName.replace(/_s\d+$/i, "") || baseName;
+      model = `JEPA · ${lineage}`;
+    } else if (ctrlFile && ctrlFile.toLowerCase() !== baseName.toLowerCase()) {
+      model = ctrlFile.replace(/(_latest)?\.pt$/i, "");
+    }
+    return {
+      name: baseName,
+      model,
+      modelFull: ctrlStr && ctrlStr !== baseName ? `${ctrlFile}${wrPct !== null ? ` · ${wrPct.toFixed(1)}% WR` : ""}` : src,
+      kind: isPt ? "learned" : "scripted",
+      elo,
+      winOddsPct: null,
+      seriesScore: null,
+      custom: baseName.toUpperCase() !== defaultName,
+    };
+  }
+
+  function renderTeamIdentityUi() {
+    const b = teamIdentity.blue;
+    const r = teamIdentity.red;
+    const blueName = b.name || "BLUE";
+    const redName = r.name || "RED";
+
+    if (ui.blueTeamName) ui.blueTeamName.textContent = blueName;
+    if (ui.redTeamName) ui.redTeamName.textContent = redName;
+
+    if (ui.blueTeamElo) {
+      const hasElo = Number.isFinite(b.elo);
+      ui.blueTeamElo.hidden = !hasElo;
+      if (hasElo) ui.blueTeamElo.textContent = String(Math.round(b.elo));
+    }
+    if (ui.redTeamElo) {
+      const hasElo = Number.isFinite(r.elo);
+      ui.redTeamElo.hidden = !hasElo;
+      if (hasElo) ui.redTeamElo.textContent = String(Math.round(r.elo));
+    }
+
+    if (ui.blueTeamModel) {
+      const hasModel = Boolean(b.model);
+      ui.blueTeamModel.hidden = !hasModel;
+      if (hasModel) ui.blueTeamModel.textContent = b.model;
+    }
+    if (ui.redTeamModel) {
+      const hasModel = Boolean(r.model);
+      ui.redTeamModel.hidden = !hasModel;
+      if (hasModel) ui.redTeamModel.textContent = r.model;
+    }
+
+    const fmtTip = (side, sideLabel) => {
+      const parts = [`${sideLabel}: ${side.name}`];
+      if (side.modelFull || side.model) parts.push(`AI: ${side.modelFull || side.model}`);
+      if (Number.isFinite(side.elo)) {
+        parts.push(`ELO ${Math.round(side.elo)}${Number.isFinite(side.winOddsPct) ? ` (${side.winOddsPct}% pre-match)` : ""}`);
+      }
+      parts.push(document.documentElement.dataset.mode === "showcase" ? "Click for battle & roster info" : "Click to switch AI controller");
+      return parts.join(" · ");
+    };
+    if (ui.blueTeamBlock) ui.blueTeamBlock.title = fmtTip(b, "BLUE (CT · Defend)");
+    if (ui.redTeamBlock) ui.redTeamBlock.title = fmtTip(r, "RED (T · Attack)");
+
+    if (ui.bgBlueTeamTag) {
+      ui.bgBlueTeamTag.textContent = `CT · ${blueName}${Number.isFinite(b.elo) ? ` · ${Math.round(b.elo)}` : ""}`;
+      ui.bgBlueTeamTag.title = fmtTip(b, "BLUE (CT · Defend)");
+    }
+    if (ui.bgRedTeamTag) {
+      ui.bgRedTeamTag.textContent = `${Number.isFinite(r.elo) ? `${Math.round(r.elo)} · ` : ""}${redName} · T`;
+      ui.bgRedTeamTag.title = fmtTip(r, "RED (T · Attack)");
+    }
+
+    if (ui.rosterBlueName) ui.rosterBlueName.textContent = `CT · ${blueName}`;
+    if (ui.rosterRedName) ui.rosterRedName.textContent = `T · ${redName}`;
+    if (ui.rosterBlueElo) ui.rosterBlueElo.textContent = Number.isFinite(b.elo) ? `${Math.round(b.elo)}` : "";
+    if (ui.rosterRedElo) ui.rosterRedElo.textContent = Number.isFinite(r.elo) ? `${Math.round(r.elo)}` : "";
+    if (ui.rosterBlueHdr) ui.rosterBlueHdr.title = fmtTip(b, "BLUE (CT · Defend)");
+    if (ui.rosterRedHdr) ui.rosterRedHdr.title = fmtTip(r, "RED (T · Attack)");
+  }
+
+  function setTeamIdentity(payload) {
+    if (!payload || typeof payload !== "object") return;
+    const src = payload.source || "live";
+    // Keep richer league or showcase manifest identity intact when /api/state fires for the same battle.
+    if (
+      src === "live" &&
+      (teamIdentity.source === "league" || teamIdentity.source === "showcase") &&
+      document.documentElement.dataset.mode === "showcase"
+    ) {
+      return;
+    }
+    const normSide = (raw, role, fallbackName) => {
+      if (!raw || typeof raw !== "object") {
+        return { name: fallbackName, role, model: "", modelFull: "", kind: "", elo: null, winOddsPct: null, seriesScore: null, custom: false };
+      }
+      const name = String(raw.name || fallbackName).trim() || fallbackName;
+      return {
+        name,
+        role,
+        model: String(raw.model || "").trim(),
+        modelFull: String(raw.modelFull || raw.model_full || raw.model || "").trim(),
+        kind: String(raw.kind || "").trim(),
+        elo: Number.isFinite(Number(raw.elo)) && raw.elo !== null ? Math.round(Number(raw.elo)) : null,
+        winOddsPct: Number.isFinite(Number(raw.winOddsPct)) && raw.winOddsPct !== null ? Math.round(Number(raw.winOddsPct)) : null,
+        seriesScore: Number.isFinite(Number(raw.seriesScore)) && raw.seriesScore !== null ? Number(raw.seriesScore) : null,
+        custom: name.toUpperCase() !== fallbackName,
+      };
+    };
+    teamIdentity.source = src;
+    teamIdentity.blue = normSide(payload.blue, "CT", "BLUE");
+    teamIdentity.red = normSide(payload.red, "T", "RED");
+    teamIdentity.league = payload.league || null;
+    renderTeamIdentityUi();
+    lastRoundEndCardKey = "";
+    const df = getDisplayFrame();
+    if (df) updateHudFromFrame(df);
+  }
+  window.addEventListener("tactiswarm:team-identity", (e) => {
+    setTeamIdentity(e ? e.detail : null);
+  });
+  if (window.__tactiswarmTeamIdentity) {
+    setTeamIdentity(window.__tactiswarmTeamIdentity);
+  }
+
   function resetDisplaySettings() {
     displayStateBeforeToggle = null;
+    autoCamPaused = false;
     showPerfHud = false;
     commitDisplayState(applyPreset(displayState, "broadcast"));
     showToast("Display settings reset to Broadcast defaults", 2200);
@@ -4910,7 +5170,18 @@ import {
     if (ui.killFeedRowsToggle) ui.killFeedRowsToggle.classList.toggle("is-disabled", !ds.killFeed);
     updateLayerButtonState(ui.tickerToggle, ds.eventTicker, "on");
     updateLayerButtonState(ui.deathMarkersToggle, ds.deathMarkers, "on");
+    const autoCamLive = autoCamEnabled && !autoCamPaused;
     updateLayerButtonState(ui.shakeToggle, shakeEnabled, "shake-on");
+    updateLayerButtonState(ui.autoCamToggle, autoCamLive, "on");
+    if (ui.autoCamBtn) {
+      ui.autoCamBtn.classList.toggle("active", autoCamLive);
+      ui.autoCamBtn.setAttribute("aria-pressed", String(autoCamLive));
+      ui.autoCamBtn.title = autoCamLive
+        ? "Auto-Cam Focus ON (2.5D) — click or press [A] for overview"
+        : autoCamPaused
+          ? "Auto-Cam Focus paused — click or press [A] to resume"
+          : "Auto-Cam Focus OFF — click or press [A] to auto-follow action";
+    }
     updateValueButtonState(ui.pipToggle, ds.pipMode, ds.pipMode !== "off");
     updateValueButtonState(ui.densityToggle, ds.hudDensity, ds.hudDensity !== "auto");
     updateLayerButtonState(ui.autoHideToggle, ds.autoHideChrome, "on");
@@ -5031,6 +5302,24 @@ import {
     fallbackFromWebGL("WebGL context lost — switched to 2D Radar");
   });
 
+  // Tiles of the earliest known map version up to mp's in the timeline on screen:
+  // the frozen replay snapshot while scrubbing, else the live (or pre-hydrated) one.
+  // A new round clears the live map cache, so this is the current round's first map.
+  function roundInitTilesFor(mp) {
+    const maps = replayState.active ? replayState.frozenMaps : mapTilesByVersion;
+    if (!maps || maps.size === 0) return null;
+    const mv = Number(mp.map_version) || 0;
+    let best = null;
+    let bestV = Infinity;
+    for (const [v, t] of maps) {
+      if (v <= mv && v < bestV) {
+        bestV = v;
+        best = t;
+      }
+    }
+    return best;
+  }
+
   function syncDioramaMap(mp) {
     if (!diorama || !mp) return;
     const payload = {
@@ -5042,6 +5331,9 @@ import {
       reason: mp.reason ?? "init",
       preset_id: mp.preset_id ?? 0,
       rule_flags: mp.rule_flags ?? (currFrame ? currFrame.rule_flags || 0 : 0),
+      // The round's first tiles, so a build after a breach can still restore the door
+      // on a scrub back (#373). The diorama ignores them unless only doors differ.
+      init_tiles: roundInitTilesFor(mp),
     };
     try {
       diorama.setMap(payload);
@@ -5057,7 +5349,7 @@ import {
     if (dioramaLoading) return dioramaLoading;
     dioramaLoading = (async () => {
       try {
-        const mod = await import("./static/diorama3d.js?v=27");
+        const mod = await import("./static/diorama3d.js?v=28");
         if (!mod || typeof mod.createDiorama3D !== "function") {
           throw new Error("createDiorama3D export missing");
         }
@@ -5139,6 +5431,7 @@ import {
       }
       renderMode = "2.5d";
       window.__renderMode = "2.5d";
+      document.documentElement.dataset.renderMode = "2.5d";
       canvasFrame.classList.add("mode-25d");
       canvas3d.style.display = "";
       updateRenderModePills();
@@ -5155,6 +5448,7 @@ import {
 
     renderMode = "2d";
     window.__renderMode = "2d";
+    document.documentElement.dataset.renderMode = "2d";
     panState.active = false;
     canvasFrame.classList.remove("mode-25d");
     canvas3d.style.display = "";
@@ -6355,6 +6649,10 @@ import {
         ...analytics.endSummary,
         momentMarkers,
         titlesSummary: momentBundle ? momentBundle.titlesSummary : null,
+        teamNames: {
+          blue: teamIdentity.blue.custom ? teamIdentity.blue.name : "",
+          red: teamIdentity.red.custom ? teamIdentity.red.name : "",
+        },
       });
     }
     ui.roundEndCardWrap.hidden = ui.roundEndCard.hidden;
@@ -7865,18 +8163,25 @@ import {
     return lbl.callsign;
   }
 
-  function updateFollowChip() {
+  function updateFollowChip(frame) {
     if (followAgentId === null || humanState.active) {
       if (ui.followChip) ui.followChip.style.display = "none";
       chrome.sync({ followLabel: "" });
       return;
     }
-    const label = getAgentCallsign(followAgentId);
+    const f = frame || getDisplayFrame();
+    const label = getAgentCallsign(followAgentId, f);
+    let kiaSuffix = "";
+    if (f && Array.isArray(f.agents)) {
+      const ag = f.agents.find((a) => a.id === followAgentId);
+      if (ag && !ag.alive) kiaSuffix = " (KIA)";
+    }
+    const fullLabel = `${label}${kiaSuffix}`;
     if (ui.followChip) {
-      ui.followChip.textContent = `FOLLOW: ${label} ×`;
+      ui.followChip.textContent = `FOLLOW: ${fullLabel} ×`;
       ui.followChip.style.display = "inline-block";
     }
-    chrome.sync({ followLabel: label });
+    chrome.sync({ followLabel: fullLabel });
   }
 
   function setFollowTarget(agentId, zoom = 1.45) {
@@ -7886,6 +8191,7 @@ import {
         try { diorama.setFollowAgent(null); } catch (_) {}
       }
     } else {
+      if (autoCamEnabled) yieldAutoCam();
       followAgentId = agentId;
       if (diorama && typeof diorama.setFollowAgent === "function") {
         try { diorama.setFollowAgent(agentId, zoom); } catch (_) {}
@@ -8438,6 +8744,7 @@ import {
           shakeY: replayState.active ? 0 : shakeState.y3d,
           ruleFlags: displayFrame.rule_flags || 0,
           isReplay: replayState.active,
+          autoCam: autoCamEnabled && !autoCamPaused,
         };
         try {
           const t0 = performance.now();
@@ -11197,11 +11504,15 @@ import {
       ui.roundBanner.classList.add("visible");
       ui.roundBanner.classList.remove("red", "draw");
       if (f.winner === 1) {
-        ui.roundBannerTitle.textContent = "BLUE (CT) VICTORY";
+        ui.roundBannerTitle.textContent = teamIdentity.blue.custom
+          ? `${teamIdentity.blue.name.toUpperCase()} (BLUE CT) VICTORY`
+          : "BLUE (CT) VICTORY";
         ui.roundBannerTitle.style.color = "#38bdf8";
       } else if (f.winner === 0) {
         ui.roundBanner.classList.add("red");
-        ui.roundBannerTitle.textContent = "RED (T) VICTORY";
+        ui.roundBannerTitle.textContent = teamIdentity.red.custom
+          ? `${teamIdentity.red.name.toUpperCase()} (RED T) VICTORY`
+          : "RED (T) VICTORY";
         ui.roundBannerTitle.style.color = "#fb7185";
       } else {
         ui.roundBanner.classList.add("draw");
@@ -11224,8 +11535,16 @@ import {
     }
 
     const sb = f.scoreboard || {};
-    ui.blueScore.textContent = sb.red_rounds ?? 0;
-    ui.redScore.textContent = sb.blue_rounds ?? 0;
+    if (teamIdentity.league && Number.isFinite(teamIdentity.blue.seriesScore) && Number.isFinite(teamIdentity.red.seriesScore)) {
+      const bAdd = f.done && f.winner === 1 ? 1 : 0;
+      const rAdd = f.done && f.winner === 0 ? 1 : 0;
+      ui.blueScore.textContent = teamIdentity.blue.seriesScore + bAdd;
+      ui.redScore.textContent = teamIdentity.red.seriesScore + rAdd;
+    } else {
+      ui.blueScore.textContent = sb.red_rounds ?? 0;
+      ui.redScore.textContent = sb.blue_rounds ?? 0;
+    }
+    if (followAgentId !== null) updateFollowChip(f);
 
     // Alive pips (pre-allocated spans, zero innerHTML per tick): team 1 = Blue (CT), team 0 = Red (T)
     const blues = (f.agents || []).filter((a) => a.team === 1);
@@ -11272,7 +11591,11 @@ import {
       ui.roundClock.textContent = `${remS}s`;
       ui.roundClock.classList.remove("armed");
       const phaseTag = replayState.active ? "REPLAY" : (f.paused ? "PAUSED" : "LIVE");
-      ui.roundPhase.textContent = `ROUND ${sb.round_num || 1} · ${phaseTag}`;
+      if (teamIdentity.league) {
+        ui.roundPhase.textContent = `${teamIdentity.league.shortStage} · R${teamIdentity.league.roundNo} · ${phaseTag}`;
+      } else {
+        ui.roundPhase.textContent = `ROUND ${sb.round_num || 1} · ${phaseTag}`;
+      }
     }
 
     // Rule active badge
@@ -11825,6 +12148,23 @@ import {
     buildOptions(ui.blueSelect, st.red_ctrl);
     buildOptions(ui.redSelect, st.blue_ctrl);
 
+    // Sync team names, AI models & ELO to scoreboard / roster / gauges
+    if (st.team_meta && typeof st.team_meta === "object") {
+      setTeamIdentity({
+        source: "live",
+        blue: st.team_meta.blue,
+        red: st.team_meta.red,
+        league: null,
+      });
+    } else {
+      setTeamIdentity({
+        source: "live",
+        blue: parseControllerFallback(st.red_ctrl, "", "BLUE"),
+        red: parseControllerFallback(st.blue_ctrl, "", "RED"),
+        league: null,
+      });
+    }
+
     // Populate Tactical Map Selector Cards (DOM-safe, zero innerHTML injection)
     if (st.maps && ui.mapGrid) {
       if (ui.mapPoolBadge) {
@@ -12210,6 +12550,7 @@ import {
     // Global [Home] resets 2.5D camera framing and unlocks follow
     if (e.code === "Home" && !e.repeat) {
       if (followAgentId !== null) setFollowTarget(null);
+      if (autoCamEnabled) yieldAutoCam();
       if (renderMode === "2.5d" && diorama) {
         e.preventDefault();
         try { diorama.resetCamera(); } catch (_) {}
@@ -12289,6 +12630,11 @@ import {
       if (e.code === "KeyC" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         toggleCaptions();
+        return;
+      }
+      if (e.code === "KeyA" && !e.repeat && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        toggleAutoCam();
         return;
       }
       if (e.code === "KeyQ" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -12465,6 +12811,7 @@ import {
     if (chrome.hasOpenOverlay()) return;
     if (renderMode !== "2.5d" || !diorama) return;
     e.preventDefault();
+    if (autoCamEnabled) yieldAutoCam();
     try {
       diorama.handleWheel(e.deltaY);
       pipForceRedraw = true;
@@ -12477,6 +12824,7 @@ import {
     if (e.button === 2 || e.button === 1) {
       e.preventDefault();
       if (followAgentId !== null) setFollowTarget(null);
+      if (autoCamEnabled) yieldAutoCam();
       panState.active = true;
       panState.button = e.button;
       panState.lastX = e.clientX;
@@ -12518,6 +12866,7 @@ import {
     if (renderMode !== "2.5d" || !diorama || humanState.active) return;
     e.preventDefault();
     if (followAgentId !== null) setFollowTarget(null);
+    if (autoCamEnabled) yieldAutoCam();
     try {
       diorama.resetCamera();
       pipForceRedraw = true;
@@ -12679,12 +13028,63 @@ import {
   }
   window.addEventListener("tactiswarm:showcase-battle", (e) => {
     if (replayState.active) exitReplayMode();
+    if (autoCamPaused) {
+      autoCamPaused = false;
+      syncChrome();
+    }
     // Never let the previous battle's victory strip / summary bleed into the next battle.
     if (ui.roundBanner) ui.roundBanner.classList.remove("visible");
     roundCardDismissedKey = "";
     hideRoundEndCard();
+    if (e && e.detail && e.detail.meta && !e.detail.meta.league) {
+      const detail = e.detail;
+      const bst = detail.state && typeof detail.state === "object" ? detail.state : {};
+      setTeamIdentity({
+        source: "showcase",
+        blue: parseControllerFallback(bst.red_ctrl, detail.meta.blue_label, "BLUE"),
+        red: parseControllerFallback(bst.blue_ctrl, detail.meta.red_label, "RED"),
+        league: null,
+      });
+    }
     prehydrateShowcaseTimeline(e ? e.detail : null);
   });
+
+  // "Copy link to this moment" (showcase only, #377): a ?battle=K&t=S link to the frame
+  // on screen (the scrubbed frame when replay is active). The shim picks the clipboard,
+  // the share sheet or a prompt; the toast (a live region) confirms it on every layout.
+  async function shareShowcaseMoment() {
+    const S = window.TactiSwarmShowcase;
+    if (!S || typeof S.copyShareUrl !== "function") return;
+    await S.ready;
+    const buf = replayState.active ? replayState.frozenBuf : liveReplayBuf;
+    const shown = replayState.active || showcasePrehydrated;
+    const seconds = shown && buf.length > 0
+      ? clamp(replayState.active ? replayState.idx : liveDisplayIdx, 0, buf.length - 1) / POLICY_HZ
+      : undefined;
+    const res = await S.copyShareUrl(seconds);
+    if (!res || (res.how !== "copied" && res.how !== "shared")) return;
+    showToast(`Link ${res.how} (${S.formatClock(res.t)})`, 4000);
+  }
+  document.querySelectorAll("[data-showcase-share]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      if (e.detail > 0) btn.blur();
+      shareShowcaseMoment().catch(console.error);
+    });
+  });
+
+  if (ui.autoCamBtn) {
+    ui.autoCamBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) ui.autoCamBtn.blur();
+      toggleAutoCam();
+    });
+  }
+  const openTeamInfoDrawer = (btn) => (e) => {
+    if (e.detail > 0 && btn) btn.blur();
+    chrome.setDrawerOpen(true);
+    chrome.setTab(document.documentElement.dataset.mode === "showcase" ? "match" : "arena");
+  };
+  if (ui.blueTeamBlock) ui.blueTeamBlock.addEventListener("click", openTeamInfoDrawer(ui.blueTeamBlock));
+  if (ui.redTeamBlock) ui.redTeamBlock.addEventListener("click", openTeamInfoDrawer(ui.redTeamBlock));
 
   if (ui.matchBreadcrumb) {
     ui.matchBreadcrumb.addEventListener("click", (e) => {

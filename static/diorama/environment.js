@@ -18,15 +18,15 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { PALETTE, SUN_DIR, HDR, setOverlay, makeRng } from './common.js?v=25';
 import {
-  TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR, THIN_H, LOW_H, WALL_H,
-  buildTileField, makeSunSampler, shadowTintFor, bakeFloor, createFloorDetailMaps,
+  TILE_DOOR, THIN_H, LOW_H, WALL_H,
+  buildTileField, makeSunSampler, bakeFloor, createFloorDetailMaps,
   valueNoiseCanvas, cssHex,
 } from './env_bake.js?v=25';
 import {
-  GeoBuilder, buildWallGeometry, doorIsHorizontal,
+  GeoBuilder, buildWallGeometry, buildThinCoverGeometry, buildLowCoverGeometry, doorIsHorizontal,
   createBoardConcreteTexture, createPlainConcreteTexture, createPlywoodTexture, createDoorLeafTexture,
-  createDoorLeafGeometry, createThinCoverGeometry, createJerseyGeometry, createCrateStackGeometry,
-} from './env_walls.js?v=25';
+  createDoorLeafGeometry,
+} from './env_walls.js?v=27';
 
 const POLICY_HZ = 20;
 const FRAME_W = 1.6; // flat engraved rim around the map
@@ -325,6 +325,28 @@ export function buildBeaconBaseGeometry() {
   return bakeSiteProp(parts);
 }
 
+/**
+ * Tiles to build a map from when it is shown part-way through a round (#373).
+ *
+ * Door leaves get an instance and a record only for tiles that are TILE_DOOR at build
+ * time, and so do the jambs, lintel and floor bake. A viewer that starts after a breach
+ * therefore has to build from the round's first map and then breach the doors, or it can
+ * never put them back when the replay is scrubbed to before the breach.
+ * Returns initTiles when they differ from tiles only where initTiles holds a door,
+ * and null otherwise (no usable round start, or nothing breached yet).
+ */
+export function doorBaseTiles(initTiles, tiles) {
+  if (!initTiles || !tiles || initTiles === tiles || initTiles.length !== tiles.length) return null;
+  let breached = false;
+  for (let i = 0; i < tiles.length; i++) {
+    const a = initTiles[i] || 0;
+    if (a === (tiles[i] || 0)) continue;
+    if (a !== TILE_DOOR) return null;
+    breached = true;
+  }
+  return breached ? initTiles : null;
+}
+
 export function createEnvironment(opts) {
   const { scene, mapGroup, renderer, quality, testMode, createArcGeometry } = opts;
   const lowTier = quality === 'low';
@@ -332,7 +354,6 @@ export function createEnvironment(opts) {
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const texRng = makeRng(0x7ac71c5);
   const _dummy = new THREE.Object3D();
-  const _col = new THREE.Color();
   const _v = new THREE.Vector3();
   const _m = new THREE.Matrix4();
 
@@ -436,9 +457,6 @@ export function createEnvironment(opts) {
   }));
   const tableMat = keep(new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false }));
 
-  const thinCoverGeom = keep(createThinCoverGeometry(THIN_H));
-  const jerseyGeom = keep(createJerseyGeometry(LOW_H));
-  const crateGeom = keep(createCrateStackGeometry(LOW_H));
   const doorLeafGeom = keep(createDoorLeafGeometry(WALL_H - 0.24));
 
   let floorDetail = null;
@@ -673,21 +691,23 @@ export function createEnvironment(opts) {
     addStatic(mesh, { receive: false });
   }
 
-  function buildProps(field, sunVis, rng) {
+  function buildProps(field, sunVis) {
     const { w, h, tiles } = field;
-    let nThin = 0, nJersey = 0, nCrate = 0, nDoor = 0;
-    const lowAt = (x, y) => x >= 0 && y >= 0 && x < w && y < h && tiles[y * w + x] === TILE_LOW_COVER;
-    const thinAt = (x, y) => x >= 0 && y >= 0 && x < w && y < h && tiles[y * w + x] === TILE_THIN_COVER;
+    let nDoor = 0;
     for (let ty = 0; ty < h; ty++) {
       for (let tx = 0; tx < w; tx++) {
-        const t = tiles[ty * w + tx];
-        if (t === TILE_THIN_COVER) nThin++;
-        else if (t === TILE_DOOR) nDoor++;
-        else if (t === TILE_LOW_COVER) {
-          if (lowAt(tx - 1, ty) || lowAt(tx + 1, ty) || lowAt(tx, ty - 1) || lowAt(tx, ty + 1)) nJersey++;
-          else nCrate++;
-        }
+        if (tiles[ty * w + tx] === TILE_DOOR) nDoor++;
       }
+    }
+    // Penetrable thin cover: one cluster-merged static mesh reusing thinCoverMat (+0 DC, fewer tris).
+    const thinBuilt = buildThinCoverGeometry(field, sunVis, THIN_H);
+    if (thinBuilt.geometry) {
+      addStatic(new THREE.Mesh(thinBuilt.geometry, thinCoverMat));
+    }
+    // Waist-high low cover: one run/cluster-merged static mesh reusing lowCoverMat (-1 DC on maps with lone crates, +0 elsewhere, fewer tris).
+    const lowBuilt = buildLowCoverGeometry(field, sunVis, LOW_H);
+    if (lowBuilt.geometry) {
+      addStatic(new THREE.Mesh(lowBuilt.geometry, lowCoverMat));
     }
     const mk = (geom, mat, n) => {
       if (n <= 0) return null;
@@ -698,118 +718,76 @@ export function createEnvironment(opts) {
       perMap.push(inst);
       return inst;
     };
-    const thinInst = mk(thinCoverGeom, thinCoverMat, nThin);
-    const jerseyInst = mk(jerseyGeom, lowCoverMat, nJersey);
-    const crateInst = mk(crateGeom, lowCoverMat, nCrate);
     doorInst = mk(doorLeafGeom, doorMat, nDoor);
 
-    let iThin = 0, iJersey = 0, iCrate = 0, iDoor = 0;
-    const GAP = 0.06; // free edges are pulled in; shared edges touch
+    let iDoor = 0;
     for (let ty = 0; ty < h; ty++) {
       for (let tx = 0; tx < w; tx++) {
-        const t = tiles[ty * w + tx];
+        if (tiles[ty * w + tx] !== TILE_DOOR) continue;
         const wx = tx + 0.5;
         const wz = ty + 0.5;
-        if (t === TILE_THIN_COVER) {
-          const x0 = tx + (thinAt(tx - 1, ty) ? 0 : GAP);
-          const x1 = tx + 1 - (thinAt(tx + 1, ty) ? 0 : GAP);
-          const z0 = ty + (thinAt(tx, ty - 1) ? 0 : GAP);
-          const z1 = ty + 1 - (thinAt(tx, ty + 1) ? 0 : GAP);
-          _dummy.position.set((x0 + x1) * 0.5, 0, (z0 + z1) * 0.5);
-          _dummy.rotation.set(0, 0, 0);
-          _dummy.scale.set(x1 - x0, 1, z1 - z0);
-          _dummy.updateMatrix();
-          thinInst.setMatrixAt(iThin, _dummy.matrix);
-          shadowTintFor(sunVis(wx, wz, THIN_H), _col);
-          thinInst.setColorAt(iThin++, _col);
-        } else if (t === TILE_LOW_COVER) {
-          const l = lowAt(tx - 1, ty), r = lowAt(tx + 1, ty), u = lowAt(tx, ty - 1), d = lowAt(tx, ty + 1);
-          shadowTintFor(sunVis(wx, wz, LOW_H), _col);
-          if (l || r || u || d) {
-            const alongZ = (u || d) && !(l || r);
-            // Run ends are pulled in on the free side only.
-            const a = alongZ ? u : l;
-            const b = alongZ ? d : r;
-            const lo = a ? 0 : GAP;
-            const hi = 1 - (b ? 0 : GAP);
-            const len = hi - lo;
-            const mid = (lo + hi) * 0.5;
-            if (alongZ) _dummy.position.set(wx, 0, ty + mid);
-            else _dummy.position.set(tx + mid, 0, wz);
-            // rotation.y = -90deg maps the barrier's +x onto +z (south).
-            _dummy.rotation.set(0, alongZ ? -Math.PI / 2 : 0, 0);
-            _dummy.scale.set(len, 1, 1);
-            _dummy.updateMatrix();
-            jerseyInst.setMatrixAt(iJersey, _dummy.matrix);
-            jerseyInst.setColorAt(iJersey++, _col.multiplyScalar(0.94 + rng() * 0.1));
-          } else {
-            _dummy.position.set(wx, 0, wz);
-            _dummy.rotation.set(0, (rng() - 0.5) * 0.36 + (rng() > 0.5 ? Math.PI / 2 : 0), 0);
-            _dummy.scale.set(1, 1, 1);
-            _dummy.updateMatrix();
-            crateInst.setMatrixAt(iCrate, _dummy.matrix);
-            crateInst.setColorAt(iCrate++, _col.multiplyScalar(0.92 + rng() * 0.14));
-          }
-        } else if (t === TILE_DOOR) {
-          const horiz = doorIsHorizontal(tiles, w, h, tx, ty);
-          const baseYaw = horiz ? 0 : Math.PI / 2;
-          _dummy.position.set(wx, (WALL_H - 0.24) * 0.5, wz);
-          _dummy.rotation.order = 'XYZ';
-          _dummy.rotation.set(0, baseYaw, 0);
-          _dummy.scale.set(1, 1, 1);
-          _dummy.updateMatrix();
-          const mat4 = new THREE.Matrix4().copy(_dummy.matrix);
-          doorInst.setMatrixAt(iDoor, mat4);
+        const horiz = doorIsHorizontal(tiles, w, h, tx, ty);
+        const baseYaw = horiz ? 0 : Math.PI / 2;
+        _dummy.position.set(wx, (WALL_H - 0.24) * 0.5, wz);
+        _dummy.rotation.order = 'XYZ';
+        _dummy.rotation.set(0, baseYaw, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        const mat4 = new THREE.Matrix4().copy(_dummy.matrix);
+        doorInst.setMatrixAt(iDoor, mat4);
 
-          const isOpen = (x, y) => x >= 0 && y >= 0 && x < w && y < h && tiles[y * w + x] === 0;
-          const openPos = horiz ? isOpen(tx, ty + 1) : isOpen(tx + 1, ty);
-          const openNeg = horiz ? isOpen(tx, ty - 1) : isOpen(tx - 1, ty);
-          let dir = ((tx + ty) & 1) ? 1 : -1;
-          if (openPos && !openNeg) dir = 1;
-          else if (openNeg && !openPos) dir = -1;
-          const nx = horiz ? 0 : dir;
-          const nz = horiz ? dir : 0;
-          const lx = horiz ? 1 : 0;
-          const lz = horiz ? 0 : 1;
-          const hash = ((((tx * 73856093) ^ (ty * 19349663)) >>> 0) % 100) / 100;
-          const breachYaw = baseYaw + dir * (0.28 + 0.22 * hash);
-          const breachLat = 0.14 * (hash - 0.5);
-          _dummy.position.set(wx + nx * 1.18 + lx * breachLat, 0.085, wz + nz * 1.18 + lz * breachLat);
-          _dummy.rotation.order = 'YXZ';
-          _dummy.rotation.set(dir * Math.PI * 0.5, breachYaw, 0);
-          _dummy.scale.set(1, 1, 1);
-          _dummy.updateMatrix();
-          const breachMat4 = new THREE.Matrix4().copy(_dummy.matrix);
-          _dummy.rotation.order = 'XYZ';
+        const isOpen = (x, y) => x >= 0 && y >= 0 && x < w && y < h && tiles[y * w + x] === 0;
+        const openPos = horiz ? isOpen(tx, ty + 1) : isOpen(tx + 1, ty);
+        const openNeg = horiz ? isOpen(tx, ty - 1) : isOpen(tx - 1, ty);
+        let dir = ((tx + ty) & 1) ? 1 : -1;
+        if (openPos && !openNeg) dir = 1;
+        else if (openNeg && !openPos) dir = -1;
+        const nx = horiz ? 0 : dir;
+        const nz = horiz ? dir : 0;
+        const lx = horiz ? 1 : 0;
+        const lz = horiz ? 0 : 1;
+        const hash = ((((tx * 73856093) ^ (ty * 19349663)) >>> 0) % 100) / 100;
+        const breachYaw = baseYaw + dir * (0.28 + 0.22 * hash);
+        const breachLat = 0.14 * (hash - 0.5);
+        _dummy.position.set(wx + nx * 1.18 + lx * breachLat, 0.085, wz + nz * 1.18 + lz * breachLat);
+        _dummy.rotation.order = 'YXZ';
+        _dummy.rotation.set(dir * Math.PI * 0.5, breachYaw, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        const breachMat4 = new THREE.Matrix4().copy(_dummy.matrix);
+        _dummy.rotation.order = 'XYZ';
 
-          doorRecords.push({
-            tileIdx: ty * w + tx, tx, ty, instIdx: iDoor, intact: true,
-            horiz, baseYaw,
-            animating: false, animT: 0, dir,
-            mat4, breachMat4, breachYaw, breachLat,
-          });
-          iDoor++;
-        }
+        doorRecords.push({
+          tileIdx: ty * w + tx, tx, ty, instIdx: iDoor, intact: true,
+          horiz, baseYaw,
+          animating: false, animT: 0, dir,
+          mat4, breachMat4, breachYaw, breachLat,
+        });
+        iDoor++;
       }
     }
-    for (const inst of [thinInst, jerseyInst, crateInst, doorInst]) {
-      if (!inst) continue;
-      inst.instanceMatrix.needsUpdate = true;
-      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    if (doorInst) {
+      doorInst.instanceMatrix.needsUpdate = true;
+      if (doorInst.instanceColor) doorInst.instanceColor.needsUpdate = true;
     }
   }
 
-  /** Full static rebuild. Caller has already called clear(). */
+  /**
+   * Full static rebuild. Caller has already called clear().
+   * mapPayload.init_tiles (optional) are the round's first tiles: when the current tiles
+   * only add breaches to them, the scene is built from them and the doors are then set to
+   * the current tiles, so a later restore (replay scrub) has a door to put back.
+   */
   function build(mapPayload) {
     const t0 = performance.now();
     const mapW = mapPayload.w || 64;
     const mapH = mapPayload.h || 64;
-    const tiles = mapPayload.tiles;
+    const baseTiles = doorBaseTiles(mapPayload.init_tiles, mapPayload.tiles);
+    const tiles = baseTiles || mapPayload.tiles;
     curW = mapW;
     curH = mapH;
     const field = buildTileField(tiles, mapW, mapH);
     const sunVis = makeSunSampler(field);
-    const rng = makeRng(((mapPayload.map_version || 1) * 40503) >>> 0);
 
     // ---- Floor (re-baked only when the map itself changes, not on every round).
     let key = `${quality}|m${mapPayload.map_id ?? 0}|${mapW}x${mapH}|${(mapPayload.site_a || []).join(',')}|${(mapPayload.site_b || []).join(',')}|`;
@@ -857,11 +835,13 @@ export function createEnvironment(opts) {
     addStatic(new THREE.Mesh(wallGeo.sides, wallSideMat));
     addStatic(new THREE.Mesh(wallGeo.tops, wallTopMat));
 
-    buildProps(field, sunVis, rng);
+    buildProps(field, sunVis);
     buildFrame(mapW, mapH, mapPayload.map_name || '');
     buildTable(mapW, mapH);
     placeLights(mapW, mapH);
     if (motes) motes.material.uniforms.uBounds.value.set(mapW, 3.4, mapH);
+    // Doors already breached at this moment lie fallen, with no animation or breach callback.
+    if (baseTiles) syncDoors(mapPayload.tiles, null, false);
     lastBakeMs = performance.now() - t0;
   }
 
@@ -1434,7 +1414,7 @@ export function createEnvironment(opts) {
 
   return {
     hemiLight, keyLight, rimLight, fillLight,
-    thinCoverMat,
+    thinCoverMat, lowCoverMat,
     build, clear, syncDoors, updateSite, update, dispose,
     hasMap: () => floorMesh !== null,
     getStats: () => ({ lastBakeMs, mapW: curW, mapH: curH }),

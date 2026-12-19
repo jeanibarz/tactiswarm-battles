@@ -86,6 +86,10 @@
       if (idxEl) idxEl.textContent = idxText;
       if (blueEl) blueEl.textContent = m.blue_label;
       if (redEl) redEl.textContent = m.red_label;
+      const blueMetaEl = el.querySelector("[data-k=blue-meta]");
+      const redMetaEl = el.querySelector("[data-k=red-meta]");
+      if (blueMetaEl) blueMetaEl.textContent = "";
+      if (redMetaEl) redMetaEl.textContent = "";
     }
     const topIdx = document.getElementById("showcaseIdx");
     if (topIdx) topIdx.textContent = idxText;
@@ -106,6 +110,7 @@
           pos: player.pos,
           total: player.order.length,
           meta: m,
+          state: player.battle.state || null,
           // Full recorded timeline so the viewer can pre-hydrate its replay
           // buffer and let visitors scrub ahead of real-time playback.
           steps: player.battle.steps,
@@ -327,12 +332,67 @@
     if (Number.isFinite(pinned) && Number.isFinite(t)) seekTo(t);
   })();
 
-  // Small control surface for page scripts (the league overlay).
+  // A link that opens this battle at this moment: the current address with ?battle=
+  // set to the manifest index on screen and ?t= to whole seconds (rounded down, so
+  // the link never starts after the moment). Other parameters and the hash stay.
+  // `seconds` is the moment the viewer shows (it can differ from the shim's
+  // playback position after a scrub); without it, the shim's position is used.
+  // Returns null before the first battle has loaded.
+  function shareUrl(seconds) {
+    if (!player.battle) return null;
+    const steps = player.battle.steps;
+    const last = Array.isArray(steps) && steps.length > 0 ? steps.length - 1 : 0;
+    const blank = seconds === undefined || seconds === null || (typeof seconds === "string" && seconds.trim() === "");
+    let s = Number(seconds);
+    if (blank || !Number.isFinite(s)) s = Math.min(player.idx, last) / POLICY_HZ;
+    const url = new URL(location.href);
+    url.searchParams.set("battle", String(player.order[player.pos]));
+    url.searchParams.set("t", String(Math.max(0, Math.floor(s))));
+    return url.href;
+  }
+
+  // Hand the share link to the visitor in the first way this browser allows: the
+  // clipboard, then the share sheet, then a prompt whose text field holds the link
+  // (file:// previews and refused clipboard writes). Resolves to { url, t, how } with
+  // how = "copied", "shared", "cancelled" (share sheet closed) or "prompted", or to
+  // null before the first battle has loaded.
+  async function copyShareUrl(seconds) {
+    const url = shareUrl(seconds);
+    if (!url) return null;
+    const t = Number(new URL(url).searchParams.get("t"));
+    const nav = window.navigator || {};
+    try {
+      await nav.clipboard.writeText(url);
+      return { url, t, how: "copied" };
+    } catch (_) {
+      // No clipboard API, or the write was refused: try the next way.
+    }
+    if (typeof nav.share === "function") {
+      try {
+        await nav.share({ title: document.title, url });
+        return { url, t, how: "shared" };
+      } catch (err) {
+        if (err && err.name === "AbortError") return { url, t, how: "cancelled" };
+      }
+    }
+    window.prompt(`Copy this link to ${formatClock(t)}:`, url);
+    return { url, t, how: "prompted" };
+  }
+
+  // 42 -> "0:42", 75 -> "1:15".
+  function formatClock(seconds) {
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  }
+
+  // Small control surface for page scripts (the league overlay, the share button).
   window.TactiSwarmShowcase = {
     ready,
     manifest: () => player.manifest,
     pos: () => player.pos,
     next: (delta = 1) => nextBattle(delta),
+    shareUrl,
+    copyShareUrl,
+    formatClock,
   };
 
   function jsonResponse(obj) {

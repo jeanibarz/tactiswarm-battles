@@ -1059,8 +1059,11 @@ export function renderEndOfRoundCard(container, summary) {
     col.appendChild(vals);
     return col;
   };
-  statsGrid.appendChild(makeTeamCol("blue", "BLUE (CT)", summary.teams.blue));
-  statsGrid.appendChild(makeTeamCol("red", "RED (T)", summary.teams.red));
+  const tn = summary.teamNames && typeof summary.teamNames === "object" ? summary.teamNames : null;
+  const blueColLabel = tn && tn.blue ? `${tn.blue.toUpperCase()} · BLUE (CT)` : "BLUE (CT)";
+  const redColLabel = tn && tn.red ? `${tn.red.toUpperCase()} · RED (T)` : "RED (T)";
+  statsGrid.appendChild(makeTeamCol("blue", blueColLabel, summary.teams.blue));
+  statsGrid.appendChild(makeTeamCol("red", redColLabel, summary.teams.red));
   frag.appendChild(statsGrid);
 
   // 4. Full Round Win-Probability Curve with Swing & Moment Markers

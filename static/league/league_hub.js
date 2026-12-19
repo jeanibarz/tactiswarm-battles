@@ -75,6 +75,59 @@
     return h("div", { class: "box", id: "endingsBox" }, h("div", { class: "kicker" }, "How rounds ended"), body);
   }
 
+  // How the pre-match rating chances held up (issue #376), over the matches in `rev.shown`
+  // only, so an unwatched result never moves a count. A match whose two ratings were equal
+  // (chance exactly 0.5) has no favourite: it counts in `even`, never in `decided`, and is
+  // never an upset. A match with no winner counts nowhere. `biggestUpset` is the match the
+  // winner had the lowest chance in ({ match, chance }), or null when every favourite won.
+  function favouritesRecord(idx, rev) {
+    let decided = 0;
+    let favouriteWon = 0;
+    let even = 0;
+    let biggestUpset = null;
+    for (const m of idx.league.matches) {
+      if (!rev.shown.has(m.id) || !m.winner || !m.rating_before) continue;
+      const loser = m.winner === m.home ? m.away : m.home;
+      const chance = L.expectedScore(m.rating_before[m.winner], m.rating_before[loser]);
+      if (!Number.isFinite(chance)) continue;
+      if (chance === 0.5) {
+        even += 1;
+        continue;
+      }
+      decided += 1;
+      if (chance > 0.5) favouriteWon += 1;
+      else if (!biggestUpset || chance < biggestUpset.chance) biggestUpset = { match: m, chance };
+    }
+    return { decided, favouriteWon, even, biggestUpset };
+  }
+
+  function favouritesBox(idx, rev) {
+    const f = favouritesRecord(idx, rev);
+    if (f.decided + f.even === 0) return null;
+    const plural = f.decided === 1 ? "" : "es";
+    const scope = rev.all ? `match${plural} this season` : `revealed match${plural}`;
+    const lines = [
+      h("div", { class: "small", style: "color:var(--soft)", "data-favourites": "" },
+        f.decided
+          ? `Rating favourites won ${f.favouriteWon} of ${f.decided} ${scope}`
+          : `No rating favourite yet in the ${rev.all ? "season" : "results you have seen"}`,
+        f.even ? ` · ${f.even} even match${f.even === 1 ? "" : "es"} (equal ratings)` : ""),
+    ];
+    if (f.biggestUpset) {
+      const m = f.biggestUpset.match;
+      const hidden = L.sidesHidden(idx, m, rev);
+      const loser = m.winner === m.home ? m.away : m.home;
+      // Kept within 1–49%: an upset is under 50%, and a rounded 0% or 50% would read wrong.
+      const pct = Math.min(49, Math.max(1, Math.round(f.biggestUpset.chance * 100)));
+      lines.push(h("div", { class: "small", style: "color:var(--soft)", "data-upset": "" },
+        `Biggest upset: ${L.sideName(idx, m, m.winner, hidden)} beat ${L.sideName(idx, m, loser, hidden)} on ${m.map_name} (${pct}% chance)`));
+    } else if (f.decided) {
+      lines.push(h("div", { class: "small muted" }, "No upset yet: every favourite won."));
+    }
+    lines.push(h("div", { class: "small muted" }, "The favourite is the team with the higher rating before the match."));
+    return h("div", { class: "box", id: "favouritesBox" }, h("div", { class: "kicker" }, "Did the ratings call it?"), lines);
+  }
+
   // Regular-season results, team against team (issue #305): one row per team of `order`,
   // one cell per opponent, read from the row team's side. A result fills its cell only when
   // its match is in `rev.shown`, the set the standings are built from, so the grid shows
@@ -440,6 +493,7 @@
           h("span", { class: "small muted", style: "font-family:var(--mono)" }, m.featured ? "filmed" : "result only")))) : null,
         h("div", { class: "small muted" }, `Only ${ft.name}'s matches and the final are filmed; the other matches are recorded for the table.`),
         endingsBox(idx, rev, focus, ft.name),
+        favouritesBox(idx, rev),
         h("div", { class: "box" },
           h("div", { class: "kicker" }, "Season build"),
           h("div", { class: "small", style: "color:var(--soft)" },
@@ -464,6 +518,6 @@
       app.setAttribute("aria-busy", "false");
     }
   }
-  window.TactiSwarmLeagueHub = { roundEndings, resultsGrid };
+  window.TactiSwarmLeagueHub = { roundEndings, resultsGrid, favouritesRecord };
   if (typeof document !== "undefined") main();
 })();

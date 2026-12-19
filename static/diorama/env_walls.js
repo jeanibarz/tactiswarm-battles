@@ -11,8 +11,14 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { PALETTE, SUN_DIR } from './common.js?v=25';
 import {
-  TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR, WALL_H, valueNoiseCanvas, speckleCanvas,
+  TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR, WALL_H, THIN_H, LOW_H,
+  shadowTintFor, valueNoiseCanvas, speckleCanvas,
 } from './env_bake.js?v=25';
+
+export const THIN_COVER_GAP = 0.06;
+export const THIN_STEP_DROP = 0.22;
+export const LOW_COVER_GAP = 0.06;
+export const LOW_SANDBAG_DROP = 0.055;
 
 const CHAMFER = 0.09;
 const PARAPET = 0.24; // parapet width on roofed blocks
@@ -2116,6 +2122,854 @@ export function createThinCoverGeometry(height) {
 }
 
 /**
+ * Pure deterministic 4-connected clustering for TILE_THIN_COVER tiles.
+ *
+ * Groups adjacent penetrable cover tiles into multi-tile timber cargo assemblies,
+ * assigns deterministic stepped cargo-shelf cells (tier 1, lowered by THIN_STEP_DROP)
+ * on clusters of >= 4 tiles while keeping the full-height deck 4-connected, and returns
+ * `{ clusters, cellTier, cellCluster }`.
+ */
+export function findThinCoverClusters(field) {
+  const { w, h, tiles } = field;
+  const n = w * h;
+  const cellCluster = new Int32Array(n).fill(-1);
+  const cellTier = new Uint8Array(n);
+  const clusters = [];
+  if (!tiles || w <= 0 || h <= 0) return { clusters, cellTier, cellCluster };
+
+  const inBounds = (x, y) => x >= 0 && y >= 0 && x < w && y < h;
+  const isThin = (x, y) => inBounds(x, y) && tiles[y * w + x] === TILE_THIN_COVER;
+  const queue = [];
+
+  for (let sy = 0; sy < h; sy++) {
+    for (let sx = 0; sx < w; sx++) {
+      const sIdx = sy * w + sx;
+      if (tiles[sIdx] !== TILE_THIN_COVER || cellCluster[sIdx] !== -1) continue;
+      const id = clusters.length;
+      const cells = [];
+      let x0 = sx, x1 = sx + 1, y0 = sy, y1 = sy + 1;
+      cellCluster[sIdx] = id;
+      queue.length = 0;
+      queue.push(sIdx);
+      let head = 0;
+      while (head < queue.length) {
+        const cur = queue[head++];
+        const cx = cur % w;
+        const cy = (cur / w) | 0;
+        cells.push({ tx: cx, ty: cy, idx: cur });
+        if (cx < x0) x0 = cx;
+        if (cx + 1 > x1) x1 = cx + 1;
+        if (cy < y0) y0 = cy;
+        if (cy + 1 > y1) y1 = cy + 1;
+        for (let d = 0; d < 4; d++) {
+          const nx = cx + DX[d];
+          const ny = cy + DZ[d];
+          if (!isThin(nx, ny)) continue;
+          const ni = ny * w + nx;
+          if (cellCluster[ni] !== -1) continue;
+          cellCluster[ni] = id;
+          queue.push(ni);
+        }
+      }
+      // Deterministic row-major cell order.
+      cells.sort((a, b) => (a.ty - b.ty) || (a.tx - b.tx));
+      const cw = x1 - x0;
+      const ch = y1 - y0;
+      const isRect = cells.length === cw * ch;
+      const hash = ((Math.imul(x0, 73856093) ^ Math.imul(y0, 19349663) ^ Math.imul(cells.length, 83492791)) >>> 0);
+
+      const stepCells = [];
+      // Only step clusters that span >= 2 tiles in both axes and >= 4 cells total.
+      if (cells.length >= 4 && cw >= 2 && ch >= 2) {
+        const flipX = (hash & 1) !== 0;
+        const remainConnected = (excludedSet) => {
+          const high = [];
+          for (let i = 0; i < cells.length; i++) {
+            if (!excludedSet.has(cells[i].idx)) high.push(cells[i].idx);
+          }
+          if (high.length === 0) return false;
+          const seen = new Set([high[0]]);
+          const bfs = [high[0]];
+          for (let q = 0; q < bfs.length; q++) {
+            const c = bfs[q];
+            const cx = c % w;
+            const cy = (c / w) | 0;
+            for (let d = 0; d < 4; d++) {
+              const nx = cx + DX[d];
+              const ny = cy + DZ[d];
+              if (!inBounds(nx, ny)) continue;
+              const ni = ny * w + nx;
+              if (cellCluster[ni] !== id || excludedSet.has(ni) || seen.has(ni)) continue;
+              seen.add(ni);
+              bfs.push(ni);
+            }
+          }
+          return seen.size === high.length;
+        };
+
+        // Prefer south-facing perimeter corners so the 48-deg north-up camera looks directly into the shelf.
+        const scored = [];
+        for (let i = 0; i < cells.length; i++) {
+          const c = cells[i];
+          let deg = 0;
+          let touchesElbow = false;
+          for (let d = 0; d < 4; d++) {
+            const nx = c.tx + DX[d];
+            const ny = c.ty + DZ[d];
+            if (inBounds(nx, ny) && cellCluster[ny * w + nx] === id) {
+              deg++;
+              // Skip stepping tiles sitting inside a concave elbow where a neighbor extends past an exposed side of c.
+              const pd1 = (d + 1) & 3;
+              const pd2 = (d + 3) & 3;
+              for (const pd of [pd1, pd2]) {
+                if (!isThin(c.tx + DX[pd], c.ty + DZ[pd]) && isThin(nx + DX[pd], ny + DZ[pd])) {
+                  touchesElbow = true;
+                }
+              }
+            }
+          }
+          if (deg < 2 || deg > 3 || touchesElbow) continue;
+          const southExposed = !isThin(c.tx, c.ty + 1) ? 1 : 0;
+          const eastOrWestExposed = (!isThin(c.tx + 1, c.ty) || !isThin(c.tx - 1, c.ty)) ? 1 : 0;
+          const xPref = flipX ? (x1 - 1 - c.tx) : (c.tx - x0);
+          const yPref = c.ty - y0;
+          const score = southExposed * 20 + eastOrWestExposed * 8 + yPref * 4 + xPref * 2 + (deg === 2 ? 3 : 0);
+          scored.push({ cell: c, score });
+        }
+        scored.sort((a, b) => (b.score - a.score) || (b.cell.ty - a.cell.ty) || (a.cell.tx - b.cell.tx));
+
+        const chosen = new Set();
+        const maxSteps = cells.length >= 10 ? 2 : 1;
+        for (let i = 0; i < scored.length && chosen.size < maxSteps; i++) {
+          const cand = scored[i].cell;
+          if (chosen.size === 1) {
+            // Second stepped tile must be 4-adjacent to the first to form a clean loading bay.
+            const first = stepCells[0];
+            if (Math.abs(cand.tx - first.tx) + Math.abs(cand.ty - first.ty) !== 1) continue;
+          }
+          chosen.add(cand.idx);
+          if (remainConnected(chosen)) {
+            cellTier[cand.idx] = 1;
+            stepCells.push(cand);
+          } else {
+            chosen.delete(cand.idx);
+          }
+        }
+      }
+
+      clusters.push({
+        id,
+        cells,
+        stepCells,
+        x0,
+        y0,
+        x1,
+        y1,
+        cw,
+        ch,
+        isRect,
+        hash,
+      });
+    }
+  }
+
+  return { clusters, cellTier, cellCluster };
+}
+
+/**
+ * Cluster-merged penetrable timber cargo assemblies for all TILE_THIN_COVER tiles.
+ *
+ * Replaces per-tile instanced 1x1 crates with 1 merged static BufferGeometry using
+ * the existing thinCoverMat (+0 draw calls, ~45-65% fewer triangles per map):
+ *   - Culls all buried interior walls & pallet skids between adjacent thin tiles;
+ *   - Continuous outer-perimeter 45-deg chamfered rim, recessed timber deck well,
+ *     and forklift pallet plinth matching exact THIN_COVER_GAP = 0.06 footprint;
+ *   - Alternating 3D diagonal cross-braces forming X/Warren trusses across multi-tile walls;
+ *   - Iron L-cleats at true outer convex corners only & continuous multi-tile steel straps
+ *     with ratchet cam-lock buckles, strictly <= height (THIN_H = 1.45 m);
+ *   - Recessed stepped loading shelves (-0.22 m) holding strapped supply half-crates
+ *     on >= 4-tile clusters (zero extra occlusion).
+ *
+ * Returns `{ geometry, stats }` (geometry is null when the map has zero thin-cover tiles).
+ */
+export function buildThinCoverGeometry(field, sunVis = null, height = THIN_H) {
+  const { w, h, tiles } = field;
+  const plan = findThinCoverClusters(field);
+  const { clusters, cellTier, cellCluster } = plan;
+  if (clusters.length === 0) {
+    return {
+      geometry: null,
+      stats: { clusters: 0, tiles: 0, steppedCells: 0, tris: 0, maxY: 0 },
+    };
+  }
+
+  const b = new GeoBuilder(1);
+  const GAP = THIN_COVER_GAP;
+  const yBase = 0.11;
+  const chamfer = 0.035;
+  const rimW = 0.095;
+  const recessD = 0.052;
+  const cleatLip = 0.014; // wood rim sits at height - cleatLip so steel corner cleats top out at exact height
+  const stepH = Math.max(0.65, height - THIN_STEP_DROP);
+  const up = [0, 1, 0];
+
+  const inBounds = (x, y) => x >= 0 && y >= 0 && x < w && y < h;
+  const isThin = (x, y) => inBounds(x, y) && tiles[y * w + x] === TILE_THIN_COVER;
+
+  // Base linear timber/steel palette (all channels strictly <= 0.72 linear after tint).
+  const woodBase = new THREE.Color(PALETTE.coverWood).lerp(new THREE.Color(0.2, 0.2, 0.2), 0.32);
+  const strapBase = new THREE.Color(0x3a3d44);
+  const strapTopBase = new THREE.Color(0x525864);
+  const buckleBase = new THREE.Color(0x747e8c);
+  const stripeBase = new THREE.Color(PALETTE.objective).lerp(woodBase, 0.25).multiplyScalar(0.76);
+  const supplyOlive = new THREE.Color(0x4b5346);
+  const supplyLid = new THREE.Color(0x636c5d);
+  const supplyBand = new THREE.Color(0xa69b78);
+  const sunCol = new THREE.Color(1, 1, 1);
+
+  const clampCol = (c) => {
+    if (c.r > 0.72) c.r = 0.72;
+    if (c.g > 0.72) c.g = 0.72;
+    if (c.b > 0.72) c.b = 0.72;
+    return c;
+  };
+  const tintOf = (src, mult, tint) => clampCol(src.clone().multiplyScalar(mult).multiply(tint));
+
+  const flatRect = (x0, z0, x1, z1, y, col) => {
+    if (x1 - x0 <= 1e-5 || z1 - z0 <= 1e-5) return;
+    b.quad([x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], col, col, col, col, up);
+  };
+
+  let totalTiles = 0;
+  let steppedCells = 0;
+
+  for (let ci = 0; ci < clusters.length; ci++) {
+    const cl = clusters[ci];
+    const alongX = cl.cw >= cl.ch;
+    const clTone = 0.96 + ((cl.hash % 9) * 0.01); // 0.96..1.04 subtle per-cluster warmth/tone variety
+
+    // Precompute per-cell tints & geometry bounds.
+    const cellTint = new Map();
+    for (let i = 0; i < cl.cells.length; i++) {
+      const c = cl.cells[i];
+      totalTiles++;
+      if (cellTier[c.idx] === 1) steppedCells++;
+      if (sunVis) {
+        shadowTintFor(sunVis(c.tx + 0.5, c.ty + 0.5, height), sunCol);
+      } else {
+        sunCol.setRGB(1, 1, 1);
+      }
+      const bayVar = 0.985 + ((((c.tx * 31 + c.ty * 17 + cl.hash) >>> 0) % 4) * 0.01);
+      cellTint.set(c.idx, sunCol.clone().multiplyScalar(clTone * bayVar));
+    }
+
+    // ---- 1. Per-cell exterior walls, pallet skids, step risers, top deck & outer cleats ----
+    for (let i = 0; i < cl.cells.length; i++) {
+      const { tx, ty, idx } = cl.cells[i];
+      const tier = cellTier[idx];
+      const tint = cellTint.get(idx);
+
+      const frameHi = tintOf(woodBase, 1.04, tint);
+      const frameMid = tintOf(woodBase, 0.92, tint);
+      const frameLo = tintOf(woodBase, 0.60, tint);
+      const panelWood = tintOf(woodBase, 0.80, tint);
+      const panelLo = tintOf(woodBase, 0.56, tint);
+      const revealDark = tintOf(woodBase, 0.36, tint);
+      const revealMid = tintOf(woodBase, 0.52, tint);
+      const braceHi = tintOf(woodBase, 1.02, tint);
+      const braceLo = tintOf(woodBase, 0.74, tint);
+      const braceEdgeHi = tintOf(woodBase, 1.12, tint);
+      const braceEdgeLo = tintOf(woodBase, 0.50, tint);
+      const palletTop = tintOf(woodBase, 0.46, tint);
+      const palletBot = tintOf(woodBase, 0.24, tint);
+      const undersideAo = tintOf(woodBase, 0.18, tint);
+      const rimTop = tintOf(woodBase, 1.06, tint);
+      const rimChamfer = tintOf(woodBase, 1.18, tint);
+      const recessWell = tintOf(woodBase, 0.68, tint);
+      const recessWall = tintOf(woodBase, 0.46, tint);
+      const seamDark = tintOf(woodBase, 0.34, tint);
+      const strap = tintOf(strapBase, 1.0, tint);
+      const strapLo = tintOf(strapBase, 0.66, tint);
+      const strapTop = tintOf(strapTopBase, 1.0, tint);
+      const buckleCol = tintOf(buckleBase, 1.0, tint);
+      const stripe = tintOf(stripeBase, 1.0, tint);
+
+      const nW = isThin(tx - 1, ty);
+      const nE = isThin(tx + 1, ty);
+      const nN = isThin(tx, ty - 1);
+      const nS = isThin(tx, ty + 1);
+
+      const x0 = tx + (nW ? 0 : GAP);
+      const x1 = tx + 1 - (nE ? 0 : GAP);
+      const z0 = ty + (nN ? 0 : GAP);
+      const z1 = ty + 1 - (nS ? 0 : GAP);
+
+      // High-deck rim sits at height - cleatLip so outer-corner cleats & straps top out at exact `height`.
+      const hRim = tier === 1 ? stepH : (height - cleatLip);
+      const yEdge = hRim - chamfer;
+      const yWell = hRim - (tier === 1 ? 0.036 : recessD);
+
+      // Underside pallet shadow deck (visible through forklift openings; inset on any empty diagonal so it never pokes out).
+      const hasEmpNW = nW && nN && !isThin(tx - 1, ty - 1);
+      const hasEmpNE = nE && nN && !isThin(tx + 1, ty - 1);
+      const hasEmpSW = nW && nS && !isThin(tx - 1, ty + 1);
+      const hasEmpSE = nE && nS && !isThin(tx + 1, ty + 1);
+      const ux0 = tx + (nW && !hasEmpNW && !hasEmpSW ? 0 : GAP);
+      const ux1 = tx + 1 - (nE && !hasEmpNE && !hasEmpSE ? 0 : GAP);
+      const uz0 = ty + (nN && !hasEmpNW && !hasEmpNE ? 0 : GAP);
+      const uz1 = ty + 1 - (nS && !hasEmpSW && !hasEmpSE ? 0 : GAP);
+      b.quad([ux0, yBase, uz1], [ux1, yBase, uz1], [ux1, yBase, uz0], [ux0, yBase, uz0],
+        undersideAo, undersideAo, undersideAo, undersideAo, [0, -1, 0]);
+
+      // Helper to emit one exposed exterior wall bay from (ax, az) -> (bx, bz) with outward normal (nx, nz).
+      const emitExteriorWall = (ax, az, bx, bz, nx, nz) => {
+        const span = Math.hypot(bx - ax, bz - az);
+        if (span <= 1e-4) return;
+        const ux = (bx - ax) / span;
+        const uz = (bz - az) / span;
+        const want = [nx, 0, nz];
+        const pt = (t, y, inset) => [ax + ux * t - nx * inset, y, az + uz * t - nz * inset];
+        const faceRect = (t0, y0f, t1, y1f, inset, c0, c1) => {
+          if (t1 - t0 <= 1e-5 || y1f - y0f <= 1e-5) return;
+          b.quad(pt(t0, y0f, inset), pt(t1, y0f, inset), pt(t1, y1f, inset), pt(t0, y1f, inset),
+            c0, c0, c1, c1, want);
+        };
+
+        // Check neighbor continuity at start (t=0) and end (t=span) along tangent +/-u.
+        const lTx = tx - Math.round(ux);
+        const lTy = ty - Math.round(uz);
+        const rTx = tx + Math.round(ux);
+        const rTy = ty + Math.round(uz);
+        const lSameWall = isThin(lTx, lTy) && !isThin(lTx + nx, lTy + nz);
+        const rSameWall = isThin(rTx, rTy) && !isThin(rTx + nx, rTy + nz);
+        const lOuterCorner = !isThin(lTx, lTy);
+        const rOuterCorner = !isThin(rTx, rTy);
+
+        // 1. Forklift pallet runners along exterior edge (outer ends + centered pier on wide bays).
+        const runW = 0.13;
+        const skidSpans = [];
+        if (lOuterCorner) skidSpans.push([0, Math.min(runW, span * 0.25)]);
+        if (rOuterCorner) skidSpans.push([Math.max(span - runW, span * 0.75), span]);
+        if (!lOuterCorner && !rOuterCorner) {
+          skidSpans.push([span * 0.5 - 0.08, span * 0.5 + 0.08]);
+        } else if (span > 0.76) {
+          skidSpans.push([span * 0.5 - 0.065, span * 0.5 + 0.065]);
+        }
+        for (let k = 0; k < skidSpans.length; k++) {
+          const [s0, s1] = skidSpans[k];
+          faceRect(s0, 0, s1, yBase, 0, palletBot, palletTop);
+          // Inner recessed pallet runner cheeks for dark forklift pocket depth (omit outer faces coplanar with perpendicular wall).
+          const depth = 0.12;
+          if (s0 > 1e-4) {
+            b.quad(pt(s0, 0, depth), pt(s0, 0, 0), pt(s0, yBase, 0), pt(s0, yBase, depth),
+              palletBot, palletBot, palletTop, palletTop, [-ux, 0, -uz]);
+          }
+          if (s1 < span - 1e-4) {
+            b.quad(pt(s1, 0, 0), pt(s1, 0, depth), pt(s1, yBase, depth), pt(s1, yBase, 0),
+              palletBot, palletBot, palletTop, palletTop, [ux, 0, uz]);
+          }
+        }
+
+        // 2. Outer vertical stiles / steel corner wrap straps / interior bay mullion seams.
+        const strapW = 0.032;
+        const lInset = lOuterCorner ? 0.085 : (lSameWall ? 0.048 : 0.064);
+        const rInset = rOuterCorner ? 0.085 : (rSameWall ? 0.048 : 0.064);
+        const tIn0 = lInset;
+        const tIn1 = span - rInset;
+
+        if (lOuterCorner) {
+          faceRect(0, yBase, strapW, yEdge, 0, strapLo, strap);
+          faceRect(strapW, yBase, tIn0, yEdge, 0, frameLo, frameHi);
+        } else if (lSameWall) {
+          faceRect(0, yBase, 0.008, yEdge, 0, seamDark, seamDark);
+          faceRect(0.008, yBase, tIn0, yEdge, 0, frameLo, frameHi);
+        } else {
+          faceRect(0, yBase, tIn0, yEdge, 0, frameLo, frameHi);
+        }
+
+        if (rOuterCorner) {
+          faceRect(tIn1, yBase, span - strapW, yEdge, 0, frameLo, frameHi);
+          faceRect(span - strapW, yBase, span, yEdge, 0, strapLo, strap);
+        } else if (rSameWall) {
+          faceRect(tIn1, yBase, span - 0.008, yEdge, 0, frameLo, frameHi);
+          faceRect(span - 0.008, yBase, span, yEdge, 0, seamDark, seamDark);
+        } else {
+          faceRect(tIn1, yBase, span, yEdge, 0, frameLo, frameHi);
+        }
+
+        // Top & bottom horizontal framing rails.
+        const railBot = 0.21;
+        const railTop = yEdge - 0.105;
+        faceRect(tIn0, yBase, tIn1, railBot, 0, frameLo, frameMid);
+        faceRect(tIn0, railTop, tIn1, yEdge, 0, frameMid, frameHi);
+
+        // 3. Recessed plywood panel (0.030 m inset) with shadow reveals & penetrable-amber band.
+        const rec = 0.030;
+        const braceIns = 0.010; // 0.020 m proud of recessed panel, strictly inside outer face
+        b.quad(pt(tIn0, railBot, rec), pt(tIn1, railBot, rec), pt(tIn1, railBot, 0), pt(tIn0, railBot, 0),
+          revealDark, revealDark, frameMid, frameMid, up);
+        b.quad(pt(tIn0, railTop, 0), pt(tIn1, railTop, 0), pt(tIn1, railTop, rec), pt(tIn0, railTop, rec),
+          revealDark, revealDark, revealDark, revealDark, [0, -1, 0]);
+        b.quad(pt(tIn0, railBot, 0), pt(tIn0, railBot, rec), pt(tIn0, railTop, rec), pt(tIn0, railTop, 0),
+          revealDark, revealDark, revealMid, revealMid, [ux, 0, uz]);
+        b.quad(pt(tIn1, railBot, rec), pt(tIn1, railBot, 0), pt(tIn1, railTop, 0), pt(tIn1, railTop, rec),
+          revealDark, revealDark, revealMid, revealMid, [-ux, 0, -uz]);
+
+        const y1s = Math.max(railBot + 0.02, Math.min(railTop - 0.08, hRim * 0.67));
+        const y2s = Math.min(railTop - 0.02, y1s + 0.13);
+        faceRect(tIn0, railBot, tIn1, y1s, rec, panelLo, panelWood);
+        faceRect(tIn0, y1s, tIn1, y2s, rec, stripe, stripe);
+        faceRect(tIn0, y2s, tIn1, railTop, rec, panelWood, panelWood);
+
+        // 4. Alternating 3D diagonal cross-brace (forms X / Warren truss rhythm across multi-tile walls).
+        const hIn = railTop - railBot;
+        const wIn = tIn1 - tIn0;
+        if (wIn > 0.30 && hIn > 0.30) {
+          const sinT = hIn / Math.hypot(wIn, hIn);
+          const du = Math.min(0.13, 0.082 / sinT);
+          const flipDiag = ((tx + ty + cl.id) & 1) !== 0;
+          const b0 = flipDiag ? (tIn1 - du) : tIn0;
+          const b1 = flipDiag ? tIn1 : (tIn0 + du);
+          const top0 = flipDiag ? tIn0 : (tIn1 - du);
+          const top1 = flipDiag ? (tIn0 + du) : tIn1;
+          b.quad(pt(b0, railBot, braceIns), pt(b1, railBot, braceIns), pt(top1, railTop, braceIns), pt(top0, railTop, braceIns),
+            braceLo, braceLo, braceHi, braceHi, want);
+          b.quad(pt(b0, railBot, rec), pt(b0, railBot, braceIns), pt(top0, railTop, braceIns), pt(top0, railTop, rec),
+            braceEdgeHi, braceEdgeHi, braceEdgeHi, braceEdgeHi, [-ux * hIn, top0 - b0, -uz * hIn]);
+          b.quad(pt(b1, railBot, braceIns), pt(b1, railBot, rec), pt(top1, railTop, rec), pt(top1, railTop, braceIns),
+            braceEdgeLo, braceEdgeLo, braceEdgeLo, braceEdgeLo, [ux * hIn, -(top1 - b1), uz * hIn]);
+        }
+      };
+
+      // Helper for internal vertical step riser wall where a full-height cell overlooks a stepped shelf.
+      const emitStepRiser = (ax, az, bx, bz, nx, nz) => {
+        const span = Math.hypot(bx - ax, bz - az);
+        if (span <= 1e-4) return;
+        const ux = (bx - ax) / span;
+        const uz = (bz - az) / span;
+        const want = [nx, 0, nz];
+        const pt = (t, y) => [ax + ux * t, y, az + uz * t];
+        const yBot = stepH - 0.04;
+        const yTrim0 = yEdge - 0.055;
+        b.quad(pt(0, yBot), pt(span, yBot), pt(span, yTrim0), pt(0, yTrim0),
+          revealDark, revealDark, frameMid, frameMid, want);
+        b.quad(pt(0, yTrim0), pt(span, yTrim0), pt(span, yEdge), pt(0, yEdge),
+          strapLo, strapLo, strap, strap, want);
+      };
+
+      // Emit exposed outer walls (or internal step risers if tier 0 borders tier 1).
+      if (!nS) emitExteriorWall(x0, z1, x1, z1, 0, 1);
+      else if (tier === 0 && cellTier[(ty + 1) * w + tx] === 1) emitStepRiser(x0, z1, x1, z1, 0, 1);
+
+      if (!nN) emitExteriorWall(x1, z0, x0, z0, 0, -1);
+      else if (tier === 0 && cellTier[(ty - 1) * w + tx] === 1) emitStepRiser(x1, z0, x0, z0, 0, -1);
+
+      if (!nE) emitExteriorWall(x1, z1, x1, z0, 1, 0);
+      else if (tier === 0 && cellTier[ty * w + (tx + 1)] === 1) emitStepRiser(x1, z1, x1, z0, 1, 0);
+
+      if (!nW) emitExteriorWall(x0, z0, x0, z1, -1, 0);
+      else if (tier === 0 && cellTier[ty * w + (tx - 1)] === 1) emitStepRiser(x0, z0, x0, z1, -1, 0);
+
+      // ---- 2. Unified watertight top chamfer, perimeter rim & recessed timber well ----
+      const sameDeck = (nx, ny) => {
+        if (!isThin(nx, ny)) return false;
+        const nt = cellTier[ny * w + nx];
+        return tier === 0 ? nt === 0 : true; // stepped shelf runs flush against adjacent high riser wall
+      };
+      const bW = !sameDeck(tx - 1, ty);
+      const bE = !sameDeck(tx + 1, ty);
+      const bN = !sameDeck(tx, ty - 1);
+      const bS = !sameDeck(tx, ty + 1);
+
+      const cx0 = x0 + (bW ? chamfer : 0);
+      const cx1 = x1 - (bE ? chamfer : 0);
+      const cz0 = z0 + (bN ? chamfer : 0);
+      const cz1 = z1 - (bS ? chamfer : 0);
+
+      const rx0 = x0 + (bW ? rimW : 0);
+      const rx1 = x1 - (bE ? rimW : 0);
+      const rz0 = z0 + (bN ? rimW : 0);
+      const rz1 = z1 - (bS ? rimW : 0);
+
+      // 45-deg beveled outer chamfer strips (emitted ONLY along rim boundaries).
+      if (bS) {
+        b.quad([x0, yEdge, z1], [x1, yEdge, z1], [cx1, hRim, cz1], [cx0, hRim, cz1],
+          rimChamfer, rimChamfer, rimChamfer, rimChamfer, [0, 1, 1]);
+      }
+      if (bN) {
+        b.quad([x1, yEdge, z0], [x0, yEdge, z0], [cx0, hRim, cz0], [cx1, hRim, cz0],
+          rimChamfer, rimChamfer, rimChamfer, rimChamfer, [0, 1, -1]);
+      }
+      if (bE) {
+        b.quad([x1, yEdge, z1], [x1, yEdge, z0], [cx1, hRim, cz0], [cx1, hRim, cz1],
+          rimChamfer, rimChamfer, rimChamfer, rimChamfer, [1, 1, 0]);
+      }
+      if (bW) {
+        b.quad([x0, yEdge, z0], [x0, yEdge, z1], [cx0, hRim, cz1], [cx0, hRim, cz0],
+          rimChamfer, rimChamfer, rimChamfer, rimChamfer, [-1, 1, 0]);
+      }
+
+      // Perimeter top rim frame strips (y = hRim).
+      if (bN) flatRect(cx0, cz0, cx1, rz0, hRim, rimTop);
+      if (bS) flatRect(cx0, rz1, cx1, cz1, hRim, rimTop);
+      if (bW) flatRect(cx0, rz0, rx0, rz1, hRim, rimTop);
+      if (bE) flatRect(rx1, rz0, cx1, rz1, hRim, rimTop);
+
+      // Inner recessed well drop walls along rim boundaries.
+      if (bN) {
+        b.quad([rx0, yWell, rz0], [rx1, yWell, rz0], [rx1, hRim, rz0], [rx0, hRim, rz0],
+          recessWall, recessWall, recessWall, recessWall, [0, 0, 1]);
+      }
+      if (bS) {
+        b.quad([rx1, yWell, rz1], [rx0, yWell, rz1], [rx0, hRim, rz1], [rx1, hRim, rz1],
+          recessWall, recessWall, recessWall, recessWall, [0, 0, -1]);
+      }
+      if (bW) {
+        b.quad([rx0, yWell, rz1], [rx0, yWell, rz0], [rx0, hRim, rz0], [rx0, hRim, rz1],
+          recessWall, recessWall, recessWall, recessWall, [1, 0, 0]);
+      }
+      if (bE) {
+        b.quad([rx1, yWell, rz0], [rx1, yWell, rz1], [rx1, hRim, rz1], [rx1, hRim, rz0],
+          recessWall, recessWall, recessWall, recessWall, [-1, 0, 0]);
+      }
+
+      // Detect inner concave corners (empty-diagonal L/T corners on any tier, plus stepped-bay corners on tier 0).
+      const concNW = !bW && !bN && !sameDeck(tx - 1, ty - 1);
+      const concNE = !bE && !bN && !sameDeck(tx + 1, ty - 1);
+      const concSW = !bW && !bS && !sameDeck(tx - 1, ty + 1);
+      const concSE = !bE && !bS && !sameDeck(tx + 1, ty + 1);
+      const gNW = concNW ? (isThin(tx - 1, ty - 1) ? 0 : GAP) : 0;
+      const gNE = concNE ? (isThin(tx + 1, ty - 1) ? 0 : GAP) : 0;
+      const gSW = concSW ? (isThin(tx - 1, ty + 1) ? 0 : GAP) : 0;
+      const gSE = concSE ? (isThin(tx + 1, ty + 1) ? 0 : GAP) : 0;
+
+      // Subdivide [rx0, rx1] x [rz0, rz1] aligned to neighbors' exact rim lines (GAP + rimW for empty diagonals, rimW for stepped).
+      const xCuts = [rx0];
+      if (concNW || concSW) xCuts.push(x0 + Math.max(gNW, gSW) + rimW);
+      if (concNE || concSE) xCuts.push(x1 - Math.max(gNE, gSE) - rimW);
+      xCuts.push(rx1);
+      const zCuts = [rz0];
+      if (concNW || concNE) zCuts.push(z0 + Math.max(gNW, gNE) + rimW);
+      if (concSW || concSE) zCuts.push(z1 - Math.max(gSW, gSE) - rimW);
+      zCuts.push(rz1);
+
+      // Emit concave-corner return walls, mitered 45-deg chamfers, aligned L-rim caps & drop walls.
+      const emitConcaveCorner = (sx, sz, g, px0, pz0, px1, pz1) => {
+        const xEdge = sx > 0 ? px1 : px0;
+        const zEdge = sz > 0 ? pz1 : pz0;
+        const xWall = xEdge - sx * g;
+        const zWall = zEdge - sz * g;
+        const xCh = xWall - sx * chamfer;
+        const zCh = zWall - sz * chamfer;
+        const xRim = xWall - sx * rimW;
+        const zRim = zWall - sz * rimW;
+
+        // 1. When diagonal is empty (g = GAP), close the two 0.06 m vertical wall & pallet returns meeting at (xWall, zWall).
+        if (g > 1e-5) {
+          b.quad([xWall, yBase, zWall], [xWall, yBase, zEdge], [xWall, yEdge, zEdge], [xWall, yEdge, zWall],
+            frameLo, frameLo, frameHi, frameHi, [sx, 0, 0]);
+          b.quad([xWall, 0, zWall], [xWall, 0, zEdge], [xWall, yBase, zEdge], [xWall, yBase, zWall],
+            palletBot, palletBot, palletTop, palletTop, [sx, 0, 0]);
+          b.quad([xWall, yBase, zWall], [xEdge, yBase, zWall], [xEdge, yEdge, zWall], [xWall, yEdge, zWall],
+            frameLo, frameLo, frameHi, frameHi, [0, 0, sz]);
+          b.quad([xWall, 0, zWall], [xEdge, 0, zWall], [xEdge, yBase, zWall], [xWall, yBase, zWall],
+            palletBot, palletBot, palletTop, palletTop, [0, 0, sz]);
+          // Mitered 45-deg chamfer returns meeting neighbors cleanly at xEdge and zEdge.
+          b.quad([xWall, yEdge, zWall], [xEdge, yEdge, zWall], [xEdge, hRim, zCh], [xCh, hRim, zCh],
+            rimChamfer, rimChamfer, rimChamfer, rimChamfer, [0, 1, sz]);
+          b.quad([xWall, yEdge, zWall], [xWall, yEdge, zEdge], [xCh, hRim, zEdge], [xCh, hRim, zCh],
+            rimChamfer, rimChamfer, rimChamfer, rimChamfer, [sx, 1, 0]);
+        } else {
+          // Stepped-bay concave corner (g === 0): two mitered triangles close the 45-deg chamfer ends cleanly.
+          b.tri([xEdge, yEdge, zEdge], [xEdge, hRim, zCh], [xCh, hRim, zCh],
+            rimChamfer, rimChamfer, rimChamfer, [0, 1, sz]);
+          b.tri([xEdge, yEdge, zEdge], [xCh, hRim, zEdge], [xCh, hRim, zCh],
+            rimChamfer, rimChamfer, rimChamfer, [sx, 1, 0]);
+        }
+
+        // 2. Flat L-shaped concave rim cap at y = hRim meeting neighbors' rims flush.
+        flatRect(Math.min(xRim, xCh), Math.min(zRim, zEdge), Math.max(xRim, xCh), Math.max(zRim, zEdge), hRim, rimTop);
+        flatRect(Math.min(xCh, xEdge), Math.min(zRim, zCh), Math.max(xCh, xEdge), Math.max(zRim, zCh), hRim, rimTop);
+
+        // 3. Inner recessed well drop walls facing the well.
+        b.quad([xRim, yWell, zRim], [xRim, yWell, zEdge], [xRim, hRim, zEdge], [xRim, hRim, zRim],
+          recessWall, recessWall, recessWall, recessWall, [-sx, 0, 0]);
+        b.quad([xRim, yWell, zRim], [xEdge, yWell, zRim], [xEdge, hRim, zRim], [xRim, hRim, zRim],
+          recessWall, recessWall, recessWall, recessWall, [0, 0, -sz]);
+
+        // 4. Fill any extra well sliver if an opposite corner on the same side had a larger g (e.g. GAP vs 0).
+        const xFar = sx > 0 ? px0 : px1;
+        const zFar = sz > 0 ? pz0 : pz1;
+        if (Math.abs(xRim - xFar) > 1e-5) {
+          emitWellPatch(Math.min(xFar, xRim), pz0, Math.max(xFar, xRim), pz1);
+        }
+        if (Math.abs(zRim - zFar) > 1e-5) {
+          emitWellPatch(Math.min(xRim, xEdge), Math.min(zFar, zRim), Math.max(xRim, xEdge), Math.max(zFar, zRim));
+        }
+      };
+
+      // Emit concave-corner rim squares + drop walls, and recessed well floor patches with plank seams.
+      const southAmberRow = tier === 0 && alongX && bS;
+      const eastAmberCol = tier === 0 && !alongX && bE;
+      const emitWellPatch = (px0, pz0, px1, pz1) => {
+        if (px1 - px0 <= 1e-5 || pz1 - pz0 <= 1e-5) return;
+        if (tier === 1) {
+          flatRect(px0, pz0, px1, pz1, yWell, revealDark);
+          return;
+        }
+        // Orient dark plank seams along the cluster's long axis (2 crisp seams per tile).
+        if (alongX) {
+          const bands = [
+            [ty + 0.34, ty + 0.354, seamDark],
+            [ty + 0.65, ty + 0.664, seamDark],
+          ];
+          if (southAmberRow) bands.push([z1 - rimW - 0.11, z1 - rimW - 0.025, stripe]);
+          bands.sort((a, c) => a[0] - c[0]);
+          let cur = pz0;
+          for (let k = 0; k < bands.length; k++) {
+            const [s0, s1, col] = bands[k];
+            const a0 = Math.max(cur, s0);
+            const a1 = Math.min(pz1, s1);
+            if (a0 > cur) flatRect(px0, cur, px1, Math.min(pz1, a0), yWell, recessWell);
+            if (a1 > a0) flatRect(px0, a0, px1, a1, yWell, col);
+            if (a1 > cur) cur = a1;
+          }
+          if (cur < pz1) flatRect(px0, cur, px1, pz1, yWell, recessWell);
+        } else {
+          const bands = [
+            [tx + 0.34, tx + 0.354, seamDark],
+            [tx + 0.65, tx + 0.664, seamDark],
+          ];
+          if (eastAmberCol) bands.push([x1 - rimW - 0.11, x1 - rimW - 0.025, stripe]);
+          bands.sort((a, c) => a[0] - c[0]);
+          let cur = px0;
+          for (let k = 0; k < bands.length; k++) {
+            const [s0, s1, col] = bands[k];
+            const a0 = Math.max(cur, s0);
+            const a1 = Math.min(px1, s1);
+            if (a0 > cur) flatRect(cur, pz0, Math.min(px1, a0), pz1, yWell, recessWell);
+            if (a1 > a0) flatRect(a0, pz0, a1, pz1, yWell, col);
+            if (a1 > cur) cur = a1;
+          }
+          if (cur < px1) flatRect(cur, pz0, px1, pz1, yWell, recessWell);
+        }
+      };
+
+      for (let ix = 0; ix < xCuts.length - 1; ix++) {
+        const px0 = xCuts[ix];
+        const px1 = xCuts[ix + 1];
+        if (px1 - px0 <= 1e-5) continue;
+        for (let iz = 0; iz < zCuts.length - 1; iz++) {
+          const pz0 = zCuts[iz];
+          const pz1 = zCuts[iz + 1];
+          if (pz1 - pz0 <= 1e-5) continue;
+          const isNW = concNW && ix === 0 && iz === 0;
+          const isNE = concNE && ix === xCuts.length - 2 && iz === 0;
+          const isSW = concSW && ix === 0 && iz === zCuts.length - 2;
+          const isSE = concSE && ix === xCuts.length - 2 && iz === zCuts.length - 2;
+          if (isNW) emitConcaveCorner(-1, -1, gNW, px0, pz0, px1, pz1);
+          else if (isNE) emitConcaveCorner(1, -1, gNE, px0, pz0, px1, pz1);
+          else if (isSW) emitConcaveCorner(-1, 1, gSW, px0, pz0, px1, pz1);
+          else if (isSE) emitConcaveCorner(1, 1, gSE, px0, pz0, px1, pz1);
+          else emitWellPatch(px0, pz0, px1, pz1);
+        }
+      }
+
+      // ---- 3. Outer convex corner iron L-cleats (tier 0 only; top exact y = height <= THIN_H) ----
+      if (tier === 0) {
+        const yCl0 = hRim;
+        const yCl1 = height; // exact THIN_H ceiling
+        const cleatLo = strapLo;
+        const emitCornerCleat = (sx, sz) => {
+          const xOut = sx < 0 ? (cx0 + 0.004) : (cx1 - 0.004);
+          const xIn = sx < 0 ? (rx0 - 0.004) : (rx1 + 0.004);
+          const xArm = sx < 0 ? (xOut + 0.14) : (xOut - 0.14);
+          const zOut = sz < 0 ? (cz0 + 0.004) : (cz1 - 0.004);
+          const zIn = sz < 0 ? (rz0 - 0.004) : (rz1 + 0.004);
+          const zArm = sz < 0 ? (zOut + 0.14) : (zOut - 0.14);
+          const xa0 = Math.min(xOut, xArm), xa1 = Math.max(xOut, xArm);
+          const xb0 = Math.min(xOut, xIn), xb1 = Math.max(xOut, xIn);
+          const za0 = Math.min(zOut, zIn), za1 = Math.max(zOut, zIn);
+          const zb0 = Math.min(zIn, zArm), zb1 = Math.max(zIn, zArm);
+          b.box(xa0, yCl0, za0, xa1, yCl1, za1, strapTop, strap, 0.75);
+          b.box(xb0, yCl0, zb0, xb1, yCl1, zb1, strapTop, cleatLo, 0.75);
+        };
+        if (bW && bN) emitCornerCleat(-1, -1);
+        if (bE && bN) emitCornerCleat(1, -1);
+        if (bW && bS) emitCornerCleat(-1, 1);
+        if (bE && bS) emitCornerCleat(1, 1);
+      }
+
+      // ---- 4. Stepped loading shelf slatted deck & strapped military supply half-crate (tier 1) ----
+      if (tier === 1) {
+        const sx0 = rx0 + 0.04;
+        const sx1 = rx1 - 0.04;
+        const sz0 = rz0 + 0.04;
+        const sz1 = rz1 - 0.04;
+        // 3 slatted pallet deck planks sitting in the recessed shelf.
+        const ySlat1 = yWell + 0.016;
+        for (let k = 0; k < 3; k++) {
+          const frac = (k + 0.5) / 3;
+          const pz = sz0 + (sz1 - sz0) * frac;
+          b.box(sx0, yWell, pz - 0.085, sx1, ySlat1, pz + 0.085, panelWood, revealMid, 0.65);
+        }
+        // Compact strapped olive-drab supply half-crate nestled on the slatted shelf (y <= THIN_H - 0.06).
+        const mcx = (sx0 + sx1) * 0.5 + ((cl.hash & 2) ? 0.03 : -0.03);
+        const mcz = (sz0 + sz1) * 0.5 + ((cl.hash & 4) ? 0.02 : -0.02);
+        const hwX = Math.min(0.27, (sx1 - sx0) * 0.37);
+        const hwZ = Math.min(0.22, (sz1 - sz0) * 0.35);
+        const yCase0 = ySlat1;
+        const yCase1 = Math.min(height - 0.06, yCase0 + 0.175);
+        const cBody = tintOf(supplyOlive, 1.0, tint);
+        const cLid = tintOf(supplyLid, 1.0, tint);
+        const cBand = tintOf(supplyBand, 1.0, tint);
+        b.box(mcx - hwX, yCase0, mcz - hwZ, mcx + hwX, yCase1 - 0.025, mcz + hwZ, cBody, cBody, 0.55);
+        b.box(mcx - hwX - 0.01, yCase1 - 0.025, mcz - hwZ - 0.01, mcx + hwX + 0.01, yCase1, mcz + hwZ + 0.01, cLid, cBody, 0.72);
+        // Twin steel lashing straps & brushed-steel latch clasps across the half-crate.
+        for (const sgn of [-1, 1]) {
+          const px = mcx + sgn * hwX * 0.48;
+          b.box(px - 0.022, yCase0, mcz - hwZ - 0.014, px + 0.022, yCase1 + 0.008, mcz + hwZ + 0.014, strapTop, strap, 0.72);
+          b.box(px - 0.026, yCase1 + 0.004, mcz - 0.032, px + 0.026, yCase1 + 0.014, mcz + 0.032, buckleCol, strapTop, 0.8);
+        }
+        // Restrained sand/amber cargo stencil strip on the lid.
+        b.box(mcx - hwX * 0.32, yCase1, mcz - 0.032, mcx + hwX * 0.32, yCase1 + 0.005, mcz + 0.032, cBand, cBand, 0.85);
+      }
+    }
+
+    // ---- 5. Continuous multi-tile steel lashing straps & ratchet cam-lock buckles on tier-0 deck ----
+    // Run straps perpendicular to the cluster's long axis across each continuous high-deck strip.
+    const hRim0 = height - cleatLip;
+    const yWell0 = hRim0 - recessD;
+    const yStrapTop = height - 0.004;
+    const yBuckleTop = height - 0.001;
+    const strapHalfW = 0.028;
+
+    const emitStrapSpanX = (zPos, txa, txb, tint) => {
+      const tyRow = Math.floor(zPos);
+      const gapL = isThin(txa - 1, tyRow) ? 0 : GAP;
+      const gapR = isThin(txb + 1, tyRow) ? 0 : GAP;
+      const bL = !(isThin(txa - 1, tyRow) && cellTier[tyRow * w + txa - 1] === 0);
+      const bR = !(isThin(txb + 1, tyRow) && cellTier[tyRow * w + txb + 1] === 0);
+      const xStart = txa + gapL + (bL ? chamfer : 0);
+      const xEnd = txb + 1 - gapR - (bR ? chamfer : 0);
+      const xWell0 = txa + gapL + (bL ? rimW : 0);
+      const xWell1 = txb + 1 - gapR - (bR ? rimW : 0);
+      if (xWell1 - xWell0 < 0.25) return;
+      const st = tintOf(strapBase, 1.0, tint);
+      const stTop = tintOf(strapTopBase, 1.0, tint);
+      const bk = tintOf(buckleBase, 1.0, tint);
+      // Well run + vertical inner drop-wall wraps + top rim wraps.
+      b.box(xWell0, yWell0, zPos - strapHalfW, xWell1, yWell0 + 0.022, zPos + strapHalfW, stTop, st, 0.72);
+      if (xWell0 > xStart + 0.005) {
+        b.box(xStart, hRim0, zPos - strapHalfW, xWell0, yStrapTop, zPos + strapHalfW, stTop, st, 0.78);
+        b.box(xWell0, yWell0 + 0.022, zPos - strapHalfW, xWell0 + 0.014, hRim0, zPos + strapHalfW, stTop, st, 0.68);
+      }
+      if (xEnd > xWell1 + 0.005) {
+        b.box(xWell1, hRim0, zPos - strapHalfW, xEnd, yStrapTop, zPos + strapHalfW, stTop, st, 0.78);
+        b.box(xWell1 - 0.014, yWell0 + 0.022, zPos - strapHalfW, xWell1, hRim0, zPos + strapHalfW, stTop, st, 0.68);
+      }
+      const midX = (xWell0 + xWell1) * 0.5;
+      const yBk1 = Math.min(yBuckleTop, yWell0 + 0.042);
+      b.box(midX - 0.055, yWell0 + 0.018, zPos - 0.044, midX + 0.055, yBk1, zPos + 0.044, bk, stTop, 0.75);
+    };
+
+    const emitStrapSpanZ = (xPos, tya, tyb, tint) => {
+      const txCol = Math.floor(xPos);
+      const gapN = isThin(txCol, tya - 1) ? 0 : GAP;
+      const gapS = isThin(txCol, tyb + 1) ? 0 : GAP;
+      const bN = !(isThin(txCol, tya - 1) && cellTier[(tya - 1) * w + txCol] === 0);
+      const bS = !(isThin(txCol, tyb + 1) && cellTier[(tyb + 1) * w + txCol] === 0);
+      const zStart = tya + gapN + (bN ? chamfer : 0);
+      const zEnd = tyb + 1 - gapS - (bS ? chamfer : 0);
+      const zWell0 = tya + gapN + (bN ? rimW : 0);
+      const zWell1 = tyb + 1 - gapS - (bS ? rimW : 0);
+      if (zWell1 - zWell0 < 0.25) return;
+      const st = tintOf(strapBase, 1.0, tint);
+      const stTop = tintOf(strapTopBase, 1.0, tint);
+      const bk = tintOf(buckleBase, 1.0, tint);
+      b.box(xPos - strapHalfW, yWell0, zWell0, xPos + strapHalfW, yWell0 + 0.022, zWell1, stTop, st, 0.72);
+      if (zWell0 > zStart + 0.005) {
+        b.box(xPos - strapHalfW, hRim0, zStart, xPos + strapHalfW, yStrapTop, zWell0, stTop, st, 0.78);
+        b.box(xPos - strapHalfW, yWell0 + 0.022, zWell0, xPos + strapHalfW, hRim0, zWell0 + 0.014, stTop, st, 0.68);
+      }
+      if (zEnd > zWell1 + 0.005) {
+        b.box(xPos - strapHalfW, hRim0, zWell1, xPos + strapHalfW, yStrapTop, zEnd, stTop, st, 0.78);
+        b.box(xPos - strapHalfW, yWell0 + 0.022, zWell1 - 0.014, xPos + strapHalfW, hRim0, zWell1, stTop, st, 0.68);
+      }
+      const midZ = (zWell0 + zWell1) * 0.5;
+      const yBk1 = Math.min(yBuckleTop, yWell0 + 0.042);
+      b.box(xPos - 0.044, yWell0 + 0.018, midZ - 0.055, xPos + 0.044, yBk1, midZ + 0.055, bk, stTop, 0.75);
+    };
+
+    const pickStrapCoords = (a0, a1) => {
+      // Place every strap strictly at a cell center (k + 0.5) so straps & buckles (±0.044 m)
+      // never straddle an integer tile boundary or cantilever over a stepped shelf / notch.
+      const span = a1 - a0;
+      if (span <= 1) return [a0 + 0.5];
+      if (span === 2) return [a0 + 0.5, a0 + 1.5];
+      if (span === 3) return [a0 + 0.5, a1 - 0.5];
+      return [a0 + 0.5, a0 + (span >> 1) + 0.5, a1 - 0.5];
+    };
+
+    if (alongX) {
+      const xs = pickStrapCoords(cl.x0, cl.x1);
+      for (let si = 0; si < xs.length; si++) {
+        const xPos = xs[si];
+        const txCol = Math.min(cl.x1 - 1, Math.max(cl.x0, Math.floor(xPos)));
+        // Find contiguous tier-0 Y runs in this column belonging to this cluster.
+        let ty = cl.y0;
+        while (ty < cl.y1) {
+          if (cellCluster[ty * w + txCol] === cl.id && cellTier[ty * w + txCol] === 0) {
+            const tya = ty;
+            while (ty + 1 < cl.y1 && cellCluster[(ty + 1) * w + txCol] === cl.id && cellTier[(ty + 1) * w + txCol] === 0) {
+              ty++;
+            }
+            const repIdx = Math.floor((tya + ty) * 0.5) * w + txCol;
+            emitStrapSpanZ(xPos, tya, ty, cellTint.get(repIdx));
+          }
+          ty++;
+        }
+      }
+    } else {
+      const zs = pickStrapCoords(cl.y0, cl.y1);
+      for (let si = 0; si < zs.length; si++) {
+        const zPos = zs[si];
+        const tyRow = Math.min(cl.y1 - 1, Math.max(cl.y0, Math.floor(zPos)));
+        let tx = cl.x0;
+        while (tx < cl.x1) {
+          if (cellCluster[tyRow * w + tx] === cl.id && cellTier[tyRow * w + tx] === 0) {
+            const txa = tx;
+            while (tx + 1 < cl.x1 && cellCluster[tyRow * w + tx + 1] === cl.id && cellTier[tyRow * w + tx + 1] === 0) {
+              tx++;
+            }
+            const repIdx = tyRow * w + Math.floor((txa + tx) * 0.5);
+            emitStrapSpanX(zPos, txa, tx, cellTint.get(repIdx));
+          }
+          tx++;
+        }
+      }
+    }
+  }
+
+  const geometry = b.build();
+  const posArr = geometry.attributes.position.array;
+  let maxY = 0;
+  for (let i = 1; i < posArr.length; i += 3) {
+    if (posArr[i] > maxY) maxY = posArr[i];
+  }
+  return {
+    geometry,
+    stats: {
+      clusters: clusters.length,
+      tiles: totalTiles,
+      steppedCells,
+      tris: geometry.attributes.position.count / 3,
+      maxY,
+    },
+  };
+}
+
+/**
  * Jersey barrier, exactly one tile long (so runs connect cleanly along x), built via
  * GeoBuilder (<= 180 tris, 0 extra draw calls):
  *   - Twin bottom forklift/drainage scupper notches with dark AO recesses;
@@ -2522,4 +3376,812 @@ export function createCrateStackGeometry(height) {
   }
 
   return b.build();
+}
+
+/**
+ * Deterministic topology planner for TILE_LOW_COVER tiles.
+ *
+ * Partitions every low-cover tile into:
+ *   - `isolated`: 0 cardinal low-cover neighbours (tactical hard-case crate stacks);
+ *   - `junctions`: tiles with low-cover neighbours on BOTH X and Z axes (L/T/X/2x2 piers);
+ *   - `runs`: maximal 1D straight Jersey barricade spans (length >= 1 connecting into a
+ *     junction, or length >= 2 standalone), with deterministic interior `sandbagBays`
+ *     assigned on straight runs of >= 3 tiles.
+ */
+export function findLowCoverClusters(field) {
+  const { w, h, tiles } = field;
+  const n = w * h;
+  const tileKind = new Uint8Array(n); // 0=none, 1=isolated, 2=run, 3=junction
+  const runs = [];
+  const junctions = [];
+  const isolated = [];
+  if (!tiles || w <= 0 || h <= 0) return { runs, junctions, isolated, tileKind };
+
+  const inBounds = (x, y) => x >= 0 && y >= 0 && x < w && y < h;
+  const isLow = (x, y) => inBounds(x, y) && tiles[y * w + x] === TILE_LOW_COVER;
+  const axisOf = new Int8Array(n).fill(-1); // 0=X-run, 1=Z-run
+
+  // Pass 1: classify every TILE_LOW_COVER tile.
+  for (let ty = 0; ty < h; ty++) {
+    for (let tx = 0; tx < w; tx++) {
+      const idx = ty * w + tx;
+      if (tiles[idx] !== TILE_LOW_COVER) continue;
+      const l = isLow(tx - 1, ty);
+      const r = isLow(tx + 1, ty);
+      const u = isLow(tx, ty - 1);
+      const d = isLow(tx, ty + 1);
+      const hasX = l || r;
+      const hasZ = u || d;
+      const hash = ((Math.imul(tx, 73856093) ^ Math.imul(ty, 19349663) ^ 0x9e3779b9) >>> 0);
+      if (!hasX && !hasZ) {
+        tileKind[idx] = 1;
+        isolated.push({ tx, ty, idx, hash });
+      } else if (hasX && hasZ) {
+        tileKind[idx] = 3;
+        junctions.push({ tx, ty, idx, n: u, e: r, s: d, w: l, hash });
+      } else {
+        tileKind[idx] = 2;
+        axisOf[idx] = hasZ ? 1 : 0;
+      }
+    }
+  }
+
+  // Pass 2: group straight run cells into maximal 1D runs in deterministic row-major order.
+  const visited = new Uint8Array(n);
+  for (let ty = 0; ty < h; ty++) {
+    for (let tx = 0; tx < w; tx++) {
+      const startIdx = ty * w + tx;
+      if (tileKind[startIdx] !== 2 || visited[startIdx]) continue;
+      const alongZ = axisOf[startIdx] === 1;
+      const dx = alongZ ? 0 : 1;
+      const dy = alongZ ? 1 : 0;
+      let sx = tx, sy = ty;
+      while (inBounds(sx - dx, sy - dy)) {
+        const pi = (sy - dy) * w + (sx - dx);
+        if (tileKind[pi] !== 2 || axisOf[pi] !== axisOf[startIdx]) break;
+        sx -= dx;
+        sy -= dy;
+      }
+      const cells = [];
+      let cx = sx, cy = sy;
+      while (inBounds(cx, cy)) {
+        const ci = cy * w + cx;
+        if (tileKind[ci] !== 2 || axisOf[ci] !== axisOf[startIdx]) break;
+        visited[ci] = 1;
+        cells.push({ tx: cx, ty: cy, idx: ci });
+        cx += dx;
+        cy += dy;
+      }
+      const first = cells[0];
+      const last = cells[cells.length - 1];
+      const bx = first.tx - dx, by = first.ty - dy;
+      const ax = last.tx + dx, ay = last.ty + dy;
+      const startJunction = inBounds(bx, by) && tileKind[by * w + bx] === 3;
+      const endJunction = inBounds(ax, ay) && tileKind[ay * w + ax] === 3;
+      const startFree = !startJunction;
+      const endFree = !endJunction;
+      const len = cells.length;
+      const hash = ((Math.imul(first.tx, 73856093) ^ Math.imul(first.ty, 19349663) ^ Math.imul(len, 83492791)) >>> 0);
+
+      // Assign deterministic interior tactical sandbag bolster bays on runs of >= 3 tiles.
+      const sandbagBays = [];
+      if (len >= 3) {
+        if (len <= 5) {
+          const innerCount = len - 2;
+          sandbagBays.push(1 + (hash % innerCount));
+        } else {
+          const p1 = 1 + (hash % Math.max(1, Math.floor((len - 2) / 2)));
+          const p2 = Math.min(len - 2, Math.max(p1 + 2, len - 2 - ((hash >>> 4) % 2)));
+          sandbagBays.push(p1);
+          if (p2 !== p1) sandbagBays.push(p2);
+        }
+      }
+
+      runs.push({
+        id: runs.length,
+        alongZ,
+        cells,
+        x0: first.tx,
+        y0: first.ty,
+        x1: last.tx + 1,
+        y1: last.ty + 1,
+        startFree,
+        endFree,
+        startJunction,
+        endJunction,
+        len,
+        sandbagBays,
+        hash,
+      });
+    }
+  }
+
+  return { runs, junctions, isolated, tileKind };
+}
+
+/**
+ * Run- and cluster-merged waist-high concrete Jersey barricade & tactical crate assembly
+ * for all TILE_LOW_COVER tiles.
+ *
+ * Replaces per-tile `jerseyInst` + `crateInst` InstancedMeshes with ONE static BufferGeometry
+ * reusing `lowCoverMat` (-1 DC on maps with lone crates like Outpost, +0 DC elsewhere;
+ * ~45-60% fewer triangles on every built-in map):
+ *   - Continuous precast Jersey flanks, skirts & beveled crests across straight runs
+ *     with all buried interior end-caps culled and zero end-tile scale squash;
+ *   - Bookended ochre/charcoal hazard chevrons ONLY at exposed free run ends;
+ *   - Modular precast expansion grooves with a single shared brushed-steel interlocking
+ *     pin-and-loop coupler per joint, plus recessed flush lifting-loop pockets (<= LOW_H);
+ *   - Staggered chamfered burlap sandbag bolsters seated into recessed crest saddles on
+ *     interior bays of >= 3-tile runs (strictly <= LOW_H = 0.90 m, bloom-safe);
+ *   - Seamless 45-deg mitered precast junction piers for L-corners, T-junctions & X-crosses;
+ *   - Lone tiles baked from `createCrateStackGeometry` with deterministic per-tile yaw & sunVis.
+ *
+ * Returns `{ geometry, stats }` (`geometry` is null when the map has zero low-cover tiles).
+ */
+export function buildLowCoverGeometry(field, sunVis = null, height = LOW_H) {
+  const plan = findLowCoverClusters(field);
+  const { runs, junctions, isolated } = plan;
+  const totalTiles = runs.reduce((acc, r) => acc + r.len, 0) + junctions.length + isolated.length;
+  if (totalTiles === 0) {
+    return {
+      geometry: null,
+      stats: { runs: 0, junctions: 0, loneCrates: 0, sandbagBays: 0, tiles: 0, tris: 0, maxY: 0 },
+    };
+  }
+
+  const b = new GeoBuilder(0.7);
+  const GAP = LOW_COVER_GAP;
+  const zBase = 0.38;
+  const zMid = 0.24;
+  const zTop = 0.17;
+  const zCrest = 0.125;
+  const yFoot = 0.12;
+  const yMid = 0.34;
+  const yBevel = height - 0.036;
+  const zSkirtAt = (y) => zBase + (zMid - zBase) * ((y - yFoot) / (yMid - yFoot));
+  const zFlankAt = (y) => zMid + (zTop - zMid) * ((y - yMid) / (yBevel - yMid));
+  const up = [0, 1, 0];
+
+  // Base linear palette (strictly <= 0.60 linear after tint: zero bloom, faction-neutral).
+  const base = new THREE.Color(PALETTE.coverConcrete);
+  const cTopBase = base.clone().multiplyScalar(1.38);
+  const cBevelBase = base.clone().multiplyScalar(1.24);
+  const cHiBase = base.clone().multiplyScalar(1.10);
+  const cMidBase = base.clone().multiplyScalar(0.94);
+  const cFootBase = base.clone().multiplyScalar(0.72);
+  const cBotBase = base.clone().multiplyScalar(0.42);
+  const cScupperWallBase = base.clone().multiplyScalar(0.28);
+  const cScupperFloorBase = base.clone().multiplyScalar(0.22);
+  const cJointSideBase = base.clone().multiplyScalar(0.44);
+  const cJointTopBase = base.clone().multiplyScalar(0.54);
+  const cEndCapBase = base.clone().multiplyScalar(0.68);
+  const cEndBotBase = base.clone().multiplyScalar(0.40);
+  const cPocketFloorBase = base.clone().multiplyScalar(0.30);
+  const cPocketWallBase = base.clone().multiplyScalar(0.46);
+  const cTieWallBase = base.clone().multiplyScalar(0.32);
+  const cTieNutBase = new THREE.Color(0x646e7c);
+  const cOchreBase = new THREE.Color(0xb4802c);
+  const cCharcoalBase = new THREE.Color(0x252931);
+  const cRebarSideBase = new THREE.Color(0x464e5a);
+  const cRebarTopBase = new THREE.Color(0x606976);
+  const cYokeSideBase = new THREE.Color(0x424b56);
+  const cYokeTopBase = new THREE.Color(0x747e8c);
+  const cPinTopBase = new THREE.Color(0x8c96a4);
+  // Tactical sandbag burlap palette (weathered khaki/olive, linear < 0.24).
+  const cBagABase = new THREE.Color(0x6c6853);
+  const cBagBBase = new THREE.Color(0x5d5a48);
+  const cBagCBase = new THREE.Color(0x77715b);
+  const cBagSeamBase = new THREE.Color(0x3a382d);
+
+  const sunCol = new THREE.Color(1, 1, 1);
+  const clampCol = (c) => {
+    if (c.r > 0.59) c.r = 0.59;
+    if (c.g > 0.59) c.g = 0.59;
+    if (c.b > 0.59) c.b = 0.59;
+    return c;
+  };
+  const tintOf = (src, tint, mult = 1) => clampCol(src.clone().multiplyScalar(mult).multiply(tint));
+  const sampleSun = (wx, wz, tone) => {
+    if (sunVis) shadowTintFor(sunVis(wx, wz, height), sunCol);
+    else sunCol.setRGB(1, 1, 1);
+    return sunCol.clone().multiplyScalar(tone);
+  };
+
+  let totalSandbagBays = 0;
+
+  // ---- 1. Straight runs ----
+  for (let ri = 0; ri < runs.length; ri++) {
+    const run = runs[ri];
+    const { alongZ, cells, startFree, endFree, len, sandbagBays, hash } = run;
+    const uStartTile = alongZ ? cells[0].ty : cells[0].tx;
+    const v0 = (alongZ ? cells[0].tx : cells[0].ty) + 0.5;
+    const uMin = uStartTile + (startFree ? GAP : 0);
+    const uMax = uStartTile + len - (endFree ? GAP : 0);
+    const runTone = 0.95 + ((hash % 9) * 0.01);
+
+    const pt = alongZ
+      ? (u, y, dv) => [v0 + dv, y, u]
+      : (u, y, dv) => [u, y, v0 + dv];
+    const nrm = alongZ
+      ? (nu, ny, nv) => [nv, ny, nu]
+      : (nu, ny, nv) => [nu, ny, nv];
+
+    const tileTints = cells.map((c) => sampleSun(c.tx + 0.5, c.ty + 0.5, runTone));
+    const tintAtU = (u) => {
+      const f = (u - (uStartTile + 0.5));
+      if (f <= 0) return tileTints[0];
+      if (f >= len - 1) return tileTints[len - 1];
+      const i0 = Math.floor(f);
+      return tileTints[i0].clone().lerp(tileTints[i0 + 1], f - i0);
+    };
+
+    const runQuad = (a, bPt, cPt, dPt, colA, colB, colC, colD, want) => {
+      b.quad(a, bPt, cPt, dPt, colA, colB, colC, colD, want);
+    };
+    const runBox = (u0, y0, dv0, u1, y1, dv1, cTop, cSide, ao = 0.72) => {
+      const lo = cSide.clone().multiplyScalar(ao);
+      const hi = cSide;
+      runQuad(pt(u0, y1, dv0), pt(u1, y1, dv0), pt(u1, y1, dv1), pt(u0, y1, dv1), cTop, cTop, cTop, cTop, up);
+      runQuad(pt(u0, y0, dv1), pt(u1, y0, dv1), pt(u1, y1, dv1), pt(u0, y1, dv1), lo, lo, hi, hi, nrm(0, 0, 1));
+      runQuad(pt(u1, y0, dv0), pt(u0, y0, dv0), pt(u0, y1, dv0), pt(u1, y1, dv0), lo, lo, hi, hi, nrm(0, 0, -1));
+      runQuad(pt(u1, y0, dv1), pt(u1, y0, dv0), pt(u1, y1, dv0), pt(u1, y1, dv1), lo, lo, hi, hi, nrm(1, 0, 0));
+      runQuad(pt(u0, y0, dv0), pt(u0, y0, dv1), pt(u0, y1, dv1), pt(u0, y1, dv0), lo, lo, hi, hi, nrm(-1, 0, 0));
+    };
+
+    // Modular precast interior joint positions (integer tile boundaries).
+    const jointIdx = [];
+    if (len === 2) {
+      jointIdx.push(1);
+    } else if (len === 3) {
+      jointIdx.push(1, 2);
+    } else if (len === 4) {
+      jointIdx.push(2);
+    } else if (len === 5) {
+      jointIdx.push(2, 3);
+    } else if (len >= 6) {
+      for (let k = 2; k <= len - 2; k += 2) jointIdx.push(k);
+    }
+    const jointUs = jointIdx.map((k) => uStartTile + k);
+
+    const endBevel = 0.03;
+    const uBody0 = uMin + (startFree ? endBevel : 0);
+    const uBody1 = uMax - (endFree ? endBevel : 0);
+    const jointHalf = 0.022;
+
+    const bodySegs = [];
+    {
+      let cur = uBody0;
+      for (const uj of jointUs) {
+        const j0 = uj - jointHalf;
+        const j1 = uj + jointHalf;
+        if (j0 > cur + 1e-4) bodySegs.push([cur, j0]);
+        cur = j1;
+      }
+      if (uBody1 > cur + 1e-4) bodySegs.push([cur, uBody1]);
+    }
+
+    // ---- 1a. Lower vertical foot (y in [0, yFoot]) with realistic module scuppers ----
+    const scupHalf = 0.075;
+    for (let si = 0; si < bodySegs.length; si++) {
+      const [s0, s1] = bodySegs[si];
+      const segLen = s1 - s0;
+      const scCenters = [];
+      if (segLen >= 0.72) {
+        if (segLen >= 1.75) {
+          scCenters.push(s0 + segLen * 0.30, s0 + segLen * 0.70);
+        } else {
+          scCenters.push((s0 + s1) * 0.5);
+        }
+      }
+      let cur = s0;
+      for (const sc of scCenters) {
+        const n0 = sc - scupHalf;
+        const n1 = sc + scupHalf;
+        if (n0 > cur + 1e-4) {
+          const tA = tintAtU(cur), tB = tintAtU(n0);
+          runQuad(pt(cur, 0, zBase), pt(n0, 0, zBase), pt(n0, yFoot, zBase), pt(cur, yFoot, zBase),
+            tintOf(cBotBase, tA), tintOf(cBotBase, tB), tintOf(cFootBase, tB), tintOf(cFootBase, tA), nrm(0, 0, 1));
+          runQuad(pt(n0, 0, -zBase), pt(cur, 0, -zBase), pt(cur, yFoot, -zBase), pt(n0, yFoot, -zBase),
+            tintOf(cBotBase, tB), tintOf(cBotBase, tA), tintOf(cFootBase, tA), tintOf(cFootBase, tB), nrm(0, 0, -1));
+        }
+        const tS = tintAtU(sc);
+        const scWall = tintOf(cScupperWallBase, tS);
+        const scFloor = tintOf(cScupperFloorBase, tS);
+        runQuad(pt(n0, 0, -zBase), pt(n0, 0, zBase), pt(n0, yFoot, zBase), pt(n0, yFoot, -zBase),
+          scFloor, scFloor, scWall, scWall, nrm(1, 0, 0));
+        runQuad(pt(n1, 0, zBase), pt(n1, 0, -zBase), pt(n1, yFoot, -zBase), pt(n1, yFoot, zBase),
+          scFloor, scFloor, scWall, scWall, nrm(-1, 0, 0));
+        runQuad(pt(n0, 0.004, -zBase), pt(n1, 0.004, -zBase), pt(n1, 0.004, zBase), pt(n0, 0.004, zBase),
+          scFloor, scFloor, scFloor, scFloor, up);
+        cur = n1;
+      }
+      if (s1 > cur + 1e-4) {
+        const tA = tintAtU(cur), tB = tintAtU(s1);
+        runQuad(pt(cur, 0, zBase), pt(s1, 0, zBase), pt(s1, yFoot, zBase), pt(cur, yFoot, zBase),
+          tintOf(cBotBase, tA), tintOf(cBotBase, tB), tintOf(cFootBase, tB), tintOf(cFootBase, tA), nrm(0, 0, 1));
+        runQuad(pt(s1, 0, -zBase), pt(cur, 0, -zBase), pt(cur, yFoot, -zBase), pt(s1, yFoot, -zBase),
+          tintOf(cBotBase, tB), tintOf(cBotBase, tA), tintOf(cFootBase, tA), tintOf(cFootBase, tB), nrm(0, 0, -1));
+      }
+    }
+
+    // ---- 1b. Angled mid-skirt (yFoot..yMid): bookended chevrons ONLY at free ends ----
+    const yCh0 = 0.15;
+    const yCh1 = 0.32;
+    const zCh0 = zSkirtAt(yCh0);
+    const zCh1 = zSkirtAt(yCh1);
+    const chevSlant = 0.055;
+    const chevBandW = 0.44;
+
+    for (let si = 0; si < bodySegs.length; si++) {
+      const [s0, s1] = bodySegs[si];
+      const hasStartBookend = startFree && si === 0 && (s1 - s0) >= 0.62;
+      const hasEndBookend = endFree && si === bodySegs.length - 1 && (s1 - s0) >= 0.62 &&
+        (!hasStartBookend || (s1 - s0) >= 1.30);
+
+      for (const sgn of [1, -1]) {
+        const wantLo = nrm(0, 0.54, sgn * 0.84);
+        if (!hasStartBookend && !hasEndBookend) {
+          const tA = tintAtU(s0), tB = tintAtU(s1);
+          runQuad(pt(s0, yFoot, sgn * zBase), pt(s1, yFoot, sgn * zBase),
+            pt(s1, yMid, sgn * zMid), pt(s0, yMid, sgn * zMid),
+            tintOf(cFootBase, tA), tintOf(cFootBase, tB), tintOf(cMidBase, tB), tintOf(cMidBase, tA), wantLo);
+          continue;
+        }
+        const tS0 = tintAtU(s0), tS1 = tintAtU(s1);
+        runQuad(pt(s0, yFoot, sgn * zBase), pt(s1, yFoot, sgn * zBase),
+          pt(s1, yCh0, sgn * zCh0), pt(s0, yCh0, sgn * zCh0),
+          tintOf(cFootBase, tS0), tintOf(cFootBase, tS1), tintOf(cFootBase, tS1), tintOf(cFootBase, tS0), wantLo);
+        runQuad(pt(s0, yCh1, sgn * zCh1), pt(s1, yCh1, sgn * zCh1),
+          pt(s1, yMid, sgn * zMid), pt(s0, yMid, sgn * zMid),
+          tintOf(cMidBase, tS0), tintOf(cMidBase, tS1), tintOf(cMidBase, tS1), tintOf(cMidBase, tS0), wantLo);
+
+        const zones = [];
+        if (hasStartBookend) zones.push({ u0: s0 + 0.05, u1: s0 + 0.05 + chevBandW, sl: chevSlant });
+        if (hasEndBookend) zones.push({ u0: s1 - 0.05 - chevBandW, u1: s1 - 0.05, sl: -chevSlant });
+
+        let curBot = s0;
+        let curTop = s0;
+        for (const z of zones) {
+          const zBot0 = z.u0;
+          const zTop0 = z.u0 + z.sl;
+          const tA = tintAtU(curBot), tB = tintAtU(zBot0);
+          runQuad(pt(curBot, yCh0, sgn * zCh0), pt(zBot0, yCh0, sgn * zCh0),
+            pt(zTop0, yCh1, sgn * zCh1), pt(curTop, yCh1, sgn * zCh1),
+            tintOf(cFootBase, tA), tintOf(cFootBase, tB), tintOf(cMidBase, tB), tintOf(cMidBase, tA), wantLo);
+          const step = (z.u1 - z.u0) / 3;
+          for (let k = 0; k < 3; k++) {
+            const x0 = z.u0 + k * step;
+            const x1 = x0 + step;
+            const tC = tintAtU((x0 + x1) * 0.5);
+            const col = tintOf((k & 1) === 0 ? cOchreBase : cCharcoalBase, tC);
+            runQuad(pt(x0, yCh0, sgn * zCh0), pt(x1, yCh0, sgn * zCh0),
+              pt(x1 + z.sl, yCh1, sgn * zCh1), pt(x0 + z.sl, yCh1, sgn * zCh1),
+              col, col, col, col, wantLo);
+          }
+          curBot = z.u1;
+          curTop = z.u1 + z.sl;
+        }
+        const tA = tintAtU(curBot), tB = tintAtU(s1);
+        runQuad(pt(curBot, yCh0, sgn * zCh0), pt(s1, yCh0, sgn * zCh0),
+          pt(s1, yCh1, sgn * zCh1), pt(curTop, yCh1, sgn * zCh1),
+          tintOf(cFootBase, tA), tintOf(cFootBase, tB), tintOf(cMidBase, tB), tintOf(cMidBase, tA), wantLo);
+      }
+    }
+
+    // ---- 1c. Upper flank (yMid..yBevel) with sparse recessed form-tie bolt dimples ----
+    const yTie0 = 0.54;
+    const yTie1 = 0.61;
+    const zTie0 = zFlankAt(yTie0);
+    const zTie1 = zFlankAt(yTie1);
+    const tieHalf = 0.036;
+    const tieIn = 0.012;
+
+    for (let si = 0; si < bodySegs.length; si++) {
+      const [s0, s1] = bodySegs[si];
+      const segLen = s1 - s0;
+      const tieUs = [];
+      if (segLen >= 0.72) {
+        if (segLen >= 1.65) {
+          tieUs.push(s0 + segLen * 0.28, s0 + segLen * 0.72);
+        } else {
+          tieUs.push((s0 + s1) * 0.5);
+        }
+      }
+      const tS0 = tintAtU(s0), tS1 = tintAtU(s1);
+      for (const sgn of [1, -1]) {
+        const wantHi = nrm(0, 0.12, sgn);
+        const wantBev = nrm(0, 1, sgn);
+        runQuad(pt(s0, yMid, sgn * zMid), pt(s1, yMid, sgn * zMid),
+          pt(s1, yTie0, sgn * zTie0), pt(s0, yTie0, sgn * zTie0),
+          tintOf(cMidBase, tS0), tintOf(cMidBase, tS1), tintOf(cHiBase, tS1), tintOf(cHiBase, tS0), wantHi);
+        runQuad(pt(s0, yTie1, sgn * zTie1), pt(s1, yTie1, sgn * zTie1),
+          pt(s1, yBevel, sgn * zTop), pt(s0, yBevel, sgn * zTop),
+          tintOf(cHiBase, tS0), tintOf(cHiBase, tS1), tintOf(cHiBase, tS1), tintOf(cHiBase, tS0), wantHi);
+
+        let cur = s0;
+        for (const tu of tieUs) {
+          const xa = tu - tieHalf, xb = tu + tieHalf;
+          if (xa > cur + 1e-4) {
+            const tA = tintAtU(cur), tB = tintAtU(xa);
+            runQuad(pt(cur, yTie0, sgn * zTie0), pt(xa, yTie0, sgn * zTie0),
+              pt(xa, yTie1, sgn * zTie1), pt(cur, yTie1, sgn * zTie1),
+              tintOf(cHiBase, tA), tintOf(cHiBase, tB), tintOf(cHiBase, tB), tintOf(cHiBase, tA), wantHi);
+          }
+          const tT = tintAtU(tu);
+          const cNut = tintOf(cTieNutBase, tT);
+          const cTW = tintOf(cTieWallBase, tT);
+          const za0 = sgn * (zTie0 - tieIn);
+          const za1 = sgn * (zTie1 - tieIn);
+          runQuad(pt(xa, yTie0, za0), pt(xb, yTie0, za0), pt(xb, yTie1, za1), pt(xa, yTie1, za1),
+            cNut, cNut, cNut, cNut, wantHi);
+          runQuad(pt(xa, yTie0, sgn * zTie0), pt(xb, yTie0, sgn * zTie0), pt(xb, yTie0, za0), pt(xa, yTie0, za0),
+            cTW, cTW, cTW, cTW, up);
+          runQuad(pt(xa, yTie1, za1), pt(xb, yTie1, za1), pt(xb, yTie1, sgn * zTie1), pt(xa, yTie1, sgn * zTie1),
+            cTW, cTW, cTW, cTW, [0, -1, 0]);
+          runQuad(pt(xa, yTie0, sgn * zTie0), pt(xa, yTie0, za0), pt(xa, yTie1, za1), pt(xa, yTie1, sgn * zTie1),
+            cTW, cTW, cTW, cTW, nrm(1, 0, 0));
+          runQuad(pt(xb, yTie0, za0), pt(xb, yTie0, sgn * zTie0), pt(xb, yTie1, sgn * zTie1), pt(xb, yTie1, za1),
+            cTW, cTW, cTW, cTW, nrm(-1, 0, 0));
+          cur = xb;
+        }
+        if (s1 > cur + 1e-4) {
+          const tA = tintAtU(cur), tB = tintAtU(s1);
+          runQuad(pt(cur, yTie0, sgn * zTie0), pt(s1, yTie0, sgn * zTie0),
+            pt(s1, yTie1, sgn * zTie1), pt(cur, yTie1, sgn * zTie1),
+            tintOf(cHiBase, tA), tintOf(cHiBase, tB), tintOf(cHiBase, tB), tintOf(cHiBase, tA), wantHi);
+        }
+
+        runQuad(pt(s0, yBevel, sgn * zTop), pt(s1, yBevel, sgn * zTop),
+          pt(s1, height, sgn * zCrest), pt(s0, height, sgn * zCrest),
+          tintOf(cBevelBase, tS0), tintOf(cBevelBase, tS1), tintOf(cTopBase, tS1), tintOf(cTopBase, tS0), wantBev);
+      }
+    }
+
+    // ---- 1d. Top flat crest (y = height), flush recessed lifting pockets & interior sandbag bolsters ----
+    const pHalfU = 0.068;
+    const pHalfV = 0.056;
+    const yPocket = height - 0.036;
+    const ySeat = height - LOW_SANDBAG_DROP;
+
+    for (let si = 0; si < bodySegs.length; si++) {
+      const [s0, s1] = bodySegs[si];
+      const bayZones = [];
+      for (const bk of sandbagBays) {
+        const b0 = Math.max(s0 + 0.04, uStartTile + bk + 0.04);
+        const b1 = Math.min(s1 - 0.04, uStartTile + bk + 0.96);
+        if (b1 - b0 >= 0.72) bayZones.push({ k: bk, u0: b0, u1: b1 });
+      }
+
+      const normalPieces = [];
+      let cur = s0;
+      for (const bz of bayZones) {
+        if (bz.u0 > cur + 1e-4) normalPieces.push([cur, bz.u0]);
+        cur = bz.u1;
+      }
+      if (s1 > cur + 1e-4) normalPieces.push([cur, s1]);
+
+      for (const [p0, p1] of normalPieces) {
+        const pLen = p1 - p0;
+        if (pLen < 0.65) {
+          const tA = tintAtU(p0), tB = tintAtU(p1);
+          runQuad(pt(p0, height, -zCrest), pt(p1, height, -zCrest),
+            pt(p1, height, zCrest), pt(p0, height, zCrest),
+            tintOf(cTopBase, tA), tintOf(cTopBase, tB), tintOf(cTopBase, tB), tintOf(cTopBase, tA), up);
+          continue;
+        }
+        const pm = (p0 + p1) * 0.5;
+        const pk0 = pm - pHalfU, pk1 = pm + pHalfU;
+        const t0 = tintAtU(p0), t1 = tintAtU(p1), tm = tintAtU(pm);
+        const cTop0 = tintOf(cTopBase, t0), cTop1 = tintOf(cTopBase, t1), cTopM = tintOf(cTopBase, tm);
+        runQuad(pt(p0, height, -zCrest), pt(p1, height, -zCrest), pt(p1, height, -pHalfV), pt(p0, height, -pHalfV),
+          cTop0, cTop1, cTop1, cTop0, up);
+        runQuad(pt(p0, height, pHalfV), pt(p1, height, pHalfV), pt(p1, height, zCrest), pt(p0, height, zCrest),
+          cTop0, cTop1, cTop1, cTop0, up);
+        runQuad(pt(p0, height, -pHalfV), pt(pk0, height, -pHalfV), pt(pk0, height, pHalfV), pt(p0, height, pHalfV),
+          cTop0, cTopM, cTopM, cTop0, up);
+        runQuad(pt(pk1, height, -pHalfV), pt(p1, height, -pHalfV), pt(p1, height, pHalfV), pt(pk1, height, pHalfV),
+          cTopM, cTop1, cTop1, cTopM, up);
+        const cPF = tintOf(cPocketFloorBase, tm);
+        const cPW = tintOf(cPocketWallBase, tm);
+        runQuad(pt(pk0, yPocket, -pHalfV), pt(pk1, yPocket, -pHalfV), pt(pk1, yPocket, pHalfV), pt(pk0, yPocket, pHalfV),
+          cPF, cPF, cPF, cPF, up);
+        runQuad(pt(pk0, yPocket, -pHalfV), pt(pk1, yPocket, -pHalfV), pt(pk1, height, -pHalfV), pt(pk0, height, -pHalfV),
+          cPF, cPF, cPW, cPW, nrm(0, 0, 1));
+        runQuad(pt(pk1, yPocket, pHalfV), pt(pk0, yPocket, pHalfV), pt(pk0, height, pHalfV), pt(pk1, height, pHalfV),
+          cPF, cPF, cPW, cPW, nrm(0, 0, -1));
+        runQuad(pt(pk0, yPocket, pHalfV), pt(pk0, yPocket, -pHalfV), pt(pk0, height, -pHalfV), pt(pk0, height, pHalfV),
+          cPF, cPF, cPW, cPW, nrm(1, 0, 0));
+        runQuad(pt(pk1, yPocket, -pHalfV), pt(pk1, yPocket, pHalfV), pt(pk1, height, pHalfV), pt(pk1, height, -pHalfV),
+          cPF, cPF, cPW, cPW, nrm(-1, 0, 0));
+        // Flush steel rebar loop inside the pocket (strictly <= height).
+        runBox(pm - 0.044, height - 0.016, -0.011, pm + 0.044, height - 0.002, 0.011,
+          tintOf(cRebarTopBase, tm), tintOf(cRebarSideBase, tm), 0.72);
+      }
+
+      // Recessed saddle bays + 3 staggered chamfered tactical burlap sandbag bolsters (<= height).
+      for (const bz of bayZones) {
+        totalSandbagBays++;
+        const tBay = tintAtU((bz.u0 + bz.u1) * 0.5);
+        const cSeat = tintOf(cPocketFloorBase, tBay, 1.15);
+        const cWall = tintOf(cPocketWallBase, tBay);
+        const curbV = zCrest - 0.016;
+        runQuad(pt(bz.u0, height, -zCrest), pt(bz.u1, height, -zCrest), pt(bz.u1, height, -curbV), pt(bz.u0, height, -curbV),
+          tintOf(cTopBase, tBay), tintOf(cTopBase, tBay), tintOf(cTopBase, tBay), tintOf(cTopBase, tBay), up);
+        runQuad(pt(bz.u0, height, curbV), pt(bz.u1, height, curbV), pt(bz.u1, height, zCrest), pt(bz.u0, height, zCrest),
+          tintOf(cTopBase, tBay), tintOf(cTopBase, tBay), tintOf(cTopBase, tBay), tintOf(cTopBase, tBay), up);
+        runQuad(pt(bz.u0, ySeat, -curbV), pt(bz.u1, ySeat, -curbV), pt(bz.u1, ySeat, curbV), pt(bz.u0, ySeat, curbV),
+          cSeat, cSeat, cSeat, cSeat, up);
+        runQuad(pt(bz.u0, ySeat, curbV), pt(bz.u0, ySeat, -curbV), pt(bz.u0, height, -curbV), pt(bz.u0, height, curbV),
+          cSeat, cSeat, cWall, cWall, nrm(1, 0, 0));
+        runQuad(pt(bz.u1, ySeat, -curbV), pt(bz.u1, ySeat, curbV), pt(bz.u1, height, curbV), pt(bz.u1, height, -curbV),
+          cSeat, cSeat, cWall, cWall, nrm(-1, 0, 0));
+        runQuad(pt(bz.u0, ySeat, -curbV), pt(bz.u1, ySeat, -curbV), pt(bz.u1, height, -curbV), pt(bz.u0, height, -curbV),
+          cSeat, cSeat, cWall, cWall, nrm(0, 0, 1));
+        runQuad(pt(bz.u1, ySeat, curbV), pt(bz.u0, ySeat, curbV), pt(bz.u0, height, curbV), pt(bz.u1, height, curbV),
+          cSeat, cSeat, cWall, cWall, nrm(0, 0, -1));
+
+        const addSandbag = (bu0, bu1, bvMid, halfV, yBot, yTop, baseCol) => {
+          const yApex = Math.min(height, yTop);
+          const chU = Math.min(0.048, (bu1 - bu0) * 0.18);
+          const chV = halfV * 0.34;
+          const yMidB = yBot + (yApex - yBot) * 0.56;
+          const vA = bvMid - halfV, vB = bvMid + halfV;
+          const viA = vA + chV, viB = vB - chV;
+          const ui0 = bu0 + chU, ui1 = bu1 - chU;
+          const cTop = tintOf(baseCol, tBay, 1.24);
+          const cSide = tintOf(baseCol, tBay, 0.94);
+          const cLo = tintOf(baseCol, tBay, 0.58);
+          const cPinch = tintOf(cBagSeamBase, tBay, 1.0);
+          runQuad(pt(bu0, yBot, vB), pt(bu1, yBot, vB), pt(bu1, yMidB, vB), pt(bu0, yMidB, vB), cLo, cLo, cSide, cSide, nrm(0, 0, 1));
+          runQuad(pt(bu1, yBot, vA), pt(bu0, yBot, vA), pt(bu0, yMidB, vA), pt(bu1, yMidB, vA), cLo, cLo, cSide, cSide, nrm(0, 0, -1));
+          runQuad(pt(bu1, yBot, vB), pt(bu1, yBot, vA), pt(bu1, yMidB, vA), pt(bu1, yMidB, vB), cPinch, cPinch, cPinch, cPinch, nrm(1, 0, 0));
+          runQuad(pt(bu0, yBot, vA), pt(bu0, yBot, vB), pt(bu0, yMidB, vB), pt(bu0, yMidB, vA), cPinch, cPinch, cPinch, cPinch, nrm(-1, 0, 0));
+          runQuad(pt(bu0, yMidB, vB), pt(bu1, yMidB, vB), pt(ui1, yApex, viB), pt(ui0, yApex, viB), cSide, cSide, cTop, cTop, nrm(0, 1, 1));
+          runQuad(pt(bu1, yMidB, vA), pt(bu0, yMidB, vA), pt(ui0, yApex, viA), pt(ui1, yApex, viA), cSide, cSide, cTop, cTop, nrm(0, 1, -1));
+          runQuad(pt(bu1, yMidB, vB), pt(bu1, yMidB, vA), pt(ui1, yApex, viA), pt(ui1, yApex, viB), cPinch, cPinch, cSide, cSide, nrm(1, 1, 0));
+          runQuad(pt(bu0, yMidB, vA), pt(bu0, yMidB, vB), pt(ui0, yApex, viB), pt(ui0, yApex, viA), cPinch, cPinch, cSide, cSide, nrm(-1, 1, 0));
+          runQuad(pt(ui0, yApex, viA), pt(ui1, yApex, viA), pt(ui1, yApex, viB), pt(ui0, yApex, viB), cTop, cTop, cTop, cTop, up);
+        };
+
+        const bm = (bz.u0 + bz.u1) * 0.5;
+        const flip = ((hash + bz.k) & 1) ? 1 : -1;
+        addSandbag(bz.u0 + 0.02, bm - 0.015, flip * 0.012, 0.145, ySeat, ySeat + 0.044, cBagABase);
+        addSandbag(bm + 0.015, bz.u1 - 0.02, -flip * 0.012, 0.145, ySeat, ySeat + 0.044, cBagBBase);
+        addSandbag(bm - 0.21, bm + 0.21, flip * 0.006, 0.132, ySeat + 0.014, height, cBagCBase);
+      }
+    }
+
+    // ---- 1e. Interior modular expansion joints + SINGLE shared brushed-steel pin-and-loop coupler ----
+    for (const uj of jointUs) {
+      const j0 = uj - jointHalf;
+      const j1 = uj + jointHalf;
+      const tJ = tintAtU(uj);
+      const cJS = tintOf(cJointSideBase, tJ);
+      const cJT = tintOf(cJointTopBase, tJ);
+      const cYTop = tintOf(cYokeTopBase, tJ);
+      const cYSide = tintOf(cYokeSideBase, tJ);
+      const cPin = tintOf(cPinTopBase, tJ);
+      for (const sgn of [1, -1]) {
+        runQuad(pt(j0, 0, sgn * zBase), pt(j1, 0, sgn * zBase), pt(j1, yFoot, sgn * zBase), pt(j0, yFoot, sgn * zBase),
+          cJS, cJS, cJS, cJS, nrm(0, 0, sgn));
+        runQuad(pt(j0, yFoot, sgn * zBase), pt(j1, yFoot, sgn * zBase), pt(j1, yMid, sgn * zMid), pt(j0, yMid, sgn * zMid),
+          cJS, cJS, cJS, cJS, nrm(0, 0.54, sgn * 0.84));
+        runQuad(pt(j0, yMid, sgn * zMid), pt(j1, yMid, sgn * zMid), pt(j1, yBevel, sgn * zTop), pt(j0, yBevel, sgn * zTop),
+          cJS, cJS, cJS, cJS, nrm(0, 0.12, sgn));
+        runQuad(pt(j0, yBevel, sgn * zTop), pt(j1, yBevel, sgn * zTop), pt(j1, height, sgn * zCrest), pt(j0, height, sgn * zCrest),
+          cJT, cJT, cJT, cJT, nrm(0, 1, sgn));
+      }
+      // Framed concrete crest strips + recessed joint socket holding the exposed flush steel drop-pin (y === height).
+      const pinWellV = 0.056;
+      const yPinWell = height - 0.014;
+      const cJW = tintOf(cPocketWallBase, tJ);
+      const cJF = tintOf(cPocketFloorBase, tJ);
+      runQuad(pt(j0, height, -zCrest), pt(j1, height, -zCrest), pt(j1, height, -pinWellV), pt(j0, height, -pinWellV),
+        cJT, cJT, cJT, cJT, up);
+      runQuad(pt(j0, height, pinWellV), pt(j1, height, pinWellV), pt(j1, height, zCrest), pt(j0, height, zCrest),
+        cJT, cJT, cJT, cJT, up);
+      runQuad(pt(j0, yPinWell, -pinWellV), pt(j1, yPinWell, -pinWellV), pt(j1, yPinWell, pinWellV), pt(j0, yPinWell, pinWellV),
+        cJF, cJF, cJF, cJF, up);
+      runQuad(pt(j0, yPinWell, -pinWellV), pt(j1, yPinWell, -pinWellV), pt(j1, height, -pinWellV), pt(j0, height, -pinWellV),
+        cJF, cJF, cJW, cJW, nrm(0, 0, 1));
+      runQuad(pt(j1, yPinWell, pinWellV), pt(j0, yPinWell, pinWellV), pt(j0, height, pinWellV), pt(j1, height, pinWellV),
+        cJF, cJF, cJW, cJW, nrm(0, 0, -1));
+      runQuad(pt(j0, yPinWell, pinWellV), pt(j0, yPinWell, -pinWellV), pt(j0, height, -pinWellV), pt(j0, height, pinWellV),
+        cJF, cJF, cJW, cJW, nrm(1, 0, 0));
+      runQuad(pt(j1, yPinWell, -pinWellV), pt(j1, yPinWell, pinWellV), pt(j1, height, pinWellV), pt(j1, height, -pinWellV),
+        cJF, cJF, cJW, cJW, nrm(-1, 0, 0));
+
+      const yC0 = 0.48, yC1 = 0.62;
+      const zC = zFlankAt(yC0) + 0.016;
+      runBox(uj - 0.042, yC0, -zC, uj + 0.042, yC1, zC, cYTop, cYSide, 0.72);
+      runBox(uj - 0.018, yPinWell, -0.048, uj + 0.018, height, 0.048, cPin, cYTop, 0.78);
+    }
+
+    // ---- 1f. Watertight beveled end-caps ONLY at free run ends ----
+    const gIn = 0.022;
+    const yEndTop = height - gIn;
+    const zEndCrest = zCrest - gIn * 0.6;
+    const zEndTop = zTop - gIn;
+    const zEndMid = zMid - gIn;
+    const freeEnds = [];
+    if (startFree) freeEnds.push({ uOut: uMin, uIn: uBody0, dir: -1 });
+    if (endFree) freeEnds.push({ uOut: uMax, uIn: uBody1, dir: 1 });
+    for (const fe of freeEnds) {
+      const { uOut, uIn, dir } = fe;
+      const tE = tintAtU(uOut);
+      const cES = tintOf(cJointSideBase, tE);
+      const cET = tintOf(cJointTopBase, tE);
+      const cEC = tintOf(cEndCapBase, tE);
+      const cEB = tintOf(cEndBotBase, tE);
+      const wU = nrm(dir, 0, 0);
+      runQuad(pt(uIn, 0, zBase), pt(uOut, 0, zBase), pt(uOut, yFoot, zBase), pt(uIn, yFoot, zBase),
+        tintOf(cBotBase, tE), tintOf(cBotBase, tE), tintOf(cFootBase, tE), tintOf(cFootBase, tE), nrm(0, 0, 1));
+      runQuad(pt(uOut, 0, -zBase), pt(uIn, 0, -zBase), pt(uIn, yFoot, -zBase), pt(uOut, yFoot, -zBase),
+        tintOf(cBotBase, tE), tintOf(cBotBase, tE), tintOf(cFootBase, tE), tintOf(cFootBase, tE), nrm(0, 0, -1));
+      runQuad(pt(uIn, yFoot, zBase), pt(uOut, yFoot, zBase), pt(uOut, yMid, zEndMid), pt(uIn, yMid, zMid),
+        cES, cES, cES, cES, nrm(dir, 0.35, 1));
+      runQuad(pt(uIn, yMid, zMid), pt(uOut, yMid, zEndMid), pt(uOut, yBevel, zEndTop), pt(uIn, yBevel, zTop),
+        cES, cES, cES, cES, nrm(dir, 0.2, 1));
+      runQuad(pt(uIn, height, zCrest), pt(uOut, yEndTop, zEndCrest), pt(uOut, yEndTop, -zEndCrest), pt(uIn, height, -zCrest),
+        cET, cES, cES, cET, nrm(dir, 1, 0));
+      runQuad(pt(uIn, yBevel, -zTop), pt(uOut, yBevel, -zEndTop), pt(uOut, yMid, -zEndMid), pt(uIn, yMid, -zMid),
+        cES, cES, cES, cES, nrm(dir, 0.2, -1));
+      runQuad(pt(uIn, yMid, -zMid), pt(uOut, yMid, -zEndMid), pt(uOut, yFoot, -zBase), pt(uIn, yFoot, -zBase),
+        cES, cES, cES, cES, nrm(dir, 0.35, -1));
+      runQuad(pt(uOut, 0, -zBase), pt(uOut, 0, zBase), pt(uOut, yFoot, zBase), pt(uOut, yFoot, -zBase),
+        cEB, cEB, cEC, cEC, wU);
+      runQuad(pt(uOut, yFoot, -zBase), pt(uOut, yFoot, zBase), pt(uOut, yMid, zEndMid), pt(uOut, yMid, -zEndMid),
+        cEC, cEC, cEC, cEC, wU);
+      runQuad(pt(uOut, yMid, -zEndMid), pt(uOut, yMid, zEndMid), pt(uOut, yEndTop, zEndCrest), pt(uOut, yEndTop, -zEndCrest),
+        cEC, cEC, cEC, cEC, wU);
+    }
+  }
+
+  // ---- 2. Seamless 45-deg mitered concrete junction piers (L-corners, T-junctions, X-crosses, 2x2) ----
+  for (let ji = 0; ji < junctions.length; ji++) {
+    const j = junctions[ji];
+    const cx = j.tx + 0.5;
+    const cz = j.ty + 0.5;
+    const jTone = 0.96 + ((j.hash % 7) * 0.01);
+    const tJ = sampleSun(cx, cz, jTone);
+    const cTop = tintOf(cTopBase, tJ);
+    const cBev = tintOf(cBevelBase, tJ);
+    const cHi = tintOf(cHiBase, tJ);
+    const cMid = tintOf(cMidBase, tJ);
+    const cFoot = tintOf(cFootBase, tJ);
+    const cBot = tintOf(cBotBase, tJ);
+    const cPlateTop = tintOf(cYokeTopBase, tJ);
+    const cPlateSide = tintOf(cYokeSideBase, tJ);
+
+    // Emit exterior pier faces ONLY on unconnected cardinal sides (zero coplanar overlap with arms).
+    const addPierRing = (r0, y0, r1, y1, col0, col1, nyHint) => {
+      if (!j.s) b.quad([cx - r0, y0, cz + r0], [cx + r0, y0, cz + r0], [cx + r1, y1, cz + r1], [cx - r1, y1, cz + r1],
+        col0, col0, col1, col1, [0, nyHint, 1]);
+      if (!j.n) b.quad([cx + r0, y0, cz - r0], [cx - r0, y0, cz - r0], [cx - r1, y1, cz - r1], [cx + r1, y1, cz - r1],
+        col0, col0, col1, col1, [0, nyHint, -1]);
+      if (!j.e) b.quad([cx + r0, y0, cz + r0], [cx + r0, y0, cz - r0], [cx + r1, y1, cz - r1], [cx + r1, y1, cz + r1],
+        col0, col0, col1, col1, [1, nyHint, 0]);
+      if (!j.w) b.quad([cx - r0, y0, cz - r0], [cx - r0, y0, cz + r0], [cx - r1, y1, cz + r1], [cx - r1, y1, cz - r1],
+        col0, col0, col1, col1, [-1, nyHint, 0]);
+    };
+    addPierRing(zBase, 0, zBase, yFoot, cBot, cFoot, 0);
+    addPierRing(zBase, yFoot, zMid, yMid, cFoot, cMid, 0.54);
+    addPierRing(zMid, yMid, zTop, yBevel, cMid, cHi, 0.12);
+    addPierRing(zTop, yBevel, zCrest, height, cBev, cTop, 1.0);
+    // Framed top cap around an open recessed socket holding the exposed flush brushed-steel corner tie-plate (y === height).
+    const pCut = 0.088;
+    const yCut = height - 0.014;
+    const cCutF = tintOf(cPocketFloorBase, tJ);
+    const cCutW = tintOf(cPocketWallBase, tJ);
+    b.quad([cx - zCrest, height, cz - zCrest], [cx + zCrest, height, cz - zCrest],
+      [cx + zCrest, height, cz - pCut], [cx - zCrest, height, cz - pCut], cTop, cTop, cTop, cTop, up);
+    b.quad([cx - zCrest, height, cz + pCut], [cx + zCrest, height, cz + pCut],
+      [cx + zCrest, height, cz + zCrest], [cx - zCrest, height, cz + zCrest], cTop, cTop, cTop, cTop, up);
+    b.quad([cx - zCrest, height, cz - pCut], [cx - pCut, height, cz - pCut],
+      [cx - pCut, height, cz + pCut], [cx - zCrest, height, cz + pCut], cTop, cTop, cTop, cTop, up);
+    b.quad([cx + pCut, height, cz - pCut], [cx + zCrest, height, cz - pCut],
+      [cx + zCrest, height, cz + pCut], [cx + pCut, height, cz + pCut], cTop, cTop, cTop, cTop, up);
+    b.quad([cx - pCut, yCut, cz - pCut], [cx + pCut, yCut, cz - pCut],
+      [cx + pCut, yCut, cz + pCut], [cx - pCut, yCut, cz + pCut], cCutF, cCutF, cCutF, cCutF, up);
+    b.quad([cx - pCut, yCut, cz - pCut], [cx + pCut, yCut, cz - pCut],
+      [cx + pCut, height, cz - pCut], [cx - pCut, height, cz - pCut], cCutF, cCutF, cCutW, cCutW, [0, 0, 1]);
+    b.quad([cx + pCut, yCut, cz + pCut], [cx - pCut, yCut, cz + pCut],
+      [cx - pCut, height, cz + pCut], [cx + pCut, height, cz + pCut], cCutF, cCutF, cCutW, cCutW, [0, 0, -1]);
+    b.quad([cx - pCut, yCut, cz + pCut], [cx - pCut, yCut, cz - pCut],
+      [cx - pCut, height, cz - pCut], [cx - pCut, height, cz + pCut], cCutF, cCutF, cCutW, cCutW, [1, 0, 0]);
+    b.quad([cx + pCut, yCut, cz - pCut], [cx + pCut, yCut, cz + pCut],
+      [cx + pCut, height, cz + pCut], [cx + pCut, height, cz - pCut], cCutF, cCutF, cCutW, cCutW, [-1, 0, 0]);
+    b.box(cx - 0.082, yCut, cz - 0.082, cx + 0.082, height, cz + 0.082,
+      cPlateTop, cPlateSide, 0.78);
+
+    // Exact 45-deg mitered cardinal sleeves bridging the pier edges to every connected tile edge (+/-0.50).
+    const arms = [];
+    if (j.e) arms.push({ alongZ: false, uCenter: cx, dir: 1, uEdge: j.tx + 1 });
+    if (j.w) arms.push({ alongZ: false, uCenter: cx, dir: -1, uEdge: j.tx });
+    if (j.s) arms.push({ alongZ: true, uCenter: cz, dir: 1, uEdge: j.ty + 1 });
+    if (j.n) arms.push({ alongZ: true, uCenter: cz, dir: -1, uEdge: j.ty });
+    for (const arm of arms) {
+      const aPt = arm.alongZ
+        ? (u, y, dv) => [cx + dv, y, u]
+        : (u, y, dv) => [u, y, cz + dv];
+      const aNrm = arm.alongZ
+        ? (nu, ny, nv) => [nv, ny, nu]
+        : (nu, ny, nv) => [nu, ny, nv];
+      const uAt = (r) => arm.uCenter + arm.dir * r;
+      const uE = arm.uEdge;
+      for (const sgn of [1, -1]) {
+        b.quad(aPt(uAt(zBase), 0, sgn * zBase), aPt(uE, 0, sgn * zBase),
+          aPt(uE, yFoot, sgn * zBase), aPt(uAt(zBase), yFoot, sgn * zBase),
+          cBot, cBot, cFoot, cFoot, aNrm(0, 0, sgn));
+        b.quad(aPt(uAt(zBase), yFoot, sgn * zBase), aPt(uE, yFoot, sgn * zBase),
+          aPt(uE, yMid, sgn * zMid), aPt(uAt(zMid), yMid, sgn * zMid),
+          cFoot, cFoot, cMid, cMid, aNrm(0, 0.54, sgn * 0.84));
+        b.quad(aPt(uAt(zMid), yMid, sgn * zMid), aPt(uE, yMid, sgn * zMid),
+          aPt(uE, yBevel, sgn * zTop), aPt(uAt(zTop), yBevel, sgn * zTop),
+          cMid, cMid, cHi, cHi, aNrm(0, 0.12, sgn));
+        b.quad(aPt(uAt(zTop), yBevel, sgn * zTop), aPt(uE, yBevel, sgn * zTop),
+          aPt(uE, height, sgn * zCrest), aPt(uAt(zCrest), height, sgn * zCrest),
+          cBev, cBev, cTop, cTop, aNrm(0, 1, sgn));
+      }
+      b.quad(aPt(uAt(zCrest), height, -zCrest), aPt(uE, height, -zCrest),
+        aPt(uE, height, zCrest), aPt(uAt(zCrest), height, zCrest), cTop, cTop, cTop, cTop, up);
+    }
+  }
+
+  // ---- 3. Isolated lone tiles: stacked military field cases baked into the same mesh (-1 DC on Outpost!) ----
+  if (isolated.length > 0) {
+    const crateBase = createCrateStackGeometry(height);
+    const cPos = crateBase.attributes.position.array;
+    const cNor = crateBase.attributes.normal.array;
+    const cUv = crateBase.attributes.uv.array;
+    const cCol = crateBase.attributes.color.array;
+    const vCount = crateBase.attributes.position.count;
+    for (let ii = 0; ii < isolated.length; ii++) {
+      const iso = isolated[ii];
+      const wx = iso.tx + 0.5;
+      const wz = iso.ty + 0.5;
+      // Bounded deterministic yaw (<= +/-0.09 rad tilt) keeps rotated case strictly within tile [0.01, 0.99].
+      const yaw = ((((iso.hash % 100) / 100) - 0.5) * 0.18) + ((iso.hash & 1) ? Math.PI * 0.5 : 0);
+      const cy = Math.cos(yaw);
+      const sy = Math.sin(yaw);
+      const tone = 0.92 + (((iso.hash >>> 8) % 15) * 0.01);
+      const tint = sampleSun(wx, wz, tone);
+      for (let v = 0; v < vCount; v++) {
+        const i3 = v * 3;
+        const i2 = v * 2;
+        const lx = cPos[i3], ly = Math.min(height, cPos[i3 + 1]), lz = cPos[i3 + 2];
+        const rx = lx * cy + lz * sy;
+        const rz = -lx * sy + lz * cy;
+        b.p.push(wx + rx, ly, wz + rz);
+        const nx = cNor[i3], ny = cNor[i3 + 1], nz = cNor[i3 + 2];
+        b.n.push(nx * cy + nz * sy, ny, -nx * sy + nz * cy);
+        b.u.push(cUv[i2], cUv[i2 + 1]);
+        b.c.push(
+          Math.min(0.59, cCol[i3] * tint.r),
+          Math.min(0.59, cCol[i3 + 1] * tint.g),
+          Math.min(0.59, cCol[i3 + 2] * tint.b),
+        );
+      }
+    }
+    crateBase.dispose();
+  }
+
+  const geometry = b.build();
+  const posArr = geometry.attributes.position.array;
+  let maxY = 0;
+  for (let i = 1; i < posArr.length; i += 3) {
+    if (posArr[i] > maxY) maxY = posArr[i];
+  }
+  return {
+    geometry,
+    stats: {
+      runs: runs.length,
+      junctions: junctions.length,
+      loneCrates: isolated.length,
+      sandbagBays: totalSandbagBays,
+      tiles: totalTiles,
+      tris: geometry.attributes.position.count / 3,
+      maxY,
+    },
+  };
 }

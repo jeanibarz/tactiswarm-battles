@@ -37,6 +37,8 @@
   .lg-facts{display:flex;flex-wrap:wrap;gap:8px}
   .lg-fact{background:#111a2b;border:1px solid #1c2a42;border-radius:10px;padding:8px 10px;font-size:13px}
   .lg-fact b{font-family:'JetBrains Mono',ui-monospace,monospace}
+  .lg-delta-pos{color:#34d399;font-weight:700}
+  .lg-delta-neg{color:#fb7185;font-weight:700}
   .lg-list{margin:0;padding:0;list-style:none;border-top:1px solid #1c2a42}
   .lg-list li{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #1c2a42;font-size:13px}
   .lg-next{background:#111a2b;border:1px solid #38bdf8;border-radius:12px;padding:12px 14px}
@@ -80,13 +82,45 @@
     return s;
   }
 
+  function formatTeamModel(team) {
+    if (!team) return { model: "", modelFull: "", kind: "learned" };
+    if (team.kind === "scripted") {
+      const bot = String(team.bot || "scripted");
+      return {
+        model: `BOT · ${bot}`,
+        modelFull: `Scripted ${bot} bot`,
+        kind: "scripted",
+      };
+    }
+    const lineage = String(team.lineage || "").trim();
+    const ckpt = String(team.checkpoint || "").trim();
+    const shortTag = lineage || ckpt.replace(/(_latest)?\.pt$/i, "") || "JEPA";
+    const fullParts = [];
+    if (ckpt) fullParts.push(ckpt);
+    else if (lineage) fullParts.push(lineage);
+    const ev = team.eval && typeof team.eval === "object" ? team.eval : null;
+    if (ev && typeof ev.train_step === "number" && ev.train_step > 0) {
+      fullParts.push(ev.train_step >= 1e6 ? `${(ev.train_step / 1e6).toFixed(1)}M steps` : `${ev.train_step} steps`);
+    }
+    if (ev && typeof ev.mean_win_rate_pct === "number") {
+      fullParts.push(`${ev.mean_win_rate_pct.toFixed(1)}% WR vs bots`);
+    }
+    return {
+      model: `JEPA · ${shortTag}`,
+      modelFull: fullParts.join(" · ") || shortTag,
+      kind: "learned",
+    };
+  }
+
   function onBattle(ev) {
+    closeCard();
     const detail = ev.detail || {};
     const pointer = detail.meta && detail.meta.league;
     if (!idx || !pointer) return;
     const match = idx.matches.get(pointer.match);
     if (!match) return;
     const s = scoreBefore(match, pointer.round);
+    const round = Array.isArray(match.rounds) ? match.rounds[pointer.round - 1] : null;
     const label = `${L().stageLabel(match)} · ${name(match.home)} ${s[match.home]}–${s[match.away]} ${name(match.away)} · Round ${pointer.round}`;
     const shortStage = match.stage === "regular" ? `MD${match.matchday}` : L().stageLabel(match);
     const shortLabel = `${shortStage} · ${name(match.home)} ${s[match.home]}–${s[match.away]} ${name(match.away)}`;
@@ -104,6 +138,72 @@
         el("a", { href: "league.html" }, "Season table and results"),
       );
     }
+
+    // Emit presentation-oriented Blue (CT / defender) & Red (T / attacker) identity + model + spoiler-safe pre-match ELO.
+    const defId = round && round.defender ? round.defender : match.away;
+    const atkId = round && round.attacker ? round.attacker : match.home;
+    const defTeam = idx.teams.get(defId);
+    const atkTeam = idx.teams.get(atkId);
+    const defModel = formatTeamModel(defTeam);
+    const atkModel = formatTeamModel(atkTeam);
+    const defElo = match.rating_before && Number.isFinite(match.rating_before[defId])
+      ? Math.round(match.rating_before[defId])
+      : (defTeam && Number.isFinite(defTeam.start_rating) ? Math.round(defTeam.start_rating) : null);
+    const atkElo = match.rating_before && Number.isFinite(match.rating_before[atkId])
+      ? Math.round(match.rating_before[atkId])
+      : (atkTeam && Number.isFinite(atkTeam.start_rating) ? Math.round(atkTeam.start_rating) : null);
+    const defOdds = (defElo !== null && atkElo !== null && typeof L().expectedScore === "function")
+      ? Math.round(L().expectedScore(defElo, atkElo) * 100)
+      : null;
+    const atkOdds = defOdds !== null ? (100 - defOdds) : null;
+
+    const blueMetaEl = document.querySelector("#replayShimBanner [data-k=blue-meta]");
+    if (blueMetaEl) {
+      const parts = [];
+      if (defModel.modelFull) parts.push(defModel.modelFull);
+      if (defElo !== null) parts.push(`ELO ${defElo}${defOdds !== null ? ` (${defOdds}%)` : ""}`);
+      blueMetaEl.textContent = parts.join(" · ");
+    }
+    const redMetaEl = document.querySelector("#replayShimBanner [data-k=red-meta]");
+    if (redMetaEl) {
+      const parts = [];
+      if (atkModel.modelFull) parts.push(atkModel.modelFull);
+      if (atkElo !== null) parts.push(`ELO ${atkElo}${atkOdds !== null ? ` (${atkOdds}%)` : ""}`);
+      redMetaEl.textContent = parts.join(" · ");
+    }
+
+    const identityDetail = {
+      source: "league",
+      blue: {
+        name: name(defId),
+        role: "CT",
+        model: defModel.model,
+        modelFull: defModel.modelFull,
+        kind: defModel.kind,
+        elo: defElo,
+        winOddsPct: defOdds,
+        seriesScore: s[defId] ?? 0,
+      },
+      red: {
+        name: name(atkId),
+        role: "T",
+        model: atkModel.model,
+        modelFull: atkModel.modelFull,
+        kind: atkModel.kind,
+        elo: atkElo,
+        winOddsPct: atkOdds,
+        seriesScore: s[atkId] ?? 0,
+      },
+      league: {
+        matchId: match.id,
+        roundNo: pointer.round,
+        stageLabel: L().stageLabel(match),
+        shortStage,
+        mapName: match.map_name || "",
+      },
+    };
+    window.__tactiswarmTeamIdentity = identityDetail;
+    window.dispatchEvent(new CustomEvent("tactiswarm:team-identity", { detail: identityDetail }));
   }
 
   function closeCard() {
@@ -182,8 +282,8 @@
       const before = match.rating_before[tid];
       const after = match.rating_after[tid];
       const delta = after - before;
-      facts.append(el("div", { class: "lg-fact" }, `${name(tid)} rating `, el("b", {}, String(after)),
-        ` (${delta >= 0 ? "+" : "−"}${Math.abs(delta)})`));
+      facts.append(el("div", { class: "lg-fact" }, `${name(tid)} rating `, el("b", {}, String(after)), " ",
+        el("span", { class: delta >= 0 ? "lg-delta-pos" : "lg-delta-neg" }, `(${delta >= 0 ? "+" : "−"}${Math.abs(delta)})`)));
     }
     if (match.stage === "regular") {
       const rows = L().standingsAt(league, match.matchday);

@@ -71,8 +71,9 @@ export const DISPLAY_PRESETS = Object.freeze({
     jepaGhosts: false,
     soundRings: false,
     cameraShake: true,
+    autoCam: true,
     hudDensity: "auto",
-    autoHideChrome: false,
+    autoHideChrome: true,
     stepControls: "auto",
   }),
   tactical: Object.freeze({
@@ -91,6 +92,7 @@ export const DISPLAY_PRESETS = Object.freeze({
     jepaGhosts: true,
     soundRings: true,
     cameraShake: true,
+    autoCam: false,
     hudDensity: "auto",
     autoHideChrome: false,
     stepControls: "always",
@@ -111,8 +113,9 @@ export const DISPLAY_PRESETS = Object.freeze({
     jepaGhosts: false,
     soundRings: false,
     cameraShake: true,
+    autoCam: true,
     hudDensity: "compact",
-    autoHideChrome: false,
+    autoHideChrome: true,
     stepControls: "auto",
   }),
   cinema: Object.freeze({
@@ -131,6 +134,7 @@ export const DISPLAY_PRESETS = Object.freeze({
     jepaGhosts: false,
     soundRings: false,
     cameraShake: true,
+    autoCam: true,
     hudDensity: "compact",
     autoHideChrome: true,
     stepControls: "auto",
@@ -178,6 +182,7 @@ export function sanitizeDisplaySettings(raw = {}, base = DISPLAY_PRESETS.broadca
   if (typeof src.jepaGhosts === "boolean") out.jepaGhosts = src.jepaGhosts;
   if (typeof src.soundRings === "boolean") out.soundRings = src.soundRings;
   if (typeof src.cameraShake === "boolean") out.cameraShake = src.cameraShake;
+  if (typeof src.autoCam === "boolean") out.autoCam = src.autoCam;
   if (VALID_DENSITY.has(src.hudDensity)) out.hudDensity = src.hudDensity;
   if (typeof src.autoHideChrome === "boolean") out.autoHideChrome = src.autoHideChrome;
   if (VALID_STEP_CONTROLS.has(src.stepControls)) out.stepControls = src.stepControls;
@@ -253,6 +258,7 @@ export function resolveInitialDisplayState({
     if (viewDefaults.nameplates === false) settings.nameplates = "off";
     if (viewDefaults.captions === false) settings.captions = false;
     if (viewDefaults.quiet === true) settings.momentAlerts = "off";
+    if (typeof viewDefaults.autoCam === "boolean") settings.autoCam = viewDefaults.autoCam;
   }
 
   // Persisted state (bypassed in ?test=1)
@@ -332,6 +338,9 @@ export function resolveInitialDisplayState({
 
   const pPerf = parseBoolParam(getParam("perf"));
   if (pPerf !== null) perfHud = pPerf;
+
+  const pAutoCam = parseBoolParam(getParam("autocam"));
+  if (pAutoCam !== null) settings.autoCam = pAutoCam;
 
   if (settings.momentAlerts !== "off") lastActiveMoment = settings.momentAlerts;
   if (settings.nameplates !== "off") lastActiveNameplates = settings.nameplates;
