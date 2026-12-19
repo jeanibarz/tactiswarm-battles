@@ -1,7 +1,8 @@
 // Season hub (league.html): renders the recorded league season from battles/manifest.json.
 // Results the visitor has not watched yet stay hidden (league_common.js `revealed`), unless
 // they tick "Show every result". Every "watch" link opens the replay viewer (./?battle=K;
-// a top play adds &t=S to start a few seconds before it).
+// a top play adds &t=S to start a few seconds before it, and names an unwatched match's
+// battle as ./?match=<id>&round=<n> instead, see topPlayCards).
 (() => {
   "use strict";
   const L = window.TactiSwarmLeague;
@@ -440,8 +441,15 @@
   // up next) and its teams may be named: a semi-final or 3rd-place match is filmed only
   // when the followed team plays it, so even a nameless card would tell how far it went.
   // An unwatched match gets one card at most: three "Matchday 4" cards would say it went
-  // to a third round. Following a card does not count earlier matches as watched
-  // (league_common.js `markWatched` on a ?t= page).
+  // to a third round. That card comes from round 1 or 2, which every match plays (a match
+  // needs two round wins). A link to the match's third battle would tell it went to a
+  // deciding round (issue #414). A play from round 3 or later shows once the result is.
+  // Battle numbers run in season order, so even a round-1 ?battle=K tells how many battles
+  // the matches before it used: an unwatched match's card links ./?match=<id>&round=<n>
+  // instead (issue #418; match ids follow the schedule, not results), which the replay
+  // viewer resolves (static_replay_shim.js `linkedBattle`). A shown match keeps ?battle=K,
+  // since every match before it is shown too. Following a card does not count earlier
+  // matches as watched (league_common.js `markWatched` on a ?t= page).
   // `current` is the battle up next (`idx.battleOf` entry) or null.
   function topPlayCards(manifest, idx, rev, current) {
     const plays = Array.isArray(manifest.top_plays) ? manifest.top_plays : [];
@@ -457,14 +465,15 @@
       if (m.stage !== "regular" && (!knockoutOpen || L.sidesHidden(idx, m, rev))) continue;
       const shown = rev.shown.has(m.id);
       if (!shown) {
-        if (unwatched.has(m.id)) continue;
+        if (unwatched.has(m.id) || !(at.round.n <= 2)) continue;
         unwatched.add(m.id);
       }
       cards.push({
         battle: p.battle,
         title: p.title,
         tier: Number.isInteger(p.tier) ? p.tier : 1,
-        href: `./?battle=${p.battle}&t=${Math.max(0, Math.floor(p.t - PLAY_LEAD_S))}`,
+        href: `./?${shown ? `battle=${p.battle}` : `match=${encodeURIComponent(m.id)}&round=${at.round.n}`}`
+          + `&t=${Math.max(0, Math.floor(p.t - PLAY_LEAD_S))}`,
         label: shown ? `${L.stageLabel(m)} · Round ${at.round.n}` : L.stageLabel(m),
         match: shown ? m : null,
       });

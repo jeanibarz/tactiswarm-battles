@@ -15,7 +15,8 @@ import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/c
 import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=25';
 import { createVfx } from './diorama/vfx.js?v=27';
 import { createEnvironment } from './diorama/environment.js?v=28';
-import { createOperators } from './diorama/operators.js?v=25';
+import { createOperators } from './diorama/operators.js?v=26';
+import { createPbrTextures } from './diorama/pbr_textures.js?v=1';
 import { agentBoreZ, isPointVisibleToSquad, lowCoverOccludesZ, SIGHT_Z_STAND } from './diorama/vlos.js?v=27';
 import { AUTOCAM_CONFIG, createAutoCamDirector, springTowardCapped } from './diorama/autocam.js?v=1';
 
@@ -650,6 +651,12 @@ export function createDiorama3D(canvas, opts = {}) {
     return prevTiles[ty * curMapW + tx];
   }
 
+  // Procedural seamless PBR micro-textures (DOM-free DataTextures, shared across all operators/weapons/shields)
+  const pbrTextures = createPbrTextures({
+    low: quality === 'low',
+    anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
+  });
+
   // 6. Operators slice (viewer/diorama/operators.js): rigs, corpses (downed pool), ground
   // decals, see-through silhouettes, constant-pixel HUD bars and team vision cones.
   const ops = createOperators({
@@ -659,6 +666,7 @@ export function createDiorama3D(canvas, opts = {}) {
     trackGeom,
     trackMat,
     isSolidTile,
+    pbrTextures,
     maxOperators: MAX_OPERATORS,
     maxDowned: MAX_DOWNED,
     maxCones: MAX_VISION_CONES,
@@ -1430,6 +1438,7 @@ export function createDiorama3D(canvas, opts = {}) {
     env.dispose();
     vfx.dispose();
     ops.dispose();
+    pbrTextures.dispose();
     for (let i = 0; i < disposableGeoms.length; i++) {
       try { disposableGeoms[i].dispose(); } catch (_) {}
     }

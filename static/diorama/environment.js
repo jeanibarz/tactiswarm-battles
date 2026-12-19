@@ -203,144 +203,149 @@ function pushPropTube(parts, ax, ay, az, bx, by, bz, rTop, rBot, hex, radialSegs
   });
 }
 
+function envChamferBox(w, h, d, bevel = 0.008, bevelSegs = 1) {
+  const b = Math.min(bevel, w * 0.35, h * 0.35, d * 0.35);
+  const iw = Math.max(0.001, w - b * 2);
+  const ih = Math.max(0.001, h - b * 2);
+  const id = Math.max(0.001, d - b * 2);
+  const hw = iw * 0.5;
+  const hh = ih * 0.5;
+  const sh = new THREE.Shape();
+  sh.moveTo(-hw, -hh); sh.lineTo(hw, -hh); sh.lineTo(hw, hh); sh.lineTo(-hw, hh); sh.closePath();
+  const g = new THREE.ExtrudeGeometry(sh, { depth: id, bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelSegments: bevelSegs, curveSegments: 1 });
+  g.translate(0, 0, -id * 0.5);
+  return g;
+}
+function envTubeArc(pts, r, tubSegs = 12, radSegs = 8) {
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(p[0], p[1], p[2]))), tubSegs, r, radSegs, false);
+}
+
 export function buildC4PropGeometry() {
   const parts = [
-    // Ballistic carrying tray, side rails & front carry bail.
-    { g: new THREE.BoxGeometry(0.56, 0.05, 0.40), hex: 0x262a31, py: 0.025 },
-    { g: new THREE.BoxGeometry(0.036, 0.048, 0.40), hex: 0x1c2026, px: -0.265, py: 0.056 },
-    { g: new THREE.BoxGeometry(0.036, 0.048, 0.40), hex: 0x1c2026, px: 0.265, py: 0.056 },
-    { g: new THREE.BoxGeometry(0.24, 0.018, 0.018), hex: 0x525b68, py: 0.036, pz: 0.224 },
-    { g: new THREE.BoxGeometry(0.018, 0.018, 0.030), hex: 0x525b68, px: -0.111, py: 0.036, pz: 0.212 },
-    { g: new THREE.BoxGeometry(0.018, 0.018, 0.030), hex: 0x525b68, px: 0.111, py: 0.036, pz: 0.212 },
-    // Two strapped olive-drab C4 explosive bricks.
-    { g: new THREE.BoxGeometry(0.22, 0.11, 0.32), hex: 0x5c644b, px: -0.125, py: 0.105 },
-    { g: new THREE.BoxGeometry(0.22, 0.11, 0.32), hex: 0x5c644b, px: 0.125, py: 0.105 },
-    // Two taut dark-grey retaining straps.
-    { g: new THREE.BoxGeometry(0.50, 0.132, 0.042), hex: 0x1e2228, py: 0.106, pz: 0.095 },
-    { g: new THREE.BoxGeometry(0.50, 0.132, 0.042), hex: 0x1e2228, py: 0.106, pz: -0.095 },
-    // Angled metallic keypad housing, recessed dark LCD bezel, glowing status strip & key block.
-    { g: new THREE.BoxGeometry(0.26, 0.06, 0.20), hex: 0x464e59, px: -0.02, py: 0.186, pz: 0.015, rx: 0.24 },
-    { g: new THREE.BoxGeometry(0.19, 0.016, 0.076), hex: 0x14171c, px: -0.02, py: 0.222, pz: -0.026, rx: 0.24 },
-    { g: new THREE.BoxGeometry(0.16, 0.012, 0.042), hex: 0xffffff, glow: 0.55, px: -0.02, py: 0.228, pz: -0.024, rx: 0.24 },
-    { g: new THREE.BoxGeometry(0.18, 0.014, 0.058), hex: 0x262a31, px: -0.02, py: 0.206, pz: 0.048, rx: 0.24 },
-    // Ribbed side battery pack (dark cell + 2 steel retaining ribs).
-    { g: new THREE.BoxGeometry(0.092, 0.044, 0.125), hex: 0x303640, px: 0.185, py: 0.175, pz: 0.065 },
-    { g: new THREE.BoxGeometry(0.100, 0.048, 0.016), hex: 0x76808e, px: 0.185, py: 0.176, pz: 0.032 },
-    { g: new THREE.BoxGeometry(0.100, 0.048, 0.016), hex: 0x76808e, px: 0.185, py: 0.176, pz: 0.098 },
-    // Twin ribbed 5-seg steel collars seated into the brick tops for blasting-cap prongs.
-    { g: new THREE.CylinderGeometry(0.018, 0.022, 0.026, 5, 1, true), hex: 0x7c8694, px: -0.125, py: 0.171, pz: -0.105 },
-    { g: new THREE.CylinderGeometry(0.018, 0.022, 0.026, 5, 1, true), hex: 0x7c8694, px: 0.125, py: 0.171, pz: -0.105 },
-    // Whip antenna mount block.
-    { g: new THREE.BoxGeometry(0.05, 0.036, 0.05), hex: 0x262a31, px: -0.20, py: 0.175, pz: -0.12 },
-    // Prominent top domed status LED + turret collar (white vertex color tinted dynamically by uGlowCol).
-    { g: new THREE.CylinderGeometry(0.052, 0.06, 0.036, 6, 1, true), hex: 0x1e2228, px: 0.155, py: 0.178, pz: -0.085 },
-    { g: new THREE.SphereGeometry(0.052, 8, 3, 0, Math.PI * 2, 0, Math.PI * 0.5), hex: 0xffffff, glow: 1.0, px: 0.155, py: 0.195, pz: -0.085 },
+    // Matte charcoal ballistic satchel tray, side reinforcement rails & folded steel carry bail
+    { g: envChamferBox(0.56, 0.052, 0.40, 0.009, 1), hex: 0x1e2228, py: 0.025 },
+    { g: envChamferBox(0.036, 0.050, 0.40, 0.006), hex: 0x16191e, px: -0.266, py: 0.056 },
+    { g: envChamferBox(0.036, 0.050, 0.40, 0.006), hex: 0x16191e, px: 0.266, py: 0.056 },
+    { g: envTubeArc([[-0.112, 0.036, 0.195], [-0.112, 0.036, 0.228], [0.112, 0.036, 0.228], [0.112, 0.036, 0.195]], 0.009, 12, 7), hex: 0x4b5461 },
+    // Two waxed olive-drab M112 C4 explosive bricks wrapped with silver-grey woven duct tape!
+    { g: envChamferBox(0.22, 0.112, 0.32, 0.014, 1), hex: 0x565c42, px: -0.125, py: 0.105 },
+    { g: envChamferBox(0.22, 0.112, 0.32, 0.014, 1), hex: 0x565c42, px: 0.125, py: 0.105 },
+    { g: envChamferBox(0.506, 0.132, 0.048, 0.005), hex: 0x626973, py: 0.106, pz: 0.095 },
+    { g: envChamferBox(0.506, 0.132, 0.048, 0.005), hex: 0x626973, py: 0.106, pz: -0.095 },
+    { g: envChamferBox(0.040, 0.128, 0.340, 0.005), hex: 0x1a1e23, py: 0.105 },
+    // Angled matte gunmetal keypad housing, recessed dark backlit LCD bezel, subtle green timer glow & tactile keys
+    { g: envChamferBox(0.26, 0.062, 0.20, 0.009, 1), hex: 0x2c323a, px: -0.02, py: 0.186, pz: 0.015, rx: 0.24 },
+    { g: envChamferBox(0.194, 0.018, 0.080, 0.003), hex: 0x111518, px: -0.02, py: 0.222, pz: -0.026, rx: 0.24 },
+    { g: envChamferBox(0.162, 0.012, 0.042, 0.002), hex: 0x86efac, glow: 0.45, px: -0.02, py: 0.228, pz: -0.024, rx: 0.24 },
+    { g: envChamferBox(0.184, 0.014, 0.058, 0.003), hex: 0x1e2228, px: -0.02, py: 0.206, pz: 0.048, rx: 0.24 },
+    ...[0, 1, 2, 3].map((k) => ({
+      g: envChamferBox(0.028, 0.010, 0.018, 0.002), hex: 0x5c6672, px: -0.078 + k * 0.040, py: 0.214, pz: 0.056, rx: 0.24,
+    })),
+    // Side Li-ion battery pack w/ retaining straps
+    { g: envChamferBox(0.094, 0.046, 0.128, 0.008), hex: 0x252a31, px: 0.185, py: 0.175, pz: 0.065 },
+    { g: envChamferBox(0.102, 0.050, 0.016, 0.003), hex: 0x6f7987, px: 0.185, py: 0.176, pz: 0.032 },
+    { g: envChamferBox(0.102, 0.050, 0.016, 0.003), hex: 0x6f7987, px: 0.185, py: 0.176, pz: 0.098 },
+    // Brass blasting-cap crimp collars seated into brick tops
+    { g: new THREE.CylinderGeometry(0.018, 0.022, 0.028, 10, 1, true), hex: 0xb89038, px: -0.125, py: 0.171, pz: -0.105 },
+    { g: new THREE.CylinderGeometry(0.018, 0.022, 0.028, 10, 1, true), hex: 0xb89038, px: 0.125, py: 0.171, pz: -0.105 },
+    { g: envChamferBox(0.052, 0.038, 0.052, 0.007), hex: 0x1c2026, px: -0.20, py: 0.175, pz: -0.12 },
+    // Low-profile armored status LED dome (white vertex color tinted dynamically by uGlowCol)
+    { g: new THREE.CylinderGeometry(0.044, 0.052, 0.032, 14, 1, true), hex: 0x1a1e24, px: 0.155, py: 0.176, pz: -0.085 },
+    { g: new THREE.SphereGeometry(0.044, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), hex: 0xffffff, glow: 0.85, px: 0.155, py: 0.192, pz: -0.085 },
+    // Red & yellow blasting-cap wire leads + flexible whip antenna
+    { g: envTubeArc([[-0.125, 0.174, -0.105], [-0.104, 0.218, -0.112], [-0.095, 0.250, -0.096], [-0.082, 0.204, -0.072]], 0.0085, 12, 7), hex: 0x99242d },
+    { g: envTubeArc([[0.125, 0.174, -0.105], [0.104, 0.218, -0.112], [0.082, 0.248, -0.096], [0.056, 0.204, -0.072]], 0.0085, 12, 7), hex: 0xb8962e },
+    { g: envTubeArc([[-0.20, 0.19, -0.12], [-0.215, 0.34, -0.125], [-0.275, 0.44, -0.145]], 0.0075, 10, 7), hex: 0x3b424c },
   ];
-  // Twin angled brass/copper blasting-cap prongs emerging from the collars.
-  pushPropTube(parts, -0.125, 0.174, -0.105, -0.104, 0.218, -0.112, 0.011, 0.013, 0xa87e48, 5, true);
-  pushPropTube(parts, 0.125, 0.174, -0.105, 0.104, 0.218, -0.112, 0.011, 0.013, 0xa87e48, 5, true);
-  // Color-coded arched detonator wire leads (dark crimson & khaki-yellow) into keypad housing.
-  pushPropTube(parts, -0.105, 0.214, -0.112, -0.095, 0.248, -0.096, 0.0085, 0.0085, 0x8e323a, 4, true);
-  pushPropTube(parts, -0.095, 0.248, -0.096, -0.082, 0.204, -0.072, 0.0085, 0.0085, 0x8e323a, 4, true);
-  pushPropTube(parts, 0.105, 0.214, -0.112, 0.082, 0.246, -0.096, 0.0085, 0.0085, 0x9c823c, 4, true);
-  pushPropTube(parts, 0.082, 0.246, -0.096, 0.056, 0.204, -0.072, 0.0085, 0.0085, 0x9c823c, 4, true);
-  // Short bent metallic whip antenna.
-  pushPropTube(parts, -0.20, 0.19, -0.12, -0.215, 0.34, -0.125, 0.009, 0.012, 0x6f7884, 5, true);
-  pushPropTube(parts, -0.215, 0.34, -0.125, -0.275, 0.44, -0.145, 0.005, 0.009, 0x6f7884, 5, false);
   return bakeSiteProp(parts);
 }
 
 export function buildDefusePropGeometry() {
   const parts = [
-    // Compact rugged CT blue-graphite relay case with muted CT-cyan accent trim & grip bar.
-    { g: new THREE.BoxGeometry(0.36, 0.12, 0.26), hex: 0x2b3a4a, py: 0.06 },
-    { g: new THREE.BoxGeometry(0.33, 0.03, 0.23), hex: 0x202c38, py: 0.135, pz: -0.005 },
-    { g: new THREE.BoxGeometry(0.03, 0.132, 0.27), hex: 0x2d8bb8, px: -0.185, py: 0.066 },
-    { g: new THREE.BoxGeometry(0.03, 0.132, 0.27), hex: 0x2d8bb8, px: 0.185, py: 0.066 },
-    { g: new THREE.BoxGeometry(0.16, 0.024, 0.028), hex: 0x1d2228, py: 0.055, pz: 0.15 },
-    // Angled glowing cyan telemetry screen & housing bezel.
-    { g: new THREE.BoxGeometry(0.24, 0.028, 0.145), hex: 0x151c24, px: -0.025, py: 0.166, pz: -0.005, rx: 0.30 },
-    { g: new THREE.BoxGeometry(0.20, 0.012, 0.105), hex: 0xd8f3ff, glow: 0.85, px: -0.025, py: 0.181, pz: -0.003, rx: 0.30 },
-    // Blinking sync LED + collar.
-    { g: new THREE.CylinderGeometry(0.034, 0.04, 0.022, 6, 1, true), hex: 0x151c24, px: 0.125, py: 0.16, pz: -0.06 },
-    { g: new THREE.SphereGeometry(0.034, 8, 3, 0, Math.PI * 2, 0, Math.PI * 0.5), hex: 0xffffff, glow: 1.0, px: 0.125, py: 0.17, pz: -0.06 },
-    // Top toggle-switch bank (base + 2 brushed-steel toggle levers).
-    { g: new THREE.BoxGeometry(0.056, 0.016, 0.068), hex: 0x5c6674, px: 0.12, py: 0.156, pz: 0.045 },
-    { g: new THREE.BoxGeometry(0.010, 0.026, 0.010), hex: 0x8c96a4, px: 0.12, py: 0.172, pz: 0.030, rx: -0.25 },
-    { g: new THREE.BoxGeometry(0.010, 0.026, 0.010), hex: 0x8c96a4, px: 0.12, py: 0.172, pz: 0.060, rx: 0.22 },
-    // Stubby telemetry antenna + collar on rear-left deck.
-    { g: new THREE.CylinderGeometry(0.014, 0.018, 0.022, 5, 1, true), hex: 0x3b4450, px: -0.145, py: 0.160, pz: -0.10 },
-    { g: new THREE.CylinderGeometry(0.007, 0.011, 0.115, 5, 1, false), hex: 0x7c8694, px: -0.145, py: 0.224, pz: -0.10 },
-    // Relay-case side cable grommet collar.
-    { g: new THREE.CylinderGeometry(0.022, 0.028, 0.036, 5, 1, true), hex: 0x3b4450, px: 0.185, py: 0.098, pz: 0.032, rz: -Math.PI * 0.5 },
-    // Sculpted diagnostic pincer clamp around contact (0.585, 0.10, 0.105): body, twin jaws & top sync pin LED.
-    { g: new THREE.BoxGeometry(0.055, 0.04, 0.055), hex: 0x464e59, px: 0.585, py: 0.10, pz: 0.105 },
-    { g: new THREE.BoxGeometry(0.058, 0.014, 0.036), hex: 0x8c96a4, px: 0.624, py: 0.114, pz: 0.105, rz: -0.26 },
-    { g: new THREE.BoxGeometry(0.058, 0.014, 0.036), hex: 0x8c96a4, px: 0.624, py: 0.086, pz: 0.105, rz: 0.26 },
-    { g: new THREE.BoxGeometry(0.022, 0.012, 0.022), hex: 0xd8f3ff, glow: 0.75, px: 0.585, py: 0.125, pz: 0.105 },
+    // Rugged matte charcoal-graphite Pelican 1170 EOD relay case with reinforced corner ribs, latches & handle (NO Fisher-Price cyan box!)
+    { g: envChamferBox(0.36, 0.122, 0.26, 0.014, 1), hex: 0x20262e, py: 0.06 },
+    { g: envChamferBox(0.33, 0.032, 0.23, 0.008), hex: 0x171c22, py: 0.135, pz: -0.005 },
+    { g: envChamferBox(0.028, 0.134, 0.270, 0.007), hex: 0x303945, px: -0.184, py: 0.066 },
+    { g: envChamferBox(0.028, 0.134, 0.270, 0.007), hex: 0x303945, px: 0.184, py: 0.066 },
+    // Subtle anodized CT azure accent latches & front ID badge
+    { g: envChamferBox(0.044, 0.060, 0.022, 0.004), hex: 0x2278b0, px: -0.115, py: 0.095, pz: 0.132 },
+    { g: envChamferBox(0.044, 0.060, 0.022, 0.004), hex: 0x2278b0, px: 0.115, py: 0.095, pz: 0.132 },
+    { g: envTubeArc([[-0.078, 0.055, 0.128], [-0.078, 0.055, 0.158], [0.078, 0.055, 0.158], [0.078, 0.055, 0.128]], 0.010, 12, 7), hex: 0x181c22 },
+    // Angled ruggedized EOD diagnostic screen housing & dim-glowing cyan telemetry screen
+    { g: envChamferBox(0.242, 0.030, 0.148, 0.006), hex: 0x13181e, px: -0.025, py: 0.166, pz: -0.005, rx: 0.30 },
+    { g: envChamferBox(0.20, 0.012, 0.105, 0.002), hex: 0x38bdf8, glow: 0.55, px: -0.025, py: 0.181, pz: -0.003, rx: 0.30 },
+    // Blinking sync LED + machined steel bezel
+    { g: new THREE.CylinderGeometry(0.030, 0.038, 0.022, 12, 1, true), hex: 0x161b22, px: 0.125, py: 0.16, pz: -0.06 },
+    { g: new THREE.SphereGeometry(0.030, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), hex: 0xffffff, glow: 0.85, px: 0.125, py: 0.17, pz: -0.06 },
+    { g: envChamferBox(0.058, 0.018, 0.070, 0.004), hex: 0x4b5563, px: 0.12, py: 0.156, pz: 0.045 },
+    { g: new THREE.CylinderGeometry(0.006, 0.006, 0.028, 8), hex: 0x9aa4b2, px: 0.12, py: 0.172, pz: 0.030, rx: -0.25 },
+    { g: new THREE.CylinderGeometry(0.006, 0.006, 0.028, 8), hex: 0x9aa4b2, px: 0.12, py: 0.172, pz: 0.060, rx: 0.22 },
+    { g: new THREE.CylinderGeometry(0.014, 0.018, 0.022, 10, 1, true), hex: 0x2c3440, px: -0.145, py: 0.160, pz: -0.10 },
+    { g: new THREE.CylinderGeometry(0.007, 0.011, 0.115, 10, 1, false), hex: 0x5c6672, px: -0.145, py: 0.224, pz: -0.10 },
+    { g: new THREE.CylinderGeometry(0.022, 0.028, 0.036, 10, 1, true), hex: 0x2c3440, px: 0.185, py: 0.098, pz: 0.032, rz: -Math.PI * 0.5 },
+    // Sculpted diagnostic alligator pincer clamp
+    { g: envChamferBox(0.056, 0.042, 0.056, 0.007), hex: 0x3a424d, px: 0.585, py: 0.10, pz: 0.105 },
+    { g: envChamferBox(0.058, 0.014, 0.036, 0.003), hex: 0x8c96a4, px: 0.624, py: 0.114, pz: 0.105, rz: -0.26 },
+    { g: envChamferBox(0.058, 0.014, 0.036, 0.003), hex: 0x8c96a4, px: 0.624, py: 0.086, pz: 0.105, rz: 0.26 },
+    { g: envChamferBox(0.022, 0.012, 0.022, 0.002), hex: 0x7dd3fc, glow: 0.65, px: 0.585, py: 0.125, pz: 0.105 },
+    { g: envTubeArc([[0.18, 0.095, 0.03], [0.38, 0.220, 0.07], [0.58, 0.105, 0.105]], 0.016, 14, 8), hex: 0x181c22 },
+    { g: envTubeArc([[0.185, 0.082, 0.042], [0.38, 0.168, 0.082], [0.562, 0.094, 0.105]], 0.009, 12, 7), hex: 0x2278b0 },
   ];
-  // Muted CT-cyan strain-relief sleeve entering rear of clamp.
-  pushPropTube(parts, 0.525, 0.125, 0.098, 0.562, 0.105, 0.105, 0.023, 0.018, 0x2d8bb8, 5, true);
-  // 2-segment dark jumper cable arching from the relay case toward the C4 satchel.
-  pushPropTube(parts, 0.18, 0.095, 0.03, 0.38, 0.215, 0.07, 0.017, 0.017, 0x1d2228, 5, false);
-  pushPropTube(parts, 0.38, 0.215, 0.07, 0.58, 0.105, 0.105, 0.017, 0.017, 0x1d2228, 5, false);
-  // Parallel CT-blue sense lead arching below the main black jumper cable.
-  pushPropTube(parts, 0.185, 0.082, 0.042, 0.38, 0.165, 0.082, 0.010, 0.010, 0x2d8bb8, 4, true);
-  pushPropTube(parts, 0.38, 0.165, 0.082, 0.562, 0.094, 0.105, 0.010, 0.010, 0x2d8bb8, 4, true);
   return bakeSiteProp(parts);
 }
 
-/** Armored bomb-site relay pedestal built from y=0 with roll-cage struts and glowing LED fins. */
+/** Armored bomb-site relay pedestal built from y=0 with smooth roll-cage arches and glowing LED fins. */
 export function buildBeaconBaseGeometry() {
   const parts = [];
-  const octYaw = Math.PI / 8;
+  const octYaw = Math.PI / 16;
 
-  // 1. Chamfered octagonal gunmetal bolted plinth (r=0.44->0.39, h=0.10, open wall + top cap).
+  // 1. Smooth chamfered 16-seg dark gunmetal bolted plinth (r=0.44->0.39, h=0.10).
   parts.push({
-    g: new THREE.CylinderGeometry(0.39, 0.44, 0.10, 8, 1, true),
-    hex: 0x3f4652, py: 0.05, ry: octYaw,
+    g: new THREE.CylinderGeometry(0.39, 0.44, 0.10, 16, 1, true),
+    hex: 0x2b313a, py: 0.05, ry: octYaw,
   });
-  const plinthCap = new THREE.CircleGeometry(0.39, 8);
+  const plinthCap = new THREE.CircleGeometry(0.39, 16);
   plinthCap.rotateX(-Math.PI / 2);
-  parts.push({ g: plinthCap, hex: 0x4b5362, py: 0.10, ry: octYaw });
+  parts.push({ g: plinthCap, hex: 0x353d48, py: 0.10, ry: octYaw });
 
-  // 8 outer perimeter steel anchor lugs seated flush around the octagonal plinth.
+  // 8 outer perimeter beveled forged steel anchor lugs seated flush around the plinth.
   for (let k = 0; k < 8; k++) {
     const ang = (k * Math.PI) / 4;
-    const lug = new THREE.BoxGeometry(0.088, 0.066, 0.084);
+    const lug = envChamferBox(0.088, 0.066, 0.084, 0.009);
     lug.rotateY(ang);
     parts.push({
-      g: lug, hex: 0x5b6472,
+      g: lug, hex: 0x464e5b,
       px: Math.sin(ang) * 0.41, py: 0.033, pz: Math.cos(ang) * 0.41,
     });
   }
 
-  // 2. Stepped armored emitter collar (r=0.31->0.27, h=0.075) + sloped inner lens socket bevel ring.
+  // 2. Stepped armored emitter collar (16-seg) + sloped inner lens socket bevel ring.
   parts.push({
-    g: new THREE.CylinderGeometry(0.27, 0.31, 0.075, 8, 1, true),
-    hex: 0x343a44, py: 0.1375, ry: octYaw,
+    g: new THREE.CylinderGeometry(0.27, 0.31, 0.075, 16, 1, true),
+    hex: 0x222830, py: 0.1375, ry: octYaw,
   });
   parts.push({
-    g: new THREE.CylinderGeometry(0.212, 0.27, 0.018, 8, 1, true),
-    hex: 0x242a34, py: 0.184, ry: octYaw,
+    g: new THREE.CylinderGeometry(0.212, 0.27, 0.018, 16, 1, true),
+    hex: 0x171b22, py: 0.184, ry: octYaw,
   });
 
-  // 3. Four arched steel protective roll-cage guard struts on the diagonals meeting a top tie-ring.
+  // 3. Four smooth curved steel protective roll-cage arches meeting a smooth top tie-ring.
   const rBase = 0.305, yBase = 0.145;
-  const rMid = 0.258, yMid = 0.295;
+  const rMid = 0.262, yMid = 0.295;
   const rTop = 0.140, yTop = 0.368;
   for (let k = 0; k < 4; k++) {
     const ang = Math.PI / 4 + (k * Math.PI) / 2;
     const sx = Math.sin(ang), cz = Math.cos(ang);
-    pushPropTube(parts, sx * rBase, yBase, cz * rBase, sx * rMid, yMid, cz * rMid, 0.016, 0.019, 0x646e7c, 5, true);
-    pushPropTube(parts, sx * rMid, yMid, cz * rMid, sx * rTop, yTop, cz * rTop, 0.014, 0.016, 0x646e7c, 5, true);
+    parts.push({
+      g: envTubeArc([[sx * rBase, yBase, cz * rBase], [sx * rMid, yMid, cz * rMid], [sx * rTop, yTop, cz * rTop]], 0.016, 12, 8),
+      hex: 0x4e5764,
+    });
   }
-  // Slim octagonal top protective tie-ring (r=0.14, clears dome apex and keeps lens prominently visible).
-  const tieRing = new THREE.TorusGeometry(rTop, 0.015, 3, 8);
+  const tieRing = new THREE.TorusGeometry(rTop, 0.016, 7, 20);
   tieRing.rotateX(Math.PI / 2);
-  parts.push({ g: tieRing, hex: 0x646e7c, py: yTop });
+  parts.push({ g: tieRing, hex: 0x4e5764, py: yTop });
 
-  // 4. Four angled side status indicator fin brackets with glowing LED chips (tinted by uGlowCol).
+  // 4. Four angled beveled side status indicator fin brackets with glowing LED chips.
   const finTilt = 0.42;
   const finR = 0.325;
   const finY = 0.125;
@@ -348,7 +353,7 @@ export function buildBeaconBaseGeometry() {
     const ang = (k * Math.PI) / 2;
     const px = Math.sin(ang) * finR;
     const pz = Math.cos(ang) * finR;
-    const fin = new THREE.BoxGeometry(0.095, 0.034, 0.068);
+    const fin = envChamferBox(0.095, 0.034, 0.068, 0.006);
     fin.rotateX(finTilt);
     fin.rotateY(ang);
     parts.push({ g: fin, hex: 0x454d5a, px, py: finY, pz });
@@ -361,26 +366,26 @@ export function buildBeaconBaseGeometry() {
     parts.push({ g: led, hex: 0xffffff, glow: 0.9, px, py: finY, pz });
   }
 
-  // 5. Two grounded armored power-conduit elbows with hex floor flanges at WNW/ENE (clear of C4 SE & Defuse SSW).
+  // 5. Two smooth curved armored power-conduit elbows with hex floor flanges at WNW/ENE.
   for (let side = -1; side <= 1; side += 2) {
     const ang = side * 0.62 * Math.PI;
     const sx = Math.sin(ang);
     const cz = Math.cos(ang);
-    // Angled exit from plinth (r=0.42) + downward elbow into floor flange (r=0.54).
-    pushPropTube(parts, sx * 0.39, 0.074, cz * 0.39, sx * 0.51, 0.088, cz * 0.51, 0.024, 0.026, 0x454e5a, 5, true);
-    pushPropTube(parts, sx * 0.502, 0.092, cz * 0.502, sx * 0.54, 0.016, cz * 0.54, 0.024, 0.024, 0x454e5a, 5, true);
-    // Bolted 6-seg floor flange base + brushed-steel compression collar.
     parts.push({
-      g: new THREE.CylinderGeometry(0.044, 0.052, 0.022, 6),
+      g: envTubeArc([[sx * 0.39, 0.074, cz * 0.39], [sx * 0.505, 0.088, cz * 0.505], [sx * 0.54, 0.016, cz * 0.54]], 0.025, 12, 8),
+      hex: 0x454e5a,
+    });
+    parts.push({
+      g: new THREE.CylinderGeometry(0.044, 0.052, 0.022, 12),
       hex: 0x343a44, px: sx * 0.54, py: 0.011, pz: cz * 0.54, ry: ang,
     });
     parts.push({
-      g: new THREE.CylinderGeometry(0.030, 0.034, 0.016, 6, 1, true),
+      g: new THREE.CylinderGeometry(0.030, 0.034, 0.016, 12, 1, true),
       hex: 0x6c7686, px: sx * 0.54, py: 0.028, pz: cz * 0.54, ry: ang,
     });
   }
 
-  // 6. Twin asymmetric steel transponder antennas at NW/NE collar lugs (behind dome lens, zero south-camera occlusion).
+  // 6. Twin asymmetric steel transponder antennas at NW/NE collar lugs.
   for (let side = -1; side <= 1; side += 2) {
     const ang = side * 0.78 * Math.PI;
     const sx = Math.sin(ang);
@@ -389,13 +394,13 @@ export function buildBeaconBaseGeometry() {
     const ax = sx * 0.31;
     const az = cz * 0.31;
     parts.push({
-      g: new THREE.BoxGeometry(0.044, 0.052, 0.044),
+      g: envChamferBox(0.046, 0.054, 0.046, 0.007),
       hex: 0x303640, px: ax, py: 0.126, pz: az, ry: ang,
     });
-    pushPropTube(parts, ax, 0.15, az, ax, tipY, az, 0.0055, 0.011, 0x7e8896, 5, true);
+    pushPropTube(parts, ax, 0.15, az, ax, tipY, az, 0.0055, 0.011, 0x7e8896, 10, true);
     if (side < 0) {
       parts.push({
-        g: new THREE.SphereGeometry(0.018, 6, 3),
+        g: new THREE.SphereGeometry(0.018, 10, 6),
         hex: 0xffffff, glow: 0.65, px: ax, py: tipY, pz: az,
       });
     }

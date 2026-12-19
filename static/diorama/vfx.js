@@ -753,6 +753,116 @@ export function computeBlindDazeState(prevBlind, blind, tick, id, out = null) {
   return res;
 }
 
+/**
+ * Pure deterministic per-tick objective VFX plan for planting, arming lock-in, critical
+ * countdown escalation, defuse wire-cut micro-arcs, and disarm completion burst
+ * (0 Math.random calls, zero-alloc when `out` is supplied).
+ */
+export function computeObjectiveVfxPlan(
+  prevArmed, armed, fuseRem, fuseTotal, siteAProg, siteBProg, defuseProg,
+  done, prevDone, winReason, tick, smallStep, out = null,
+) {
+  const pa = Number.isFinite(prevArmed) ? (prevArmed | 0) : -1;
+  const ar = Number.isFinite(armed) ? (armed | 0) : 0;
+  const aProg = Number.isFinite(siteAProg) ? siteAProg : 0;
+  const bProg = Number.isFinite(siteBProg) ? siteBProg : 0;
+  const dProg = Number.isFinite(defuseProg) ? clamp(defuseProg, 0, 1) : 0;
+  const isDone = Boolean(done);
+  const wasDone = Boolean(prevDone);
+  const wr = Number.isFinite(winReason) ? (winReason | 0) : 0;
+  const tk = Number.isFinite(tick) ? (tick | 0) : 0;
+  const ss = Boolean(smallStep);
+
+  let plantSite = 0;
+  if (ar === 0 && !isDone) {
+    if (aProg > 0.01 && aProg >= bProg) plantSite = 1;
+    else if (bProg > 0.01) plantSite = 2;
+  }
+  const plantProg = clamp(plantSite === 1 ? aProg : plantSite === 2 ? bProg : 0, 0, 1);
+  const strobePeriod = plantProg >= 0.80 ? 2 : plantProg >= 0.45 ? 3 : 4;
+  const plantStrobe = plantSite > 0 && ss && ((tk % strobePeriod) === 0);
+  const sparkPeriod = plantProg >= 0.70 ? 2 : 3;
+  const plantSpark = plantSite > 0 && plantProg > 0.08 && ss && ((tk % sparkPeriod) === 0);
+  const plantRing = plantSite > 0 && ss && ((tk % 8) === 0);
+  const armLockIn = pa === 0 && ar > 0 && !isDone && ss;
+  const hasFuse = Number.isFinite(fuseRem) && Number.isFinite(fuseTotal);
+  const urgency = (ar > 0 && !isDone && hasFuse)
+    ? clamp(1 - clamp(fuseRem / Math.max(1, fuseTotal), 0, 1), 0, 1)
+    : 0;
+  const critical = ar > 0 && !isDone && urgency > 0.72;
+  const wirePeriod = dProg > 0.65 ? 2 : 3;
+  const defuseWireTick = ar > 0 && !isDone && dProg > 0 && ss && ((tk % wirePeriod) === 0);
+  const disarmBurst = ss && pa > 0 && ((isDone && !wasDone && wr === 4) || (ar === 0 && !isDone));
+
+  const o = out || {
+    plantSite: 0,
+    plantProg: 0,
+    plantStrobe: false,
+    plantSpark: false,
+    plantRing: false,
+    armLockIn: false,
+    urgency: 0,
+    critical: false,
+    defuseWireTick: false,
+    disarmBurst: false,
+  };
+  o.plantSite = plantSite;
+  o.plantProg = plantProg;
+  o.plantStrobe = plantStrobe;
+  o.plantSpark = plantSpark;
+  o.plantRing = plantRing;
+  o.armLockIn = armLockIn;
+  o.urgency = urgency;
+  o.critical = critical;
+  o.defuseWireTick = defuseWireTick;
+  o.disarmBurst = disarmBurst;
+  return o;
+}
+
+/**
+ * Pure deterministic per-tick field-medic triage VFX plan for sim-paced bio-motes,
+ * patient HP-uptake pulses, and triage completion relief bursts
+ * (0 Math.random calls, zero-alloc when `out` is supplied).
+ */
+export function computeHealTriagePlan(
+  healerId, targetId, active, prevTargetId, hp, prevRawHp, maxHp,
+  tick, step, smallStep, newTick, out = null,
+) {
+  const hId = Number.isFinite(healerId) ? (healerId | 0) : 0;
+  const tId = Number.isFinite(targetId) ? (targetId | 0) : -1;
+  const act = Boolean(active);
+  const ptId = Number.isFinite(prevTargetId) ? (prevTargetId | 0) : -1;
+  const hasHp = Number.isFinite(hp);
+  const hasPrevHp = Number.isFinite(prevRawHp);
+  const hasMaxHp = Number.isFinite(maxHp) && maxHp > 0;
+  const curHp = hasHp ? hp : 0;
+  const pHp = hasPrevHp ? prevRawHp : -1;
+  const mHp = hasMaxHp ? maxHp : 100;
+  const tk = Number.isFinite(tick) ? (tick | 0) : 0;
+  const st = Number.isFinite(step) ? step : 0;
+  const ss = Boolean(smallStep);
+  const nt = Boolean(newTick);
+
+  const emitMotes = (act && nt && ss && st > 0 && (((tk + hId) & 1) === 0)) ? 1 : 0;
+  const motePhase = bloodHash01(hId * 13 + tId, tk * 7 + 3, 19);
+  const hpGainPulse = act && nt && ss && st > 0 && hasHp && hasPrevHp && pHp >= 0
+    && curHp > pHp + 0.5 && ((((tk + tId) % 6) + 6) % 6 === 0);
+  const completionBurst = !act && ptId >= 0 && nt && ss && st > 0 && hasHp && hasPrevHp && pHp >= 0
+    && ((hasMaxHp && curHp >= mHp - 0.5) || curHp > pHp + 0.5);
+
+  const o = out || {
+    emitMotes: 0,
+    motePhase: 0,
+    hpGainPulse: false,
+    completionBurst: false,
+  };
+  o.emitMotes = emitMotes;
+  o.motePhase = motePhase;
+  o.hpGainPulse = hpGainPulse;
+  o.completionBurst = completionBurst;
+  return o;
+}
+
 // ---- Particle kinds (per-instance float, branched on in the shader).
 const K_GLOW = 0; // camera-facing soft disc
 const K_SPARK = 1; // velocity-aligned streak, gravity + drag
@@ -1426,19 +1536,19 @@ varying vec2 vUv;
 varying vec3 vViewNormal;
 varying vec3 vViewDir;
 void main() {
-  float endFade = smoothstep(0.0, 0.12, vUv.y) * smoothstep(1.0, 0.88, vUv.y);
+  float endFade = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.86, vUv.y);
   float ndv = abs(dot(normalize(vViewNormal), normalize(vViewDir)));
-  float core = pow(ndv, 3.0);
-  float aura = pow(ndv, 0.85);
-  float flow = vUv.y - uTime * 2.6;
-  float waveA = pow(0.5 + 0.5 * sin(flow * 12.56637), 3.0);
-  float waveB = pow(0.5 + 0.5 * sin(flow * 25.13274 + 1.1), 4.0);
-  float peak = max(max(uColor.r, uColor.g), uColor.b);
-  vec3 coreCol = mix(uColor, vec3(0.86, 1.0, 0.94) * peak, 0.55);
-  vec3 col = uColor * aura * (0.42 + 0.78 * waveA) + coreCol * core * (0.68 + 1.25 * waveA + 0.42 * waveB);
-  float a = endFade * (0.36 * aura + 0.64 * core) * (0.58 + 0.42 * waveA);
+  float theta = vUv.x * 6.2831853;
+  float helix = (vUv.y * 5.0 - uTime * 2.2) * 6.2831853;
+  float strandA = pow(0.5 + 0.5 * cos(theta + helix), 5.0);
+  float strandB = pow(0.5 + 0.5 * cos(-theta + helix + 3.1415926), 5.0);
+  float braid = clamp(strandA + strandB, 0.0, 1.0);
+  float flow = fract(vUv.y * 3.5 - uTime * 2.1);
+  float packet = smoothstep(0.0, 0.14, flow) * smoothstep(0.42, 0.16, flow);
+  float core = pow(ndv, 3.5) * 0.24;
+  float a = clamp(endFade * (core + braid * (0.34 + 0.30 * packet)) * (0.55 + 0.45 * ndv), 0.0, 0.58);
   if (a < 0.004) discard;
-  gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
+  gl_FragColor = vec4(uColor * (0.65 + 0.35 * packet), a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -1582,213 +1692,191 @@ function mergePropParts(parts, withColorGlow) {
   return out;
 }
 
-// Differentiated M84 flashbang / M18 smoke / M67 HE tactical canisters (<= 220 tris each, 1 draw call).
+// Sculpting helpers for high-detail tactical props (disposed cleanly by mergePropParts).
+function vfxChamferBox(w, h, d, bevel = 0.008, bevelSegs = 1) {
+  const b = Math.min(bevel, w * 0.35, h * 0.35, d * 0.35);
+  const iw = Math.max(0.001, w - b * 2);
+  const ih = Math.max(0.001, h - b * 2);
+  const id = Math.max(0.001, d - b * 2);
+  const hw = iw * 0.5;
+  const hh = ih * 0.5;
+  const sh = new THREE.Shape();
+  sh.moveTo(-hw, -hh); sh.lineTo(hw, -hh); sh.lineTo(hw, hh); sh.lineTo(-hw, hh); sh.closePath();
+  const g = new THREE.ExtrudeGeometry(sh, { depth: id, bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelSegments: bevelSegs, curveSegments: 1 });
+  g.translate(0, 0, -id * 0.5);
+  return g;
+}
+function vfxExtrudeXY(pts, depth, bevel = 0.004, bevelSegs = 1) {
+  const sh = new THREE.Shape();
+  sh.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) sh.lineTo(pts[i][0], pts[i][1]);
+  sh.closePath();
+  const b = Math.min(bevel, depth * 0.35);
+  const id = Math.max(0.001, depth - b * 2);
+  const g = new THREE.ExtrudeGeometry(sh, { depth: id, bevelEnabled: b > 0, bevelThickness: b, bevelSize: b, bevelSegments: bevelSegs, curveSegments: 2 });
+  g.translate(0, 0, -id * 0.5);
+  return g;
+}
+function vfxLatheY(profile, segs = 14) {
+  return new THREE.LatheGeometry(profile.map((p) => new THREE.Vector2(Math.max(0, p[0]), p[1])), segs);
+}
+
+// Differentiated M84 flashbang / M18 smoke / M67 HE tactical canisters (1 draw call, < 1999 verts).
 function buildCanisterGeometry(kind) {
   const mode = kind === true ? 'smoke' : (kind === false ? 'flash' : kind);
   if (mode === 'he') {
-    // M67 frag grenade: faceted spherical olive body + glowing red collar + fuze neck/lever + large spark crown (196 tris).
+    // M67 frag grenade: authentic matte olive-drab spherical body + crimped steel fuze neck + painted red ID band + curved spoon + pull-ring + spark crown.
     return mergePropParts([
-      // Faceted spherical M67 steel body
-      { g: new THREE.IcosahedronGeometry(0.125, 1), hex: 0x4d7c0f, glow: 0 },
-      // Glowing crimson identification collar band (glow <= 0.45 so vertex shader never distorts)
-      { g: new THREE.CylinderGeometry(0.114, 0.126, 0.044, 8, 1, true), hex: 0xef4444, glow: 0.45, py: 0.048 },
-      // Top metallic fuze neck
-      { g: new THREE.CylinderGeometry(0.050, 0.066, 0.066, 6), hex: 0x3a414c, glow: 0, py: 0.148 },
-      // Safety spoon hinge cap & curved side striker lever
-      { g: new THREE.BoxGeometry(0.090, 0.022, 0.044), hex: 0x323842, glow: 0, px: 0.042, py: 0.178 },
-      { g: new THREE.BoxGeometry(0.022, 0.19, 0.044), hex: 0x323842, glow: 0, px: 0.130, py: 0.070, rz: -0.22 },
-      // Pull-ring pin loop
-      { g: new THREE.TorusGeometry(0.042, 0.010, 3, 6), hex: 0x9aa4b2, glow: 0, px: -0.074, py: 0.166, ry: 0.28 },
-      // Larger glowing fuze ignition spark crown (y = 0.20, glow = 1.0, r = 0.075)
-      { g: new THREE.OctahedronGeometry(0.075, 0), hex: 0xffffff, glow: 1.0, py: 0.20 },
-      { g: new THREE.OctahedronGeometry(0.062, 0), hex: 0xffffff, glow: 1.0, py: 0.20, rx: 0.785, ry: 0.785 },
+      { g: new THREE.SphereGeometry(0.125, 14, 10), hex: 0x465232, glow: 0 },
+      { g: new THREE.CylinderGeometry(0.116, 0.128, 0.038, 14, 1, true), hex: 0xc93838, glow: 0.42, py: 0.048 },
+      { g: new THREE.TorusGeometry(0.124, 0.006, 4, 14), hex: 0x2a3038, glow: 0, rx: Math.PI / 2 },
+      { g: new THREE.CylinderGeometry(0.050, 0.068, 0.066, 12), hex: 0x353b44, glow: 0, py: 0.148 },
+      { g: new THREE.CylinderGeometry(0.056, 0.056, 0.014, 10), hex: 0x626c78, glow: 0, py: 0.132 },
+      { g: vfxExtrudeXY([[0.0, 0.168], [0.095, 0.178], [0.142, 0.095], [0.156, -0.025], [0.132, -0.028], [0.118, 0.085], [0.078, 0.155], [0.0, 0.152]], 0.040, 0.004, 1), hex: 0x2b313a, glow: 0 },
+      { g: new THREE.TorusGeometry(0.042, 0.009, 5, 12), hex: 0x8d97a6, glow: 0, px: -0.074, py: 0.166, ry: 0.28 },
+      { g: new THREE.OctahedronGeometry(0.072, 0), hex: 0xffffff, glow: 1.0, py: 0.20 },
+      { g: new THREE.OctahedronGeometry(0.060, 0), hex: 0xffffff, glow: 1.0, py: 0.20, rx: 0.785, ry: 0.785 },
     ], true);
   }
   if (mode === 'smoke') {
-    // M18 smoke canister: taller vented cylinder (0.34) + emerald ID band + tapered nozzle vent cap + spark crown (212 tris).
+    // M18 smoke canister: rolled-seam matte steel cylinder + dual bead crimps + sage/emerald ID band + stamped vent cap + curved spoon + pull-ring.
     return mergePropParts([
-      // Taller cylindrical M18 canister body
-      { g: new THREE.CylinderGeometry(0.104, 0.104, 0.34, 8), hex: 0x5a646e, glow: 0 },
-      // Upper & lower rolled rim crimp rings
-      { g: new THREE.CylinderGeometry(0.112, 0.112, 0.028, 8), hex: 0x3a414c, glow: 0, py: 0.152 },
-      { g: new THREE.CylinderGeometry(0.112, 0.112, 0.028, 8), hex: 0x3a414c, glow: 0, py: -0.152 },
-      // Emerald tactical identification band (glow = 0.35)
-      { g: new THREE.CylinderGeometry(0.110, 0.110, 0.105, 8, 1, true), hex: 0x10b981, glow: 0.35 },
-      // Tapered nozzle vent cap
-      { g: new THREE.CylinderGeometry(0.062, 0.082, 0.046, 6), hex: 0x2d343e, glow: 0, py: 0.186 },
-      // Safety spoon hinge cap & side striker lever
-      { g: new THREE.BoxGeometry(0.092, 0.022, 0.044), hex: 0x323842, glow: 0, px: 0.042, py: 0.204 },
-      { g: new THREE.BoxGeometry(0.022, 0.25, 0.044), hex: 0x323842, glow: 0, px: 0.120, py: 0.068, rz: -0.12 },
-      // Pull-ring pin loop
-      { g: new THREE.TorusGeometry(0.042, 0.010, 3, 6), hex: 0x9aa4b2, glow: 0, px: -0.074, py: 0.194, ry: 0.28 },
-      // Top glowing ignition spark crown (y = 0.20, glow = 1.0)
-      { g: new THREE.OctahedronGeometry(0.062, 0), hex: 0xffffff, glow: 1.0, py: 0.20 },
-      { g: new THREE.OctahedronGeometry(0.050, 0), hex: 0xffffff, glow: 1.0, py: 0.20, rx: 0.785, ry: 0.785 },
+      { g: vfxLatheY([[0.0, -0.172], [0.104, -0.172], [0.114, -0.154], [0.104, -0.138], [0.104, 0.138], [0.114, 0.154], [0.104, 0.172], [0.064, 0.208], [0.0, 0.208]], 14), hex: 0x4f5862, glow: 0 },
+      { g: new THREE.CylinderGeometry(0.112, 0.112, 0.096, 14, 1, true), hex: 0x169c70, glow: 0.34 },
+      { g: new THREE.CylinderGeometry(0.114, 0.114, 0.024, 14, 1, true), hex: 0x2d333c, glow: 0, py: 0.152 },
+      { g: new THREE.CylinderGeometry(0.114, 0.114, 0.024, 14, 1, true), hex: 0x2d333c, glow: 0, py: -0.152 },
+      { g: new THREE.CylinderGeometry(0.056, 0.062, 0.028, 12), hex: 0x353b44, glow: 0, py: 0.184 },
+      { g: vfxExtrudeXY([[0.0, 0.212], [0.095, 0.214], [0.134, 0.132], [0.140, -0.056], [0.118, -0.056], [0.112, 0.125], [0.076, 0.194], [0.0, 0.194]], 0.040, 0.004, 1), hex: 0x2b313a, glow: 0 },
+      { g: new THREE.TorusGeometry(0.042, 0.009, 5, 12), hex: 0x8d97a6, glow: 0, px: -0.074, py: 0.194, ry: 0.28 },
+      { g: new THREE.OctahedronGeometry(0.060, 0), hex: 0xffffff, glow: 1.0, py: 0.20 },
+      { g: new THREE.OctahedronGeometry(0.048, 0), hex: 0xffffff, glow: 1.0, py: 0.20, rx: 0.785, ry: 0.785 },
     ], true);
   }
-  // M84 stun flashbang: ribbed tactical cylinder + hexagonal end-caps + bright cyan ID/vent bands + white-gold spark crown (212 tris).
+  // M84 stun flashbang: matte parkerized steel cylinder + machined end-caps + knurled vent grooves + crisp cyan ID band + curved spoon + pull-ring.
   return mergePropParts([
-    // Ribbed metallic canister body
-    { g: new THREE.CylinderGeometry(0.098, 0.098, 0.30, 8), hex: 0x9aa4b2, glow: 0 },
-    // Upper & lower hexagonal M84 reinforcement end-caps
-    { g: new THREE.CylinderGeometry(0.114, 0.114, 0.036, 6), hex: 0x3a414c, glow: 0, py: 0.130 },
-    { g: new THREE.CylinderGeometry(0.114, 0.114, 0.036, 6), hex: 0x3a414c, glow: 0, py: -0.130 },
-    // Bright cyan central tactical ID band (glow = 0.45)
-    { g: new THREE.CylinderGeometry(0.108, 0.108, 0.088, 8, 1, true), hex: 0x38bdf8, glow: 0.45 },
-    // Upper cyan vent-port ring (glow = 0.45)
-    { g: new THREE.CylinderGeometry(0.104, 0.104, 0.024, 8, 1, true), hex: 0x7dd3fc, glow: 0.45, py: 0.082 },
-    // Top metallic fuze collar
-    { g: new THREE.CylinderGeometry(0.052, 0.066, 0.052, 6), hex: 0x3a414c, glow: 0, py: 0.172 },
-    // Safety spoon hinge cap & angled side striker lever
-    { g: new THREE.BoxGeometry(0.088, 0.020, 0.042), hex: 0x323842, glow: 0, px: 0.040, py: 0.190 },
-    { g: new THREE.BoxGeometry(0.020, 0.22, 0.042), hex: 0x323842, glow: 0, px: 0.118, py: 0.062, rz: -0.14 },
-    // Compact pull-ring pin loop
-    { g: new THREE.TorusGeometry(0.040, 0.010, 3, 6), hex: 0x9aa4b2, glow: 0, px: -0.072, py: 0.178, ry: 0.28 },
-    // Top bright white-gold fuze ignition spark crown (y = 0.20, glow = 1.0)
-    { g: new THREE.OctahedronGeometry(0.068, 0), hex: 0xffffff, glow: 1.0, py: 0.20 },
-    { g: new THREE.OctahedronGeometry(0.056, 0), hex: 0xffffff, glow: 1.0, py: 0.20, rx: 0.785, ry: 0.785 },
+    { g: new THREE.CylinderGeometry(0.098, 0.098, 0.30, 14), hex: 0x6f7a88, glow: 0 },
+    { g: new THREE.CylinderGeometry(0.116, 0.116, 0.038, 12), hex: 0x2b313a, glow: 0, py: 0.130 },
+    { g: new THREE.CylinderGeometry(0.116, 0.116, 0.038, 12), hex: 0x2b313a, glow: 0, py: -0.130 },
+    { g: new THREE.CylinderGeometry(0.109, 0.109, 0.078, 14, 1, true), hex: 0x289ed6, glow: 0.40 },
+    { g: new THREE.CylinderGeometry(0.105, 0.105, 0.020, 14, 1, true), hex: 0x62c2f0, glow: 0.40, py: 0.082 },
+    { g: new THREE.CylinderGeometry(0.052, 0.068, 0.052, 12), hex: 0x353b44, glow: 0, py: 0.172 },
+    { g: vfxExtrudeXY([[0.0, 0.198], [0.090, 0.200], [0.130, 0.120], [0.136, -0.048], [0.114, -0.048], [0.108, 0.112], [0.072, 0.180], [0.0, 0.180]], 0.038, 0.004, 1), hex: 0x2b313a, glow: 0 },
+    { g: new THREE.TorusGeometry(0.040, 0.009, 5, 12), hex: 0x8d97a6, glow: 0, px: -0.072, py: 0.178, ry: 0.28 },
+    { g: new THREE.OctahedronGeometry(0.065, 0), hex: 0xffffff, glow: 1.0, py: 0.20 },
+    { g: new THREE.OctahedronGeometry(0.054, 0), hex: 0xffffff, glow: 1.0, py: 0.20, rx: 0.785, ry: 0.785 },
   ], true);
 }
 
-// Spent STANAG rifle magazine drop (48 tris, glow = 0, ~0.16m x 0.06m x 0.22m).
+// Spent curved STANAG rifle magazine drop (glow = 0).
 function buildSpentMagGeometry() {
   return mergePropParts([
-    // Upper dark gunmetal magazine spine
-    { g: new THREE.BoxGeometry(0.11, 0.056, 0.104), hex: 0x2d333d, glow: 0, px: 0.0, py: 0, pz: -0.034 },
-    // Lower curved STANAG body segment
-    { g: new THREE.BoxGeometry(0.11, 0.054, 0.104), hex: 0x262c35, glow: 0, px: 0.02, py: 0, pz: 0.038, ry: -0.24 },
-    // Slightly lighter steel feed-lip collar
-    { g: new THREE.BoxGeometry(0.098, 0.048, 0.026), hex: 0x6a7482, glow: 0, px: -0.004, py: 0, pz: -0.093 },
-    // Dark rubber baseplate & pull-tab
-    { g: new THREE.BoxGeometry(0.126, 0.06, 0.03), hex: 0x1b1f26, glow: 0, px: 0.033, py: 0, pz: 0.087, ry: -0.24 },
+    { g: vfxExtrudeXY([[-0.056, -0.090], [0.056, -0.090], [0.064, 0.005], [0.090, 0.088], [-0.024, 0.096], [-0.050, 0.005]], 0.054, 0.006, 1), hex: 0x2d333d, glow: 0, rx: Math.PI / 2 },
+    { g: vfxChamferBox(0.100, 0.048, 0.026, 0.004), hex: 0x6a7482, glow: 0, px: -0.004, py: 0, pz: -0.094 },
+    { g: vfxChamferBox(0.128, 0.062, 0.030, 0.005), hex: 0x1b1f26, glow: 0, px: 0.033, py: 0, pz: 0.088, ry: -0.24 },
   ], true);
 }
 
-// Spent 12-gauge shotgun hull (36 tris <= 48, glow = 0).
+// Spent 12-gauge shotgun hull (smooth 10-seg, glow = 0).
 function buildShotgunHullGeometry() {
   return mergePropParts([
-    // Crimson ribbed plastic hull
-    { g: new THREE.CylinderGeometry(0.024, 0.024, 0.105, 6, 1, true), hex: 0xb5482f, glow: 0 },
-    // Flanged brass head
-    { g: new THREE.CylinderGeometry(0.026, 0.026, 0.036, 6), hex: 0xd4a437, glow: 0, py: -0.056 },
+    { g: new THREE.CylinderGeometry(0.024, 0.024, 0.105, 10, 1, true), hex: 0xb5482f, glow: 0 },
+    { g: new THREE.CylinderGeometry(0.026, 0.027, 0.036, 10), hex: 0xd4a437, glow: 0, py: -0.056 },
   ], true);
 }
 
-// Spent bottlenecked brass casing (5.56 / 7.62 / 9mm, 40 tris, glow = 0, +Y axis so restRz = PI/2 lays flat).
+// Spent bottlenecked brass casing (5.56 / 7.62 / 9mm, smooth lathe, glow = 0, +Y axis).
 function buildBrassCasingGeometry() {
   return mergePropParts([
-    // Flanged rim & extractor base
-    { g: new THREE.CylinderGeometry(0.024, 0.024, 0.018, 5, 1, false), hex: 0xdfa836, glow: 0, py: -0.056 },
-    // Tapered brass body
-    { g: new THREE.CylinderGeometry(0.021, 0.023, 0.078, 5, 1, true), hex: 0xf5ce58, glow: 0, py: -0.008 },
-    // Bottleneck shoulder & case mouth
-    { g: new THREE.CylinderGeometry(0.014, 0.021, 0.036, 5, 1, true), hex: 0xc68e28, glow: 0, py: 0.048 },
+    { g: vfxLatheY([[0.0, -0.065], [0.025, -0.065], [0.025, -0.048], [0.021, -0.046], [0.023, 0.030], [0.015, 0.052], [0.014, 0.068], [0.0, 0.068]], 10), hex: 0xecc14d, glow: 0 },
+    { g: new THREE.CylinderGeometry(0.024, 0.025, 0.018, 10, 1, true), hex: 0xc68e28, glow: 0, py: -0.056 },
   ], true);
 }
 
-// Splintered timber door-breach plank with iron hinge strap (36 tris <= 48, glow = 0).
+// Splintered timber door-breach plank with beveled edge & iron hinge strap (glow = 0).
 function buildDoorPlankGeometry() {
   return mergePropParts([
-    // Beveled splintered timber board
-    { g: new THREE.BoxGeometry(0.42, 0.042, 0.12), hex: 0x8c6642, glow: 0 },
-    // Dark charred splinter end
-    { g: new THREE.BoxGeometry(0.11, 0.036, 0.095), hex: 0x4d3826, glow: 0, px: 0.24, ry: 0.18 },
-    // Iron hinge strap band
-    { g: new THREE.BoxGeometry(0.08, 0.048, 0.126), hex: 0x363d47, glow: 0, px: -0.14 },
+    { g: vfxChamferBox(0.42, 0.044, 0.122, 0.008, 1), hex: 0x8c6642, glow: 0 },
+    { g: vfxExtrudeXY([[0.18, -0.055], [0.30, -0.028], [0.27, 0.012], [0.32, 0.042], [0.18, 0.058]], 0.038, 0.005, 1), hex: 0x4d3826, glow: 0, rx: Math.PI / 2 },
+    { g: vfxChamferBox(0.082, 0.050, 0.128, 0.006), hex: 0x363d47, glow: 0, px: -0.14 },
   ], true);
 }
 
-// ---- 3D Dismembered Body Parts (shares flashCanMat / canisterPropV1: 0 extra shaders, 0 DC idle) ----
-// Severed helmeted head with dark crimson neck stump and cervical bone core (~160 tris).
+// ---- 3D Dismembered Body Parts (matching CT RAID navy-charcoal/azure vs T insurgent khaki-olive/crimson!) ----
 function buildGibHeadGeometry(team) {
   const isBlue = team === 1;
-  const helmetHex = isBlue ? 0x2c7fa8 : 0x993244;
-  const trimHex = isBlue ? 0x1e5370 : 0x3b3530;
+  const helmetHex = isBlue ? 0x333e4c : 0x4b4340;
+  const accentHex = isBlue ? 0x2d9be0 : 0xc23544;
   return mergePropParts([
-    // Head / jaw core
-    { g: new THREE.SphereGeometry(0.155, 7, 5), hex: 0x7c726b, glow: 0, py: 0.02, sx: 1.02, sy: 1.05, sz: 0.96 },
-    // Tactical helmet dome (CT FAST vs T Altyn)
-    { g: new THREE.SphereGeometry(0.194, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.56), hex: helmetHex, glow: 0, py: 0.045, sx: 1.06, sz: 1.0 },
-    // Helmet brow / NVG mount + comms earcups
-    { g: new THREE.BoxGeometry(0.055, 0.052, 0.14), hex: trimHex, glow: 0, px: 0.165, py: 0.09 },
-    { g: new THREE.BoxGeometry(0.075, 0.068, 0.34), hex: 0x24282e, glow: 0, px: -0.01, py: 0.01 },
-    // Dark cracked visor band
-    { g: new THREE.CylinderGeometry(0.166, 0.166, 0.062, 7, 1, true, Math.PI * 0.5 - 0.9, 1.8), hex: 0x1c2128, glow: 0, px: 0.018, py: 0.022 },
-    // Severed wet arterial neck stump + pale cervical bone core
-    { g: new THREE.CylinderGeometry(0.078, 0.088, 0.095, 6), hex: 0x5c090f, glow: 0, py: -0.115 },
-    { g: new THREE.CylinderGeometry(0.028, 0.032, 0.055, 5), hex: 0xd8cfc2, glow: 0, py: -0.152 },
+    { g: new THREE.SphereGeometry(0.152, 14, 10), hex: isBlue ? 0xbc8c72 : 0xb58565, glow: 0, py: 0.02, sx: 1.02, sy: 1.06, sz: 0.96 },
+    { g: new THREE.SphereGeometry(0.155, 14, 8, 0, Math.PI * 2, Math.PI * 0.56, Math.PI * 0.44), hex: 0x171a1f, glow: 0, py: 0.016, sx: 1.03, sy: 1.07, sz: 0.97 },
+    { g: vfxLatheY([[0.194, 0.02], [0.190, 0.06], [0.178, 0.12], [0.148, 0.17], [0.095, 0.20], [0.0, 0.21]], 16), hex: helmetHex, glow: 0, py: 0.03, sx: 1.06, sz: 1.01 },
+    { g: new THREE.TorusGeometry(0.190, 0.012, 6, 16), hex: 0x1d2126, glow: 0, py: 0.052, rx: Math.PI / 2, sx: 1.06, sz: 1.01 },
+    { g: new THREE.CylinderGeometry(0.186, 0.192, 0.032, 16, 1, true, Math.PI * 0.5 + 0.75, Math.PI * 2 - 1.5), hex: accentHex, glow: 0, py: 0.088, sx: 1.06, sz: 1.01 },
+    { g: vfxChamferBox(0.050, 0.054, 0.110, 0.008), hex: 0x1c2025, glow: 0, px: 0.175, py: 0.096 },
+    { g: new THREE.CylinderGeometry(0.048, 0.048, 0.040, 12), hex: isBlue ? 0x5c6348 : 0x1d2126, glow: 0, px: -0.01, py: 0.008, pz: 0.155, rx: Math.PI / 2 },
+    { g: new THREE.CylinderGeometry(0.048, 0.048, 0.040, 12), hex: isBlue ? 0x5c6348 : 0x1d2126, glow: 0, px: -0.01, py: 0.008, pz: -0.155, rx: Math.PI / 2 },
+    { g: new THREE.CylinderGeometry(0.078, 0.090, 0.095, 12), hex: 0x58070d, glow: 0, py: -0.115 },
+    { g: new THREE.CylinderGeometry(0.028, 0.032, 0.060, 10), hex: 0xd8cfc2, glow: 0, py: -0.152 },
   ], true);
 }
 
-// Severed arm (laid along +X so it settles naturally flat on concrete, ~110 tris).
+// Severed arm (laid along +X so it settles naturally flat on concrete, CT navy-charcoal/azure vs T khaki-olive/crimson).
 function buildGibArmGeometry(team) {
   const isBlue = team === 1;
-  const fatigueHex = isBlue ? 0x455160 : 0x675f51;
-  const bandHex = isBlue ? 0x2c7fa8 : 0xb33b50;
-  const gloveHex = isBlue ? 0x22262c : 0x353028;
+  const fatigueHex = isBlue ? 0x283444 : 0x7c6f55;
+  const bandHex = isBlue ? 0x2d9be0 : 0xc23544;
+  const gloveHex = isBlue ? 0x1e2227 : 0x453729;
   return mergePropParts([
-    // Upper arm sleeve
-    { g: new THREE.CylinderGeometry(0.074, 0.064, 0.28, 6), hex: fatigueHex, glow: 0, px: -0.13, rz: Math.PI * 0.5 },
-    // Team arm band
-    { g: new THREE.CylinderGeometry(0.079, 0.076, 0.065, 6), hex: bandHex, glow: 0, px: -0.16, rz: Math.PI * 0.5 },
-    // Sculpted elbow pad
-    { g: new THREE.BoxGeometry(0.088, 0.082, 0.088), hex: 0x2a2f36, glow: 0, px: 0.01, pz: 0.022 },
-    // Forearm sleeve (slightly angled at the elbow for realism)
-    { g: new THREE.CylinderGeometry(0.062, 0.050, 0.26, 6), hex: fatigueHex, glow: 0, px: 0.14, pz: 0.035, ry: -0.22, rz: Math.PI * 0.5 },
-    // Tactical gloved hand
-    { g: new THREE.BoxGeometry(0.11, 0.064, 0.082), hex: gloveHex, glow: 0, px: 0.285, pz: 0.065, ry: -0.22 },
-    // Crimson torn shoulder flesh stump + pale humerus bone tip
-    { g: new THREE.SphereGeometry(0.076, 6, 4), hex: 0x610a10, glow: 0, px: -0.275 },
-    { g: new THREE.CylinderGeometry(0.022, 0.024, 0.075, 5), hex: 0xddd4c6, glow: 0, px: -0.325, rz: Math.PI * 0.5 },
+    { g: new THREE.CylinderGeometry(0.076, 0.065, 0.28, 12), hex: fatigueHex, glow: 0, px: -0.13, rz: Math.PI * 0.5 },
+    { g: new THREE.CylinderGeometry(0.081, 0.077, 0.065, 12), hex: bandHex, glow: 0, px: -0.16, rz: Math.PI * 0.5 },
+    { g: new THREE.SphereGeometry(0.062, 10, 8), hex: fatigueHex, glow: 0, px: 0.01 },
+    { g: vfxChamferBox(0.088, 0.082, 0.088, 0.012, 1), hex: 0x1d2126, glow: 0, px: 0.01, pz: 0.022 },
+    { g: new THREE.CylinderGeometry(0.063, 0.050, 0.26, 12), hex: fatigueHex, glow: 0, px: 0.14, pz: 0.035, ry: -0.22, rz: Math.PI * 0.5 },
+    { g: vfxChamferBox(0.112, 0.066, 0.084, 0.013, 1), hex: gloveHex, glow: 0, px: 0.285, pz: 0.065, ry: -0.22 },
+    { g: new THREE.SphereGeometry(0.078, 10, 8), hex: 0x5c080e, glow: 0, px: -0.275 },
+    { g: new THREE.CylinderGeometry(0.022, 0.024, 0.078, 10), hex: 0xddd4c6, glow: 0, px: -0.325, rz: Math.PI * 0.5 },
   ], true);
 }
 
-// Severed leg & tactical boot (laid along +X so it settles naturally flat on concrete, ~125 tris).
+// Severed leg & tactical boot (CT navy-charcoal/black boot vs T khaki-olive/brown suede boot).
 function buildGibLegGeometry(team) {
   const isBlue = team === 1;
-  const trouserHex = isBlue ? 0x3c4654 : 0x524a3e;
-  const bootHex = isBlue ? 0x1e2228 : 0x40362c;
+  const trouserHex = isBlue ? 0x202935 : 0x625540;
+  const bootHex = isBlue ? 0x1a1d21 : 0x4a392b;
   return mergePropParts([
-    // Thigh trouser segment
-    { g: new THREE.CylinderGeometry(0.098, 0.082, 0.36, 6), hex: trouserHex, glow: 0, px: -0.19, rz: Math.PI * 0.5 },
-    // Knee pad
-    { g: new THREE.BoxGeometry(0.11, 0.082, 0.118), hex: 0x282d34, glow: 0, px: -0.01, py: 0.028 },
-    // Lower shin trouser segment (slight knee bend)
-    { g: new THREE.CylinderGeometry(0.078, 0.064, 0.34, 6), hex: trouserHex, glow: 0, px: 0.16, pz: 0.028, ry: -0.14, rz: Math.PI * 0.5 },
-    // Tactical boot shaft + sole + toe box
-    { g: new THREE.CylinderGeometry(0.068, 0.068, 0.12, 6), hex: bootHex, glow: 0, px: 0.34, pz: 0.052, ry: -0.14, rz: Math.PI * 0.5 },
-    { g: new THREE.BoxGeometry(0.10, 0.21, 0.118), hex: bootHex, glow: 0, px: 0.405, py: 0.052, pz: 0.062, ry: -0.14 },
-    { g: new THREE.BoxGeometry(0.028, 0.22, 0.122), hex: 0x48505a, glow: 0, px: 0.445, py: 0.052, pz: 0.068, ry: -0.14 },
-    // Crimson torn hip flesh stump + protruding pale femur bone tip
-    { g: new THREE.SphereGeometry(0.096, 6, 4), hex: 0x5e090f, glow: 0, px: -0.375 },
-    { g: new THREE.CylinderGeometry(0.028, 0.032, 0.09, 5), hex: 0xddd4c6, glow: 0, px: -0.435, rz: Math.PI * 0.5 },
+    { g: new THREE.CylinderGeometry(0.102, 0.082, 0.36, 12), hex: trouserHex, glow: 0, px: -0.19, rz: Math.PI * 0.5 },
+    { g: new THREE.SphereGeometry(0.080, 10, 8), hex: trouserHex, glow: 0, px: -0.01 },
+    { g: vfxChamferBox(0.112, 0.082, 0.118, 0.014, 1), hex: 0x1d2126, glow: 0, px: -0.01, py: 0.028 },
+    { g: new THREE.CylinderGeometry(0.078, 0.064, 0.34, 12), hex: trouserHex, glow: 0, px: 0.16, pz: 0.028, ry: -0.14, rz: Math.PI * 0.5 },
+    { g: new THREE.CylinderGeometry(0.068, 0.068, 0.12, 12), hex: bootHex, glow: 0, px: 0.34, pz: 0.052, ry: -0.14, rz: Math.PI * 0.5 },
+    { g: vfxChamferBox(0.102, 0.212, 0.118, 0.015, 1), hex: bootHex, glow: 0, px: 0.405, py: 0.052, pz: 0.062, ry: -0.14 },
+    { g: vfxChamferBox(0.028, 0.222, 0.122, 0.005), hex: 0x262b32, glow: 0, px: 0.445, py: 0.052, pz: 0.068, ry: -0.14 },
+    { g: new THREE.SphereGeometry(0.098, 10, 8), hex: 0x5c080e, glow: 0, px: -0.375 },
+    { g: new THREE.CylinderGeometry(0.028, 0.032, 0.092, 10), hex: 0xddd4c6, glow: 0, px: -0.435, rz: Math.PI * 0.5 },
   ], true);
 }
 
-// Torn SAPI plate-carrier torso chunk (for ground-zero blast obliteration, ~85 tris).
+// Torn plate-carrier / Chicom canvas torso chunk.
 function buildGibTorsoGeometry(team) {
   const isBlue = team === 1;
-  const vestHex = isBlue ? 0x2b3340 : 0x38322c;
-  const patchHex = isBlue ? 0x2c7fa8 : 0xb33b50;
+  const vestHex = isBlue ? 0x1b2028 : 0x4b4032;
+  const patchHex = isBlue ? 0x2d9be0 : 0xc23544;
   return mergePropParts([
-    // Shattered armored SAPI plate slab
-    { g: new THREE.BoxGeometry(0.32, 0.085, 0.26), hex: vestHex, glow: 0, py: 0.025 },
-    // Team IFF strip & MOLLE mag pouch
-    { g: new THREE.BoxGeometry(0.09, 0.028, 0.11), hex: patchHex, glow: 0, px: 0.07, py: 0.072 },
-    { g: new THREE.BoxGeometry(0.09, 0.055, 0.16), hex: 0x303640, glow: 0, px: -0.07, py: 0.065 },
-    // Torn dark crimson tissue underside + rib bone splinters
-    { g: new THREE.BoxGeometry(0.29, 0.062, 0.23), hex: 0x56080d, glow: 0, py: -0.032, ry: 0.16 },
-    { g: new THREE.BoxGeometry(0.14, 0.024, 0.036), hex: 0xd8cfc2, glow: 0, px: 0.15, py: -0.025, pz: 0.06, ry: 0.35 },
-    { g: new THREE.BoxGeometry(0.12, 0.022, 0.032), hex: 0xd8cfc2, glow: 0, px: -0.14, py: -0.025, pz: -0.07, ry: -0.4 },
+    { g: vfxChamferBox(0.32, 0.088, 0.265, 0.014, 1), hex: vestHex, glow: 0, py: 0.025 },
+    { g: vfxChamferBox(0.092, 0.028, 0.112, 0.005), hex: patchHex, glow: 0, px: 0.07, py: 0.074 },
+    { g: vfxChamferBox(0.092, 0.056, 0.164, 0.010), hex: isBlue ? 0x232830 : 0x554938, glow: 0, px: -0.07, py: 0.066 },
+    { g: vfxChamferBox(0.29, 0.064, 0.232, 0.012, 1), hex: 0x54070c, glow: 0, py: -0.032, ry: 0.16 },
+    { g: new THREE.CylinderGeometry(0.014, 0.011, 0.11, 8), hex: 0xd8cfc2, glow: 0, px: 0.13, py: -0.042, pz: 0.06, ry: 0.35, rz: 1.18 },
+    { g: new THREE.CylinderGeometry(0.012, 0.010, 0.10, 8), hex: 0xd8cfc2, glow: 0, px: -0.12, py: -0.042, pz: -0.07, ry: -0.4, rz: -1.18 },
   ], true);
 }
 
-// Organic irregular dark-crimson flesh / meat gore chunk (~48 tris).
+// Organic irregular dark-crimson flesh / meat gore chunk.
 function buildGibFleshGeometry() {
   return mergePropParts([
-    { g: new THREE.OctahedronGeometry(0.095, 0), hex: 0x5c090f, glow: 0, sx: 1.35, sy: 0.65, sz: 0.95 },
-    { g: new THREE.OctahedronGeometry(0.068, 0), hex: 0x7b121a, glow: 0, px: 0.06, py: 0.015, pz: 0.035, ry: 0.7 },
-    { g: new THREE.BoxGeometry(0.078, 0.022, 0.024), hex: 0xd8cfc2, glow: 0, px: -0.07, py: 0.01, ry: 0.45 },
+    { g: new THREE.IcosahedronGeometry(0.092, 1), hex: 0x5c090f, glow: 0, sx: 1.35, sy: 0.65, sz: 0.95 },
+    { g: new THREE.IcosahedronGeometry(0.066, 1), hex: 0x7b121a, glow: 0, px: 0.06, py: 0.015, pz: 0.035, ry: 0.7 },
+    { g: new THREE.CylinderGeometry(0.011, 0.013, 0.082, 8), hex: 0xd8cfc2, glow: 0, px: -0.07, py: 0.01, ry: 0.45, rz: Math.PI * 0.5 },
   ], true);
 }
 
@@ -1872,24 +1960,16 @@ function buildDropCradleGeometry() {
   return geom;
 }
 
-// Sculpted upright 3D holographic tactical operator silhouette (144 tris <= 160).
+// Sculpted upright 3D holographic tactical operator silhouette.
 function buildGhostGeometry() {
   return mergePropParts([
-    // Lower torso / tactical waist taper
-    { g: new THREE.CylinderGeometry(0.18, 0.14, 0.24, 6), py: 0.42, sx: 1.18, sz: 0.84 },
-    // Armored chest / plate-carrier core
-    { g: new THREE.CylinderGeometry(0.22, 0.185, 0.44, 6), py: 0.76, sx: 1.26, sz: 0.86 },
-    // Ballistic plate-carrier rig
-    { g: new THREE.BoxGeometry(0.36, 0.30, 0.30), py: 0.77 },
-    // Beveled left & right shoulder pauldrons (spanning +-X facing the south camera)
-    { g: new THREE.BoxGeometry(0.14, 0.18, 0.18), px: -0.265, py: 0.89, rz: 0.26 },
-    { g: new THREE.BoxGeometry(0.14, 0.18, 0.18), px: 0.265, py: 0.89, rz: -0.26 },
-    // Neck collar
-    { g: new THREE.CylinderGeometry(0.085, 0.115, 0.09, 6, 1, true), py: 1.02 },
-    // Tactical helmet dome
-    { g: new THREE.SphereGeometry(0.185, 8, 3), py: 1.24, sx: 0.98, sy: 1.04, sz: 1.02 },
-    // Tactical helmet NVG / visor rim band
-    { g: new THREE.CylinderGeometry(0.194, 0.194, 0.056, 8, 1, true), py: 1.22 },
+    { g: vfxLatheY([[0.14, 0.30], [0.18, 0.48], [0.22, 0.78], [0.20, 0.96], [0.10, 1.01]], 16), py: 0, sx: 1.24, sz: 0.86 },
+    { g: vfxChamferBox(0.36, 0.30, 0.30, 0.04, 2), py: 0.77 },
+    { g: vfxChamferBox(0.14, 0.18, 0.18, 0.035, 2), px: -0.265, py: 0.89, rz: 0.26 },
+    { g: vfxChamferBox(0.14, 0.18, 0.18, 0.035, 2), px: 0.265, py: 0.89, rz: -0.26 },
+    { g: new THREE.CylinderGeometry(0.085, 0.115, 0.09, 14, 1, true), py: 1.02 },
+    { g: new THREE.SphereGeometry(0.188, 16, 10), py: 1.24, sx: 0.98, sy: 1.04, sz: 1.02 },
+    { g: new THREE.CylinderGeometry(0.196, 0.196, 0.056, 16, 1, true), py: 1.22 },
   ], false);
 }
 function createWeaponTagTexture(label) {
@@ -2965,12 +3045,18 @@ export function createVfx(deps) {
     addDecal(1, x, 0.03, z, 0.85, C.soot, 1, 0.4);
   }
 
-  function bombBeep(x, z, urgency) {
+  function bombBeep(x, z, urgency, critical = false, seed = 0) {
     // Lives shrink with the beep period so late, fast beeps do not pile up into a solid disc.
     const life = 0.09 + 0.17 * (1 - urgency);
     emit(layerAdd, K_GLOW, x, 0.39, z, 0, 0, 0, life, C.objectiveHot, HDR.objective * (0.65 + 0.45 * urgency), 1, 0.2, 0.42 + 0.2 * urgency, 0, 0, 0, 0, 0, 0);
     emit(layerAdd, K_POOL, x, 0.045, z, 0, 0, 0, life * 1.2, C.objective, 0.16 + 0.12 * urgency, 1, 2.0, 2.8 + urgency, 0, 0, 0, 0, 0, 0);
     ring(x, 0.08, z, C.objective, 1.2, 0.7, 0.3, 2.4 + 1.6 * urgency, 0.14 + 0.36 * (1 - urgency), 0.045, 0);
+    if (critical) {
+      const crit = clamp((urgency - 0.72) / 0.28, 0, 1);
+      emit(layerAdd, K_STAR, x, 0.42, z, 0, 0, 0, 0.09, C.fireCore, HDR.objective * (0.85 + 0.75 * crit), 1, 0.14, 0.40 + 0.28 * crit, 0, 0, bloodHash01(x, z, seed + 3), 1.8, 6, 0);
+      ring(x, 0.08, z, C.crimson, 1.2, 0.75, 0.18, 1.5 + 1.1 * crit, 0.16, 0.04, 0);
+      detSparks(x, 0.42, z, 0, 0, n(2), C.fireCore, C.crimson, HDR.spark * 0.75, 2.8 + 1.2 * crit, 0, seed + 13);
+    }
   }
 
   function detonation(x, z) {
@@ -3531,9 +3617,11 @@ export function createVfx(deps) {
           }
           g.vx *= ratio;
           g.vz *= ratio;
-          // Gently align toward resting plane while rolling out remaining spin
-          g.rx += (pool.restRx - g.rx) * Math.min(1, dt * 7);
-          g.rz += (pool.restRz - g.rz) * Math.min(1, dt * 7);
+          // Gently align toward resting plane using shortest-angle wrap while rolling out remaining spin
+          const dGRx = Math.atan2(Math.sin(pool.restRx - g.rx), Math.cos(pool.restRx - g.rx));
+          const dGRz = Math.atan2(Math.sin(pool.restRz - g.rz), Math.cos(pool.restRz - g.rz));
+          g.rx += dGRx * Math.min(1, dt * 7);
+          g.rz += dGRz * Math.min(1, dt * 7);
           g.vrx *= Math.exp(-8 * dt);
           g.vry *= Math.exp(-5 * dt);
           g.vrz *= Math.exp(-8 * dt);
@@ -3853,9 +3941,9 @@ export function createVfx(deps) {
         const a = fallAng + (hk - 0.5) * 1.36;
         const spd = (2.4 + hk2 * 4.4) * pwr;
         emit(layerAlpha, K_CHIP, vx + ux * 0.14, 0.76 + hk * 0.42, vz + uz * 0.14,
-          Math.cos(a) * spd, 1.0 + hk2 * 2.6 * pwr, Math.sin(a) * spd,
-          1.2 + hk * 0.85, (k & 1) ? C.bloodWet : C.bloodDark, 0.92, 1,
-          0.025 + hk * 0.014, 0.038 + hk2 * 0.016, 16.5, 0, hk, (hk2 - 0.5) * 22, 1.25, 0);
+          Math.cos(a) * spd, 0.85 + hk2 * 2.1 * pwr, Math.sin(a) * spd,
+          0.95 + hk * 0.55, (k & 1) ? C.bloodWet : C.bloodDark, 0.72, 0.88,
+          0.015 + hk * 0.008, 0.022 + hk2 * 0.010, 17.5, 0, hk, (hk2 - 0.5) * 16, 2.2, 0);
       }
       addBloodDecal(6, vx + ux * 0.38, 0.034, vz + uz * 0.38, (0.76 + h0 * 0.28) * pwr, fallAng, h0, 0.88, 0.34);
       addBloodDecal(5, vx + ux * 0.78, 0.033, vz + uz * 0.78, (0.74 + h1 * 0.32) * pwr, h1 * 6.2832, h1, 0.90, 0.32);
@@ -3897,8 +3985,8 @@ export function createVfx(deps) {
         const a = fallAng + (hk - 0.5) * 0.52;
         const spd = 3.8 + hk2 * 3.4;
         emit(layerAlpha, K_CHIP, vx + ux * 0.10, headY, vz + uz * 0.10,
-          Math.cos(a) * spd, 0.6 + hk2 * 1.6, Math.sin(a) * spd,
-          1.15 + hk * 0.65, C.bloodWet, 0.90, 1, 0.020, 0.032, 16, 0, hk, (hk2 - 0.5) * 20, 1.55, 0);
+          Math.cos(a) * spd, 0.5 + hk2 * 1.4, Math.sin(a) * spd,
+          0.85 + hk * 0.45, C.bloodWet, 0.70, 0.86, 0.012, 0.019, 17.5, 0, hk, (hk2 - 0.5) * 14, 2.6, 0);
       }
       const nMicro = n(4);
       for (let k = 0; k < nMicro; k++) {
@@ -4013,10 +4101,9 @@ export function createVfx(deps) {
     return geom;
   }
   function buildFallbackHelmetGeometry(team) {
-    const g = new THREE.SphereGeometry(0.185, 8, 4, 0, Math.PI * 2, 0, Math.PI * 0.56);
-    g.scale(1.06, 1.0, 1.0);
-    g.translate(0, 0.035, 0);
-    return stampFallbackPbr(g, team === 1 ? 0x2c7fa8 : 0x993244, 0.42, 0.25);
+    const g = vfxLatheY([[0.190, 0.0], [0.186, 0.04], [0.172, 0.10], [0.142, 0.15], [0.088, 0.188], [0.0, 0.198]], 16);
+    g.scale(1.06, 1.0, 1.02);
+    return stampFallbackPbr(g, team === 1 ? 0x2c7fa8 : 0x993244, 0.40, 0.22);
   }
 
   const DROP_CLASS_HEX = [0xf59e0b, 0x38bdf8, 0x34d399];
@@ -4217,6 +4304,8 @@ export function createVfx(deps) {
   for (let i = 0; i < MAX_POPPED_HELMETS; i++) {
     const root = new THREE.Group();
     root.name = `poppedHelmet_${i}`;
+    // Rotate pitch before yaw so overturned helmets keep uniform floor clearance at every yaw angle.
+    root.rotation.order = 'YXZ';
     root.visible = false;
     const mesh = new THREE.Mesh(helmetGeoms[0], dropGunMat);
     mesh.name = `poppedHelmetMesh_${i}`;
@@ -4338,10 +4427,10 @@ export function createVfx(deps) {
     slot.rx = (h0 - 0.5) * 0.9;
     slot.ry = -aim + (h1 - 0.5) * 0.5;
     slot.rz = (h2 - 0.5) * 0.8;
-    const spinBoost = cls.killClass === 'he' ? 1.65 : 1.0;
-    slot.vrx = spinSign * (6.5 + h0 * 6.5) * spinBoost;
-    slot.vry = spinSign * (4.5 + h1 * 5.5) * spinBoost;
-    slot.vrz = (h2 - 0.5) * 9.0 * spinBoost;
+    const spinBoost = cls.killClass === 'he' ? 1.55 : 1.0;
+    slot.vrx = spinSign * (3.2 + h0 * 3.0) * spinBoost;
+    slot.vry = spinSign * (2.4 + h1 * 2.4) * spinBoost;
+    slot.vrz = (h2 - 0.5) * 3.5 * spinBoost;
     slot.restRx = ((seed & 1) ? 1 : -1) * Math.PI * 0.5;
     slot.fiery = cls.killClass === 'he';
     slot.emberAcc = 0;
@@ -4430,17 +4519,26 @@ export function createVfx(deps) {
                 const ratio = nextSpd / hSpd;
                 p.vx *= ratio;
                 p.vz *= ratio;
-                p.rx += (p.restRx - p.rx) * Math.min(1, sdt * 10);
-                p.rz += (0 - p.rz) * Math.min(1, sdt * 10);
+                const dWRx = Math.atan2(Math.sin(p.restRx - p.rx), Math.cos(p.restRx - p.rx));
+                const dWRz = Math.atan2(Math.sin(-p.rz), Math.cos(-p.rz));
+                p.rx += dWRx * Math.min(1, sdt * 10);
+                p.rz += dWRz * Math.min(1, sdt * 10);
                 p.vrx *= Math.exp(-9 * sdt);
                 p.vry *= Math.exp(-6 * sdt);
                 p.vrz *= Math.exp(-9 * sdt);
               } else {
                 p.vx = 0; p.vy = 0; p.vz = 0;
                 p.vrx = 0; p.vry = 0; p.vrz = 0;
-                p.rx = p.restRx;
-                p.rz = 0;
-                p.settled = true;
+                const dRx = Math.atan2(Math.sin(p.restRx - p.rx), Math.cos(p.restRx - p.rx));
+                const dRz = Math.atan2(Math.sin(-p.rz), Math.cos(-p.rz));
+                const aSet = Math.min(1, sdt * 16);
+                p.rx = p.restRx - dRx * (1 - aSet);
+                p.rz = -dRz * (1 - aSet);
+                if (Math.abs(dRx * (1 - aSet)) < 0.02 && Math.abs(dRz * (1 - aSet)) < 0.02) {
+                  p.rx = p.restRx;
+                  p.rz = 0;
+                  p.settled = true;
+                }
               }
             }
           }
@@ -4461,22 +4559,22 @@ export function createVfx(deps) {
     const h2 = bloodHash01(hx + hz, hy, seed + 821);
     const safe = clampSpawnOutOfSolid(hx, hz, fallbackX, fallbackZ, 0.20);
     const overturned = (seed & 4) !== 0;
-    const floorY = overturned ? 0.165 : 0.045;
+    const floorY = overturned ? (tIdx === 1 ? 0.220 : 0.245) : 0.025;
     const restRx = overturned ? 2.58 : 0.0;
     const ang = hitAng + (h0 - 0.5) * 0.85;
     let spd; let vy;
     if (mode === 'he') {
-      spd = 4.2 + h1 * 3.6;
-      vy = 3.8 + h2 * 2.6;
+      spd = 3.2 + h1 * 2.4;
+      vy = 2.8 + h2 * 1.8;
     } else if (mode === 'shotgun_close') {
-      spd = 3.0 + h1 * 2.2;
-      vy = 3.0 + h2 * 1.8;
+      spd = 2.2 + h1 * 1.6;
+      vy = 2.2 + h2 * 1.2;
     } else if (mode === 'dink') {
-      spd = 2.4 + h1 * 2.0;
-      vy = 3.2 + h2 * 1.9;
+      spd = 1.9 + h1 * 1.3;
+      vy = 2.0 + h2 * 1.0;
     } else {
-      spd = 2.6 + h1 * 2.1;
-      vy = 3.3 + h2 * 1.8;
+      spd = 2.0 + h1 * 1.4;
+      vy = 2.1 + h2 * 1.1;
     }
     const spinSign = (seed & 2) ? 1 : -1;
     slot.mesh.geometry = helmetGeoms[tIdx];
@@ -4487,17 +4585,17 @@ export function createVfx(deps) {
     slot.restRx = restRx;
     slot.wallPad = 0.20;
     slot.x = safe[0];
-    slot.y = Math.max(floorY + 0.08, hy);
+    slot.y = Math.max(floorY + 0.06, hy);
     slot.z = safe[1];
     slot.vx = Math.cos(ang) * spd;
     slot.vy = vy;
     slot.vz = Math.sin(ang) * spd;
-    slot.rx = (h0 - 0.5) * 1.2;
+    slot.rx = (h0 - 0.5) * 0.9;
     slot.ry = -hitAng + (h1 - 0.5) * 1.0;
-    slot.rz = (h2 - 0.5) * 1.0;
-    slot.vrx = spinSign * (8.5 + h0 * 7.5);
-    slot.vry = spinSign * (5.5 + h1 * 6.5);
-    slot.vrz = (h2 - 0.5) * 10.0;
+    slot.rz = (h2 - 0.5) * 0.8;
+    slot.vrx = spinSign * (4.4 + h0 * 3.6);
+    slot.vry = spinSign * (3.2 + h1 * 3.2);
+    slot.vrz = (h2 - 0.5) * 5.0;
     slot.seed = seed;
 
     slot.root.position.set(slot.x, slot.y, slot.z);
@@ -4571,17 +4669,26 @@ export function createVfx(deps) {
                 const ratio = nextSpd / hSpd;
                 p.vx *= ratio;
                 p.vz *= ratio;
-                p.rx += (p.restRx - p.rx) * Math.min(1, sdt * 8);
-                p.rz += (0 - p.rz) * Math.min(1, sdt * 8);
+                const dHRx = Math.atan2(Math.sin(p.restRx - p.rx), Math.cos(p.restRx - p.rx));
+                const dHRz = Math.atan2(Math.sin(-p.rz), Math.cos(-p.rz));
+                p.rx += dHRx * Math.min(1, sdt * 8);
+                p.rz += dHRz * Math.min(1, sdt * 8);
                 p.vrx *= Math.exp(-7 * sdt);
                 p.vry *= Math.exp(-4.5 * sdt);
                 p.vrz *= Math.exp(-7 * sdt);
               } else {
                 p.vx = 0; p.vy = 0; p.vz = 0;
                 p.vrx = 0; p.vry = 0; p.vrz = 0;
-                p.rx = p.restRx;
-                p.rz = 0;
-                p.settled = true;
+                const dRx = Math.atan2(Math.sin(p.restRx - p.rx), Math.cos(p.restRx - p.rx));
+                const dRz = Math.atan2(Math.sin(-p.rz), Math.cos(-p.rz));
+                const aSet = Math.min(1, sdt * 16);
+                p.rx = p.restRx - dRx * (1 - aSet);
+                p.rz = -dRz * (1 - aSet);
+                if (Math.abs(dRx * (1 - aSet)) < 0.02 && Math.abs(dRz * (1 - aSet)) < 0.02) {
+                  p.rx = p.restRx;
+                  p.rz = 0;
+                  p.settled = true;
+                }
               }
             }
           }
@@ -4877,6 +4984,29 @@ export function createVfx(deps) {
   let curTick = -1;
   let prevTick = -1;
   let prevDone = false;
+  let prevArmed = -1;
+  const _objPlan = {
+    plantSite: 0,
+    plantProg: 0,
+    plantStrobe: false,
+    plantSpark: false,
+    plantRing: false,
+    armLockIn: false,
+    urgency: 0,
+    critical: false,
+    defuseWireTick: false,
+    disarmBurst: false,
+  };
+  const _healPlan = {
+    emitMotes: 0,
+    motePhase: 0,
+    hpGainPulse: false,
+    completionBurst: false,
+  };
+  const prevHealTarget = new Int8Array(32).fill(-1);
+  const prevRawHp = new Float32Array(32).fill(-1);
+  const activeHealNow = new Uint8Array(32);
+  const curAgVis = new Uint8Array(32);
   let prevView = '';
   let prevRound = -1;
   let clearRequested = false;
@@ -4924,6 +5054,9 @@ export function createVfx(deps) {
     }
     recentMuzzleCursor = 0;
     for (let i = 0; i < 8; i++) recentMuzzles[i * 3 + 2] = -1;
+    prevArmed = -1;
+    prevHealTarget.fill(-1);
+    prevRawHp.fill(-1);
   }
 
   /** Host asks for a wipe (round start, rewind, replay step). update() decides: a normal
@@ -5035,6 +5168,9 @@ export function createVfx(deps) {
       prevX.fill(NaN);
       prevY.fill(NaN);
       bleedAcc.fill(0);
+      prevArmed = -1;
+      prevHealTarget.fill(-1);
+      prevRawHp.fill(-1);
       if (newRound) {
         prevReload.fill(0);
         prevHp.fill(-1);
@@ -5379,6 +5515,7 @@ export function createVfx(deps) {
     const fTracersPerAg = frame.tracers || [];
     const fDropsPerAg = frame.drops || [];
     claimedDrops.fill(0);
+    curAgVis.fill(0);
     for (let i = 0; i < nAgents; i++) {
       const ag = agents[i];
       const id = ag.id ?? i;
@@ -5390,6 +5527,7 @@ export function createVfx(deps) {
       const reloadProg = hasProg ? clamp(rawProg, 0, 1) : 0;
       const reloading = (Boolean(ag.reloading) || reloadProg > 0.01) ? 1 : 0;
       const visAg = isVisibleInView(ag.x, ag.y, ag.team, ag);
+      curAgVis[id] = visAg ? 1 : 0;
       if (ctx.newTick && smallStep && step > 0) {
         // Wounded operator bleeding trail: badly injured operators (< 45% HP) drip blood as they move
         if (alive && visAg && Number.isFinite(prevX[id]) && Number.isFinite(prevY[id])) {
@@ -5619,21 +5757,90 @@ export function createVfx(deps) {
     stepClatterWeapons(simPhysStep);
     stepPoppedHelmets(simPhysStep);
 
-    // ---- Bomb drama ----
+    // ---- Bomb & Objective drama ----
+    // Absent plant_fuse_ticks indicates a pre-#115 recording (legacy 240t fuse);
+    // all live and newly recorded frames carry plant_fuse_ticks explicitly.
+    const fuseTotal = (Number.isFinite(frame.plant_fuse_ticks) && frame.plant_fuse_ticks > 0)
+      ? frame.plant_fuse_ticks
+      : LEGACY_FUSE_TICKS;
+    computeObjectiveVfxPlan(
+      prevArmed, armed, frame.fuse_remaining || 0, fuseTotal,
+      frame.site_a_prog || 0, frame.site_b_prog || 0, frame.defuse_prog || 0,
+      done, prevDone, frame.win_reason || 0, curTick, smallStep, _objPlan,
+    );
+
+    // Planting VFX: strict FOW (Blue honest view never sees Red plant unless site is visible;
+    // when site_a_prog <= 0.01 && site_b_prog <= 0.01, plantSite === 0 so zero FOW queries run).
+    if (ctx.newTick && step > 0 && _objPlan.plantSite > 0) {
+      const pSite = _objPlan.plantSite === 1 ? frame.site_a : frame.site_b;
+      if (pSite && pSite.length >= 2) {
+        const sx = pSite[0];
+        const sz = pSite[1];
+        const sR = (Number.isFinite(pSite[2]) && pSite[2] > 0) ? pSite[2] : 5.0;
+        const blueCanSee = honestTeam !== 1 || isVisibleInView(sx, sz, -1);
+        if (blueCanSee) {
+          let ax = sx;
+          let ay = 0.44;
+          let az = sz;
+          let bestD2 = sR * sR;
+          for (let i = 0; i < nAgents; i++) {
+            const ag = agents[i];
+            if (!ag || !ag.alive || ag.downed || ag.team !== 0) continue;
+            const dx = ag.x - sx;
+            const dz = ag.y - sz;
+            const d2 = dx * dx + dz * dz;
+            if (d2 > bestD2) continue;
+            if (!isVisibleInView(ag.x, ag.y, 0, ag)) continue;
+            bestD2 = d2;
+            const aim = ag.aim || 0;
+            ax = ag.x + Math.cos(aim) * 0.36;
+            ay = 0.50;
+            az = ag.y + Math.sin(aim) * 0.36;
+          }
+          const p = _objPlan.plantProg;
+          const pSeed = (
+            Math.imul((_objPlan.plantSite + 3) | 0, 0x9e3779b1) ^
+            Math.imul((curTick + 7) | 0, 0x85ebca6b) ^
+            Math.imul(Math.round(ax * 8) | 0, 0xc2b2ae35)
+          ) >>> 0;
+          if (_objPlan.plantStrobe) {
+            emit(layerAdd, K_GLOW, ax, ay, az, 0, 0, 0, 0.11, C.objectiveHot, HDR.objective * (0.50 + 0.40 * p), 1, 0.08, 0.20, 0, 0, bloodHash01(ax, az, pSeed + 1), 0, 0, 0);
+            emit(layerAdd, K_POOL, ax, 0.045, az, 0, 0, 0, 0.14, C.objective, 0.10 + 0.08 * p, 1, 0.55, 0.95, 0, 0, 0, 0, 0, 0);
+          }
+          if (_objPlan.plantSpark) {
+            detSparks(ax, ay, az, 0, 0, n(2), C.objectiveHot, C.objective, HDR.spark * 0.60, 2.2, 0, pSeed + 11);
+          }
+          if (_objPlan.plantRing) {
+            ring(ax, 0.07, az, C.objective, 0.95, 0.55, 0.20, 0.80 + 0.35 * p, 0.26, 0.045, 0);
+          }
+        }
+      }
+    }
+
+    // Arming lock-in burst (global once bomb transitions 0 -> armed)
+    if (ctx.newTick && step > 0 && _objPlan.armLockIn && bombKnown) {
+      const armSeed = (
+        Math.imul((armed + 11) | 0, 0x9e3779b1) ^
+        Math.imul((curTick + 13) | 0, 0x85ebca6b) ^
+        Math.imul(Math.round(bombSiteX * 8) | 0, 0xc2b2ae35)
+      ) >>> 0;
+      emit(layerAdd, K_STAR, bombSiteX, 0.46, bombSiteZ, 0, 0, 0, 0.22, C.objectiveHot, HDR.objective * 1.25, 1, 0.22, 0.78, 0, 0, bloodHash01(bombSiteX, bombSiteZ, armSeed + 3), 1.4, 6, 0);
+      emit(layerAdd, K_GLOW, bombSiteX, 0.46, bombSiteZ, 0, 0, 0, 0.24, C.crimson, HDR.objective * 0.95, 1, 0.20, 0.72, 0, 0, bloodHash01(bombSiteZ, bombSiteX, armSeed + 7), 0, 0, 0);
+      ring(bombSiteX, 0.08, bombSiteZ, C.crimson, 1.35, 0.82, 0.22, 2.4, 0.26, 0.055, 0);
+      ring(bombSiteX, 0.08, bombSiteZ, C.objective, 1.10, 0.65, 0.32, 3.4, 0.38, 0.05, 0.045);
+      detSparks(bombSiteX, 0.46, bombSiteZ, 0, 0, n(6), C.objectiveHot, C.crimson, HDR.spark * 0.85, 4.0, 0, armSeed + 19);
+    }
+
     if (armed && !done && bombKnown) {
-      // Absent plant_fuse_ticks indicates a pre-#115 recording (legacy 240t fuse);
-      // all live and newly recorded frames carry plant_fuse_ticks explicitly.
-      const fuseTotal = (Number.isFinite(frame.plant_fuse_ticks) && frame.plant_fuse_ticks > 0)
-        ? frame.plant_fuse_ticks
-        : LEGACY_FUSE_TICKS;
-      const fuse = clamp((frame.fuse_remaining || 0) / fuseTotal, 0, 1);
-      const urgency = 1 - fuse;
-      // Beep period shrinks from 1 s to 0.11 s as the fuse burns down.
+      const urgency = _objPlan.urgency;
+      const fuse = 1 - urgency;
+      // Beep period shrinks from 1 s to 0.11 s as the fuse burns down; sim-time paced (pause-frozen).
       const period = 0.11 + 0.9 * fuse * fuse;
-      bombPhase += dt / period;
+      bombPhase += (ctx.newTick && smallStep && step > 0) ? (step / TICKS_PER_SEC) / period : 0;
       if (bombPhase >= 1) {
         bombPhase = 0;
-        bombBeep(bombSiteX, bombSiteZ, urgency);
+        const beepSeed = (Math.imul((armed + 5) | 0, 0x9e3779b1) ^ Math.imul((curTick + 17) | 0, 0x85ebca6b)) >>> 0;
+        bombBeep(bombSiteX, bombSiteZ, urgency, _objPlan.critical, beepSeed);
       }
       // Defuse sparks. The planters' honest view (team 0) must not learn of a defuse at a site
       // it cannot see: same rule and same query as the kit and progress arc in diorama3d.js.
@@ -5659,6 +5866,45 @@ export function createVfx(deps) {
           emit(layerAdd, K_GLOW, bombSiteX, 0.5, bombSiteZ, 0, 0, 0, 0.08, C.shield, HDR.spark, 1, 0.12, 0.3, 0, 0, 0, 0, 0, 0);
         }
       }
+      // Active-defuser wire-cut micro-arcs: only when a visible living Blue defuser is present at the site.
+      if (defuseShown && _objPlan.defuseWireTick && ctx.newTick && step > 0 && nAgents > 0) {
+        const armedSite = armed === 1 ? frame.site_a : frame.site_b;
+        const armedR = (armedSite && Number.isFinite(armedSite[2]) && armedSite[2] > 0) ? armedSite[2] : 5.0;
+        let defuser = null;
+        let bestD2 = armedR * armedR;
+        for (let i = 0; i < nAgents; i++) {
+          const ag = agents[i];
+          if (!ag || !ag.alive || ag.downed || ag.team !== 1) continue;
+          const dx = ag.x - bombSiteX;
+          const dz = ag.y - bombSiteZ;
+          const d2 = dx * dx + dz * dz;
+          if (d2 > bestD2) continue;
+          if (!isVisibleInView(ag.x, ag.y, 1, ag)) continue;
+          bestD2 = d2;
+          defuser = ag;
+        }
+        if (defuser) {
+          const aim = defuser.aim || 0;
+          const hx = defuser.x + Math.cos(aim) * 0.36;
+          const hz = defuser.y + Math.sin(aim) * 0.36;
+          let bx = bombSiteX - hx;
+          const by = 0.42 - 0.50;
+          let bz = bombSiteZ - hz;
+          let arcLen = Math.hypot(bx, by, bz);
+          if (arcLen < 0.06) {
+            bx = Math.cos(aim) * 0.25;
+            bz = Math.sin(aim) * 0.25;
+            arcLen = Math.hypot(bx, by, bz);
+          }
+          const wireSeed = (
+            Math.imul(((defuser.id ?? 0) + 7) | 0, 0x9e3779b1) ^
+            Math.imul((curTick + 23) | 0, 0x85ebca6b)
+          ) >>> 0;
+          emit(layerAdd, K_BEAM, hx, 0.50, hz, bx, by, bz, 0.09, C.shield, HDR.spark * 0.80, 1, 0.04, 0, 0.03, 0, 0, 0, Math.max(0.45, arcLen), 0);
+          emit(layerAdd, K_GLOW, hx, 0.50, hz, 0, 0, 0, 0.08, C.white, HDR.spark * 0.85, 1, 0.08, 0.18, 0, 0, bloodHash01(hx, hz, wireSeed + 3), 0, 0, 0);
+          detSparks(hx, 0.50, hz, 0, 0, n(2), C.white, C.shield, HDR.spark * 0.75, 2.4, 0, wireSeed + 11);
+        }
+      }
     } else {
       bombPhase = 0.999; // first beep fires on the frame the bomb is armed
       defuseAcc = 0;
@@ -5666,49 +5912,152 @@ export function createVfx(deps) {
     if (done && !prevDone && smallStep && prevTick >= 0 && frame.win_reason === 3 && bombKnown) {
       detonation(bombSiteX, bombSiteZ);
     }
+    // Disarm completion burst (global when bomb is defused, win_reason === 4, or disarmed mid-round)
+    if (ctx.newTick && step > 0 && _objPlan.disarmBurst && bombKnown) {
+      const disSeed = (
+        Math.imul((prevArmed + 13) | 0, 0x9e3779b1) ^
+        Math.imul((curTick + 29) | 0, 0x85ebca6b) ^
+        Math.imul(Math.round(bombSiteX * 8) | 0, 0xc2b2ae35)
+      ) >>> 0;
+      emit(layerAdd, K_STAR, bombSiteX, 0.48, bombSiteZ, 0, 0, 0, 0.26, C.white, HDR.spark * 1.15, 1, 0.24, 1.05, 0, 0, bloodHash01(bombSiteX, bombSiteZ, disSeed + 3), 1.2, 6, 0);
+      emit(layerAdd, K_GLOW, bombSiteX, 0.48, bombSiteZ, 0, 0, 0, 0.36, C.heal, HDR.teamGlow * 1.1, 1, 0.22, 0.85, 0, 0, bloodHash01(bombSiteZ, bombSiteX, disSeed + 7), 0, 0, 0);
+      emit(layerAdd, K_POOL, bombSiteX, 0.045, bombSiteZ, 0, 0, 0, 0.42, C.shield, 0.30, 1, 1.2, 3.2, 0, 0, 0, 0, 0, 0);
+      ring(bombSiteX, 0.08, bombSiteZ, C.shield, 1.35, 0.85, 0.24, 2.8, 0.36, 0.055, 0);
+      ring(bombSiteX, 0.08, bombSiteZ, C.heal, 1.15, 0.70, 0.38, 4.0, 0.50, 0.05, 0.05);
+      detDust(bombSiteX, 0.46, bombSiteZ, 0, 0, n(5), C.powder, 0.72, 0.38, 0.16, 0.65, 0.62, 0.02, disSeed + 17);
+      detSparks(bombSiteX, 0.48, bombSiteZ, 0, 0, n(8), C.shield, C.heal, HDR.spark * 0.85, 4.2, 0, disSeed + 31);
+    }
     if (!armed && !done) bombKnown = false;
     prevDone = done;
+    if (ctx.newTick || !smallStep || prevArmed < 0) prevArmed = armed;
 
     // ---- Smoke ----
     updateSmoke(frame, dt, honestTeam >= 0);
 
-    // ---- Heal tethers ----
+    // ---- Heal tethers & field-medic triage ----
+    if (!smallStep) {
+      prevHealTarget.fill(-1);
+      prevRawHp.fill(-1);
+    }
+    const emitHealCompletion = (hId, ptId) => {
+      if (!smallStep || step <= 0 || ptId < 0 || ptId >= 32) return;
+      const pt = ctx.agentById[ptId];
+      if (!pt || !pt.alive || pt.downed) return;
+      if (!isVisibleInView(pt.x, pt.y, pt.team, pt)) return;
+      const ptHp = Number.isFinite(pt.hp) ? pt.hp : 0;
+      const ptMaxHp = (Number.isFinite(pt.max_hp) && pt.max_hp > 0) ? pt.max_hp : 100;
+      computeHealTriagePlan(
+        hId, ptId, false, ptId, ptHp, prevRawHp[ptId], ptMaxHp,
+        curTick, step, smallStep, ctx.newTick, _healPlan,
+      );
+      if (!_healPlan.completionBurst) return;
+      const cSeed = (
+        Math.imul((hId + 5) | 0, 0x9e3779b1) ^
+        Math.imul((ptId + 11) | 0, 0x85ebca6b) ^
+        Math.imul((curTick + 3) | 0, 0xc2b2ae35)
+      ) >>> 0;
+      ring(pt.x, 0.07, pt.y, C.heal, 1.15, 0.72, 0.32, 1.35, 0.34, 0.05, 0);
+      emit(layerAdd, K_STAR, pt.x, 0.92, pt.y, 0, 0, 0, 0.18, C.white, HDR.teamGlow * 1.15, 1, 0.09, 0.30, 0, 0, bloodHash01(pt.x, pt.y, cSeed + 1), 1.4, 4, 0);
+      const nMotes = n(3);
+      for (let k = 0; k < nMotes; k++) {
+        const h0 = bloodHash01(pt.x, pt.y, cSeed + k * 19 + 5);
+        const h1 = bloodHash01(pt.y, pt.x, cSeed + k * 23 + 9);
+        const ang = (k / Math.max(1, nMotes)) * 6.2832 + h0 * 1.1;
+        const rad = 0.22 + h1 * 0.24;
+        emit(
+          layerAdd, K_GLOW,
+          pt.x + Math.cos(ang) * rad, 0.72 + h0 * 0.20, pt.y + Math.sin(ang) * rad,
+          Math.cos(ang) * 0.35, 0.85 + h1 * 0.45, Math.sin(ang) * 0.35,
+          0.32, C.heal, HDR.teamGlow * 1.05, 1, 0.065, 0.025, 0, 1.2, h0, 0, 0, 0,
+        );
+      }
+    };
+    activeHealNow.fill(0);
     let healUsed = 0;
     for (let i = 0; i < nAgents && healUsed < MAX_HEAL_TETHERS; i++) {
       const healer = agents[i];
+      const hId = healer.id ?? i;
       const tId = healer.healing_target ?? -1;
-      if (!healer.alive || tId < 0 || tId >= 32) continue;
+      if (!healer.alive || healer.downed || hId < 0 || hId >= 32 || tId < 0 || tId >= 32) continue;
       const target = ctx.agentById[tId];
-      if (!target || !target.alive) continue;
-      if (!isVisibleInView(healer.x, healer.y, healer.team, healer) && !isVisibleInView(target.x, target.y, target.team, target)) continue;
+      if (!target || !target.alive || target.downed) continue;
+      const healerVis = isVisibleInView(healer.x, healer.y, healer.team, healer);
+      const targetVis = isVisibleInView(target.x, target.y, target.team, target);
+      if (!targetVis) continue;
       const dx = target.x - healer.x;
       const dz = target.y - healer.y;
       const len = Math.hypot(dx, dz);
       if (len < 0.05) continue;
       const slot = healPool[healUsed++];
       const pulse = 0.65 + 0.35 * Math.sin(ctx.nowSec * 12);
-      slot.beam.position.set((healer.x + target.x) * 0.5, 0.95, (healer.y + target.y) * 0.5);
-      _v0.set(dx / len, 0, dz / len);
-      _q0.setFromUnitVectors(_xAxis, _v0);
-      slot.beam.quaternion.copy(_q0);
-      slot.beam.scale.set(len, 0.85 + 0.35 * pulse, 0.85 + 0.35 * pulse);
-      slot.uColor.value.copy(healColor).multiplyScalar(0.6 * pulse);
-      slot.beam.visible = true;
+      if (healerVis && targetVis) {
+        slot.beam.position.set((healer.x + target.x) * 0.5, 0.95, (healer.y + target.y) * 0.5);
+        _v0.set(dx / len, 0, dz / len);
+        _q0.setFromUnitVectors(_xAxis, _v0);
+        slot.beam.quaternion.copy(_q0);
+        slot.beam.scale.set(len, 0.44 + 0.12 * pulse, 0.44 + 0.12 * pulse);
+        slot.uColor.value.copy(healColor).multiplyScalar(0.48 * pulse);
+        slot.beam.visible = true;
+      } else {
+        slot.beam.visible = false;
+      }
       slot.ring.position.set(target.x, 0.06, target.y);
-      slot.ring.scale.set(1.0 + 0.14 * pulse, 1.0 + 0.14 * pulse, 1);
-      slot.ringMat.color.copy(healColor).multiplyScalar(0.6 * pulse);
+      slot.ring.scale.set(1.0 + 0.10 * pulse, 1.0 + 0.10 * pulse, 1);
+      slot.ringMat.opacity = 0.52;
+      slot.ringMat.color.copy(healColor).multiplyScalar(0.38 * pulse);
       slot.ring.visible = true;
-      // motes flowing from the medic to the patient
-      slot.acc += dt * 9;
-      if (slot.acc >= 1) {
-        slot.acc = 0;
-        const travel = 0.45;
-        emit(layerAdd, K_GLOW, healer.x, 0.95, healer.y, dx / travel, rnd(-0.2, 0.4), dz / travel, travel, C.heal, HDR.teamGlow * 1.5, 1, 0.09, 0.05, 0, 0, 0, 0, 0, 0);
+      activeHealNow[hId] = 1;
+      const tHp = Number.isFinite(target.hp) ? target.hp : 0;
+      const tMaxHp = (Number.isFinite(target.max_hp) && target.max_hp > 0) ? target.max_hp : 100;
+      computeHealTriagePlan(
+        hId, tId, true, prevHealTarget[hId], tHp, prevRawHp[tId], tMaxHp,
+        curTick, step, smallStep, ctx.newTick, _healPlan,
+      );
+      if (_healPlan.emitMotes > 0 && healerVis && targetVis) {
+        const travel = 0.40;
+        const vy = 0.25 + (_healPlan.motePhase - 0.5) * 0.25;
+        emit(
+          layerAdd, K_GLOW,
+          healer.x, 0.95, healer.y,
+          dx / travel, vy, dz / travel,
+          travel, C.heal, HDR.teamGlow * 1.15, 1, 0.075, 0.032, 0, 0, _healPlan.motePhase, 0, 0, 0,
+        );
+      }
+      if (_healPlan.hpGainPulse && targetVis) {
+        emit(
+          layerAdd, K_GLOW,
+          target.x, 0.85, target.y,
+          0, 1.0, 0,
+          0.26, C.heal, HDR.teamGlow * 1.0, 1, 0.06, 0.13, 0, 0, _healPlan.motePhase, 0, 0, 0,
+        );
+      }
+      if (ctx.newTick) {
+        if (prevHealTarget[hId] >= 0 && prevHealTarget[hId] !== tId) {
+          emitHealCompletion(hId, prevHealTarget[hId]);
+        }
+        prevHealTarget[hId] = tId;
       }
     }
     for (let i = healUsed; i < MAX_HEAL_TETHERS; i++) {
       healPool[i].beam.visible = false;
       healPool[i].ring.visible = false;
+    }
+    if (ctx.newTick) {
+      for (let hId = 0; hId < 32; hId++) {
+        if (activeHealNow[hId]) continue;
+        const ptId = prevHealTarget[hId];
+        if (ptId < 0) continue;
+        prevHealTarget[hId] = -1;
+        emitHealCompletion(hId, ptId);
+      }
+      for (let i = 0; i < nAgents; i++) {
+        const ag = agents[i];
+        const id = ag.id ?? i;
+        if (id < 0 || id >= 32) continue;
+        prevRawHp[id] = (ag.alive && !ag.downed && curAgVis[id])
+          ? (Number.isFinite(ag.hp) ? ag.hp : 0)
+          : -1;
+      }
     }
 
     // ---- Weapon drops (with zero-duplicate clatter-in arrival handoff) ----

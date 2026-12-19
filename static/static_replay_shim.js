@@ -230,15 +230,54 @@
     return Number.isFinite(t) && t >= 0 ? t : NaN;
   }
 
+  // ?match=<id>&round=<n> (a league hub Top Play, issue #418): the manifest index of that
+  // round's battle, or NaN when the manifest has no such filmed round. The hub links an
+  // unwatched match this way because battle indexes run in season order: a ?battle=K
+  // would tell how many battles the matches before it used. ?battle= wins when both are set.
+  function linkedBattle(q, manifest) {
+    const id = q.get("match");
+    const raw = q.get("round");
+    const n = raw === null || raw.trim() === "" ? NaN : Number(raw);
+    const matches = manifest && manifest.league && manifest.league.matches;
+    if (!id || !Number.isInteger(n) || n < 1 || !Array.isArray(matches)) return NaN;
+    const match = matches.find((m) => m && m.id === id);
+    const round = match && Array.isArray(match.rounds) ? match.rounds.find((r) => r && r.n === n) : null;
+    return round && Number.isInteger(round.battle) ? round.battle : NaN;
+  }
+
+  // The ?match=&round= pair naming league battle `battle`, or null outside a league.
+  function roundOf(manifest, battle) {
+    const matches = manifest && manifest.league && manifest.league.matches;
+    for (const m of Array.isArray(matches) ? matches : []) {
+      const r = m && Array.isArray(m.rounds) ? m.rounds.find((x) => x && x.battle === battle) : null;
+      if (r && typeof m.id === "string" && Number.isInteger(r.n) && r.n >= 1) return { match: m.id, round: r.n };
+    }
+    return null;
+  }
+
   // Keep ?battle= on the battle on screen, so a copied address bar shares this match.
   // It is the manifest index (not player.pos, which differs in a shuffled order).
   // replaceState, not pushState: Back still leaves the viewer. Other parameters stay.
+  // A ?match=&round= link stays as it is while its own battle is on screen: writing
+  // ?battle=K there would show the index it hides, and dropping ?t= would make a reload
+  // count the season as watched up to K (league_common.js `openedAtMoment`). The battles
+  // played after it keep that form (the next round of the match, say), not ?battle=.
   function syncBattleUrl(battle) {
     try {
       if (!window.history || typeof window.history.replaceState !== "function") return;
       const url = new URL(location.href);
       if (url.searchParams.get("battle") === String(battle)) return;
-      url.searchParams.set("battle", String(battle));
+      const byRound = !url.searchParams.has("battle") && url.searchParams.has("match");
+      if (byRound && linkedBattle(url.searchParams, player.manifest) === battle) return;
+      const named = byRound ? roundOf(player.manifest, battle) : null;
+      if (named) {
+        url.searchParams.set("match", named.match);
+        url.searchParams.set("round", String(named.round));
+      } else {
+        url.searchParams.set("battle", String(battle));
+        url.searchParams.delete("match");
+        url.searchParams.delete("round");
+      }
       // ?t= is the start moment of the battle it was shared with, not of this one.
       url.searchParams.delete("t");
       window.history.replaceState(window.history.state, "", url.href);
@@ -310,13 +349,15 @@
       throw new Error("No recorded battles in manifest");
     }
     // ?battle=K pins the start battle (no shuffle) and ?pause_at=T pauses at tick T,
-    // so screenshots of the renderer can be compared run to run. With a pinned battle,
+    // so screenshots of the renderer can be compared run to run. ?match=<id>&round=<n>
+    // pins that league round's battle the same way (see linkedBattle). With a pinned battle,
     // ?t=S starts that first battle S seconds in (later battles start at 0). A league season is
     // always played in season order: its battles are matches that follow each other.
     // loadBattle writes ?battle= back as battles change, so a reload stays on the
     // battle on screen (and, being pinned, plays in manifest order from there).
     const q = new URLSearchParams(location.search);
-    const pinned = parseInt(q.get("battle"), 10);
+    const byIndex = parseInt(q.get("battle"), 10);
+    const pinned = q.has("battle") ? byIndex : linkedBattle(q, player.manifest);
     player.pauseAt = parseInt(q.get("pause_at"), 10);
     const inOrder = Number.isFinite(pinned) || Boolean(player.manifest.league);
     player.order = inOrder
@@ -347,6 +388,8 @@
     if (blank || !Number.isFinite(s)) s = Math.min(player.idx, last) / POLICY_HZ;
     const url = new URL(location.href);
     url.searchParams.set("battle", String(player.order[player.pos]));
+    url.searchParams.delete("match");
+    url.searchParams.delete("round");
     url.searchParams.set("t", String(Math.max(0, Math.floor(s))));
     return url.href;
   }
