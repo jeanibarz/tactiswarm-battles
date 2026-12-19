@@ -32,9 +32,9 @@ import { PALETTE, HDR, setOverlay } from './common.js?v=25';
 const TAU = Math.PI * 2;
 const HUD_TOP_PX = 9 + 13 * 0.5; // uOffset.y + uSize.y / 2: top of the bars above the anchor, css px
 const BODY_SCALE = 1.1;
-const WEAPON_MUZZLE = [0.66, 0.78, 1.17, 0.34, 0.35]; // grip-relative, before weapon scale
+const WEAPON_MUZZLE = [0.66, 0.78, 1.17, 0.235, 0.35]; // grip-relative, before weapon scale
 const WEAPON_BORE_Y = 0.05; // bore axis above the grip, before weapon scale
-const WEAPON_SUPPORT = [0.4, 0.37, 0.43, 0.025, 0.0]; // support-hand position along the barrel, before weapon scale
+const WEAPON_SUPPORT = [0.27, 0.31, 0.38, 0.025, 0.0]; // support-hand position along the barrel, before weapon scale
 const WEAPON_SCALE = 1.08;
 const RECOIL_AMP = [1.0, 0.42, 0.78, 0.34, 0.0];
 const RECOIL_DECAY = [12, 19, 14, 26, 16];
@@ -77,7 +77,7 @@ const UARM = 0.28;
 const FARM = 0.28; // elbow -> palm centre
 
 // Postures (pelvis height above the ground, body units)
-const H_STAND = 0.845;
+const H_STAND = 0.860;
 const H_DUCK = 0.6; // crouch-walk
 const H_KNEEL = 0.455; // one knee down
 const H_PRONE = 0.145;
@@ -86,7 +86,7 @@ const PRONE_DOWN_S = 0.4; // sim: 8 ticks to drop prone
 const PRONE_UP_S = 0.5; // sim: 10 ticks to get back up
 const STANCE_REACH = 0.72; // ground distance a planted foot covers under the hip (longer strides fly)
 const TOE_PIVOT = 0.15; // ball-of-foot pivot ahead of the ankle on the sole (body units)
-const LEG_REACH = (THIGH + SHIN) * 0.96; // target leg length before the pelvis yields
+const LEG_REACH = (THIGH + SHIN) * 0.95; // target leg length before the pelvis yields
 const ROLL_START = 0.16; // trailing distance behind the hip where heel rise begins
 const ROLL_SPAN = 0.26; // trailing span over which heel rise reaches full pitch
 const ROLL_MAX = 0.78; // max trailing-foot toe-pivot pitch (rad)
@@ -100,7 +100,7 @@ const ROLE_FOOT_STAGGER = [-0.02, 0.0, 0.025]; // standing fore/aft stagger delt
 const ROLE_BLADE_DELTA = [-0.14, 0.0, 0.14]; // standing torso blade angle delta (rad, added to 0.42)
 const ROLE_HIP_SHIFT = [0.012, 0.026, 0.016]; // per-id lateral pelvis weight-shift amplitude (body units)
 const ROLE_WEAP_X = [-0.012, 0.0, 0.015]; // standing ready weapon fore/aft offset (body units)
-const ROLE_WEAP_Y = [-0.038, 0.0, 0.024]; // standing ready weapon vertical offset (body units)
+const ROLE_WEAP_Y = [-0.008, 0.0, 0.024]; // standing ready weapon vertical offset (body units)
 const ROLE_WEAP_PITCH = [-0.045, 0.0, 0.028]; // standing ready weapon pitch offset (rad)
 const ROLE_WEAP_ROLL = [0.035, 0.0, -0.025]; // standing ready weapon cant offset (rad)
 const IDLE_SWAY_Z = [0.024, 0.032, 0.028]; // calm-idle pelvis lateral sway amplitude (body units)
@@ -556,6 +556,15 @@ const _qYaw = new THREE.Quaternion();
 const _evAxis = new THREE.Vector3();
 const _evPiv = new THREE.Vector3();
 const _tmpCol = new THREE.Color();
+// Pivot-about-handle shield IK constants & scratch (zero per-frame allocations)
+const SH_SCALE = 0.9;
+const SH_HX = 0.50;
+const SH_HY = 0.05;
+const SH_HZ = -0.07; // left side of rear handle bar z in [-0.13, +0.13] for natural elbow flexion
+const _shEul = new THREE.Euler(0, 0, 0, 'XYZ');
+const _shOff = new THREE.Vector3();
+const _vMag = new THREE.Vector3();
+const _qMagInv = new THREE.Quaternion();
 
 // Infers a sensible default material-ID class from a part's [roughness, metalness] when omitted
 function inferMatId(rough, metal) {
@@ -738,14 +747,41 @@ function buildAnatomicalHeadGeometry(ryScale = 1.11) {
   const segU = 28;
   const segV = 20;
   const pos = new Float32Array((segV + 1) * segU * 3);
+  const vcol = new Float32Array((segV + 1) * segU * 3);
   const idx = [];
   for (let iv = 0; iv <= segV; iv++) {
     const phi = (iv / segV) * Math.PI;
     for (let iu = 0; iu < segU; iu++) {
       const th = (iu / segU) * TAU;
+      const ct = Math.cos(th);
+      const st = Math.sin(th);
       const p = evalHeadEllipsoid(phi, th, ryScale, 0);
       const k = (iv * segU + iu) * 3;
       pos[k] = p[0]; pos[k + 1] = p[1]; pos[k + 2] = p[2];
+      // Subtle linear facial AO/tone shading (orbital sockets, lid crease, brow shadow, nose bridge highlight, warm cheeks, jaw shadow)
+      let mr = 1.0; let mg = 1.0; let mb = 1.0;
+      if (ct > 0.15) {
+        const faceMask = smooth01((ct - 0.15) / 0.55);
+        const eyeL = Math.exp(-Math.pow((phi - 1.50) / 0.11, 2) - Math.pow((st - 0.32) / 0.155, 2));
+        const eyeR = Math.exp(-Math.pow((phi - 1.50) / 0.11, 2) - Math.pow((st + 0.32) / 0.155, 2));
+        const socket = Math.min(1, eyeL + eyeR);
+        const lidL = Math.exp(-Math.pow((phi - 1.43) / 0.055, 2) - Math.pow((st - 0.32) / 0.16, 2));
+        const lidR = Math.exp(-Math.pow((phi - 1.43) / 0.055, 2) - Math.pow((st + 0.32) / 0.16, 2));
+        const lid = Math.min(1, lidL + lidR);
+        const browL = Math.exp(-Math.pow((phi - 1.335) / 0.055, 2) - Math.pow((st - 0.31) / 0.18, 2));
+        const browR = Math.exp(-Math.pow((phi - 1.335) / 0.055, 2) - Math.pow((st + 0.31) / 0.18, 2));
+        const browSh = Math.min(1, browL + browR);
+        const glabella = Math.exp(-Math.pow((phi - 1.42) / 0.10, 2) - Math.pow(st / 0.12, 2));
+        const noseHi = Math.exp(-Math.pow((phi - 1.56) / 0.16, 2) - Math.pow(st / 0.085, 2));
+        const cheek = Math.exp(-Math.pow((phi - 1.66) / 0.14, 2)) * Math.exp(-Math.pow((Math.abs(st) - 0.40) / 0.22, 2));
+        const shade = 1.0 - faceMask * (0.46 * socket + 0.24 * lid + 0.28 * browSh + 0.16 * glabella) + faceMask * 0.08 * noseHi;
+        const warmth = faceMask * cheek;
+        const jawSh = clamp((-Math.cos(phi) - 0.35) / 0.65, 0, 1) * 0.18;
+        mr = clamp(shade * (1.0 + 0.06 * warmth) - jawSh, 0.28, 1.08);
+        mg = clamp(shade * (1.0 - 0.05 * socket - 0.02 * warmth) - jawSh * 1.05, 0.24, 1.04);
+        mb = clamp(shade * (1.0 - 0.07 * socket - 0.06 * warmth) - jawSh * 1.08, 0.22, 1.02);
+      }
+      vcol[k] = mr; vcol[k + 1] = mg; vcol[k + 2] = mb;
     }
   }
   for (let iv = 0; iv < segV; iv++) {
@@ -761,6 +797,7 @@ function buildAnatomicalHeadGeometry(ryScale = 1.11) {
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(vcol, 3));
   g.setIndex(idx);
   g.computeVertexNormals();
   return g;
@@ -920,7 +957,7 @@ function latheY(profile, segs = 16, phiStart = 0, phiLength = TAU) {
 
 function uvScaleForMat(matId) {
   switch (matId) {
-    case MID_RIPSTOP: return 4.2;
+    case MID_RIPSTOP: return 2.4;
     case MID_CORDURA: return 5.2;
     case MID_KEVLAR: return 5.0;
     case MID_TITANIUM: return 3.8;
@@ -962,6 +999,7 @@ function bake(list, skinned) {
     const { g, hex, glow: gl, rough, metal, bone, matId = 0, ao = 1.0 } = list[i];
     const pa = g.attributes.position;
     const na = g.attributes.normal;
+    const vca = g.attributes.color;
     const uvScale = uvScaleForMat(matId);
     _tmpCol.setHex(hex); // sRGB hex -> linear working space
     const aoLin = clamp(ao, 0.35, 1.0);
@@ -979,7 +1017,11 @@ function bake(list, skinned) {
       const v2 = (o + v) * 2;
       pos[v3] = px; pos[v3 + 1] = py; pos[v3 + 2] = pz;
       nor[v3] = nx; nor[v3 + 1] = ny; nor[v3 + 2] = nz;
-      col[v3] = cr; col[v3 + 1] = cg; col[v3 + 2] = cb;
+      if (vca) {
+        col[v3] = cr * vca.getX(v); col[v3 + 1] = cg * vca.getY(v); col[v3 + 2] = cb * vca.getZ(v);
+      } else {
+        col[v3] = cr; col[v3 + 1] = cg; col[v3 + 2] = cb;
+      }
       pbr[v3] = gl; pbr[v3 + 1] = rough; pbr[v3 + 2] = metal;
       // Box-projected bone-local UV & orthogonal tangent (zero dFdx, zero swimming!)
       const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
@@ -1175,20 +1217,31 @@ function buildBodyGeometry(team, role, helmet, backShield) {
   const balaclavaHex = isBlue ? 0x171a1f : 0x191916;
   const skinBase = isBlue ? COL.skinBare : 0xb58565;
   mp(B_HEAD, buildAnatomicalHeadGeometry(1.10), skinBase, 0, MAT_SKIN, 0.010, HEAD_C, 0, 0, 0, 0, 1, 1, 1, MID_SKIN, 0.96);
-  // Stern realistic recessed almond eyes anchored directly to evalHeadEllipsoid socket surface
+  // Stern realistic recessed almond eyes + skull-hugging focused eyebrows anchored directly to evalHeadEllipsoid
   for (const sz of [-1, 1]) {
     const ep = evalHeadEllipsoid(1.50, sz * 0.32, 1.10, 0);
     const ex = 0.010 + ep[0];
     const ey = HEAD_C + ep[1];
     const ez = ep[2];
-    // Subtle upper eyelid shadow crease hugging top edge of eye
-    mp(B_HEAD, chamferBox(0.014, 0.006, 0.038, 0.002), COL.skinShadow, 0, MAT_SKIN, ex + 0.009, ey + 0.010, ez, -sz * 0.08, -sz * 0.14, 0, 1, 1, 1, MID_SKIN, 0.52);
-    // Warm matte sclera flush inside orbital socket (zero buried pinprick!)
-    mp(B_HEAD, new THREE.SphereGeometry(0.0135, 10, 8), 0xcbc0b6, 0, MAT_SKIN, ex + 0.006, ey + 0.002, ez, 0, -sz * 0.24, 0, 0.50, 0.48, 1.12, MID_SKIN, 0.90);
-    // Dark brown-black iris/pupil looking fiercely forward
-    mp(B_HEAD, new THREE.SphereGeometry(0.0092, 8, 6), 0x211913, 0, MAT_OPTIC, ex + 0.0105, ey + 0.002, ez, 0, -sz * 0.20, 0, 0.46, 0.78, 0.88, MID_OPTIC);
-    // Stern angled eyebrows seated cleanly on the brow ridge
-    mp(B_HEAD, chamferBox(0.018, 0.0085, 0.048, 0.003), COL.hair, 0, MAT_FATIGUE, ex + 0.016, ey + 0.023, ez, -sz * 0.16, sz * 0.12, 0, 1, 1, 1, MID_KNIT, 0.84);
+    // Warm shaded matte sclera seated visibly on concave socket floor (centered cleanly in eye slit under helmet rim!)
+    mp(B_HEAD, new THREE.SphereGeometry(0.0128, 10, 8), 0xbbb0a4, 0, MAT_SKIN, ex + 0.0080, ey - 0.0025, ez, 0, -sz * 0.24, 0, 0.48, 0.42, 1.06, MID_SKIN, 0.80);
+    // Focused dark-brown iris seated flush (soft cornea catchlight, zero protruding metallic black bead!)
+    mp(B_HEAD, new THREE.SphereGeometry(0.0078, 8, 6), 0x221a14, 0, [0.28, 0.08], ex + 0.0128, ey - 0.0025, ez, 0, -sz * 0.22, 0, 0.40, 0.78, 0.88, MID_SKIN, 0.82);
+    // Subtle dark upper lashline crease hugging top edge of visible eye (adds intensity without floating box!)
+    mp(B_HEAD, tubeArc([
+      [ex + 0.0118, ey + 0.0012, ez - sz * 0.0125],
+      [ex + 0.0142, ey + 0.0024, ez],
+      [ex + 0.0110, ey + 0.0006, ez + sz * 0.0125],
+    ], 0.0020, 4, 3), 0x1e1612, 0, MAT_SKIN, 0, 0, 0, 0, 0, 0, 1, 1, 1, MID_SKIN, 0.65);
+    // Stern low flat-angled brow hugging evalHeadEllipsoid ridge (furrowed inward, never happy surprised arcs!)
+    const b0 = evalHeadEllipsoid(1.440, sz * 0.16, 1.10, 0.0045);
+    const b1 = evalHeadEllipsoid(1.422, sz * 0.31, 1.10, 0.0045);
+    const b2 = evalHeadEllipsoid(1.426, sz * 0.47, 1.10, 0.0035);
+    mp(B_HEAD, tubeArc([
+      [0.010 + b0[0], HEAD_C + b0[1], b0[2]],
+      [0.010 + b1[0], HEAD_C + b1[1], b1[2]],
+      [0.010 + b2[0], HEAD_C + b2[1], b2[2]],
+    ], 0.0046, 4, 4), COL.hair, 0, MAT_FATIGUE, 0, 0, 0, 0, 0, 0, 1, 1, 1, MID_KNIT, 0.78);
   }
   // Single conformal welded balaclava shell (superellipse eye slit, full occiput coverage, zero square temple cutouts!)
   if (isBlue && !helmet) {
@@ -1232,40 +1285,41 @@ function buildBodyGeometry(team, role, helmet, backShield) {
           mp(B_HEAD, chamferBox(0.098, 0.022, 0.014, 0.004), COL.steel, 0, MAT_STEEL, 0.086, HEAD_C + 0.056, sz * 0.204, 0, -sz * 0.22, 0, 1, 1, 1, MID_STEEL);
         }
       } else {
-        // Wilcox L4G24 NVG shroud + articulated bridge + dual PVS-31 binoculars
-        mp(B_HEAD, chamferBox(0.044, 0.064, 0.070, 0.009), COL.gunDark, 0, MAT_GUN, 0.188, HEAD_C + 0.096, 0, 0, 0, -0.26, 1, 1, 1, MID_GUNMETAL);
-        mp(B_HEAD, chamferBox(0.034, 0.026, 0.092, 0.006), COL.steel, 0, MAT_STEEL, 0.208, HEAD_C + 0.132, 0, 0, 0, -0.34, 1, 1, 1, MID_STEEL);
+        // Wilcox L4G24 NVG shroud (flush with helmet front) + articulated dovetail arm + compact stowed PVS-31 binoculars
+        mp(B_HEAD, chamferBox(0.032, 0.058, 0.064, 0.006), COL.gunDark, 0, MAT_GUN, 0.194, HEAD_C + 0.098, 0, 0, 0, -0.28, 1, 1, 1, MID_GUNMETAL);
+        limb(L, B_HEAD, 0.198, HEAD_C + 0.106, 0, 0.214, HEAD_C + 0.140, 0, 0.012, 0.011, COL.steel, 6, MAT_STEEL[0], MAT_STEEL[1], true, MID_STEEL);
+        mp(B_HEAD, chamferBox(0.028, 0.022, 0.078, 0.005), COL.steel, 0, MAT_STEEL, 0.214, HEAD_C + 0.142, 0, 0, 0, -0.34, 1, 1, 1, MID_STEEL);
         for (const sz of [-1, 1]) {
-          mp(B_HEAD, new THREE.CylinderGeometry(0.020, 0.024, 0.088, 10), COL.gunDark, 0, MAT_GUN, 0.222, HEAD_C + 0.152, sz * 0.034, 0, 0, -1.06, 1, 1, 1, MID_GUNMETAL);
-          mp(B_HEAD, new THREE.CylinderGeometry(0.022, 0.022, 0.014, 10), COL.steel, 0, MAT_STEEL, 0.254, HEAD_C + 0.170, sz * 0.034, 0, 0, -1.06, 1, 1, 1, MID_STEEL);
-          mp(B_HEAD, new THREE.CylinderGeometry(0.016, 0.016, 0.010, 10), COL.opticTint, 0.16, MAT_OPTIC, 0.261, HEAD_C + 0.174, sz * 0.034, 0, 0, -1.06, 1, 1, 1, MID_OPTIC);
+          mp(B_HEAD, new THREE.CylinderGeometry(0.016, 0.019, 0.068, 10), COL.gunDark, 0, MAT_GUN, 0.220, HEAD_C + 0.148, sz * 0.029, 0, 0, -0.94, 1, 1, 1, MID_GUNMETAL);
+          mp(B_HEAD, new THREE.CylinderGeometry(0.018, 0.018, 0.012, 10), COL.steel, 0, MAT_STEEL, 0.244, HEAD_C + 0.166, sz * 0.029, 0, 0, -0.94, 1, 1, 1, MID_STEEL);
+          mp(B_HEAD, new THREE.CylinderGeometry(0.013, 0.013, 0.008, 10), COL.opticTint, 0.14, MAT_OPTIC, 0.249, HEAD_C + 0.170, sz * 0.029, 0, 0, -0.94, 1, 1, 1, MID_OPTIC);
         }
         if (role === 1) {
           // Matte rubber lower respirator seal gasket moved out of transparent visor shader!
           mp(B_HEAD, new THREE.TorusGeometry(0.167, 0.0055, 5, 18, 1.64), COL.pad, 0, MAT_RUBBER, 0.012, HEAD_C - 0.038, 0, Math.PI / 2, 0, -0.82, 1, 1, 1, MID_RUBBER);
         } else if (role === 2) {
-          // Matte polymer tactical dust-goggle frame + side posts on CT Scout
-          mp(B_HEAD, new THREE.TorusGeometry(0.166, 0.0065, 5, 14, 1.48), COL.gunDark, 0, MAT_RUBBER, 0.014, HEAD_C + 0.041, 0, Math.PI / 2, 0, -0.74, 1, 1, 1, MID_RUBBER);
-          mp(B_HEAD, new THREE.TorusGeometry(0.166, 0.0065, 5, 14, 1.48), COL.gunDark, 0, MAT_RUBBER, 0.014, HEAD_C - 0.017, 0, Math.PI / 2, 0, -0.74, 1, 1, 1, MID_RUBBER);
+          // Matte polymer tactical dust-goggle frame + tangent-aligned side posts on CT Scout
+          mp(B_HEAD, new THREE.TorusGeometry(0.166, 0.006, 5, 14, 1.48), COL.gunDark, 0, MAT_RUBBER, 0.014, HEAD_C + 0.041, 0, Math.PI / 2, 0, -0.74, 1, 1, 1, MID_RUBBER);
+          mp(B_HEAD, new THREE.TorusGeometry(0.166, 0.006, 5, 14, 1.48), COL.gunDark, 0, MAT_RUBBER, 0.014, HEAD_C - 0.017, 0, Math.PI / 2, 0, -0.74, 1, 1, 1, MID_RUBBER);
           for (const sz of [-1, 1]) {
-            mp(B_HEAD, chamferBox(0.016, 0.062, 0.014, 0.003), COL.gunDark, 0, MAT_RUBBER, 0.132, HEAD_C + 0.012, sz * 0.114, 0, -sz * 0.62, 0, 1, 1, 1, MID_RUBBER);
+            mp(B_HEAD, chamferBox(0.015, 0.062, 0.013, 0.003), COL.gunDark, 0, MAT_RUBBER, 0.014 + 0.166 * Math.cos(0.74), HEAD_C + 0.012, sz * 0.166 * Math.sin(0.74), 0, -sz * 0.74, 0, 1, 1, 1, MID_RUBBER);
           }
         }
       }
-      // Side ARC rails + OD-green Peltor ComTac active headset cups + black foam cushions + wire hangers + boom mic!
+      // Side ARC rails + slim oval OD-green Peltor ComTac active headset cups + swivel yokes + boom mic!
       for (const sz of [-1, 1]) {
-        mp(B_HEAD, chamferBox(0.150, 0.026, 0.022, 0.005), COL.gunDark, 0, MAT_GUN, 0.014, HEAD_C + 0.052, sz * 0.184, 0, 0, 0, 1, 1, 1, MID_POLYMER);
-        // Dual curved steel wire mounting hangers from ARC rail to ComTac earcup
+        mp(B_HEAD, chamferBox(0.150, 0.024, 0.020, 0.004), COL.gunDark, 0, MAT_GUN, 0.014, HEAD_C + 0.052, sz * 0.184, 0, 0, 0, 1, 1, 1, MID_POLYMER);
+        // Dual curved steel wire mounting hangers from ARC rail into swivel yoke clamp
         mp(B_HEAD, tubeArc([
-          [-0.020, HEAD_C + 0.044, sz * 0.188], [-0.020, HEAD_C + 0.016, sz * 0.194], [-0.020, HEAD_C - 0.008, sz * 0.178],
-        ], 0.004, 5, 4), COL.steel, 0, MAT_STEEL, 0, 0, 0, 0, 0, 0, 1, 1, 1, MID_STEEL);
+          [-0.020, HEAD_C + 0.044, sz * 0.186], [-0.020, HEAD_C + 0.016, sz * 0.182], [-0.020, HEAD_C + 0.004, sz * 0.172],
+        ], 0.0035, 5, 4), COL.steel, 0, MAT_STEEL, 0, 0, 0, 0, 0, 0, 1, 1, 1, MID_STEEL);
         mp(B_HEAD, tubeArc([
-          [0.012, HEAD_C + 0.044, sz * 0.188], [0.012, HEAD_C + 0.016, sz * 0.194], [0.012, HEAD_C - 0.008, sz * 0.178],
-        ], 0.004, 5, 4), COL.steel, 0, MAT_STEEL, 0, 0, 0, 0, 0, 0, 1, 1, 1, MID_STEEL);
-        // Chunky OD-green Peltor ComTac earcup + black acoustic foam pad + button cap
-        mp(B_HEAD, new THREE.CylinderGeometry(0.046, 0.052, 0.044, 12), COL.ctHeadsetOd, 0, MAT_FDE, -0.008, HEAD_C - 0.010, sz * 0.162, Math.PI / 2, 0, 0, 1, 1, 1, MID_POLYMER);
-        mp(B_HEAD, new THREE.TorusGeometry(0.046, 0.010, 5, 12), COL.ctHeadsetPad, 0, MAT_RUBBER, -0.008, HEAD_C - 0.010, sz * 0.144, 0, 0, 0, 1, 1, 1, MID_RUBBER);
-        mp(B_HEAD, new THREE.CylinderGeometry(0.026, 0.026, 0.010, 10), COL.gunDark, 0, MAT_STEEL, -0.008, HEAD_C - 0.010, sz * 0.186, Math.PI / 2, 0, 0, 1, 1, 1, MID_STEEL);
+          [0.012, HEAD_C + 0.044, sz * 0.186], [0.012, HEAD_C + 0.016, sz * 0.182], [0.012, HEAD_C + 0.004, sz * 0.172],
+        ], 0.0035, 5, 4), COL.steel, 0, MAT_STEEL, 0, 0, 0, 0, 0, 0, 1, 1, 1, MID_STEEL);
+        // Contoured slim oval OD-green Peltor ComTac earcup tilted to hug skull + swivel yoke collar
+        mp(B_HEAD, new THREE.CylinderGeometry(0.039, 0.043, 0.036, 12), COL.ctHeadsetOd, 0, MAT_FDE, -0.006, HEAD_C - 0.010, sz * 0.160, Math.PI / 2, 0, -sz * 0.10, 0.84, 0.82, 1.06, MID_POLYMER);
+        mp(B_HEAD, new THREE.TorusGeometry(0.040, 0.009, 5, 12), COL.ctHeadsetPad, 0, MAT_RUBBER, -0.006, HEAD_C - 0.010, sz * 0.145, 0, sz * 0.10, 0, 0.84, 1.06, 1.0, MID_RUBBER);
+        mp(B_HEAD, chamferBox(0.044, 0.014, 0.012, 0.003), COL.gunDark, 0, MAT_STEEL, -0.004, HEAD_C + 0.004, sz * 0.175, 0, 0, -sz * 0.10, 1, 1, 1, MID_STEEL);
       }
       // Boom mic routed cleanly OUTSIDE cheek + tucked low along jaw edge
       mp(B_HEAD, tubeArc([
@@ -1280,8 +1334,8 @@ function buildBodyGeometry(team, role, helmet, backShield) {
       ];
       mp(B_HEAD, latheY(tProf, 20), COL.tAltyn, 0, MAT_ALTYN, -0.004, HEAD_C + 0.002, 0, 0, 0, 0, 1.08, 1.0, 1.04, MID_TITANIUM, 0.98);
       mp(B_HEAD, new THREE.TorusGeometry(0.196, 0.014, 6, 18), COL.pad, 0, MAT_RUBBER, -0.004, HEAD_C - 0.018, 0, Math.PI / 2, 0, 0, 1.08, 1.04, 1.0, MID_RUBBER);
-      // Dome-matched crimson ID tape band (+0.005 outward: zero z-fighting!)
-      mp(B_HEAD, domeBand(tProf, 0.052, 0.092, 0.005, Math.PI * 0.5 + 0.85, TAU - 1.70, 16), COL.tCrimsonBright, 0, MAT_FATIGUE, -0.004, HEAD_C + 0.002, 0, 0, 0, 0, 1.08, 1.0, 1.04, MID_PATCH);
+      // Dome-matched weathered crimson ID tape arc on rear/sides (+0.005 outward: zero z-fighting!)
+      mp(B_HEAD, domeBand(tProf, 0.052, 0.088, 0.005, Math.PI * 0.5 + 0.95, TAU - 1.90, 16), COL.tCrimson, 0, MAT_FATIGUE, -0.004, HEAD_C + 0.002, 0, 0, 0, 0, 1.08, 1.0, 1.04, MID_PATCH);
       // Iconic bolted lowered Altyn armored titanium face-shield frame with crisp slightly higher eye slit!
       mp(B_HEAD, new THREE.CylinderGeometry(0.214, 0.218, 0.044, 16, 1, true, Math.PI * 0.5 - 0.92, 1.84), COL.tAltyn, 0, MAT_ALTYN, 0.006, HEAD_C + 0.078, 0, 0, 0, 0, 1.04, 1.0, 1.02, MID_TITANIUM);
       mp(B_HEAD, new THREE.CylinderGeometry(0.216, 0.212, 0.068, 16, 1, true, Math.PI * 0.5 - 0.92, 1.84), COL.tAltyn, 0, MAT_ALTYN, 0.006, HEAD_C - 0.060, 0, 0, 0, 0, 1.04, 1.0, 1.02, MID_TITANIUM);
@@ -1315,11 +1369,21 @@ function buildBodyGeometry(team, role, helmet, backShield) {
         [0.156, 0.136], [0.118, 0.176], [0.066, 0.196], [0.0, 0.204],
       ];
       mp(B_HEAD, latheY(sProf, 20), 0x45493b, 0, MAT_ALTYN, -0.004, HEAD_C + 0.028, 0, 0, 0, 0, 1.06, 1.0, 1.02, MID_TITANIUM, 0.96);
-      mp(B_HEAD, domeBand(sProf, 0.046, 0.088, 0.005, 0, TAU, 16), COL.tCrimsonBright, 0, MAT_FATIGUE, -0.004, HEAD_C + 0.028, 0, 0, 0, 0, 1.06, 1.0, 1.02, MID_PATCH);
-      // Contoured low-profile dorsal ridge stripe so T silhouette reads immediately overhead
+      mp(B_HEAD, domeBand(sProf, 0.046, 0.082, 0.005, Math.PI * 0.5 + 0.95, TAU - 1.90, 16), COL.tCrimson, 0, MAT_FATIGUE, -0.004, HEAD_C + 0.028, 0, 0, 0, 0, 1.06, 1.0, 1.02, MID_PATCH);
+      // Dome-conforming riveted steel dorsal ridge comb + worn crimson center paint strip (authentic T silhouette, zero toy fin)
       mp(B_HEAD, extrudeXY([
-        [-0.126, 0.186], [-0.088, 0.214], [0.078, 0.214], [0.118, 0.186], [0.086, 0.172], [-0.094, 0.172],
-      ], 0.034, 0.005, 1), COL.tCrimson, 0, MAT_ALTYN, -0.004, HEAD_C + 0.028, 0, 0, 0, 0, 1, 1, 1, MID_TITANIUM);
+        [-0.146, 0.148], [-0.114, 0.184], [-0.068, 0.204], [0.0, 0.210],
+        [0.068, 0.204], [0.114, 0.184], [0.146, 0.148], [0.112, 0.132], [-0.112, 0.132],
+      ], 0.026, 0.004, 1), 0x3b3e33, 0, MAT_ALTYN, -0.004, HEAD_C + 0.028, 0, 0, 0, 0, 1, 1, 1, MID_TITANIUM);
+      mp(B_HEAD, extrudeXY([
+        [-0.104, 0.192], [-0.064, 0.212], [0.0, 0.218], [0.064, 0.212],
+        [0.104, 0.192], [0.064, 0.200], [0.0, 0.204], [-0.064, 0.200],
+      ], 0.013, 0.002, 1), COL.tShemagh, 0, MAT_FATIGUE, -0.004, HEAD_C + 0.028, 0, 0, 0, 0, 1, 1, 1, MID_PATCH);
+      for (const [rxOff, ryOff] of [[-0.088, 0.190], [-0.030, 0.202], [0.030, 0.202], [0.088, 0.190]]) {
+        for (const sz of [-1, 1]) {
+          mp(B_HEAD, new THREE.CylinderGeometry(0.004, 0.004, 0.006, 6), COL.steel, 0, MAT_STEEL, -0.004 + rxOff, HEAD_C + 0.028 + ryOff, sz * 0.018, Math.PI / 2, 0, 0, 1, 1, 1, MID_STEEL);
+        }
+      }
       // Matte aged-olive rubber GP-5 goggle block + thick lens barrels + darkened steel crimping rings
       mp(B_HEAD, chamferBox(0.032, 0.074, 0.164, 0.009), 0x252822, 0, MAT_RUBBER, 0.150, HEAD_C + 0.008, 0, 0, 0, 0, 1, 1, 1, MID_RUBBER);
       for (const sz of [-1, 1]) {
@@ -1327,28 +1391,51 @@ function buildBodyGeometry(team, role, helmet, backShield) {
         mp(B_HEAD, new THREE.TorusGeometry(0.036, 0.0065, 5, 12), 0x4d5358, 0, MAT_STEEL, 0.168, HEAD_C + 0.010, sz * 0.050, 0, Math.PI / 2 - sz * 0.24, 0, 1, 1, 1, MID_STEEL);
       }
     } else {
-      // T Scout: Low-profile battered olive-charcoal steel ballistic dome wrapped with crimson keffiyeh band + crimson crest fin + wrap-around dust goggles!
+      // T Scout: Low-profile battered olive-charcoal steel ballistic dome wrapped with crimson keffiyeh band + riveted steel spine comb + wrap-around dust goggles!
       // Keeps insurgent/paramilitary look (zero NVGs/ARC rails/ComTacs) while clearly reading as helmeted (matches popped helmet + Red=crest cue).
       const scProf = [
         [0.180, 0.022], [0.178, 0.056], [0.168, 0.104], [0.146, 0.146],
         [0.112, 0.176], [0.064, 0.194], [0.0, 0.200],
       ];
       mp(B_HEAD, latheY(scProf, 16), 0x45483b, 0, MAT_ALTYN, 0.002, HEAD_C + 0.022, 0, 0, 0, 0, 1.04, 1.0, 1.01, MID_TITANIUM, 0.96);
-      // Small riveted crimson dorsal crest ridge (Restores Red=crest grayscale cue & matches popped T helmet prop!)
-      mp(B_HEAD, chamferBox(0.148, 0.028, 0.038, 0.006), COL.tCrimsonBright, 0, MAT_FATIGUE, -0.002, HEAD_C + 0.222, 0, 0, 0, 0, 1, 1, 1, MID_PATCH);
-      // Draped crimson keffiyeh scarf wrap & olive cloth band circling steel shell rim + rear cloth flap
-      mp(B_HEAD, new THREE.TorusGeometry(0.176, 0.022, 6, 16), COL.tCrimson, 0, MAT_FATIGUE, 0.002, HEAD_C + 0.064, 0, Math.PI / 2 - 0.03, 0, 0, 1.05, 1.0, 1.0, MID_SHEMAGH, 0.96);
-      mp(B_HEAD, new THREE.TorusGeometry(0.170, 0.014, 5, 16), 0x3b352c, 0, MAT_FATIGUE, 0.002, HEAD_C + 0.094, 0, Math.PI / 2 + 0.02, 0, 0, 1.04, 1.0, 1.0, MID_KNIT, 0.92);
+      // Low-profile dome-conforming riveted steel spine comb + muted crimson scrim strip (preserves Red=crest cue, zero brick fin)
+      mp(B_HEAD, extrudeXY([
+        [-0.132, 0.152], [-0.098, 0.186], [-0.056, 0.204], [0.0, 0.210],
+        [0.056, 0.204], [0.098, 0.186], [0.132, 0.152], [0.096, 0.136], [-0.096, 0.136],
+      ], 0.024, 0.004, 1), 0x3b3e33, 0, MAT_ALTYN, 0.002, HEAD_C + 0.022, 0, 0, 0, 0, 1, 1, 1, MID_TITANIUM);
+      mp(B_HEAD, extrudeXY([
+        [-0.092, 0.194], [-0.052, 0.212], [0.0, 0.218], [0.052, 0.212],
+        [0.092, 0.194], [0.052, 0.201], [0.0, 0.205], [-0.052, 0.201],
+      ], 0.012, 0.002, 1), COL.tShemagh, 0, MAT_FATIGUE, 0.002, HEAD_C + 0.022, 0, 0, 0, 0, 1, 1, 1, MID_PATCH);
+      for (const [rxOff, ryOff] of [[-0.070, 0.193], [0.0, 0.202], [0.070, 0.193]]) {
+        for (const sz of [-1, 1]) {
+          mp(B_HEAD, new THREE.CylinderGeometry(0.004, 0.004, 0.006, 6), COL.steel, 0, MAT_STEEL, 0.002 + rxOff, HEAD_C + 0.022 + ryOff, sz * 0.017, Math.PI / 2, 0, 0, 1, 1, 1, MID_STEEL);
+        }
+      }
+      // Flatter wrapped crimson keffiyeh scrim band & distinct olive cloth tape above it (zero z-fighting!)
+      mp(B_HEAD, domeBand(scProf, 0.048, 0.082, 0.006, 0, TAU, 16), COL.tShemagh, 0, MAT_FATIGUE, 0.002, HEAD_C + 0.022, 0, 0, 0, 0, 1.04, 1.0, 1.01, MID_SHEMAGH, 0.94);
+      mp(B_HEAD, new THREE.TorusGeometry(0.168, 0.009, 5, 16), 0x3b352c, 0, MAT_FATIGUE, 0.002, HEAD_C + 0.118, 0, Math.PI / 2 + 0.02, 0, 0, 1.04, 1.0, 1.0, MID_KNIT, 0.92);
       mp(B_HEAD, new THREE.CylinderGeometry(0.158, 0.168, 0.072, 14, 1, true, Math.PI * 0.5 + 0.68, TAU - 1.36), COL.tScoutBurlap, 0, MAT_FATIGUE, -0.010, HEAD_C - 0.004, 0, 0, 0, 0, 1.05, 1.0, 1.04, MID_CANVAS);
-      // Sleek curved dark-polymer rectangular dust-goggle frame hugging brow/cheeks + side frame posts + center nose-bridge post
-      mp(B_HEAD, new THREE.TorusGeometry(0.168, 0.007, 5, 14, 1.44), COL.gunDark, 0, MAT_RUBBER, 0.010, HEAD_C + 0.036, 0, Math.PI / 2, 0, -0.72, 1.02, 1.0, 1.0, MID_RUBBER);
-      mp(B_HEAD, new THREE.TorusGeometry(0.168, 0.007, 5, 14, 1.44), COL.gunDark, 0, MAT_RUBBER, 0.010, HEAD_C - 0.004, 0, Math.PI / 2, 0, -0.72, 1.02, 1.0, 1.0, MID_RUBBER);
-      mp(B_HEAD, chamferBox(0.018, 0.044, 0.014, 0.003), COL.gunDark, 0, MAT_RUBBER, 0.178, HEAD_C + 0.014, 0, 0, 0, 0, 1, 1, 1, MID_RUBBER);
+      // Tangent-aligned dark-polymer dust-goggle frame hugging brow/cheeks + center nose-bridge post (lens locked strictly inside!)
+      mp(B_HEAD, new THREE.TorusGeometry(0.168, 0.0065, 5, 14, 1.44), COL.gunDark, 0, MAT_RUBBER, 0.010, HEAD_C + 0.035, 0, Math.PI / 2, 0, -0.72, 1.02, 1.0, 1.0, MID_RUBBER);
+      mp(B_HEAD, new THREE.TorusGeometry(0.168, 0.0065, 5, 14, 1.44), COL.gunDark, 0, MAT_RUBBER, 0.010, HEAD_C - 0.003, 0, Math.PI / 2, 0, -0.72, 1.02, 1.0, 1.0, MID_RUBBER);
+      mp(B_HEAD, chamferBox(0.016, 0.042, 0.012, 0.003), COL.gunDark, 0, MAT_RUBBER, 0.180, HEAD_C + 0.016, 0, 0, 0, 0, 1, 1, 1, MID_RUBBER);
       for (const sz of [-1, 1]) {
-        mp(B_HEAD, chamferBox(0.016, 0.048, 0.014, 0.003), COL.gunDark, 0, MAT_RUBBER, 0.132, HEAD_C + 0.016, sz * 0.112, 0, -sz * 0.60, 0, 1, 1, 1, MID_RUBBER);
+        mp(B_HEAD, chamferBox(0.014, 0.044, 0.012, 0.003), COL.gunDark, 0, MAT_RUBBER, 0.010 + 0.168 * 1.02 * Math.cos(0.72), HEAD_C + 0.016, sz * 0.168 * Math.sin(0.72), 0, -sz * 0.72, 0, 1, 1, 1, MID_RUBBER);
       }
     }
   } else {
+    // Minimal matte-polymer shooting-glass brow frame + slim bridge + side temples on bare-head CT (clears eyes cleanly!)
+    if (isBlue) {
+      mp(B_HEAD, new THREE.TorusGeometry(0.162, 0.0034, 5, 14, 1.38), COL.gunDark, 0, MAT_RUBBER, 0.014, HEAD_C + 0.036, 0, Math.PI / 2, 0, -0.69, 1, 1, 1, MID_RUBBER);
+      mp(B_HEAD, new THREE.BoxGeometry(0.008, 0.014, 0.009), COL.gunDark, 0, MAT_RUBBER, 0.174, HEAD_C + 0.030, 0, 0, 0, 0, 1, 1, 1, MID_RUBBER);
+      for (const sz of [-1, 1]) {
+        // Connect brow-frame outer corner flush back to temple/earcup (zero backward rotation gap!)
+        const gx0 = 0.014 + 0.162 * Math.cos(0.69);
+        const gz0 = sz * 0.162 * Math.sin(0.69);
+        limb(L, B_HEAD, gx0, HEAD_C + 0.035, gz0, 0.004, HEAD_C + 0.029, sz * 0.150, 0.0032, 0.0032, COL.gunDark, 6, MAT_RUBBER[0], MAT_RUBBER[1], true, MID_RUBBER);
+      }
+    }
     // UNHELMETED BARE HEAD — unmistakable knit balaclava / bare hair + stern exposed eyes + headset (ZERO blindfold, ZERO helmet dup!)
     for (const sz of [-1, 1]) {
       mp(B_HEAD, new THREE.CylinderGeometry(0.044, 0.046, 0.038, 12), isBlue ? COL.ctHeadsetOd : COL.pad, 0, isBlue ? MAT_FDE : MAT_RUBBER, -0.006, HEAD_C - 0.008, sz * 0.148, Math.PI / 2, 0, 0, 1, 1, 1, isBlue ? MID_POLYMER : MID_RUBBER);
@@ -1453,12 +1540,76 @@ function buildBodyGeometry(team, role, helmet, backShield) {
       const rz = 0.42;
       const sx = -Math.sin(rz);
       const cy = Math.cos(rz);
-      const bx = -0.276;
-      const by = 0.166;
-      mp(B_CHEST, chamferBox(0.054, 0.48, 0.44, 0.012), isBlue ? COL.shieldSteel : COL.tAltyn, 0, isBlue ? MAT_STEEL : MAT_ALTYN, bx, by, 0, 0, 0, rz, 1, 1, 1, isBlue ? MID_GUNMETAL : MID_TITANIUM);
-      mp(B_CHEST, chamferBox(0.064, 0.044, 0.456, 0.007), COL.brightSteel, 0, MAT_STEEL, bx + sx * 0.252, by + cy * 0.252, 0, 0, 0, rz, 1, 1, 1, MID_STEEL);
-      mp(B_CHEST, chamferBox(0.064, 0.072, 0.446, 0.007), teamAccent, 0, MAT_FATIGUE, bx + sx * 0.165, by + cy * 0.165, 0, 0, 0, rz, 1, 1, 1, MID_PATCH);
-      mp(B_CHEST, chamferBox(0.062, 0.092, 0.22, 0.008), COL.gunDark, 0, MAT_GUN, bx + sx * 0.06, by + cy * 0.06, 0, 0, 0, rz, 1, 1, 1, MID_GUNMETAL);
+      const bx = -0.294;
+      const by = 0.168;
+      // Place local shield-frame part (lx, ly, lz) rotated by rz around (bx, by, 0).
+      // Apply local rx/ry/dr BEFORE the shield Z tilt so angled wings hinge in the shield plane!
+      const bp = (geom, hex, mat, lx, ly, lz, rx = 0, ry = 0, dr = 0, mid = -1) => {
+        if (rx !== 0) geom.rotateX(rx);
+        if (ry !== 0) geom.rotateY(ry);
+        if (dr !== 0) geom.rotateZ(dr);
+        mp(B_CHEST, geom, hex, 0, mat, bx + cy * lx + sx * ly, by - sx * lx + cy * ly, lz, 0, 0, rz, 1, 1, 1, mid);
+      };
+      // Shared helper for oriented strap segment in chest space (BoxGeometry: 12 tris)
+      const strap = (ax, ay, az, ex, ey, ez, thick, width, hex, mat, mid) => {
+        const dx = ex - ax, dy = ey - ay, dz = ez - az;
+        const len = Math.hypot(dx, dy, dz);
+        _a.set(0, 1, 0);
+        _b.set(dx, dy, dz).normalize();
+        _q.setFromUnitVectors(_a, _b);
+        _e.setFromQuaternion(_q);
+        const g = new THREE.BoxGeometry(thick, len, width);
+        mp(B_CHEST, g, hex, 0, mat, (ax + ex) * 0.5, (ay + ey) * 0.5, (az + ez) * 0.5, _e.x, _e.y, _e.z, 1, 1, 1, mid);
+      };
+      if (isBlue) {
+        // CT curved stowed composite VANT/GIGN plate (watertight low-seg solidArc shells, recessed rear glazing)
+        const rIn = 0.778, rOut = 0.810, aH = 0.28, aV = 0.135;
+        const offX = -0.794; // shifts arc front face to lx ~ 0
+        bp(solidArc(rIn, rOut, -0.24, 0.04, -aH, aH, 4).translate(offX, 0, 0), COL.shieldSteel, MAT_STEEL, 0, 0, 0, 0, 0, 0, MID_GUNMETAL);
+        bp(solidArc(rIn, rOut, 0.15, 0.24, -aH, aH, 4).translate(offX, 0, 0), COL.shieldSteel, MAT_STEEL, 0, 0, 0, 0, 0, 0, MID_GUNMETAL);
+        bp(solidArc(rIn, rOut, 0.04, 0.15, -aH, -aV, 1).translate(offX, 0, 0), COL.shieldSteel, MAT_STEEL, 0, 0, 0, 0, 0, 0, MID_GUNMETAL);
+        bp(solidArc(rIn, rOut, 0.04, 0.15, aV, aH, 1).translate(offX, 0, 0), COL.shieldSteel, MAT_STEEL, 0, 0, 0, 0, 0, 0, MID_GUNMETAL);
+        bp(new THREE.BoxGeometry(0.014, 0.114, 0.22), 0x2d3b46, MAT_OPTIC, -0.008, 0.095, 0, 0, 0, 0, MID_OPTIC);
+        // Bright steel top lip (y >= 0.40, span_z >= 0.44 for top-down silhouette contract)
+        bp(solidArc(rIn - 0.006, rOut + 0.008, 0.238, 0.268, -aH, aH, 4).translate(offX, 0, 0), COL.brightSteel, MAT_STEEL, 0, 0, 0, 0, 0, 0, MID_STEEL);
+        bp(solidArc(rIn - 0.004, rOut + 0.004, -0.260, -0.238, -aH, aH, 3).translate(offX, 0, 0), COL.pad, MAT_RUBBER, 0, 0, 0, 0, 0, 0, MID_RUBBER);
+        bp(new THREE.BoxGeometry(0.012, 0.040, 0.30), 0x1f6aa0, MAT_FATIGUE, -0.022, 0.195, 0, 0, 0, 0, MID_PATCH);
+      } else {
+        // T stowed 3-panel welded steel plate (flat center + +/-22 deg wings swept toward -lx handle side, matching deployed T & stowed CT)
+        const wingAng = 22 * Math.PI / 180;
+        const wingLen = 0.106;
+        const wLx = -(wingLen * 0.5) * Math.sin(wingAng) + 0.002;
+        const wLz = 0.130 + (wingLen * 0.5) * Math.cos(wingAng);
+        bp(new THREE.BoxGeometry(0.028, 0.28, 0.27), COL.tAltyn, MAT_ALTYN, 0, -0.10, 0, 0, 0, 0, MID_TITANIUM);
+        bp(new THREE.BoxGeometry(0.028, 0.09, 0.27), COL.tAltyn, MAT_ALTYN, 0, 0.195, 0, 0, 0, 0, MID_TITANIUM);
+        for (const sz of [-1, 1]) {
+          bp(new THREE.BoxGeometry(0.028, 0.11, 0.042), COL.tAltyn, MAT_ALTYN, 0, 0.095, sz * 0.114, 0, 0, 0, MID_TITANIUM);
+          bp(new THREE.BoxGeometry(0.026, 0.48, wingLen), COL.tAltyn, MAT_ALTYN, wLx, 0.0, sz * wLz, 0, -sz * wingAng, 0, MID_TITANIUM);
+          bp(new THREE.BoxGeometry(0.038, 0.032, wingLen + 0.010), COL.brightSteel, MAT_STEEL, wLx, 0.252, sz * wLz, 0, -sz * wingAng, 0, MID_STEEL);
+        }
+        bp(new THREE.BoxGeometry(0.012, 0.112, 0.196), 0x2a333b, MAT_OPTIC, -0.004, 0.095, 0, 0, 0, 0, MID_OPTIC);
+        bp(new THREE.CylinderGeometry(0.007, 0.007, 0.116, 6), COL.steel, MAT_STEEL, -0.016, 0.095, 0, 0, 0, 0, MID_STEEL);
+        bp(new THREE.BoxGeometry(0.040, 0.032, 0.274), COL.brightSteel, MAT_STEEL, 0, 0.252, 0, 0, 0, 0, MID_STEEL);
+        bp(new THREE.BoxGeometry(0.008, 0.036, 0.19), 0x7b2029, MAT_FATIGUE, -0.017, 0.195, -0.02, 0, 0, 0, MID_CANVAS);
+      }
+      // Shared rear carry handle + mounting brackets + foam pad (outward-facing -lx so readable behind back)
+      bp(new THREE.CylinderGeometry(0.010, 0.010, 0.14, 6), COL.gloves, MAT_RUBBER, -0.056, 0.01, 0, Math.PI / 2, 0, 0, MID_RUBBER);
+      for (const sz of [-1, 1]) {
+        bp(new THREE.BoxGeometry(0.042, 0.018, 0.018), COL.gunDark, MAT_GUN, -0.036, 0.01, sz * 0.06, 0, 0, 0, MID_GUNMETAL);
+      }
+      bp(new THREE.BoxGeometry(0.024, 0.13, 0.11), COL.pad, MAT_RUBBER, -0.032, -0.14, 0, 0, 0, 0, MID_RUBBER);
+      // Retention harness: twin over-shoulder straps (strictly below y=0.355 for head clearance), waist straps & steel buckles
+      const sCol = isBlue ? COL.pad : COL.tBoot;
+      const sMat = isBlue ? MAT_ARMOR : MAT_LEATHER;
+      const sMid = isBlue ? MID_CORDURA : MID_CANVAS;
+      for (const sz of [-1, 1]) {
+        strap(-0.070, 0.308, sz * 0.108, -0.326, 0.316, sz * 0.145, 0.014, 0.036, sCol, sMat, sMid);
+        mp(B_CHEST, new THREE.BoxGeometry(0.022, 0.032, 0.042), COL.steel, 0, MAT_STEEL, -0.308, 0.316, sz * 0.145, 0, 0, 0.25, 1, 1, 1, MID_STEEL);
+        strap(-0.055, 0.068, sz * 0.180 * bulk, -0.228, 0.044, sz * 0.152, 0.014, 0.032, sCol, sMat, sMid);
+        mp(B_CHEST, new THREE.BoxGeometry(0.024, 0.026, 0.038), COL.steel, 0, MAT_STEEL, -0.194, 0.050, sz * 0.164, 0, 0, 0, 1, 1, 1, MID_STEEL);
+      }
+      // Center chest tie-down webbing inside shield gap
+      bp(new THREE.BoxGeometry(0.016, 0.028, 0.295), sCol, sMat, 0.024, 0.14, 0, 0, 0, 0, sMid);
     } else {
       limb(L, B_CHEST, -0.188, -0.01, -0.135, -0.234, 0.33, 0.195, 0.015, 0.015, COL.steel, 10, MAT_STEEL[0], MAT_STEEL[1], true, MID_STEEL);
       limb(L, B_CHEST, -0.200, 0.09, -0.04, -0.218, 0.21, 0.08, 0.021, 0.021, COL.gunDark, 10, MAT_STEEL[0], MAT_STEEL[1], true, MID_GUNMETAL);
@@ -1519,13 +1670,14 @@ function buildBodyGeometry(team, role, helmet, backShield) {
       mp(B_CHEST, new THREE.CylinderGeometry(0.073, 0.073, 0.056, 12, 1, true), teamAccent, 0, MAT_FATIGUE, tx + tSx * 0.06, ty + tCy * 0.06, sz * tz, 0, 0, tankRz, 1, 1, 1, MID_PATCH);
       mp(B_CHEST, new THREE.CylinderGeometry(0.074, 0.074, 0.024, 12, 1, true), COL.gunDark, 0, MAT_RUBBER, tx - tSx * 0.08, ty - tCy * 0.08, sz * tz, 0, 0, tankRz, 1, 1, 1, MID_RUBBER);
       mp(B_CHEST, new THREE.CylinderGeometry(0.020, 0.024, 0.028, 10), COL.brass, 0, MAT_STEEL, tx + tSx * 0.222, ty + tCy * 0.222, sz * tz, 0, 0, tankRz, 1, 1, 1, MID_STEEL);
-      // Curved feed hose looped cleanly outside shoulder (preserves sm >= sc + 0.05 span while keeping tanks tucked!)
+      // Curved feed hose looped tightly over outer shoulder ridge into chest plate / M18 rig manifold (preserves sm >= sc + 0.05 span!)
       mp(B_CHEST, tubeArc([
         [tx + tSx * 0.215, ty + tCy * 0.215, sz * tz],
-        [-0.15, 0.355, sz * 0.236],
-        [0.03, 0.312, sz * 0.232],
-        [0.172, 0.245, sz * 0.095],
-      ], 0.012, 10, 5), COL.pad, 0, MAT_RUBBER, 0, 0, 0, 0, 0, 0, 1, 1, 1, MID_RUBBER);
+        [-0.145, 0.348, sz * 0.236],
+        [0.025, 0.308, sz * 0.230],
+        [0.148, 0.252, sz * 0.128],
+        [0.168, 0.212, sz * 0.068],
+      ], 0.012, 12, 5), COL.pad, 0, MAT_RUBBER, 0, 0, 0, 0, 0, 0, 1, 1, 1, MID_RUBBER);
     }
     mp(B_CHEST, chamferBox(0.048, 0.038, 0.296, 0.008), COL.gunDark, 0, MAT_GUN, -0.224, 0.235, 0, 0, 0, 0, 1, 1, 1, MID_GUNMETAL);
     mp(B_CHEST, new THREE.CylinderGeometry(0.026, 0.026, 0.024, 10), COL.brass, 0, MAT_STEEL, -0.224, 0.262, 0, 0, 0, 0, 1, 1, 1, MID_STEEL);
@@ -1541,10 +1693,12 @@ function buildBodyGeometry(team, role, helmet, backShield) {
       // Bulky asymmetric vintage Soviet olive filter canister + corrugated breathing hose!
       mp(B_HEAD, new THREE.CylinderGeometry(0.044, 0.044, 0.088, 16), 0x4b533b, 0, MAT_ALTYN, 0.128, HEAD_C - 0.082, -0.092, 0.15, 0.55, -0.30, 1, 1, 1, MID_TITANIUM);
       mp(B_HEAD, new THREE.CylinderGeometry(0.046, 0.046, 0.016, 16, 1, true), COL.tCrimsonBright, 0, MAT_FATIGUE, 0.128, HEAD_C - 0.082, -0.092, 0.15, 0.55, -0.30, 1, 1, 1, MID_PATCH);
+      mp(B_HEAD, tubeArc([
+        [0.140, HEAD_C - 0.088, -0.024],
+        [0.132, HEAD_C - 0.118, -0.056],
+        [0.126, HEAD_C - 0.106, -0.086],
+      ], 0.013, 10, 6), COL.pad, 0, MAT_RUBBER, 0, 0, 0, 0, 0, 0, 1, 1, 1, MID_RUBBER);
     }
-    mp(B_HEAD, tubeArc([
-      [0.142, HEAD_C - 0.092, -0.022], [0.105, HEAD_C - 0.142, -0.065], [0.045, HEAD_C - 0.165, -0.062],
-    ], 0.013, 10, 6), COL.pad, 0, MAT_RUBBER, 0, 0, 0, 0, 0, 0, 1, 1, 1, MID_RUBBER);
   } else {
     // Scout: draped hood-mantle (burlap/shemagh on T!), low-profile recon pack, curved hydration hose, VHF blade antenna
     const mantleCol = isBlue ? COL.scoutDrab : COL.tScoutBurlap;
@@ -1597,7 +1751,7 @@ function buildBodyGeometry(team, role, helmet, backShield) {
 //   CT (team 1): Benelli M4, HK416/MCX, SR-25/HK417, Glock 19/P226, Tactical Tanto
 //   T  (team 0): Walnut M870, AK-74M/AKS-74U, SVD Dragunov, Blued Makarov/CZ-75, Bowie Knife
 //   team === -1 produces a neutral dropped-weapon variant.
-function buildWeaponGeometry(w, team) {
+function buildWeaponGeometry(w, team, includeMag = true) {
   const L = [];
   const isCT = team === 1;
   const isT = team === 0;
@@ -1626,16 +1780,19 @@ function buildWeaponGeometry(w, team) {
     // Heat shield: EXACT pinned 32-tri / 34-vert sleeve along barrel around y=0.062 (do not change segs/radius!)
     P(new THREE.CylinderGeometry(0.046, 0.046, 0.32, 16, 1, true, -Math.PI * 0.65, Math.PI * 1.3), COL.gunDark, 0, MAT_GUN, 0.385, 0.062, 0, -Math.PI / 2, 0, -Math.PI / 2, MID_GUNMETAL);
     P(new THREE.CylinderGeometry(0.043, 0.043, 0.054, 12, 1, true), COL.steel, 0, MAT_STEEL, 0.695, 0.062, 0, 0, 0, -Math.PI / 2, MID_STEEL);
-    P(chamferBox(0.026, 0.088, 0.016, 0.003), COL.steel, 0, MAT_STEEL, 0.722, 0.062, 0, 0, 0, 0, MID_STEEL);
-    P(chamferBox(0.026, 0.016, 0.088, 0.003), COL.steel, 0, MAT_STEEL, 0.722, 0.062, 0, 0, 0, 0, MID_STEEL);
+    P(new THREE.TorusGeometry(0.037, 0.0065, 6, 14), COL.steel, 0, MAT_STEEL, 0.720, 0.062, 0, 0, Math.PI / 2, 0, MID_STEEL);
+    P(new THREE.CylinderGeometry(0.031, 0.031, 0.008, 12), COL.linerDark, 0, MAT_RUBBER, 0.713, 0.062, 0, 0, 0, -Math.PI / 2, MID_RUBBER);
     P(new THREE.CylinderGeometry(0.028, 0.028, 0.40, 12, 1, true), COL.gunDark, 0, MAT_GUN, 0.40, -0.008, 0, 0, 0, -Math.PI / 2, MID_GUNMETAL);
+    P(new THREE.CylinderGeometry(0.031, 0.029, 0.022, 12), COL.gunDark, 0, MAT_GUN, 0.604, -0.008, 0, 0, 0, -Math.PI / 2, MID_GUNMETAL);
     P(chamferBox(0.032, 0.098, 0.066, 0.006), COL.gun, 0, MAT_GUN, 0.56, 0.026, 0, 0, 0, 0, MID_GUNMETAL);
     P(chamferBox(0.022, 0.022, 0.034, 0.004), COL.steel, 0, MAT_STEEL, 0.56, -0.032, 0, 0, 0, 0, MID_STEEL);
     P(chamferBox(0.38, 0.016, 0.036, 0.003), COL.steel, 0, MAT_STEEL, 0.42, 0.104, 0, 0, 0, 0, MID_STEEL);
     // Ribbed pump forend (matte black polymer Benelli CT vs warm oiled-walnut M870 T!)
-    P(new THREE.CylinderGeometry(0.049, 0.049, 0.185, 14), pumpCol, 0, stockMat, 0.39, -0.012, 0, 0, 0, -Math.PI / 2, pumpMid);
-    for (let k = -2; k <= 2; k++) {
-      P(new THREE.CylinderGeometry(0.054, 0.054, 0.015, 14), pumpDark, 0, stockMat, 0.39 + k * 0.032, -0.012, 0, 0, 0, -Math.PI / 2, pumpMid);
+    if (includeMag) {
+      P(new THREE.CylinderGeometry(0.049, 0.049, 0.180, 14), pumpCol, 0, stockMat, 0.340, -0.012, 0, 0, 0, -Math.PI / 2, pumpMid);
+      for (let k = -2; k <= 2; k++) {
+        P(new THREE.CylinderGeometry(0.054, 0.054, 0.015, 14), pumpDark, 0, stockMat, 0.340 + k * 0.029, -0.012, 0, 0, 0, -Math.PI / 2, pumpMid);
+      }
     }
     P(new THREE.CylinderGeometry(0.018, 0.018, 0.092, 10, 1, false), COL.gunDark, 0, MAT_GUN, 0.53, -0.044, 0.036, 0, 0, -Math.PI / 2, MID_GUNMETAL);
     P(new THREE.CylinderGeometry(0.014, 0.014, 0.010, 10), 0xd8d0c0, 0.15, MAT_OPTIC, 0.578, -0.044, 0.036, 0, 0, -Math.PI / 2, MID_OPTIC);
@@ -1682,15 +1839,18 @@ function buildWeaponGeometry(w, team) {
       P(chamferBox(0.042, 0.062, 0.036, 0.005), COL.gunDark, 0, MAT_GUN, 0.560, 0.072, 0, 0, 0, 0, MID_GUNMETAL);
       P(chamferBox(0.034, 0.076, 0.028, 0.004), COL.gunDark, 0, MAT_GUN, 0.695, 0.082, 0, 0, 0, 0, MID_GUNMETAL);
       P(new THREE.CylinderGeometry(0.028, 0.026, 0.068, 12), COL.gunDark, 0, MAT_GUN, 0.755, 0.052, 0, 0, 0, -Math.PI / 2, MID_GUNMETAL);
+      P(new THREE.CylinderGeometry(0.017, 0.017, 0.006, 8), COL.linerDark, 0, MAT_RUBBER, 0.788, 0.052, 0, 0, 0, -Math.PI / 2, MID_RUBBER);
       // Iconic curved ribbed 30rd bakelite AK magazine + 2 vertical molded rib strips
-      P(extrudeXY([
-        [0.125, -0.008], [0.198, -0.008], [0.220, -0.105], [0.268, -0.228],
-        [0.194, -0.246], [0.146, -0.118],
-      ], 0.052, 0.007, 1), COL.bakelite, 0, MAT_FDE, 0, 0, 0, 0, 0, 0, MID_POLYMER);
-      for (const rzOff of [-0.015, 0.015]) {
-        P(chamferBox(0.014, 0.195, 0.060, 0.002), 0x4e2111, 0, MAT_FDE, 0.192 + rzOff * 0.9, -0.124, 0, 0, 0, 0.34, MID_POLYMER);
+      if (includeMag) {
+        P(extrudeXY([
+          [0.125, -0.008], [0.198, -0.008], [0.220, -0.105], [0.268, -0.228],
+          [0.194, -0.246], [0.146, -0.118],
+        ], 0.052, 0.007, 1), COL.bakelite, 0, MAT_FDE, 0, 0, 0, 0, 0, 0, MID_POLYMER);
+        for (const rzOff of [-0.015, 0.015]) {
+          P(chamferBox(0.014, 0.195, 0.060, 0.002), 0x4e2111, 0, MAT_FDE, 0.192 + rzOff * 0.9, -0.124, 0, 0, 0, 0.34, MID_POLYMER);
+        }
+        P(chamferBox(0.066, 0.022, 0.050, 0.004), COL.gunDark, 0, MAT_GUN, 0.230, -0.238, 0, 0, 0, 0.36, MID_GUNMETAL);
       }
-      P(chamferBox(0.066, 0.022, 0.050, 0.004), COL.gunDark, 0, MAT_GUN, 0.230, -0.238, 0, 0, 0, 0.36, MID_GUNMETAL);
       // Folding skeletonized triangle wire stock (flat vertical plane in XY!)
       limb(L, 0, -0.086, 0.072, 0, -0.262, 0.068, 0, 0.012, 0.011, COL.gunDark, 8, MAT_GUN[0], MAT_GUN[1], true, MID_GUNMETAL);
       limb(L, 0, -0.086, 0.018, 0, -0.262, -0.044, 0, 0.012, 0.011, COL.gunDark, 8, MAT_GUN[0], MAT_GUN[1], true, MID_GUNMETAL);
@@ -1707,6 +1867,7 @@ function buildWeaponGeometry(w, team) {
       P(chamferBox(0.018, 0.044, 0.068, 0.004), COL.steel, 0, MAT_STEEL, -0.048, 0.044, 0, 0, 0, 0, MID_STEEL);
       P(chamferBox(0.088, 0.044, 0.078, 0.006), COL.gunDark, 0, MAT_GUN, 0.140, -0.024, 0, 0, 0, 0, MID_GUNMETAL);
       P(new THREE.CylinderGeometry(0.042, 0.042, 0.30, 14, 1, true), COL.gunDark, 0, MAT_GUN, 0.39, 0.052, 0, 0, 0, -Math.PI / 2, MID_GUNMETAL);
+      P(new THREE.CylinderGeometry(0.020, 0.020, 0.32, 10, 1, false), COL.gunDark, 0, MAT_STEEL, 0.385, 0.052, 0, 0, 0, -Math.PI / 2, MID_STEEL);
       P(chamferBox(0.32, 0.018, 0.040, 0.003), COL.gun, 0, MAT_GUN, 0.38, 0.098, 0, 0, 0, 0, MID_GUNMETAL);
       P(chamferBox(0.28, 0.018, 0.092, 0.004), COL.gunDark, 0, MAT_GUN, 0.39, 0.052, 0, 0, 0, 0, MID_GUNMETAL);
       // Foregrip + PEQ-15 + Surefire light (dark glossy glass — zero cartoon white dot!)
@@ -1717,17 +1878,20 @@ function buildWeaponGeometry(w, team) {
       P(new THREE.CylinderGeometry(0.017, 0.017, 0.088, 10, 1, false), COL.gunDark, 0, MAT_GUN, 0.44, 0.052, 0.056, 0, 0, -Math.PI / 2, MID_GUNMETAL);
       P(new THREE.CylinderGeometry(0.013, 0.013, 0.010, 10), 0xd8d0c0, 0.14, MAT_OPTIC, 0.486, 0.052, 0.056, 0, 0, -Math.PI / 2, MID_OPTIC);
       // Curved black PMAG w/ brass ammo strip + rubber floorplate
-      P(extrudeXY([
-        [0.106, -0.038], [0.180, -0.038], [0.194, -0.118], [0.228, -0.222],
-        [0.158, -0.238], [0.122, -0.125],
-      ], 0.052, 0.007, 1), COL.gunDark, 0, MAT_FDE, 0, 0, 0, 0, 0, 0, MID_POLYMER);
-      P(chamferBox(0.024, 0.060, 0.056, 0.003), COL.brass, 0, MAT_STEEL, 0.168, -0.145, 0, 0, 0, 0.28, MID_STEEL);
-      P(chamferBox(0.064, 0.026, 0.050, 0.004), COL.pad, 0, MAT_RUBBER, 0.194, -0.230, 0, 0, 0, 0.34, MID_RUBBER);
+      if (includeMag) {
+        P(extrudeXY([
+          [0.106, -0.038], [0.180, -0.038], [0.194, -0.118], [0.228, -0.222],
+          [0.158, -0.238], [0.122, -0.125],
+        ], 0.052, 0.007, 1), COL.gunDark, 0, MAT_FDE, 0, 0, 0, 0, 0, 0, MID_POLYMER);
+        P(chamferBox(0.024, 0.060, 0.056, 0.003), COL.brass, 0, MAT_STEEL, 0.168, -0.145, 0, 0, 0, 0.28, MID_STEEL);
+        P(chamferBox(0.064, 0.026, 0.050, 0.004), COL.pad, 0, MAT_RUBBER, 0.194, -0.230, 0, 0, 0, 0.34, MID_RUBBER);
+      }
       // Barrel + birdcage flash hider
       P(new THREE.CylinderGeometry(0.021, 0.021, 0.21, 12, 1, true), COL.steel, 0, MAT_STEEL, 0.635, 0.052, 0, 0, 0, -Math.PI / 2, MID_STEEL);
       P(latheY([
         [0.026, -0.04], [0.033, -0.03], [0.033, -0.01], [0.027, 0.0], [0.031, 0.015], [0.031, 0.04], [0.022, 0.04],
       ], 12), COL.steel, 0, MAT_STEEL, 0.755, 0.052, 0, 0, 0, -Math.PI / 2, MID_STEEL);
+      P(new THREE.CylinderGeometry(0.017, 0.017, 0.006, 8), COL.linerDark, 0, MAT_RUBBER, 0.793, 0.052, 0, 0, 0, -Math.PI / 2, MID_RUBBER);
       // Buffer tube + sleek matte black SOPMOD stock
       P(new THREE.CylinderGeometry(0.024, 0.024, 0.18, 10, 1, true), COL.gun, 0, MAT_GUN, -0.14, 0.052, 0, 0, 0, -Math.PI / 2, MID_GUNMETAL);
       P(extrudeXY([
@@ -1763,6 +1927,7 @@ function buildWeaponGeometry(w, team) {
     P(chamferBox(0.030, 0.128, 0.070, 0.007), COL.boots, 0, MAT_RUBBER, -0.258, 0.008, 0, 0, 0, 0, MID_RUBBER);
     // Handguard (slotted walnut SVD vs fluted M-LOK steel SR-25)
     P(new THREE.CylinderGeometry(0.038, 0.038, 0.42, 14, 1, true), isT ? COL.wood : COL.gunDark, 0, isT ? MAT_WOOD : MAT_GUN, 0.48, 0.052, 0, 0, 0, -Math.PI / 2, isT ? MID_WOOD : MID_GUNMETAL);
+    P(new THREE.CylinderGeometry(0.019, 0.019, 0.42, 8, 1, false), COL.gunDark, 0, MAT_STEEL, 0.48, 0.052, 0, 0, 0, -Math.PI / 2, MID_STEEL);
     P(chamferBox(0.40, 0.016, 0.038, 0.003), COL.gunDark, 0, MAT_GUN, 0.47, 0.094, 0, 0, 0, 0, MID_GUNMETAL);
     P(chamferBox(0.046, 0.062, 0.044, 0.006), COL.steel, 0, MAT_STEEL, 0.72, 0.064, 0, 0, 0, 0, MID_STEEL);
     P(new THREE.CylinderGeometry(0.020, 0.022, 0.28, 12, 1, true), COL.steel, 0, MAT_STEEL, 0.82, 0.052, 0, 0, 0, -Math.PI / 2, MID_STEEL);
@@ -1770,6 +1935,7 @@ function buildWeaponGeometry(w, team) {
     P(latheY([
       [0.034, -0.125], [0.045, -0.115], [0.045, 0.112], [0.040, 0.125], [0.0, 0.125],
     ], 16), COL.gunDark, 0, MAT_GUN, 1.05, 0.052, 0, 0, 0, -Math.PI / 2, MID_GUNMETAL);
+    P(new THREE.CylinderGeometry(0.020, 0.020, 0.006, 8), COL.linerDark, 0, MAT_RUBBER, 1.174, 0.052, 0, 0, 0, -Math.PI / 2, MID_RUBBER);
     P(new THREE.CylinderGeometry(0.047, 0.047, 0.112, 14, 1, true), isT ? COL.tScoutBurlap : COL.fde, 0, MAT_FATIGUE, 1.03, 0.052, 0, 0, 0, -Math.PI / 2, isT ? MID_CANVAS : MID_CORDURA);
     for (const rxOff of [0.955, 1.115, 1.158]) {
       P(new THREE.CylinderGeometry(0.048, 0.048, 0.016, 14, 1, true), COL.gunDark, 0, MAT_GUN, rxOff, 0.052, 0, 0, 0, -Math.PI / 2, MID_GUNMETAL);
@@ -1788,29 +1954,91 @@ function buildWeaponGeometry(w, team) {
     P(new THREE.CylinderGeometry(0.017, 0.017, 0.040, 10), COL.gun, 0, MAT_GUN, 0.11, 0.198, 0, 0, 0, 0, MID_GUNMETAL);
     P(new THREE.CylinderGeometry(0.016, 0.016, 0.036, 10), COL.gun, 0, MAT_GUN, 0.11, 0.155, 0.044, Math.PI / 2, 0, 0, MID_GUNMETAL);
     P(new THREE.TorusGeometry(bellR, 0.006, 6, 16), COL.gun, 0, MAT_GUN, 0.340, 0.155, 0, 0, Math.PI / 2, 0, MID_GUNMETAL);
-    // Dark glossy coated objective glass fitted cleanly inside slim anodized bell rim
+    // Dark glossy coated objective & rear ocular glass fitted cleanly inside slim anodized scope rims
     P(new THREE.CylinderGeometry(bellR - 0.006, bellR - 0.006, 0.012, 16), lensCol, 0.05, MAT_OPTIC, 0.338, 0.155, 0, 0, 0, -Math.PI / 2, MID_OPTIC);
-    // Straight 20rd box mag (steel/gunmetal) + folded bipod
-    P(chamferBox(0.086, 0.128, 0.054, 0.007), COL.gunDark, 0, MAT_GUN, 0.16, -0.058, 0, 0, 0, 0, MID_GUNMETAL);
+    P(new THREE.CylinderGeometry(0.032, 0.032, 0.008, 10), lensCol, 0.05, MAT_OPTIC, -0.021, 0.155, 0, 0, 0, -Math.PI / 2, MID_OPTIC);
+    // Straight 20rd box mag (steel/gunmetal w/ floorplate & side ribs) + folded bipod
+    if (includeMag) {
+      P(chamferBox(0.086, 0.128, 0.054, 0.007), COL.gunDark, 0, MAT_GUN, 0.16, -0.058, 0, 0, 0, 0, MID_GUNMETAL);
+      P(new THREE.BoxGeometry(0.092, 0.018, 0.060), COL.pad, 0, MAT_RUBBER, 0.16, -0.122, 0, 0, 0, 0, MID_RUBBER);
+      P(new THREE.BoxGeometry(0.012, 0.105, 0.060), COL.gun, 0, MAT_STEEL, 0.140, -0.056, 0, 0, 0, 0, MID_STEEL);
+      P(new THREE.BoxGeometry(0.012, 0.105, 0.060), COL.gun, 0, MAT_STEEL, 0.180, -0.056, 0, 0, 0, 0, MID_STEEL);
+    }
     for (const sz of [-1, 1]) {
       P(new THREE.CylinderGeometry(0.011, 0.011, 0.22, 8), COL.steel, 0, MAT_STEEL, 0.60, -0.004, sz * 0.042, 0, 0, -Math.PI / 2, MID_STEEL);
       P(new THREE.CylinderGeometry(0.016, 0.014, 0.026, 8), COL.boots, 0, MAT_RUBBER, 0.70, -0.004, sz * 0.042, 0, 0, -Math.PI / 2, MID_RUBBER);
     }
   } else if (w === 3) {
-    // Pistol: CT Glock 19/P226 matte black vs T blued Makarov/CZ-75 w/ walnut grip panels
-    P(extrudeXY([[-0.042, 0.020], [0.026, 0.020], [-0.002, -0.118], [-0.062, -0.106]], 0.048, 0.008, 1), isT ? COL.woodDark : COL.gloves, 0, isT ? MAT_WOOD : MAT_RUBBER, 0.008, 0, 0, 0, 0, 0, isT ? MID_WOOD : MID_RUBBER);
-    P(chamferBox(0.070, 0.024, 0.054, 0.005), COL.gunDark, 0, MAT_GUN, -0.023, -0.122, 0, 0, 0, 0.26, MID_GUNMETAL);
-    P(chamferBox(0.084, 0.015, 0.032, 0.003), COL.gunDark, 0, MAT_GUN, 0.060, -0.044, 0, 0, 0, 0, MID_GUNMETAL);
-    P(chamferBox(0.018, 0.052, 0.032, 0.003), COL.gunDark, 0, MAT_GUN, 0.096, -0.020, 0, 0, 0, 0, MID_GUNMETAL);
-    P(chamferBox(0.308, 0.044, 0.056, 0.007), COL.gunDark, 0, MAT_GUN, 0.128, 0.022, 0, 0, 0, 0, MID_GUNMETAL);
-    P(chamferBox(0.328, 0.058, 0.064, 0.009), COL.gun, 0, MAT_GUN, 0.132, 0.064, 0, 0, 0, 0, MID_GUNMETAL);
-    P(chamferBox(0.302, 0.016, 0.050, 0.004), COL.steel, 0, MAT_STEEL, 0.134, 0.096, 0, 0, 0, 0, MID_STEEL);
-    P(new THREE.CylinderGeometry(0.019, 0.019, 0.074, 10, 1, true), COL.steel, 0, MAT_STEEL, 0.300, 0.062, 0, 0, 0, -Math.PI / 2, MID_STEEL);
+    // Scaled-down realistic sidearms (grip anchored at origin): CT Glock 19 w/ compact X300U vs T Makarov PM w/ walnut scales
     if (!isT) {
-      P(chamferBox(0.118, 0.042, 0.046, 0.007), COL.gunDark, 0, MAT_GUN, 0.218, -0.012, 0, 0, 0, 0, MID_GUNMETAL);
-      P(new THREE.CylinderGeometry(0.015, 0.015, 0.010, 10), 0xd8d0c0, 0.14, MAT_OPTIC, 0.280, -0.012, 0, 0, 0, -Math.PI / 2, MID_OPTIC);
+      // Swept ergonomic polymer grip w/ beavertail & finger relief
+      P(extrudeXY([
+        [-0.044, 0.028], [0.020, 0.028], [0.022, 0.008], [0.006, -0.094],
+        [-0.046, -0.088], [-0.032, 0.008], [-0.052, 0.024],
+      ], 0.038, 0.006, 1), COL.gloves, 0, MAT_RUBBER, 0, 0, 0, 0, 0, 0, MID_POLYMER);
+      if (includeMag) {
+        P(chamferBox(0.056, 0.014, 0.042, 0.003), COL.gunDark, 0, MAT_GUN, -0.020, -0.098, 0, 0, 0, 0.16, MID_POLYMER);
+      }
+      // Contoured trigger guard loop + trigger shoe (no thin square wire gap)
+      P(extrudeXY([
+        [0.018, 0.006], [0.072, 0.006], [0.078, -0.022], [0.064, -0.034], [0.016, -0.034],
+        [0.014, -0.024], [0.056, -0.024], [0.064, -0.014], [0.060, -0.004], [0.018, -0.004],
+      ], 0.016, 0.002, 1), COL.gloves, 0, MAT_RUBBER, 0, 0, 0, 0, 0, 0, MID_POLYMER);
+      P(chamferBox(0.007, 0.020, 0.007, 0.002), COL.gunDark, 0, MAT_GUN, 0.042, -0.014, 0, 0, 0, -0.22, MID_GUNMETAL);
+      // Polymer dust cover / rail frame (overlaps slide base cleanly with zero light gap)
+      P(chamferBox(0.246, 0.030, 0.040, 0.005), COL.gunDark, 0, MAT_RUBBER, 0.098, 0.026, 0, 0, 0, 0, MID_POLYMER);
+      // Tapered beveled steel slide + top deck + recessed right ejection port & barrel hood
+      P(chamferBox(0.258, 0.038, 0.042, 0.007), COL.gun, 0, MAT_GUN, 0.095, 0.051, 0, 0, 0, 0, MID_GUNMETAL);
+      P(chamferBox(0.250, 0.012, 0.032, 0.004), COL.steel, 0, MAT_GUN, 0.095, 0.071, 0, 0, 0, 0, MID_GUNMETAL);
+      P(chamferBox(0.050, 0.018, 0.006, 0.001), COL.linerDark, 0, MAT_RUBBER, 0.098, 0.057, 0.020, 0, 0, 0, MID_RUBBER);
+      P(chamferBox(0.046, 0.014, 0.005, 0.001), COL.steel, 0, MAT_STEEL, 0.100, 0.057, 0.018, 0, 0, 0, MID_STEEL);
+      // Rear slide cocking serrations
+      for (const sx of [-0.018, -0.008, 0.002, 0.012, 0.022]) {
+        P(chamferBox(0.004, 0.028, 0.045, 0.001), COL.gunDark, 0, MAT_GUN, sx, 0.050, 0, 0, 0, 0, MID_GUNMETAL);
+      }
+      // Barrel tip + dark bore face
+      P(new THREE.CylinderGeometry(0.0115, 0.0115, 0.020, 10), COL.steel, 0, MAT_STEEL, 0.224, 0.051, 0, 0, 0, -Math.PI / 2, MID_STEEL);
+      P(new THREE.CylinderGeometry(0.007, 0.007, 0.004, 8), COL.linerDark, 0, MAT_RUBBER, 0.233, 0.051, 0, 0, 0, -Math.PI / 2, MID_RUBBER);
+      // Compact X300U weaponlight clamped flush against bottom of dust cover
+      P(chamferBox(0.092, 0.028, 0.036, 0.005), COL.gunDark, 0, MAT_GUN, 0.172, 0.005, 0, 0, 0, 0, MID_GUNMETAL);
+      P(new THREE.CylinderGeometry(0.013, 0.013, 0.026, 10), COL.gun, 0, MAT_GUN, 0.214, 0.005, 0, 0, 0, -Math.PI / 2, MID_GUNMETAL);
+      P(new THREE.CylinderGeometry(0.010, 0.010, 0.004, 10), 0xd5d2c8, 0.08, MAT_OPTIC, 0.226, 0.005, 0, 0, 0, -Math.PI / 2, MID_OPTIC);
+      // Low-profile tritium night sights (subtle glow <= 0.08, no oversized glowing stud)
+      P(chamferBox(0.012, 0.009, 0.009, 0.002), COL.gunDark, 0, MAT_GUN, 0.210, 0.080, 0, 0, 0, 0, MID_GUNMETAL);
+      P(chamferBox(0.004, 0.004, 0.005, 0.001), 0x7fdba4, 0.08, MAT_OPTIC, 0.205, 0.081, 0, 0, 0, 0, MID_OPTIC);
+      P(chamferBox(0.010, 0.009, 0.024, 0.002), COL.gunDark, 0, MAT_GUN, -0.020, 0.080, 0, 0, 0, 0, MID_GUNMETAL);
+      for (const sz of [-1, 1]) {
+        P(chamferBox(0.004, 0.004, 0.004, 0.001), 0x7fdba4, 0.06, MAT_OPTIC, -0.025, 0.081, sz * 0.008, 0, 0, 0, MID_OPTIC);
+      }
+    } else {
+      // T Makarov PM: metal backstrap + contoured oiled walnut grip panels + spur hammer + rounded blued slide
+      P(extrudeXY([[-0.036, 0.028], [0.016, 0.028], [0.002, -0.088], [-0.044, -0.082]], 0.028, 0.004, 1), COL.gunDark, 0, MAT_GUN, 0, 0, 0, 0, 0, 0, MID_GUNMETAL);
+      P(extrudeXY([[-0.028, 0.020], [0.012, 0.020], [0.000, -0.080], [-0.038, -0.076]], 0.038, 0.005, 1), COL.woodDark, 0, MAT_WOOD, 0, 0, 0, 0, 0, 0, MID_WOOD);
+      if (includeMag) {
+        P(chamferBox(0.046, 0.012, 0.034, 0.003), COL.gunDark, 0, MAT_STEEL, -0.020, -0.092, 0, 0, 0, 0.14, MID_STEEL);
+      }
+      // Rounded Makarov teardrop trigger guard + trigger shoe
+      P(extrudeXY([
+        [0.016, 0.006], [0.064, 0.006], [0.070, -0.018], [0.058, -0.030], [0.016, -0.030],
+        [0.014, -0.021], [0.052, -0.021], [0.059, -0.011], [0.054, -0.003], [0.016, -0.003],
+      ], 0.013, 0.002, 1), COL.gunDark, 0, MAT_GUN, 0, 0, 0, 0, 0, 0, MID_GUNMETAL);
+      P(chamferBox(0.006, 0.018, 0.006, 0.002), COL.steel, 0, MAT_STEEL, 0.038, -0.012, 0, 0, 0, -0.20, MID_STEEL);
+      // Dust cover + rounded blued-steel slide (bore face aligned w/ WEAPON_MUZZLE[3]=0.235) + top rib + spur hammer
+      P(chamferBox(0.212, 0.030, 0.032, 0.005), COL.gunDark, 0, MAT_GUN, 0.091, 0.026, 0, 0, 0, 0, MID_GUNMETAL);
+      P(chamferBox(0.244, 0.036, 0.038, 0.010), 0x323942, 0, MAT_GUN, 0.092, 0.049, 0, 0, 0, 0, MID_GUNMETAL);
+      P(chamferBox(0.238, 0.010, 0.026, 0.004), 0x3e4752, 0, MAT_STEEL, 0.092, 0.068, 0, 0, 0, 0, MID_STEEL);
+      P(chamferBox(0.022, 0.018, 0.014, 0.003), COL.steel, 0, MAT_STEEL, -0.036, 0.055, 0, 0, 0, 0.55, MID_STEEL);
+      P(chamferBox(0.044, 0.016, 0.005, 0.001), COL.linerDark, 0, MAT_RUBBER, 0.092, 0.055, 0.018, 0, 0, 0, MID_RUBBER);
+      P(chamferBox(0.040, 0.012, 0.004, 0.001), COL.steel, 0, MAT_STEEL, 0.094, 0.055, 0.016, 0, 0, 0, MID_STEEL);
+      for (const sx of [-0.016, -0.007, 0.002, 0.011]) {
+        P(chamferBox(0.004, 0.026, 0.041, 0.001), COL.gunDark, 0, MAT_GUN, sx, 0.049, 0, 0, 0, 0, MID_GUNMETAL);
+      }
+      // Barrel bushing + dark bore (face at x=0.235 matching shared WEAPON_MUZZLE[3]) + low-profile iron sights
+      P(new THREE.CylinderGeometry(0.0105, 0.0105, 0.020, 10), COL.steel, 0, MAT_STEEL, 0.223, 0.049, 0, 0, 0, -Math.PI / 2, MID_STEEL);
+      P(new THREE.CylinderGeometry(0.0065, 0.0065, 0.004, 8), COL.linerDark, 0, MAT_RUBBER, 0.233, 0.049, 0, 0, 0, -Math.PI / 2, MID_RUBBER);
+      P(chamferBox(0.010, 0.008, 0.008, 0.002), 0x9c7b32, 0.04, MAT_OPTIC, 0.204, 0.077, 0, 0, 0, 0, MID_OPTIC);
+      P(chamferBox(0.010, 0.008, 0.020, 0.002), COL.gunDark, 0, MAT_GUN, -0.018, 0.076, 0, 0, 0, 0, MID_GUNMETAL);
     }
-    P(chamferBox(0.018, 0.020, 0.018, 0.003), 0x86efac, 0.18, MAT_OPTIC, 0.276, 0.110, 0, 0, 0, 0, MID_OPTIC);
   } else {
     // Combat knife: CT Extrema Ratio tanto vs T cord-wrapped Bowie trench blade
     P(extrudeXY([[-0.095, 0.0], [-0.070, 0.024], [-0.070, -0.024]], 0.034, 0.004, 1), COL.steel, 0, MAT_STEEL, 0, 0, 0, 0, 0, 0, MID_STEEL);
@@ -1824,6 +2052,66 @@ function buildWeaponGeometry(w, team) {
     P(extrudeXY([
       [0.078, -0.004], [0.295, -0.004], [0.365, 0.014], [0.312, -0.036], [0.078, -0.038],
     ], 0.012, 0.003, 1), COL.brightSteel, 0, MAT_STEEL, 0, 0, 0, 0, 0, 0, MID_STEEL);
+  }
+  return bake(L, false);
+}
+
+// Sliding shotgun pump forend geometry in weapon-local coordinates (seated offset = (0,0,0)).
+// Reuses bake() so pbr/aTexUv/aTan/aMatId match dropWeaponMat with zero extra shader programs.
+function buildPumpForendGeometry(team) {
+  const L = [];
+  const isCT = team === 1;
+  const stockMat = isCT ? MAT_FDE : MAT_WOOD;
+  const pumpCol = isCT ? COL.pad : COL.wood;
+  const pumpDark = isCT ? COL.gunDark : COL.woodDark;
+  const pumpMid = isCT ? MID_RUBBER : MID_WOOD;
+  const P = (geom, hex, glow, mat, px, py, pz, rx = 0, ry = 0, rz = 0, mid = -1) =>
+    part(L, 0, geom, hex, glow, px, py, pz, rx, ry, rz, 1, 1, 1, mat[0], mat[1], mid);
+  P(new THREE.CylinderGeometry(0.049, 0.049, 0.180, 14), pumpCol, 0, stockMat, 0.340, -0.012, 0, 0, 0, -Math.PI / 2, pumpMid);
+  for (let k = -2; k <= 2; k++) {
+    P(new THREE.CylinderGeometry(0.054, 0.054, 0.015, 14), pumpDark, 0, stockMat, 0.340 + k * 0.029, -0.012, 0, 0, 0, -Math.PI / 2, pumpMid);
+  }
+  return bake(L, false);
+}
+
+// Detachable reload magazine geometry in weapon-local coordinates (seated offset = (0,0,0)).
+// Reuses bake() so pbr/aTexUv/aTan/aMatId match dropWeaponMat with zero extra shader programs.
+function buildMagGeometry(w, team) {
+  const L = [];
+  const isT = team === 0;
+  const P = (geom, hex, glow, mat, px, py, pz, rx = 0, ry = 0, rz = 0, mid = -1) =>
+    part(L, 0, geom, hex, glow, px, py, pz, rx, ry, rz, 1, 1, 1, mat[0], mat[1], mid);
+  if (w === 1) {
+    if (isT) {
+      P(extrudeXY([
+        [0.125, -0.008], [0.198, -0.008], [0.220, -0.105], [0.268, -0.228],
+        [0.194, -0.246], [0.146, -0.118],
+      ], 0.052, 0.007, 1), COL.bakelite, 0, MAT_FDE, 0, 0, 0, 0, 0, 0, MID_POLYMER);
+      for (const rzOff of [-0.015, 0.015]) {
+        P(chamferBox(0.014, 0.195, 0.060, 0.002), 0x4e2111, 0, MAT_FDE, 0.192 + rzOff * 0.9, -0.124, 0, 0, 0, 0.34, MID_POLYMER);
+      }
+      P(chamferBox(0.066, 0.022, 0.050, 0.004), COL.gunDark, 0, MAT_GUN, 0.230, -0.238, 0, 0, 0, 0.36, MID_GUNMETAL);
+    } else {
+      P(extrudeXY([
+        [0.106, -0.038], [0.180, -0.038], [0.194, -0.118], [0.228, -0.222],
+        [0.158, -0.238], [0.122, -0.125],
+      ], 0.052, 0.007, 1), COL.gunDark, 0, MAT_FDE, 0, 0, 0, 0, 0, 0, MID_POLYMER);
+      P(chamferBox(0.024, 0.060, 0.056, 0.003), COL.brass, 0, MAT_STEEL, 0.168, -0.145, 0, 0, 0, 0.28, MID_STEEL);
+      P(chamferBox(0.064, 0.026, 0.050, 0.004), COL.pad, 0, MAT_RUBBER, 0.194, -0.230, 0, 0, 0, 0.34, MID_RUBBER);
+    }
+  } else if (w === 2) {
+    P(chamferBox(0.086, 0.128, 0.054, 0.007), COL.gunDark, 0, MAT_GUN, 0.16, -0.058, 0, 0, 0, 0, MID_GUNMETAL);
+    P(new THREE.BoxGeometry(0.092, 0.018, 0.060), COL.pad, 0, MAT_RUBBER, 0.16, -0.122, 0, 0, 0, 0, MID_RUBBER);
+    P(new THREE.BoxGeometry(0.012, 0.105, 0.060), COL.gun, 0, MAT_STEEL, 0.140, -0.056, 0, 0, 0, 0, MID_STEEL);
+    P(new THREE.BoxGeometry(0.012, 0.105, 0.060), COL.gun, 0, MAT_STEEL, 0.180, -0.056, 0, 0, 0, 0, MID_STEEL);
+  } else if (w === 3) {
+    if (!isT) {
+      P(chamferBox(0.032, 0.090, 0.022, 0.002), COL.steel, 0, MAT_STEEL, -0.013, -0.052, 0, 0, 0, 0.156, MID_STEEL);
+      P(chamferBox(0.056, 0.014, 0.042, 0.003), COL.gunDark, 0, MAT_GUN, -0.020, -0.098, 0, 0, 0, 0.16, MID_POLYMER);
+    } else {
+      P(chamferBox(0.026, 0.084, 0.018, 0.002), COL.steel, 0, MAT_STEEL, -0.014, -0.048, 0, 0, 0, 0.140, MID_STEEL);
+      P(chamferBox(0.046, 0.012, 0.034, 0.003), COL.gunDark, 0, MAT_STEEL, -0.020, -0.092, 0, 0, 0, 0.14, MID_STEEL);
+    }
   }
   return bake(L, false);
 }
@@ -1893,7 +2181,7 @@ function buildPoppedHelmetGeometry(team) {
       [0.160, 0.172], [0.120, 0.204], [0.068, 0.222], [0.0, 0.228],
     ];
     P(latheY(tProf, 14), COL.tAltyn, 0, MAT_ALTYN, 0, 0.0, 0, 0, 0, 0, 1.08, 1.0, 1.04, MID_TITANIUM);
-    P(domeBand(tProf, 0.050, 0.090, 0.005, Math.PI * 0.5 + 0.85, TAU - 1.70, 12), COL.tCrimsonBright, 0, MAT_FATIGUE, 0, 0.0, 0, 0, 0, 0, 1.08, 1.0, 1.04, MID_PATCH);
+    P(domeBand(tProf, 0.050, 0.086, 0.005, Math.PI * 0.5 + 0.95, TAU - 1.90, 12), COL.tCrimson, 0, MAT_FATIGUE, 0, 0.0, 0, 0, 0, 0, 1.08, 1.0, 1.04, MID_PATCH);
     pushLinerAndStraps(0x3b342e, 0.014, 1.05, 1.01);
     P(new THREE.TorusGeometry(0.195, 0.014, 4, 14), COL.pad, 0, MAT_RUBBER, 0, 0.016, 0, Math.PI / 2, 0, 0, 1.08, 1.04, 1.0, MID_RUBBER);
     P(new THREE.CylinderGeometry(0.208, 0.214, 0.058, 10, 1, true, Math.PI * 0.5 - 0.90, 1.80), COL.tAltyn, 0, MAT_ALTYN, 0.004, 0.098, 0, 0, 0, 0, 1, 1, 1, MID_TITANIUM);
@@ -1910,8 +2198,49 @@ function buildPoppedHelmetGeometry(team) {
   return bake(L, false);
 }
 
-// Consolidated ballistic shield chassis (+X forward at theta = PI/2), single baked mesh per team.
-// CT: smooth curved VANT/GIGN composite tactical shield | T: 3-panel bent welded steel plate w/ angled wings & center rebar slit!
+// Watertight curved ballistic slab around +Y, centered on +X (a = 0), +a toward +Z.
+// Outward normals duplicated per face group (outer, inner, top, bottom, aLo wall, aHi wall).
+function solidArc(rIn, rOut, yLo, yHi, aLo, aHi, segs = 12) {
+  const pos = [];
+  const nor = [];
+  const idx = [];
+  const pushQuad = (a, b, c, d, nx, ny, nz) => {
+    const base = pos.length / 3;
+    pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2]);
+    for (let k = 0; k < 4; k++) nor.push(nx, ny, nz);
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  const pt = (r, y, a) => [r * Math.cos(a), y, r * Math.sin(a)];
+  for (let i = 0; i < segs; i++) {
+    const a0 = aLo + ((aHi - aLo) * i) / segs;
+    const a1 = aLo + ((aHi - aLo) * (i + 1)) / segs;
+    const o00 = pt(rOut, yLo, a0), o10 = pt(rOut, yHi, a0);
+    const o01 = pt(rOut, yLo, a1), o11 = pt(rOut, yHi, a1);
+    const i00 = pt(rIn, yLo, a0), i10 = pt(rIn, yHi, a0);
+    const i01 = pt(rIn, yLo, a1), i11 = pt(rIn, yHi, a1);
+    const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+    const bOut = pos.length / 3;
+    pos.push(...o00, ...o10, ...o11, ...o01);
+    nor.push(c0, 0, s0, c0, 0, s0, c1, 0, s1, c1, 0, s1);
+    idx.push(bOut, bOut + 1, bOut + 2, bOut, bOut + 2, bOut + 3);
+    const bIn = pos.length / 3;
+    pos.push(...i00, ...i11, ...i10, ...i01);
+    nor.push(-c0, 0, -s0, -c1, 0, -s1, -c0, 0, -s0, -c1, 0, -s1);
+    idx.push(bIn, bIn + 1, bIn + 2, bIn, bIn + 3, bIn + 1);
+    pushQuad(o10, i10, i11, o11, 0, 1, 0);
+    pushQuad(o00, o01, i01, i00, 0, -1, 0);
+    if (i === 0) pushQuad(i00, i10, o10, o00, s0, 0, -c0);
+    if (i === segs - 1) pushQuad(i01, o01, o11, i11, -s1, 0, c1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setIndex(idx);
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  return g;
+}
+
+// Consolidated ballistic shield chassis (+X forward), single baked mesh per team.
+// CT: solid curved VANT/GIGN composite shield | T: 3-panel flanged welded steel plate w/ angled wings & twin rebar!
 function buildShieldChassisGeometry(team) {
   const L = [];
   const isCT = team === 1;
@@ -1919,97 +2248,143 @@ function buildShieldChassisGeometry(team) {
     part(L, 0, geom, hex, glow, px, py, pz, rx, ry, rz, 1, 1, 1, mat[0], mat[1], mid);
   if (isCT) {
     const bodyCol = 0x1e252e;
-    const arcHalf = 0.92;
-    const vpHalf = 0.44;
-    P(new THREE.CylinderGeometry(0.62, 0.62, 0.68, 24, 1, true, Math.PI * 0.5 - arcHalf, arcHalf * 2), bodyCol, 0, MAT_KEVLAR, 0, -0.18, 0, 0, 0, 0, MID_KEVLAR);
-    P(new THREE.CylinderGeometry(0.62, 0.62, 0.14, 24, 1, true, Math.PI * 0.5 - arcHalf, arcHalf * 2), bodyCol, 0, MAT_KEVLAR, 0, 0.47, 0, 0, 0, 0, MID_KEVLAR);
-    const cheekSpan = arcHalf - vpHalf;
-    P(new THREE.CylinderGeometry(0.62, 0.62, 0.24, 8, 1, true, Math.PI * 0.5 - arcHalf, cheekSpan), bodyCol, 0, MAT_KEVLAR, 0, 0.28, 0, 0, 0, 0, MID_KEVLAR);
-    P(new THREE.CylinderGeometry(0.62, 0.62, 0.24, 8, 1, true, Math.PI * 0.5 + vpHalf, cheekSpan), bodyCol, 0, MAT_KEVLAR, 0, 0.28, 0, 0, 0, 0, MID_KEVLAR);
-    // Heavy rubberized edge bumpers + recessed composite seam
-    P(new THREE.CylinderGeometry(0.638, 0.638, 0.068, 24, 1, true, Math.PI * 0.5 - 0.94, 1.88), COL.pad, 0, MAT_RUBBER, 0, 0.52, 0, 0, 0, 0, MID_RUBBER);
-    P(new THREE.CylinderGeometry(0.638, 0.638, 0.068, 24, 1, true, Math.PI * 0.5 - 0.94, 1.88), COL.pad, 0, MAT_RUBBER, 0, -0.52, 0, 0, 0, 0, MID_RUBBER);
-    P(new THREE.CylinderGeometry(0.632, 0.632, 0.028, 24, 1, true, Math.PI * 0.5 - 0.93, 1.86), COL.gunDark, 0, MAT_GUN, 0, -0.14, 0, 0, 0, 0, MID_GUNMETAL);
-    const ex = 0.62 * Math.cos(arcHalf);
-    const ez = 0.62 * Math.sin(arcHalf);
-    const vx = 0.624 * Math.cos(vpHalf);
-    const vz = 0.624 * Math.sin(vpHalf);
+    const rIn = 0.592, rOut = 0.626;
+    const arcHalf = 0.90;
+    const vpHalf = 0.43;
+    // 4 watertight composite slabs forming closed thickness & all 4 viewport aperture walls
+    P(solidArc(rIn, rOut, -0.52, 0.16, -arcHalf, arcHalf, 20), bodyCol, 0, MAT_KEVLAR, 0, 0, 0, 0, 0, 0, MID_KEVLAR);
+    P(solidArc(rIn, rOut, 0.40, 0.54, -arcHalf, arcHalf, 20), bodyCol, 0, MAT_KEVLAR, 0, 0, 0, 0, 0, 0, MID_KEVLAR);
+    P(solidArc(rIn, rOut, 0.158, 0.402, -arcHalf, -vpHalf, 6), bodyCol, 0, MAT_KEVLAR, 0, 0, 0, 0, 0, 0, MID_KEVLAR);
+    P(solidArc(rIn, rOut, 0.158, 0.402, vpHalf, arcHalf, 6), bodyCol, 0, MAT_KEVLAR, 0, 0, 0, 0, 0, 0, MID_KEVLAR);
+    // Wrapped rubber perimeter edge bumpers
+    P(solidArc(0.584, 0.636, 0.522, 0.562, -0.918, 0.918, 20), COL.pad, 0, MAT_RUBBER, 0, 0, 0, 0, 0, 0, MID_RUBBER);
+    P(solidArc(0.584, 0.636, -0.556, -0.506, -0.918, 0.918, 20), COL.pad, 0, MAT_RUBBER, 0, 0, 0, 0, 0, 0, MID_RUBBER);
     for (const sz of [-1, 1]) {
-      P(chamferBox(0.068, 1.08, 0.064, 0.010), COL.gunDark, 0, MAT_GUN, ex, 0, sz * ez, 0, -sz * 0.45, 0, MID_GUNMETAL);
-      P(chamferBox(0.050, 0.26, 0.048, 0.008), COL.gunDark, 0, MAT_GUN, vx, 0.28, sz * vz, 0, -sz * 0.25, 0, MID_GUNMETAL);
+      const a0 = sz > 0 ? 0.886 : -0.918;
+      const a1 = sz > 0 ? 0.918 : -0.886;
+      P(solidArc(0.584, 0.636, -0.51, 0.525, a0, a1, 2), COL.pad, 0, MAT_RUBBER, 0, 0, 0, 0, 0, 0, MID_RUBBER);
     }
-    P(new THREE.CylinderGeometry(0.632, 0.632, 0.038, 18, 1, true, Math.PI * 0.5 - (vpHalf + 0.03), (vpHalf + 0.03) * 2), COL.gunDark, 0, MAT_GUN, 0, 0.40, 0, 0, 0, 0, MID_GUNMETAL);
-    P(new THREE.CylinderGeometry(0.632, 0.632, 0.038, 18, 1, true, Math.PI * 0.5 - (vpHalf + 0.03), (vpHalf + 0.03) * 2), COL.gunDark, 0, MAT_GUN, 0, 0.16, 0, 0, 0, 0, MID_GUNMETAL);
-    for (let bi = -3; bi <= 3; bi++) {
-      const ba = bi * 0.14;
-      const bx = 0.638 * Math.cos(ba);
-      const bz = 0.638 * Math.sin(ba);
-      for (const by of [0.16, 0.40]) {
-        P(new THREE.CylinderGeometry(0.012, 0.012, 0.022, 6), COL.steel, 0, MAT_STEEL, bx, by, bz, 0, -ba, Math.PI / 2, MID_STEEL);
+    // Recessed rubber aperture gasket lining the glazing cutout
+    P(solidArc(0.594, 0.628, 0.392, 0.404, -0.434, 0.434, 12), COL.pad, 0, MAT_RUBBER, 0, 0, 0, 0, 0, 0, MID_RUBBER);
+    P(solidArc(0.594, 0.628, 0.156, 0.168, -0.434, 0.434, 12), COL.pad, 0, MAT_RUBBER, 0, 0, 0, 0, 0, 0, MID_RUBBER);
+    for (const sz of [-1, 1]) {
+      const a0 = sz > 0 ? 0.422 : -0.434;
+      const a1 = sz > 0 ? 0.434 : -0.422;
+      P(solidArc(0.594, 0.628, 0.166, 0.394, a0, a1, 1), COL.pad, 0, MAT_RUBBER, 0, 0, 0, 0, 0, 0, MID_RUBBER);
+    }
+    // Flush bolted steel viewport bezel seated directly on rOut
+    P(solidArc(0.622, 0.642, 0.392, 0.432, -0.468, 0.468, 14), COL.gunDark, 0, MAT_GUN, 0, 0, 0, 0, 0, 0, MID_GUNMETAL);
+    P(solidArc(0.622, 0.642, 0.128, 0.168, -0.468, 0.468, 14), COL.gunDark, 0, MAT_GUN, 0, 0, 0, 0, 0, 0, MID_GUNMETAL);
+    for (const sz of [-1, 1]) {
+      const a0 = sz > 0 ? 0.426 : -0.468;
+      const a1 = sz > 0 ? 0.468 : -0.426;
+      P(solidArc(0.622, 0.642, 0.168, 0.392, a0, a1, 2), COL.gunDark, 0, MAT_GUN, 0, 0, 0, 0, 0, 0, MID_GUNMETAL);
+    }
+    for (let bi = -2; bi <= 2; bi++) {
+      const ba = bi * 0.175;
+      const bx = 0.644 * Math.cos(ba);
+      const bz = 0.644 * Math.sin(ba);
+      for (const by of [0.148, 0.412]) {
+        P(new THREE.CylinderGeometry(0.011, 0.012, 0.016, 6), COL.steel, 0, MAT_STEEL, bx, by, bz, 0, -ba, Math.PI / 2, MID_STEEL);
       }
     }
-    // Dual tactical LED floodlight bar (softer glow: 0.32)
-    P(chamferBox(0.044, 0.040, 0.34, 0.007), COL.gunDark, 0, MAT_GUN, 0.638, 0.115, 0, 0, 0, 0, MID_GUNMETAL);
+    // Molded curved stiffener rib + refined RAID/GIGN stencil stripe & chevron ticks
+    P(solidArc(0.624, 0.634, -0.175, -0.140, -0.885, 0.885, 16), COL.gunDark, 0, MAT_GUN, 0, 0, 0, 0, 0, 0, MID_GUNMETAL);
+    P(solidArc(0.625, 0.630, 0.452, 0.494, -0.58, 0.58, 14), 0x1f6aa0, 0, MAT_FATIGUE, 0, 0, 0, 0, 0, 0, MID_PATCH);
+    P(solidArc(0.625, 0.629, -0.355, -0.330, -0.22, 0.22, 6), 0x1a5884, 0, MAT_FATIGUE, 0, 0, 0, 0, 0, 0, MID_PATCH);
     for (const sz of [-1, 1]) {
-      P(new THREE.CylinderGeometry(0.015, 0.015, 0.018, 12), 0xefe2c2, 0.32, MAT_OPTIC, 0.658, 0.115, sz * 0.105, 0, 0, -Math.PI / 2, MID_OPTIC);
+      const ta = sz * 0.36;
+      P(chamferBox(0.008, 0.022, 0.095, 0.002), 0x1f6aa0, 0, MAT_FATIGUE, 0.628 * Math.cos(ta), -0.342, 0.628 * Math.sin(ta), sz * 0.28, -ta, 0, MID_PATCH);
     }
-    // Muted RAID/GIGN stencil ID bands
-    P(new THREE.CylinderGeometry(0.636, 0.636, 0.056, 20, 1, true, Math.PI * 0.5 - 0.56, 1.12), 0x2278b5, 0, MAT_FATIGUE, 0, 0.468, 0, 0, 0, 0, MID_PATCH);
-    P(new THREE.CylinderGeometry(0.634, 0.634, 0.030, 20, 1, true, Math.PI * 0.5 - 0.72, 1.44), 0x1c5e8c, 0, MAT_FATIGUE, 0, -0.34, 0, 0, 0, 0, MID_PATCH);
+    // Shrouded dual LED floodlight bar w/ brow hood & recessed neutral optics (soft glow 0.18)
+    P(chamferBox(0.046, 0.036, 0.29, 0.007), COL.gunDark, 0, MAT_GUN, 0.634, 0.102, 0, 0, 0, 0, MID_GUNMETAL);
+    P(chamferBox(0.056, 0.008, 0.28, 0.002), COL.pad, 0, MAT_RUBBER, 0.642, 0.120, 0, 0, 0, 0, MID_RUBBER);
+    for (const sz of [-1, 1]) {
+      P(new THREE.CylinderGeometry(0.017, 0.017, 0.012, 12), COL.steel, 0, MAT_STEEL, 0.654, 0.100, sz * 0.088, 0, 0, -Math.PI / 2, MID_STEEL);
+      P(new THREE.CylinderGeometry(0.013, 0.013, 0.008, 12), 0xdbe6ef, 0.18, MAT_OPTIC, 0.657, 0.100, sz * 0.088, 0, 0, -Math.PI / 2, MID_OPTIC);
+    }
   } else {
-    // T improvised 3-panel bent welded steel plate (flat center + +/-32 deg angled wings, narrower vpHalf=0.38 slit + rebar!)
+    // T improvised 3-panel bent welded steel plate (flat center + +/-32 deg wings, folded flanges, twin rebar!)
     const px0 = 0.585;
     const halfW = 0.285;
     const vpHalfW = 0.62 * Math.sin(0.38); // 0.230
-    const cheekW = halfW - vpHalfW + 0.006;
+    const cheekW = 0.058;
     const wingAng = 32 * Math.PI / 180;
-    const wingLen = 0.31;
-    const wingCx = px0 - (wingLen * 0.5) * Math.sin(wingAng) + 0.004;
-    const wingCz = halfW + (wingLen * 0.5) * Math.cos(wingAng) - 0.008;
-    // Flat front center steel plates around riveted viewport slit (y in [0.16, 0.40])
-    P(chamferBox(0.030, 0.68, halfW * 2 + 0.014, 0.005), COL.tAltyn, 0, MAT_ALTYN, px0, -0.18, 0, 0, 0, 0, MID_TITANIUM);
-    P(chamferBox(0.030, 0.14, halfW * 2 + 0.014, 0.005), COL.tAltyn, 0, MAT_ALTYN, px0, 0.47, 0, 0, 0, 0, MID_TITANIUM);
+    const wingLen = 0.318;
+    const wingCx = px0 - (wingLen * 0.5) * Math.sin(wingAng);
+    const wingCz = halfW + (wingLen * 0.5) * Math.cos(wingAng);
+    P(chamferBox(0.026, 0.68, halfW * 2 + 0.008, 0.004), COL.tAltyn, 0, MAT_ALTYN, px0, -0.18, 0, 0, 0, 0, MID_TITANIUM);
+    P(chamferBox(0.026, 0.14, halfW * 2 + 0.008, 0.004), COL.tAltyn, 0, MAT_ALTYN, px0, 0.47, 0, 0, 0, 0, MID_TITANIUM);
+    // Top & bottom welded flange lips on center panel
+    P(chamferBox(0.046, 0.018, halfW * 2 + 0.012, 0.003), COL.gunDark, 0, MAT_STEEL, px0 - 0.011, 0.538, 0, 0, 0, 0, MID_STEEL);
+    P(chamferBox(0.046, 0.018, halfW * 2 + 0.012, 0.003), COL.gunDark, 0, MAT_STEEL, px0 - 0.011, -0.518, 0, 0, 0, 0, MID_STEEL);
     for (const sz of [-1, 1]) {
-      P(chamferBox(0.030, 0.24, cheekW, 0.004), COL.tAltyn, 0, MAT_ALTYN, px0, 0.28, sz * (vpHalfW + cheekW * 0.5), 0, 0, 0, MID_TITANIUM);
-      // Angled welded steel wings (+/-32 deg swept aft, slightly overlapped into corner gusset)
-      P(chamferBox(0.028, 1.06, wingLen, 0.005), COL.tAltyn, 0, MAT_ALTYN, wingCx, 0.01, sz * wingCz, 0, -sz * wingAng, 0, MID_TITANIUM);
-      // Welded corner seam vertical gusset strip
-      P(chamferBox(0.048, 1.06, 0.052, 0.005), COL.gunDark, 0, MAT_STEEL, px0 + 0.006, 0.01, sz * (halfW - 0.002), 0, -sz * (wingAng * 0.5), 0, MID_STEEL);
-      // Outer folded flange edge (no rubber bumpers)
+      P(chamferBox(0.026, 0.24, cheekW, 0.004), COL.tAltyn, 0, MAT_ALTYN, px0, 0.28, sz * (vpHalfW + cheekW * 0.5 - 0.001), 0, 0, 0, MID_TITANIUM);
+      // Angled welded steel wings (+/-32 deg swept aft)
+      P(chamferBox(0.024, 1.06, wingLen, 0.004), COL.tAltyn, 0, MAT_ALTYN, wingCx, 0.01, sz * wingCz, 0, -sz * wingAng, 0, MID_TITANIUM);
+      // Mitered corner weld-seam channel + 5 subtle stitch beads
+      P(chamferBox(0.036, 1.06, 0.036, 0.005), 0x322d2a, 0, MAT_ALTYN, px0 + 0.001, 0.01, sz * halfW, 0, -sz * (wingAng * 0.5), 0, MID_TITANIUM);
+      for (const wy of [-0.42, -0.21, 0.0, 0.21, 0.42]) {
+        P(chamferBox(0.040, 0.032, 0.016, 0.004), COL.steel, 0, MAT_STEEL, px0 + 0.003, wy, sz * halfW, 0, -sz * (wingAng * 0.5), 0, MID_STEEL);
+      }
+      // Outer folded return flange lip
       const ox = px0 - wingLen * Math.sin(wingAng);
       const oz = halfW + wingLen * Math.cos(wingAng);
-      P(chamferBox(0.040, 1.06, 0.026, 0.004), COL.gunDark, 0, MAT_STEEL, ox, 0.01, sz * oz, 0, -sz * wingAng, 0, MID_STEEL);
-      // Wing horizontal weld strap gussets + proud hex bolts
+      P(chamferBox(0.044, 1.06, 0.018, 0.003), COL.gunDark, 0, MAT_STEEL, ox, 0.01, sz * oz, 0, -sz * wingAng, 0, MID_STEEL);
+      // Flush wing gusset straps
       for (const wy of [-0.26, 0.18]) {
-        P(chamferBox(0.018, 0.046, wingLen * 0.92, 0.003), COL.steel, 0, MAT_STEEL, wingCx + 0.014 * Math.cos(wingAng), wy, sz * (wingCz + 0.014 * Math.sin(wingAng)), 0, -sz * wingAng, 0, MID_STEEL);
+        P(chamferBox(0.010, 0.036, wingLen * 0.92, 0.002), COL.steel, 0, MAT_STEEL, wingCx + 0.013 * Math.cos(wingAng), wy, sz * (wingCz + 0.013 * Math.sin(wingAng)), 0, -sz * wingAng, 0, MID_STEEL);
       }
-      // Viewport vertical cheek bezel + hex bolts
-      P(chamferBox(0.040, 0.26, 0.028, 0.004), COL.gunDark, 0, MAT_GUN, px0 + 0.012, 0.28, sz * vpHalfW, 0, 0, 0, MID_GUNMETAL);
+      // Angle-iron vertical viewport rail
+      P(chamferBox(0.038, 0.270, 0.022, 0.003), COL.gunDark, 0, MAT_GUN, px0 + 0.007, 0.28, sz * (vpHalfW + 0.002), 0, 0, 0, MID_GUNMETAL);
+      // Twin welded rebar vertical bars inside slit
+      P(new THREE.CylinderGeometry(0.0085, 0.0085, 0.256, 8), 0x5c534c, 0, MAT_ALTYN, px0 + 0.015, 0.28, sz * 0.088, 0, 0, 0, MID_STEEL);
     }
-    // Horizontal welded strap gussets across front center panel + proud hex bolts
-    for (const wy of [-0.42, -0.14, 0.16, 0.40]) {
-      P(chamferBox(0.022, 0.042, halfW * 1.94, 0.003), COL.steel, 0, MAT_STEEL, px0 + 0.016, wy, 0, 0, 0, 0, MID_STEEL);
-      for (const bz of [-0.22, -0.11, 0.0, 0.11, 0.22]) {
-        P(new THREE.CylinderGeometry(0.011, 0.011, 0.020, 6), COL.brightSteel, 0, MAT_STEEL, px0 + 0.026, wy, bz, 0, 0, Math.PI / 2, MID_STEEL);
+    // Angle-iron top/bottom viewport rails + 8 seated hex rivets
+    for (const wy of [0.156, 0.404]) {
+      P(chamferBox(0.038, 0.022, 0.486, 0.003), COL.gunDark, 0, MAT_GUN, px0 + 0.007, wy, 0, 0, 0, 0, MID_GUNMETAL);
+      for (const bz of [-0.18, -0.06, 0.06, 0.18]) {
+        P(new THREE.CylinderGeometry(0.0085, 0.009, 0.014, 6), COL.steel, 0, MAT_STEEL, px0 + 0.027, wy, bz, 0, 0, Math.PI / 2, MID_STEEL);
       }
     }
-    // Vertical welded center rebar bar bisecting viewport slit
-    P(new THREE.CylinderGeometry(0.011, 0.011, 0.27, 8), COL.steel, 0, MAT_STEEL, px0 + 0.016, 0.28, 0, 0, 0, 0, MID_STEEL);
-    // Single clamped flank tactical light (no factory dual LED bar)
-    P(new THREE.CylinderGeometry(0.018, 0.018, 0.088, 10), COL.gunDark, 0, MAT_GUN, px0 + 0.032, 0.115, 0.22, 0, 0, -Math.PI / 2, MID_GUNMETAL);
-    P(new THREE.CylinderGeometry(0.014, 0.014, 0.012, 10), 0xe6d4b0, 0.30, MAT_OPTIC, px0 + 0.078, 0.115, 0.22, 0, 0, -Math.PI / 2, MID_OPTIC);
-    // Asymmetric single muted crimson upper spray stripe
-    P(chamferBox(0.010, 0.056, 0.42, 0.002), 0x8e2430, 0, MAT_FATIGUE, px0 + 0.019, 0.470, -0.05, 0, 0, 0, MID_PATCH);
+    // Horizontal cross-tie rebar welded across twin vertical bars
+    P(new THREE.CylinderGeometry(0.007, 0.007, 0.464, 6), 0x4c4540, 0, MAT_ALTYN, px0 + 0.021, 0.28, 0, Math.PI / 2, 0, 0, MID_STEEL);
+    // Slim flush front gusset straps + seated rivets
+    for (const wy of [-0.40, -0.14]) {
+      P(chamferBox(0.010, 0.036, halfW * 1.95, 0.002), COL.steel, 0, MAT_STEEL, px0 + 0.015, wy, 0, 0, 0, 0, MID_STEEL);
+      for (const bz of [-0.21, -0.07, 0.07, 0.21]) {
+        P(new THREE.CylinderGeometry(0.0085, 0.009, 0.014, 6), COL.brightSteel, 0, MAT_STEEL, px0 + 0.022, wy, bz, 0, 0, Math.PI / 2, MID_STEEL);
+      }
+    }
+    // Tight C-clamped flank flashlight (soft warm lens glow 0.18)
+    P(chamferBox(0.022, 0.042, 0.042, 0.004), COL.steel, 0, MAT_STEEL, 0.604, 0.112, 0.216, 0, 0, 0, MID_STEEL);
+    P(new THREE.CylinderGeometry(0.015, 0.015, 0.082, 10), COL.gunDark, 0, MAT_GUN, 0.620, 0.112, 0.216, 0, 0, -Math.PI / 2, MID_GUNMETAL);
+    P(new THREE.CylinderGeometry(0.011, 0.011, 0.008, 10), 0xd8c8a8, 0.18, MAT_OPTIC, 0.660, 0.112, 0.216, 0, 0, -Math.PI / 2, MID_OPTIC);
+    // Subtle weathered crimson stencil slash + secondary dash on upper brow
+    P(chamferBox(0.004, 0.044, 0.34, 0.001), 0x7b2029, 0, MAT_FATIGUE, px0 + 0.014, 0.472, -0.06, 0, 0, 0, MID_CANVAS);
+    P(chamferBox(0.004, 0.044, 0.048, 0.001), 0x7b2029, 0, MAT_FATIGUE, px0 + 0.014, 0.472, 0.145, 0, 0, 0, MID_CANVAS);
+    // Rear steel weldment mounting plate tying handle & forearm cradle to center panel
+    P(chamferBox(0.010, 0.36, 0.22, 0.002), COL.gunDark, 0, MAT_STEEL, 0.568, -0.06, 0, 0, 0, 0, MID_STEEL);
   }
-  // Rear padded grip handle + mounting brackets + contoured arm pad & straps
-  P(new THREE.CylinderGeometry(0.022, 0.022, 0.26, 12), COL.gloves, 0, MAT_RUBBER, 0.50, 0.05, 0, Math.PI / 2, 0, 0, MID_RUBBER);
+  // Shared ergonomic rear padded grip handle (z in [-0.13, +0.13] matches SH_HX/SH_HY/SH_HZ!) & contoured forearm cradle
+  // Brackets sized strictly behind inner face so ZERO geometry pokes through T or CT front plates!
+  const brLen = isCT ? 0.104 : 0.084;
+  const brCx = isCT ? 0.548 : 0.538;
+  const brPadX = isCT ? 0.592 : 0.568;
+  P(new THREE.CylinderGeometry(0.019, 0.019, 0.26, 12), COL.gloves, 0, MAT_RUBBER, 0.50, 0.05, 0, Math.PI / 2, 0, 0, MID_RUBBER);
   for (const sz of [-1, 1]) {
-    P(chamferBox(0.11, 0.032, 0.032, 0.006), COL.gunDark, 0, MAT_GUN, 0.54, 0.05, sz * 0.11, 0, 0, 0, MID_GUNMETAL);
+    // TorusGeometry defaults to wrapping around +Z, matching the handle axis directly (no ry turn)
+    P(new THREE.TorusGeometry(0.021, 0.004, 5, 10), COL.pad, 0, MAT_RUBBER, 0.50, 0.05, sz * 0.055, 0, 0, 0, MID_RUBBER);
+    P(chamferBox(brLen, 0.032, 0.030, 0.006), COL.gunDark, 0, MAT_GUN, brCx, 0.05, sz * 0.11, 0, 0, 0, MID_GUNMETAL);
+    P(chamferBox(0.014, 0.054, 0.046, 0.003), COL.gunDark, 0, MAT_GUN, brPadX, 0.05, sz * 0.11, 0, 0, 0, MID_GUNMETAL);
   }
-  P(chamferBox(0.056, 0.26, 0.184, 0.012), COL.pad, 0, MAT_RUBBER, 0.545, -0.18, 0, 0, 0, 0, MID_RUBBER);
-  P(chamferBox(0.046, 0.030, 0.22, 0.006), COL.boots, 0, MAT_RUBBER, 0.515, -0.11, 0, 0, 0, 0.12, MID_RUBBER);
-  P(chamferBox(0.046, 0.030, 0.22, 0.006), COL.boots, 0, MAT_RUBBER, 0.515, -0.24, 0, 0, 0, -0.12, MID_RUBBER);
-  P(chamferBox(0.022, 0.040, 0.046, 0.004), COL.steel, 0, MAT_STEEL, 0.488, -0.175, 0, 0, 0, 0, MID_STEEL);
+  P(chamferBox(0.050, 0.25, 0.172, 0.014), COL.pad, 0, MAT_RUBBER, isCT ? 0.570 : 0.556, -0.175, 0, 0, 0, 0, MID_RUBBER);
+  for (const sz of [-1, 1]) {
+    P(chamferBox(0.038, 0.24, 0.036, 0.009), COL.pad, 0, MAT_RUBBER, 0.530, -0.175, sz * 0.088, 0, -sz * 0.24, 0, MID_RUBBER);
+  }
+  P(chamferBox(0.046, 0.030, 0.22, 0.006), COL.boots, 0, MAT_RUBBER, 0.514, -0.11, 0, 0, 0, 0.12, MID_RUBBER);
+  P(chamferBox(0.046, 0.030, 0.22, 0.006), COL.boots, 0, MAT_RUBBER, 0.514, -0.24, 0, 0, 0, -0.12, MID_RUBBER);
+  P(chamferBox(0.022, 0.040, 0.046, 0.004), COL.steel, 0, MAT_STEEL, 0.489, -0.175, 0, 0, 0, 0, MID_STEEL);
   return bake(L, false);
 }
 
@@ -2253,7 +2628,7 @@ const OPS_DETAIL_SAMPLE_GLSL = [
   'float rBias = 0.0;',
   'float opsMod = 1.0;',
   'if (opsMid < 0.5) {',
-  '  dSmp = sRip; nAmp = 0.40; albAmp = 0.28; rBias = (dSmp.a - 0.5) * 0.22; opsMod = 1.0 + (dSmp.b - 0.5) * albAmp;',
+  '  dSmp = sRip; nAmp = 0.18; albAmp = 0.12; rBias = (dSmp.a - 0.5) * 0.10; opsMod = 1.0 + (dSmp.b - 0.5) * albAmp;',
   '} else if (opsMid < 1.5) {',
   '  dSmp = sGear; nAmp = 0.44; albAmp = 0.30; rBias = (dSmp.a - 0.5) * 0.24; opsMod = 1.0 + (dSmp.b - 0.5) * albAmp;',
   '} else if (opsMid < 2.5) {',
@@ -2261,7 +2636,7 @@ const OPS_DETAIL_SAMPLE_GLSL = [
   '} else if (opsMid < 3.5) {',
   '  dSmp = sHard; nAmp = 0.30; albAmp = 0.24; rBias = (dSmp.a - 0.5) * 0.30; opsMod = 1.0 + (sGear.b - 0.5) * albAmp;',
   '} else if (opsMid < 4.5) {',
-  '  dSmp = sCloth; nAmp = 0.0; albAmp = 0.0; rBias = (dSmp.a - 0.5) * 0.18 - 0.06; opsMod = 1.0 + (dSmp.a - 0.5) * 0.10;',
+  '  dSmp = sCloth; nAmp = 0.06; albAmp = 0.04; rBias = (dSmp.a - 0.5) * 0.12 - 0.04; opsMod = 1.0 + (dSmp.a - 0.5) * 0.08;',
   '} else if (opsMid < 5.5) {',
   '  dSmp = sCloth; nAmp = 0.34; albAmp = 0.0; rBias = 0.06 + (dSmp.a - 0.5) * 0.12; opsMod = 1.0 + (dSmp.a - 0.5) * 0.28;',
   '} else if (opsMid < 6.5) {',
@@ -2505,36 +2880,34 @@ function buildVisorGeometry(team, role, helmet) {
     parts.push({ g, hex, rimEdge, alpha });
   };
   if (isBlue && helmet && role === 0) {
-    // CT Breacher: clearer thick curved polycarbonate riot face-shield visor
-    pushV(new THREE.CylinderGeometry(0.214, 0.216, 0.215, 28, 2, true, Math.PI * 0.5 - 1.00, 2.00), 0xd6e6f5, 0.0, 0.11, 0.006, HEAD_C - 0.022, 0, 0, 0, 0, 1.03, 1.0, 1.02);
-    // Refracted polycarbonate bottom edge lip
-    pushV(new THREE.CylinderGeometry(0.216, 0.216, 0.016, 28, 1, true, Math.PI * 0.5 - 1.00, 2.00), 0xeef5fc, 0.68, 0.42, 0.006, HEAD_C - 0.126, 0, 0, 0, 0, 1.03, 1.0, 1.02);
-    pushV(new THREE.TorusGeometry(0.216, 0.006, 6, 28, 2.00), 0xe6f0fa, 0.72, 0.46, 0.006, HEAD_C - 0.130, 0, Math.PI / 2, 0, -1.00, 1.03, 1.02, 1.0);
-    // Slim beveled acrylic side edge strips
+    // CT Breacher: sleek clear curved polycarbonate riot face-shield visor with subtle beveled edge (no thick white border!)
+    pushV(new THREE.CylinderGeometry(0.214, 0.216, 0.214, 28, 2, true, Math.PI * 0.5 - 1.00, 2.00), 0xc4d8eb, 0.0, 0.10, 0.006, HEAD_C - 0.022, 0, 0, 0, 0, 1.03, 1.0, 1.02);
+    // Subtle dark-tinted beveled bottom edge lip & slim side edge bevels
+    pushV(new THREE.CylinderGeometry(0.215, 0.215, 0.007, 28, 1, true, Math.PI * 0.5 - 1.00, 2.00), 0x8ca0b2, 0.18, 0.28, 0.006, HEAD_C - 0.128, 0, 0, 0, 0, 1.03, 1.0, 1.02);
     for (const sz of [-1, 1]) {
       const a = sz * 1.00;
-      pushV(new THREE.CylinderGeometry(0.0045, 0.0045, 0.216, 6), 0xe4eef8, 0.70, 0.44, 0.006 + Math.cos(a) * 0.220, HEAD_C - 0.022, Math.sin(a) * 0.219);
+      pushV(new THREE.CylinderGeometry(0.0025, 0.0025, 0.214, 6), 0x687a8c, 0.14, 0.24, 0.006 + Math.cos(a) * 0.220, HEAD_C - 0.022, Math.sin(a) * 0.219);
     }
   } else if (isBlue && helmet && role === 1) {
     // CT Smoker: panoramic curved clear-smoke Avon FM53 respirator visor (matte gasket moved to body geometry)
-    pushV(new THREE.CylinderGeometry(0.168, 0.166, 0.088, 22, 1, true, Math.PI * 0.5 - 0.82, 1.64), 0x8ea9bf, 0.16, 0.26, 0.012, HEAD_C + 0.006, 0);
+    pushV(new THREE.CylinderGeometry(0.168, 0.166, 0.088, 22, 1, true, Math.PI * 0.5 - 0.82, 1.64), 0x8ea9bf, 0.12, 0.22, 0.012, HEAD_C + 0.006, 0);
   } else if (isBlue && helmet && role === 2) {
     // CT Scout: low-profile curved ballistic tactical goggles
-    pushV(new THREE.CylinderGeometry(0.164, 0.164, 0.058, 20, 1, true, Math.PI * 0.5 - 0.74, 1.48), 0x9ab8d0, 0.14, 0.26, 0.014, HEAD_C + 0.012, 0);
+    pushV(new THREE.CylinderGeometry(0.164, 0.164, 0.058, 20, 1, true, Math.PI * 0.5 - 0.74, 1.48), 0x92aec6, 0.10, 0.22, 0.014, HEAD_C + 0.012, 0);
   } else if (isBlue && !helmet) {
-    // CT bare head: slim clear ballistic shooting glasses
-    pushV(new THREE.CylinderGeometry(0.158, 0.158, 0.036, 18, 1, true, Math.PI * 0.5 - 0.68, 1.36), 0xa8c4dc, 0.20, 0.24, 0.014, HEAD_C + 0.012, 0);
+    // CT bare head: slim clear ballistic shooting glasses fitted tightly under matte-polymer brow frame
+    pushV(new THREE.CylinderGeometry(0.160, 0.160, 0.034, 18, 1, true, Math.PI * 0.5 - 0.68, 1.36), 0x9cb8d0, 0.08, 0.14, 0.014, HEAD_C + 0.018, 0);
   } else if (!isBlue && helmet && role === 0) {
     // T Breacher: Altyn / Rys-T dark smoked armored slit polycarbonate glass
-    pushV(new THREE.CylinderGeometry(0.208, 0.208, 0.048, 20, 1, true, Math.PI * 0.5 - 0.76, 1.52), 0x25282a, 0.24, 0.68, 0.008, HEAD_C + 0.012, 0, 0, 0, 0, 1.03, 1.0, 1.02);
+    pushV(new THREE.CylinderGeometry(0.208, 0.208, 0.048, 20, 1, true, Math.PI * 0.5 - 0.76, 1.52), 0x25282a, 0.20, 0.68, 0.008, HEAD_C + 0.012, 0, 0, 0, 0, 1.03, 1.0, 1.02);
   } else if (!isBlue && helmet && role === 1) {
     // T Smoker: darkened circular Soviet GP-5 / PMK glass eye lenses cleanly inside steel bezels
     for (const sz of [-1, 1]) {
-      pushV(new THREE.CircleGeometry(0.034, 14), 0x232d27, 0.22, 0.72, 0.171, HEAD_C + 0.010, sz * 0.050, 0, Math.PI / 2 - sz * 0.24, 0);
+      pushV(new THREE.CircleGeometry(0.034, 14), 0x232d27, 0.18, 0.72, 0.171, HEAD_C + 0.010, sz * 0.050, 0, Math.PI / 2 - sz * 0.24, 0);
     }
   } else if (!isBlue && helmet && role === 2) {
-    // T Scout: dark amber wrap-around ballistic dust goggle lens
-    pushV(new THREE.CylinderGeometry(0.166, 0.165, 0.048, 18, 1, true, Math.PI * 0.5 - 0.70, 1.40), 0x4d341c, 0.22, 0.68, 0.010, HEAD_C + 0.014, 0, 0, 0, 0, 1.02, 1.0, 1.0);
+    // T Scout: dark amber wrap-around ballistic dust goggle lens locked strictly inside frame rings
+    pushV(new THREE.CylinderGeometry(0.166, 0.165, 0.036, 18, 1, true, Math.PI * 0.5 - 0.70, 1.40), 0x3a2a1c, 0.14, 0.52, 0.010, HEAD_C + 0.016, 0, 0, 0, 0, 1.02, 1.0, 1.0);
   }
   if (parts.length === 0) return null;
   let n = 0; let ni = 0;
@@ -2615,11 +2988,11 @@ function makeVisorMaterial() {
         'float fillLobe = pow(saturate(dot(vRefl, normalize(vec3(0.55, 0.46, -0.68)))), 22.0) * mix(0.45, 0.14, isDarkTint);',
         'float softbox = clamp(keyLobe + fillLobe, 0.0, 1.0);',
         'float rimHi = vVisor.x;',
-        'vec3 skyGlint = mix(vec3(0.68, 0.80, 0.94), vec3(0.95, 0.98, 1.0), rimHi);',
+        'vec3 skyGlint = mix(vec3(0.68, 0.78, 0.90), vec3(0.84, 0.90, 0.96), rimHi);',
         'skyGlint = mix(skyGlint, vec3(0.24, 0.27, 0.30), isDarkTint * 0.72);',
-        'float glareAmt = clamp(schlick * mix(0.72, 0.34, isDarkTint) + softbox * mix(0.62, 0.26, isDarkTint) + rimHi * mix(0.46, 0.20, isDarkTint), 0.0, 0.92);',
+        'float glareAmt = clamp(schlick * mix(0.64, 0.32, isDarkTint) + softbox * mix(0.54, 0.24, isDarkTint) + rimHi * mix(0.16, 0.12, isDarkTint), 0.0, 0.88);',
         'outgoingLight = mix(outgoingLight * mix(1.0, 0.42, isDarkTint), skyGlint, glareAmt);',
-        'float outAlpha = clamp(vVisor.y + schlick * mix(0.48, 0.22, isDarkTint) + softbox * mix(0.42, 0.16, isDarkTint) + rimHi * 0.24, 0.10, 0.90);',
+        'float outAlpha = clamp(vVisor.y + schlick * mix(0.42, 0.20, isDarkTint) + softbox * mix(0.36, 0.14, isDarkTint) + rimHi * 0.08, 0.08, 0.86);',
         'gl_FragColor = vec4(outgoingLight, outAlpha);',
       ].join('\n'));
   };
@@ -3075,7 +3448,8 @@ export function createOperators(o) {
     return g;
   }
   const matVisor = trackMat(makeVisorMaterial());
-  const weaponGeoms = [0, 1].map((team) => [0, 1, 2, 3, 4].map((w) => trackGeom(buildWeaponGeometry(w, team))));
+  const weaponGeoms = [0, 1].map((team) => [0, 1, 2, 3, 4].map((w) => trackGeom(buildWeaponGeometry(w, team, !(w === 0 || w === 1 || w === 2 || w === 3)))));
+  const magGeoms = [0, 1].map((team) => [trackGeom(buildPumpForendGeometry(team)), ...[1, 2, 3].map((w) => trackGeom(buildMagGeometry(w, team))), null]);
   const dropWeaponGeoms = [0, 1, 2].map((w) => trackGeom(buildWeaponGeometry(w, -1)));
   const clatterWeaponGeoms = [
     dropWeaponGeoms[0],
@@ -3092,23 +3466,43 @@ export function createOperators(o) {
 
   // Consolidated deployed ballistic shield: 2 meshes per active shield (baked chassis + smoked viewport pane)
   const shieldChassisGeoms = [0, 1].map((t) => trackGeom(buildShieldChassisGeometry(t)));
-  const tShieldGlass = new THREE.PlaneGeometry(0.62 * Math.sin(0.38) * 2, 0.24);
+  const tShieldGlass = new THREE.PlaneGeometry(0.476, 0.252);
   tShieldGlass.rotateY(Math.PI / 2);
-  tShieldGlass.translate(0.585, 0, 0);
+  tShieldGlass.translate(0.583, 0, 0);
   const shieldGlassGeoms = [
     trackGeom(tShieldGlass),
-    trackGeom(new THREE.CylinderGeometry(0.618, 0.618, 0.24, 14, 1, true, Math.PI * 0.5 - 0.44, 0.88)),
+    trackGeom(new THREE.CylinderGeometry(0.608, 0.608, 0.248, 16, 1, true, Math.PI * 0.5 - 0.442, 0.884)),
   ];
   const matShieldChassis = trackMat(makePropMaterial(true, pbrTextures, sharedDetail));
   const matShieldGlass = trackMat(new THREE.MeshStandardMaterial({
-    color: 0x495b64,
-    roughness: 0.08,
-    metalness: 0.18,
+    color: 0x263847,
+    roughness: 0.06,
+    metalness: 0.22,
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.99,
     side: THREE.DoubleSide,
     depthWrite: false,
   }));
+  matShieldGlass.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <lights_fragment_maps>', OPS_ENV_FALLBACK_GLSL)
+      .replace('#include <opaque_fragment>', [
+        'vec3 vDir = geometryViewDir;',
+        'float vNdv = clamp(abs(dot(normal, vDir)), 0.0, 1.0);',
+        'float schlick = 0.08 + 0.92 * pow(max(1.0 - vNdv, 1e-4), 2.8);',
+        'vec3 vRefl = reflect(-vDir, normal);',
+        'float keyLobe = pow(clamp(dot(vRefl, normalize(vec3(-0.42, 0.72, 0.55))), 1e-4, 1.0), 28.0) * 0.85;',
+        'float skyBand = pow(clamp(1.0 - abs(vRefl.y - 0.56 - vRefl.x * 0.22), 1e-4, 1.0), 10.0) * 0.34;',
+        'float fillLobe = pow(clamp(dot(vRefl, normalize(vec3(0.55, 0.38, 0.74))), 1e-4, 1.0), 18.0) * 0.30;',
+        'float softbox = clamp(keyLobe + skyBand + fillLobe, 0.0, 1.0);',
+        'vec3 edgeTint = vec3(0.62, 0.80, 0.96);',
+        'float glareAmt = clamp(schlick * 0.62 + softbox * 0.68, 0.0, 0.88);',
+        'outgoingLight = mix(outgoingLight * 0.72, edgeTint, glareAmt);',
+        'float outAlpha = clamp(0.26 + schlick * 0.50 + softbox * 0.36, 0.24, 0.86);',
+        'gl_FragColor = vec4(outgoingLight, outAlpha);',
+      ].join('\n'));
+  };
+  matShieldGlass.customProgramCacheKey = () => 'opsShieldGlassV1';
 
   // Corpse materials (desaturated, no rim) shared per team
   const matDead = [0, 1].map((t) => trackMat(makeRigMaterial(t === 1 ? PALETTE.teamBlue : PALETTE.teamRed, 0, true, pbrTextures, sharedDetail)));
@@ -3357,6 +3751,10 @@ export function createOperators(o) {
     const weapon = new THREE.Mesh(weaponGeoms[0][1], dropWeaponMat);
     weapon.renderOrder = ORDER_BODY;
     weapon.scale.setScalar(WEAPON_SCALE);
+    const magMesh = new THREE.Mesh(magGeoms[0][1], dropWeaponMat);
+    magMesh.renderOrder = ORDER_BODY;
+    magMesh.castShadow = false;
+    weapon.add(magMesh);
     body.add(weapon);
 
     const shieldGroup = new THREE.Group();
@@ -3417,7 +3815,7 @@ export function createOperators(o) {
     scene.add(root);
     pool.push({
       root, mat, decal, decalU, body, bones, skin, skinGlass, sil,
-      weapon, shieldGroup, shieldChassis, shieldPlate,
+      weapon, magMesh, shieldGroup, shieldChassis, shieldPlate,
       hud, hudU,
       // radio bubbles (diorama3d.js) read rig.hudSprite.position.y as a world height
       hudSprite: hudTop,
@@ -5534,10 +5932,12 @@ export function createOperators(o) {
       const wIdx = (ag.weapon === 0 || ag.weapon === 1 || ag.weapon === 2 || ag.weapon === 3 || ag.weapon === 4) ? ag.weapon : role;
       const meleeAnim = (ag.melee_anim || 0) > 0 ? ag.melee_anim : 0;
       const drawCd = (ag.draw_cd || 0) > 0 ? ag.draw_cd : 0;
-      const dispW = meleeAnim > 0 ? 4 : wIdx;
+      const dispW = (meleeAnim > 0 || (m.init && Math.hypot(ag.x - m.x, ag.y - m.y) <= 2.5 && m.slashK > 0.25 && wIdx !== 4)) ? 4 : wIdx;
       const helmet = Boolean(ag.has_helmet);
       const shieldUp = Boolean(ag.shield_up);
-      const backShield = role === 0 && !shieldUp && (ag.shield_hp ?? 1) > 0;
+      // Avoid double-shield frames during the lower transition: backShield reappears only once the deployed shield hides
+      const shieldDrawn = (m.init && m.shieldK > 0.05) || shieldUp;
+      const backShield = role === 0 && !shieldDrawn && (ag.shield_hp ?? 1) > 0;
       const aim = ag.aim || 0;
       // `prone` is the sim's effective state; during a posture shift the body is on its way to the other one
       const wantProne = Boolean(ag.prone) !== Boolean(ag.posture_shift);
@@ -5555,6 +5955,13 @@ export function createOperators(o) {
       }
       if (rig.team !== team || rig.dispW !== dispW) {
         rig.weapon.geometry = weaponGeoms[team][dispW];
+        const mg = magGeoms[team][dispW];
+        if (mg) {
+          rig.magMesh.geometry = mg;
+          rig.magMesh.visible = true;
+        } else {
+          rig.magMesh.visible = false;
+        }
         rig.dispW = dispW;
       }
       if (rig.team !== team) {
@@ -6160,7 +6567,7 @@ export function createOperators(o) {
       // Vertical bob: walks crest near mid-stance (inverted pendulum), runs dip near mid-stance (spring-mass)
       const bobSign = clamp((m.gduty - 0.42) / 0.12, -1, 1);
       const bob = bobSign * (0.012 + 0.008 * Math.min(sp, 7.2)) * mvK * up * (1 - vs) * (1 - 0.55 * sneak) * Math.cos(2 * gp - m.gduty * Math.PI);
-      const hUp = H_STAND - 0.03 * run - 0.05 * spr + 0.004 * breath * (1 - mvK);
+      const hUp = H_STAND - 0.035 * run - 0.055 * spr + 0.004 * breath * (1 - mvK);
       const hLow = lerp(H_KNEEL, lerp(0.525, 0.565, crouchSp), mvK);
       const piv = (m.fmode[0] === 2 ? Math.sin(Math.PI * m.fs0[0]) : 0) - (m.fmode[1] === 2 ? Math.sin(Math.PI * m.fs0[1]) : 0);
       const aimErr = clamp(wrapPi(aim - m.torsoYaw), -0.8, 0.8);
@@ -6192,9 +6599,9 @@ export function createOperators(o) {
         + (roleW > 0 ? idHipBias * (role === 1 ? 0.045 : 0.025) * roleW : 0) + (ikB > 0 ? _idle[3] * ikB : 0);
       const rollBase = clamp(m.turnRate * 0.045, -0.16, 0.16) + _blReact.tremor * 0.15 + 0.13 * aLat;
       const roll = rollBase + flR;
-      // bladed firing stance: support shoulder forward; squared up behind a shield or at a sprint
-      let blade = (0.42 + (roleW > 0 ? (ROLE_BLADE_DELTA[role] + (idHash(aid, 3) - 0.5) * 0.06) * roleW : 0))
-        * (1 - m.sprintK * (1 - 0.85 * brake)) * (1 - m.shieldK) * (1 - 0.4 * pe);
+      // bladed firing stance: support shoulder forward (squared more when crouching for SCBA/kit clearance & during shield-break stumble)
+      let blade = (lerp(0.56, 0.42, cK) + (roleW > 0 ? (ROLE_BLADE_DELTA[role] + (idHash(aid, 3) - 0.5) * 0.06) * roleW : 0))
+        * (1 - m.sprintK * (1 - 0.85 * brake)) * (1 - m.shieldK) * (1 - 0.4 * pe) * (1 - 0.65 * flFlingW);
       if (m.pistolK > 0.001) blade *= (1 - 0.55 * m.pistolK);
       if (m.knifeK > 0.001) blade += 0.16 * m.knifeK * (1 - m.sprintK * (1 - 0.85 * brake)) * (1 - m.shieldK) * (1 - 0.4 * pe);
       P.cYaw = blade + (0.11 + 0.14 * spr) * sg * mvK * up - 0.06 * sg * sneak + 0.07 * sneak * (1 - m.shieldK)
@@ -6283,26 +6690,31 @@ export function createOperators(o) {
         P.hPitch += Math.max(0, _thPhase.cPitch) * 0.95 * thGate;
         P.hRoll += _thPhase.cRoll * 0.35 * thGate;
       }
-      // Melee slash torso counter-twist (wind-up right -> follow-through left -> recovery)
+      // Melee slash torso counter-twist & shoulder lift/drop (high-right chamber -> diagonal cleave -> recovery)
       if (slashW > 0.001) {
         const su = m.slashU;
         let sTwist;
         let sPitch;
+        let sRoll;
         if (su < 0.16) {
           const u = smooth01(su / 0.16);
-          sTwist = 0.38 * u;
-          sPitch = -0.06 * u;
+          sTwist = 0.42 * u;
+          sPitch = -0.09 * u;
+          sRoll = -0.10 * u;
         } else if (su < 0.66) {
           const u = smooth01((su - 0.16) / 0.50);
-          sTwist = lerp(0.38, -0.52, u);
-          sPitch = lerp(-0.06, 0.16, u);
+          sTwist = lerp(0.42, -0.58, u);
+          sPitch = lerp(-0.09, 0.18, u);
+          sRoll = lerp(-0.10, 0.14, u);
         } else {
           const u = smooth01((su - 0.66) / 0.34);
-          sTwist = lerp(-0.52, 0, u);
-          sPitch = lerp(0.16, 0, u);
+          sTwist = lerp(-0.58, 0, u);
+          sPitch = lerp(0.18, 0, u);
+          sRoll = lerp(0.14, 0, u);
         }
         P.cYaw += sTwist * slashW * (1 - 0.55 * pe);
         P.cPitch += sPitch * slashW * (1 - 0.65 * pe);
+        P.cRoll += sRoll * slashW * (1 - 0.70 * pe);
       }
       solveTorso(P);
 
@@ -6500,14 +6912,35 @@ export function createOperators(o) {
         F[o + 6] = kx; F[o + 7] = ky; F[o + 8] = kz;
       }
 
-      // ---- weapon: blend of the aimed, sprint (high port), shield (lowered), prone, sling, throw, draw & slash holds
+      // ---- pivot-about-handle shield transform (computed BEFORE weapon & hand IK so left hand locks at 0 m!)
+      const sk = smooth01(m.shieldK);
+      rig.shieldGroup.visible = m.shieldK > 0.05 || shieldUp;
+      let shHx = 0;
+      let shHy = 0;
+      let shHz = 0;
+      if (rig.shieldGroup.visible) {
+        shHx = lerp(P.px + 0.22, P.px + 0.50, sk) - 0.05 * sf - 0.09 * shPeek;
+        shHy = lerp(P.py + 0.18, P.py + 0.28, sk) + shBobY;
+        shHz = lerp(P.pz - 0.34, P.pz - 0.063, sk) + shSwayZ - 0.14 * shPeek;
+        _shEul.set(
+          0.05 * shAdv * sg,
+          Math.min(1.15, lerp(0.95, 0, sk) + 0.72 * shPeek) + clamp(slz, -1, 1) * 0.16 * sf,
+          lerp(-0.18, 0, sk) + 0.10 * sf - 0.10 * shPeek + 0.03 * shAdv * Math.cos(2 * gp),
+        );
+        rig.shieldGroup.scale.setScalar(SH_SCALE);
+        rig.shieldGroup.quaternion.setFromEuler(_shEul);
+        _shOff.set(SH_HX, SH_HY, SH_HZ).multiplyScalar(SH_SCALE).applyQuaternion(rig.shieldGroup.quaternion);
+        rig.shieldGroup.position.set(shHx - _shOff.x, shHy - _shOff.y, shHz - _shOff.z);
+      }
+
+      // ---- weapon: blend of the aimed, sprint (high port), shield (outboard-right), prone, sling, throw, draw & slash holds
       const S = P.shoulder;
       const C = P.chest;
       const wSpr = slashW > 0 ? spr * (1 - m.shieldK) * (1 - slashW) : spr * (1 - m.shieldK);
       const aimBob = 0.012 * (1 - 0.65 * cK) * mvK * Math.sin(2 * gp + 0.6) + 0.005 * breath;
-      let gx = S[3] + 0.245;
-      let gy = S[4] - 0.1 + aimBob - 0.045 * lk;
-      let gz = S[5] - 0.115;
+      let gx = S[3] + 0.285;
+      let gy = S[4] - 0.052 + aimBob - 0.045 * lk;
+      let gz = S[5] - 0.050;
       let wYaw = 0.012 * Math.sin(tNow * 1.3 + aid * 2.1) * (1 - mvK);
       let wPitch = 0.01 * breath;
       let wRoll = 0;
@@ -6529,8 +6962,8 @@ export function createOperators(o) {
       }
       const pistolW = m.pistolK * up * (1 - wSpr) * (1 - wSh);
       if (pistolW > 0.001) {
-        gx += 0.135 * pistolW;
-        gy += 0.070 * pistolW;
+        gx += 0.095 * pistolW;
+        gy += 0.022 * pistolW;
         gz = lerp(gz, C[2] + 0.030, pistolW);
       }
       if (wSpr > 0.001) {
@@ -6542,17 +6975,27 @@ export function createOperators(o) {
       }
       const wShGun = wSh * (1 - 0.88 * shPeek);
       if (wShGun > 0.001) {
-        gx = lerp(gx, C[0] + 0.16, wShGun);
-        gy = lerp(gy, C[1] + 0.03, wShGun);
-        gz = lerp(gz, C[2] + 0.25, wShGun);
-        wYaw = lerp(wYaw, 0.18, wShGun);
-        wPitch = lerp(wPitch, -0.35, wShGun);
+        const zSwayPad = Math.max(0, shSwayZ);
+        if (wIdx === 3) {
+          gx = lerp(gx, C[0] + 0.22, wShGun);
+          gy = lerp(gy, C[1] + 0.14, wShGun);
+          gz = lerp(gz, C[2] + 0.575 + zSwayPad, wShGun);
+          wYaw = lerp(wYaw, 0.02, wShGun);
+          wPitch = lerp(wPitch, -0.08, wShGun);
+        } else {
+          // Exact gy & wPitch preserve speed-0 _MAIN_STANDING_GAIT.shield muz_y while clearing CT/T shield wings outboard
+          gx = lerp(gx, C[0] + 0.16, wShGun);
+          gy = lerp(gy, C[1] + 0.03, wShGun);
+          gz = lerp(gz, C[2] + 0.60 + zSwayPad, wShGun);
+          wYaw = lerp(wYaw, 0.03, wShGun);
+          wPitch = lerp(wPitch, -0.35, wShGun);
+        }
       }
       if (shPeek > 0.001) {
         gx += 0.14 * shPeek;
         gy += 0.05 * shPeek;
-        gz += 0.095 * shPeek;
-        wYaw -= 0.08 * shPeek;
+        gz += 0.24 * shPeek;
+        wYaw -= 0.05 * shPeek;
         wRoll -= 0.14 * shPeek;
       }
       const peWDown = smooth01((pk - 0.10) / 0.84);
@@ -6707,7 +7150,7 @@ export function createOperators(o) {
         gx += flWX * wFlGate;
         gy += flWY * wFlGate;
       }
-      // Melee slash arc: wind-up right (+Z) -> wide horizontal chest sweep to left (-Z) -> recovery
+      // Melee slash arc: 3/4 canted high-right chamber -> diagonal cleave to low-left -> recovery
       if (slashW > 0.001) {
         const su = m.slashU;
         let sfx;
@@ -6718,38 +7161,39 @@ export function createOperators(o) {
         let sRoll;
         if (su < 0.16) {
           const u = smooth01(su / 0.16);
-          sfx = lerp(0.18, 0.08, u);
-          sfy = lerp(0.10, 0.20, u);
-          sfz = lerp(0.24, 0.38, u);
-          sYaw = lerp(0.25, 0.75, u);
-          sPitch = lerp(0.05, 0.12, u);
-          sRoll = 1.35;
+          sfx = lerp(0.18, 0.06, u);
+          sfy = lerp(0.12, 0.34, u);
+          sfz = lerp(0.22, 0.38, u);
+          sYaw = lerp(0.24, 0.82, u);
+          sPitch = lerp(0.10, 0.44, u);
+          sRoll = lerp(0.76, 0.72, u);
         } else if (su < 0.66) {
           const u = smooth01((su - 0.16) / 0.50);
           const arc = Math.sin(u * Math.PI);
-          sfx = lerp(0.08, 0.22, u) + 0.24 * arc;
-          sfy = lerp(0.20, 0.14, u) + 0.03 * arc;
-          sfz = lerp(0.38, -0.26, u);
-          sYaw = lerp(0.75, -1.45, u);
-          sPitch = lerp(0.12, -0.14, u);
-          sRoll = 1.40;
+          sfx = lerp(0.06, 0.24, u) + 0.20 * arc;
+          sfy = lerp(0.34, 0.04, u) + 0.03 * arc;
+          sfz = lerp(0.38, -0.18, u);
+          sYaw = lerp(0.82, -1.48, u);
+          sPitch = lerp(0.44, -0.44, u);
+          sRoll = lerp(0.72, 0.82, u) + 0.05 * arc;
         } else {
           const u = smooth01((su - 0.66) / 0.34);
-          sfx = lerp(0.22, 0.24, u);
-          sfy = lerp(0.14, 0.10, u);
-          sfz = lerp(-0.26, 0.10, u);
-          sYaw = lerp(-1.45, -0.25, u);
-          sPitch = lerp(-0.14, 0.06, u);
-          sRoll = 1.35;
+          sfx = lerp(0.24, 0.22, u);
+          sfy = lerp(0.04, 0.10, u);
+          sfz = lerp(-0.18, 0.12, u);
+          sYaw = lerp(-1.48, -0.22, u);
+          sPitch = lerp(-0.44, 0.08, u);
+          sRoll = lerp(0.82, 0.76, u);
         }
-        const stx = pe > 0.001 ? lerp(C[0] + sfx, PRONE_X + 0.56 + sfx * 0.55, pe) : C[0] + sfx;
-        const sty = pe > 0.001 ? lerp(C[1] + sfy, 0.22 + sfy * 0.35, pe) : C[1] + sfy;
-        const stz = pe > 0.001 ? lerp(C[2] + sfz, sfz * 0.65, pe) : C[2] + sfz;
+        const stx = pe > 0.001 ? lerp(C[0] + sfx, PRONE_X + 0.58 + sfx * 0.55, pe) : C[0] + sfx;
+        const sty = pe > 0.001 ? lerp(C[1] + sfy, 0.22 + sfy * 0.28, pe) : C[1] + sfy;
+        const stz = pe > 0.001 ? lerp(C[2] + sfz, sfz * 0.72, pe) : C[2] + sfz;
+        const sPitchEff = pe > 0.001 ? sPitch * lerp(1, 0.45, pe) : sPitch;
         gx = lerp(gx, stx, slashW);
         gy = lerp(gy, sty, slashW);
         gz = lerp(gz, stz, slashW);
         wYaw = lerp(wYaw, sYaw, slashW);
-        wPitch = lerp(wPitch, sPitch, slashW);
+        wPitch = lerp(wPitch, sPitchEff, slashW);
         wRoll = lerp(wRoll, sRoll, slashW);
       }
       wPitch = clamp(wPitch, -1.35, 1.35);
@@ -6793,10 +7237,10 @@ export function createOperators(o) {
       let lx = gx + fx * sup - ux * 0.015 * ws;
       let ly = gy + fy * sup - uy * 0.015 * ws;
       let lz = gz + fz * sup - uz * 0.015 * ws;
+      const rwx = fy * uz - fz * uy;
+      const rwy = fz * ux - fx * uz;
+      const rwz = fx * uy - fy * ux;
       if (m.pistolK > 0.001) {
-        const rwx = fy * uz - fz * uy;
-        const rwy = fz * ux - fx * uz;
-        const rwz = fx * uy - fy * ux;
         const plx = rx + fx * 0.025 * ws - rwx * 0.024 * ws;
         const ply = ry + fy * 0.025 * ws - rwy * 0.024 * ws;
         const plz = rz + fz * 0.025 * ws - rwz * 0.024 * ws;
@@ -6804,14 +7248,14 @@ export function createOperators(o) {
         ly = lerp(ly, ply, m.pistolK);
         lz = lerp(lz, plz, m.pistolK);
       }
-      if (pump > 0.001) {
-        lx -= fx * (0.16 * ws * pump);
-        ly -= fy * (0.16 * ws * pump);
-        lz -= fz * (0.16 * ws * pump);
-      }
+      let sgRack = (wIdx === 0 && pump > 0.001) ? 0.027 * pump : 0;
+      let magTx = 0;
+      let magTy = 0;
+      let magTz = 0;
+      let magHasHand = false;
       if (rk > 0.001) {
         if (wIdx === 0) {
-          // SG: 4 shell-loading shuttles (0..0.80) from chest loops into underside gate, then pump rack (0.80..0.96)
+          // SG: 4 shell-loading shuttles (0..0.80) into underside gate, smooth blend to forend (0.80..0.86), then pump rack (0.86..0.97)
           if (reloadProg < 0.8) {
             const shU = (reloadProg / 0.8) * 4;
             const ph = shU - Math.floor(shU);
@@ -6826,21 +7270,31 @@ export function createOperators(o) {
             lx = lerp(lx, tx, blend);
             ly = lerp(ly, ty, blend);
             lz = lerp(lz, tz, blend);
-          } else if (reloadProg < 0.96) {
-            const pump = Math.sin(((reloadProg - 0.8) / 0.16) * Math.PI);
-            lx -= fx * (0.14 * ws * pump) * rk;
-            ly -= fy * (0.14 * ws * pump) * rk;
-            lz -= fz * (0.14 * ws * pump) * rk;
+          } else if (reloadProg < 0.86) {
+            const gateX = gx + fx * 0.1 * ws - ux * 0.07 * ws;
+            const gateY = gy + fy * 0.1 * ws - uy * 0.07 * ws;
+            const gateZ = gz + fz * 0.1 * ws - uz * 0.07 * ws;
+            const bOut = smooth01((reloadProg - 0.80) / 0.06);
+            const blend = rk * (1 - bOut);
+            lx = lerp(lx, gateX, blend);
+            ly = lerp(ly, gateY, blend);
+            lz = lerp(lz, gateZ, blend);
+          } else if (reloadProg < 0.97) {
+            const rlPump = Math.sin(((reloadProg - 0.86) / 0.11) * Math.PI);
+            sgRack = Math.max(sgRack, 0.027 * rlPump * rk);
           }
         } else {
           // AR/DMR/Pistol: P1 strip mag (0..0.28), P2 hip pouch -> magwell + seat-tap (0.28..0.72), P3 rack handle/slide (0.72..0.94), return (0.94..1.0)
-          const magFwd = wIdx === 3 ? -0.02 : 0.14;
-          const mx = gx + fx * magFwd * ws - ux * 0.1 * ws;
-          const my = gy + fy * magFwd * ws - uy * 0.1 * ws;
-          const mz = gz + fz * magFwd * ws - uz * 0.1 * ws;
-          const stripX = mx - ux * 0.18 * ws;
-          const stripY = my - uy * 0.18 * ws;
-          const stripZ = mz - uz * 0.18 * ws;
+          const isAK = wIdx === 1 && team === 0;
+          const magFwd = wIdx === 3 ? -0.02 : (isAK ? 0.222 : (wIdx === 1 ? 0.194 : 0.160));
+          const magY = wIdx === 3 ? -0.098 : (isAK ? -0.220 : (wIdx === 1 ? -0.212 : -0.122));
+          const mx = gx + fx * magFwd * ws + ux * magY * ws;
+          const my = gy + fy * magFwd * ws + uy * magY * ws;
+          const mz = gz + fz * magFwd * ws + uz * magY * ws;
+          const stripBack = wIdx === 3 ? 0.028 : 0;
+          const stripX = mx - fx * stripBack * ws - ux * 0.18 * ws;
+          const stripY = my - fy * stripBack * ws - uy * 0.18 * ws;
+          const stripZ = mz - fz * stripBack * ws - uz * 0.18 * ws;
           const hpx = P.px - 0.04;
           const hpy = P.py + 0.04;
           const hpz = P.pz - 0.21;
@@ -6871,52 +7325,132 @@ export function createOperators(o) {
             ty = my + uy * 0.045 * tap;
             tz = mz + uz * 0.045 * tap;
           } else if (reloadProg < 0.94) {
-            const chFwd = wIdx === 1 ? 0.02 : (wIdx === 3 ? 0.08 : 0.06);
-            const chUp = wIdx === 1 ? 0.10 : (wIdx === 3 ? 0.07 : 0.09);
-            const chStroke = wIdx === 2 ? 0.16 : (wIdx === 3 ? 0.09 : 0.13);
-            const chX = gx + fx * chFwd * ws + ux * chUp * ws;
-            const chY = gy + fy * chFwd * ws + uy * chUp * ws;
-            const chZ = gz + fz * chFwd * ws + uz * chUp * ws;
+            const chFwd = isAK ? 0.145 : (wIdx === 1 ? 0.02 : (wIdx === 3 ? 0.08 : 0.06));
+            const chUp = isAK ? 0.068 : (wIdx === 1 ? 0.10 : (wIdx === 3 ? 0.07 : 0.09));
+            const chZ = isAK ? 0.048 : 0;
+            const chStroke = isAK ? 0.095 : (wIdx === 2 ? 0.16 : (wIdx === 3 ? 0.09 : 0.13));
+            const chX = gx + fx * chFwd * ws + ux * chUp * ws + rwx * chZ * ws;
+            const chY = gy + fy * chFwd * ws + uy * chUp * ws + rwy * chZ * ws;
+            const chZpos = gz + fz * chFwd * ws + uz * chUp * ws + rwz * chZ * ws;
             if (reloadProg < 0.79) {
               const u = smooth01((reloadProg - 0.72) / 0.07);
               tx = lerp(mx, chX, u);
               ty = lerp(my, chY, u);
-              tz = lerp(mz, chZ, u);
+              tz = lerp(mz, chZpos, u);
             } else {
               const rawU = (reloadProg - 0.79) / 0.15;
               const pull = wIdx === 3
-                ? (rawU < 0.65 ? smooth01(rawU / 0.65) : 1 - smooth01((rawU - 0.65) / 0.35))
+                ? (rawU < 0.38 ? smooth01(rawU / 0.38) : (rawU < 0.78 ? 1.0 : 1 - smooth01((rawU - 0.78) / 0.22)))
                 : Math.sin(rawU * Math.PI);
               tx = chX - fx * chStroke * ws * pull;
               ty = chY - fy * chStroke * ws * pull;
-              tz = chZ - fz * chStroke * ws * pull;
+              tz = chZpos - fz * chStroke * ws * pull;
             }
           } else {
-            const chFwd = wIdx === 1 ? 0.02 : (wIdx === 3 ? 0.08 : 0.06);
-            const chUp = wIdx === 1 ? 0.10 : (wIdx === 3 ? 0.07 : 0.09);
-            const chX = gx + fx * chFwd * ws + ux * chUp * ws;
-            const chY = gy + fy * chFwd * ws + uy * chUp * ws;
-            const chZ = gz + fz * chFwd * ws + uz * chUp * ws;
+            const chFwd = isAK ? 0.145 : (wIdx === 1 ? 0.02 : (wIdx === 3 ? 0.08 : 0.06));
+            const chUp = isAK ? 0.068 : (wIdx === 1 ? 0.10 : (wIdx === 3 ? 0.07 : 0.09));
+            const chZ = isAK ? 0.048 : 0;
+            const chX = gx + fx * chFwd * ws + ux * chUp * ws + rwx * chZ * ws;
+            const chY = gy + fy * chFwd * ws + uy * chUp * ws + rwy * chZ * ws;
+            const chZpos = gz + fz * chFwd * ws + uz * chUp * ws + rwz * chZ * ws;
             const u = smooth01((reloadProg - 0.94) / 0.06);
             tx = lerp(chX, lx, u);
             ty = lerp(chY, ly, u);
-            tz = lerp(chZ, lz, u);
+            tz = lerp(chZpos, lz, u);
           }
+          magTx = tx;
+          magTy = ty;
+          magTz = tz;
+          magHasHand = true;
           lx = lerp(lx, tx, blend);
           ly = lerp(ly, ty, blend);
           lz = lerp(lz, tz, blend);
         }
       }
-      if (wSh > 0.001) {
-        // the support arm carries the shield and tracks advancing cadence + peek swing
-        lx = lerp(lx, C[0] + 0.36 - 0.07 * sf - 0.05 * shPeek, wSh);
-        ly = lerp(ly, C[1] + 0.16 + shBobY, wSh);
-        lz = lerp(lz, C[2] - 0.1 + shSwayZ - 0.09 * shPeek, wSh);
+      if (wIdx === 0 && sgRack > 0.0001) {
+        lx -= fx * (sgRack * ws);
+        ly -= fy * (sgRack * ws);
+        lz -= fz * (sgRack * ws);
+      }
+      // Detached reload magazine & sliding SG pump forend choreography (stateless, zero double-mag, synced to spentMagInst drop)
+      {
+        const hasMag = dispW === 0 || dispW === 1 || dispW === 2 || dispW === 3;
+        const magReloading = (dispW === 1 || dispW === 2 || dispW === 3) && dispW === wIdx && rk > 0.05 && !shieldUp && meleeAnim === 0 && !ag.downed;
+        if (!magReloading) {
+          rig.magMesh.visible = hasMag;
+          rig.magMesh.position.set(dispW === 0 ? -sgRack : 0, 0, 0);
+          rig.magMesh.quaternion.identity();
+          rig.magMesh.rotation.set(0, 0, 0);
+        } else if (reloadProg < 0.12) {
+          rig.magMesh.visible = true;
+          rig.magMesh.position.set(0, 0, 0);
+          rig.magMesh.rotation.set(0, 0, 0);
+        } else if (reloadProg < 0.28) {
+          const uOut = smooth01((reloadProg - 0.12) / 0.16);
+          const magRz = dispW === 1 && team === 0 ? 0.22 * uOut : 0;
+          let ox = dispW === 3 ? -0.028 * uOut : 0;
+          let oy = -0.18 * uOut;
+          if (magRz !== 0) {
+            const cs = Math.cos(magRz);
+            const sn = Math.sin(magRz);
+            ox += 0.222 - (0.222 * cs - (-0.220) * sn);
+            oy += -0.220 - (0.222 * sn + (-0.220) * cs);
+          }
+          rig.magMesh.visible = true;
+          rig.magMesh.position.set(ox, oy, 0);
+          rig.magMesh.rotation.set(0, 0, magRz);
+        } else if (reloadProg < 0.46) {
+          rig.magMesh.visible = false;
+          rig.magMesh.position.set(0, 0, 0);
+          rig.magMesh.rotation.set(0, 0, 0);
+        } else if (reloadProg < 0.64) {
+          const u = smooth01((reloadProg - 0.46) / 0.18);
+          const seatBlend = smooth01((u - 0.65) / 0.35);
+          const magLocX = dispW === 3 ? -0.020 : (dispW === 1 && team === 0 ? 0.222 : dispW === 1 ? 0.194 : 0.160);
+          const magLocY = dispW === 3 ? -0.098 : (dispW === 1 && team === 0 ? -0.220 : dispW === 1 ? -0.212 : -0.122);
+          const magRz = dispW === 1 && team === 0 ? 0.22 * (1 - smooth01((u - 0.35) / 0.65)) : 0;
+          let pivDx = 0;
+          let pivDy = 0;
+          if (magRz !== 0) {
+            const cs = Math.cos(magRz);
+            const sn = Math.sin(magRz);
+            pivDx = magLocX - (magLocX * cs - magLocY * sn);
+            pivDy = magLocY - (magLocX * sn + magLocY * cs);
+          }
+          if (magHasHand) {
+            _vMag.set(magTx - gx, magTy - gy, magTz - gz).applyQuaternion(_qMagInv.copy(rig.weapon.quaternion).invert()).multiplyScalar(1 / ws);
+            rig.magMesh.position.set(
+              lerp(_vMag.x - magLocX, 0, seatBlend) + pivDx,
+              lerp(_vMag.y - magLocY, -0.04, seatBlend) + pivDy,
+              lerp(_vMag.z, 0, seatBlend),
+            );
+          } else {
+            rig.magMesh.position.set(pivDx, -0.18 * (1 - u) - 0.04 * u + pivDy, 0);
+          }
+          rig.magMesh.rotation.set(0, 0, magRz);
+          rig.magMesh.visible = true;
+        } else if (reloadProg < 0.72) {
+          const uTap = smooth01((reloadProg - 0.64) / 0.04);
+          rig.magMesh.visible = true;
+          rig.magMesh.position.set(0, -0.04 * (1 - uTap), 0);
+          rig.magMesh.rotation.set(0, 0, 0);
+        } else {
+          rig.magMesh.visible = true;
+          rig.magMesh.position.set(0, 0, 0);
+          rig.magMesh.rotation.set(0, 0, 0);
+        }
+      }
+      // Keep left hand locked on the rear handle whenever the shield is visible (except shatter flingW)
+      const wShHand = rig.shieldGroup.visible ? up * (1 - flFlingW) : 0;
+      if (wShHand > 0.001) {
+        lx = lerp(lx, shHx, wShHand);
+        ly = lerp(ly, shHy, wShHand);
+        lz = lerp(lz, shHz, wShHand);
       }
       if (shieldEyeW > 0.001) {
         // shielding the eyes: raise support forearm across visor (always x >= neck.x + 0.20 for head clearance)
         lx = lerp(lx, P.neck[0] + 0.21, shieldEyeW);
-        ly = lerp(ly, P.neck[1] + 0.16 + 0.03 * _blReact.tremor, shieldEyeW);
+        ly = lerp(ly, P.neck[1] + 0.19 + 0.03 * _blReact.tremor, shieldEyeW);
         lz = lerp(lz, P.neck[2] + 0.07 + 0.04 * _blReact.sway, shieldEyeW);
       }
       if (dCheck > 0.001) {
@@ -7055,9 +7589,15 @@ export function createOperators(o) {
       }
       const knifeGuardW = knifeW * up * (1 - m.blindK) * (1 - dCheck) * (1 - hk);
       if (knifeGuardW > 0.001) {
-        lx = lerp(lx, C[0] + 0.28 - 0.06 * sg * wSpr, knifeGuardW);
-        ly = lerp(ly, C[1] + 0.25 - 0.06 * wSpr, knifeGuardW);
-        lz = lerp(lz, C[2] - 0.12, knifeGuardW);
+        lx = lerp(lx, C[0] + 0.42 - 0.06 * sg * wSpr, knifeGuardW);
+        ly = lerp(ly, C[1] + 0.16 - 0.06 * wSpr, knifeGuardW);
+        lz = lerp(lz, C[2] - 0.26, knifeGuardW);
+      }
+      const knifeProneW = knifeW * pe * (1 - m.blindK) * (1 - dCheck) * (1 - hk) * (1 - slashW);
+      if (knifeProneW > 0.001) {
+        lx = lerp(lx, PRONE_X + 0.56, knifeProneW);
+        ly = lerp(ly, 0.08, knifeProneW);
+        lz = lerp(lz, -0.26, knifeProneW);
       }
       if (slashW > 0.001) {
         const glx = pe > 0.001 ? lerp(C[0] + 0.24, PRONE_X + 0.62, pe) : C[0] + 0.24;
@@ -7087,7 +7627,7 @@ export function createOperators(o) {
         lz = lerp(lz, bz, braceW);
       }
       // Differentiated combat flinch & blast shockwave support-hand responses
-      const ribW = flRibW * (1 - rk) * (1 - wSh) * (1 - slashW) * (1 - tk) * (1 - wk) * (1 - hk) * (1 - bk) * (1 - dCheck) * (1 - braceW);
+      const ribW = flRibW * (1 - rk) * (1 - wShHand) * (1 - slashW) * (1 - tk) * (1 - wk) * (1 - hk) * (1 - bk) * (1 - dCheck) * (1 - braceW);
       if (ribW > 0.001) {
         lx = lerp(lx, C[0] + 0.21, ribW * 0.85);
         ly = lerp(ly, C[1] + 0.04, ribW * 0.85);
@@ -7099,10 +7639,10 @@ export function createOperators(o) {
         ly = lerp(ly, S[1] - 0.16, flingW);
         lz = lerp(lz, S[2] - 0.22, flingW);
       }
-      const blastArmW = bf * (1 - wSh) * (1 - rk) * (1 - slashW) * (1 - tk) * (1 - wk) * (1 - hk) * (1 - shieldEyeW) * (1 - dCheck) * (1 - braceW);
+      const blastArmW = bf * (1 - wShHand) * (1 - rk) * (1 - slashW) * (1 - tk) * (1 - wk) * (1 - hk) * (1 - shieldEyeW) * (1 - dCheck) * (1 - braceW);
       if (blastArmW > 0.001) {
         lx = lerp(lx, P.neck[0] + 0.21, blastArmW);
-        ly = lerp(ly, P.neck[1] + 0.17, blastArmW);
+        ly = lerp(ly, P.neck[1] + 0.23, blastArmW);
         lz = lerp(lz, P.neck[2] + 0.04, blastArmW);
       }
       H[0] = lx; H[1] = ly; H[2] = lz;
@@ -7137,9 +7677,29 @@ export function createOperators(o) {
         }
       }
       if (slashW > 0.001) {
-        H[9] = lerp(H[9], 0.10, slashW * up);
-        H[10] = lerp(H[10], 0.15, slashW * up);
-        H[11] = lerp(H[11], 0.95, slashW * up);
+        const su = m.slashU;
+        let px;
+        let py;
+        let pz;
+        if (su < 0.16) {
+          const u = smooth01(su / 0.16);
+          px = lerp(0.10, -0.04, u);
+          py = lerp(0.15, 0.38, u);
+          pz = 0.92;
+        } else if (su < 0.66) {
+          const u = smooth01((su - 0.16) / 0.50);
+          px = lerp(-0.04, 0.22, u);
+          py = lerp(0.38, -0.18, u);
+          pz = 0.95;
+        } else {
+          const u = smooth01((su - 0.66) / 0.34);
+          px = lerp(0.22, 0.10, u);
+          py = lerp(-0.18, 0.12, u);
+          pz = 0.95;
+        }
+        H[9] = lerp(H[9], px, slashW * up);
+        H[10] = lerp(H[10], py, slashW * up);
+        H[11] = lerp(H[11], pz, slashW * up);
       }
       applyPose(rig.bones, P);
 
@@ -7199,21 +7759,6 @@ export function createOperators(o) {
         : 0;
       uMat.uBlind.value = m.blindK;
       uMat.uTime.value = tNow;
-      const sk = smooth01(m.shieldK);
-      rig.shieldGroup.visible = m.shieldK > 0.05 || shieldUp;
-      if (rig.shieldGroup.visible) {
-        rig.shieldGroup.scale.setScalar(0.9 * (0.35 + 0.65 * smooth01(m.shieldK * 3)));
-        rig.shieldGroup.position.set(
-          lerp(P.px - 0.14, P.px + 0.1, sk) - 0.09 * sf - 0.04 * shPeek,
-          lerp(P.py + 0.02, P.py + 0.24, sk) + shBobY,
-          lerp(P.pz - 0.34, P.pz, sk) + shSwayZ - 0.09 * shPeek,
-        );
-        rig.shieldGroup.rotation.set(
-          0.05 * shAdv * sg,
-          lerp(1.25, 0, sk) + clamp(slz, -1, 1) * 0.24 * sf + 0.36 * shPeek,
-          lerp(-0.45, 0, sk) + 0.18 * sf - 0.08 * shPeek + 0.03 * shAdv * Math.cos(2 * gp),
-        );
-      }
 
       // muzzle in root space (relative to the operator) and in the world
       const mzl = WEAPON_MUZZLE[dispW] * ws;

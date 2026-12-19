@@ -255,7 +255,7 @@ export const WEAPON_EJECT_SPEC = Object.freeze({
   0: Object.freeze({ back: 0.68, right: 0.06 }), // SG
   1: Object.freeze({ back: 0.83, right: 0.05 }), // AR
   2: Object.freeze({ back: 1.27, right: 0.05 }), // DMR
-  3: Object.freeze({ back: 0.24, right: 0.04 }), // Pistol
+  3: Object.freeze({ back: 0.16, right: 0.03 }), // Pistol (Glock 19 / Makarov PM scaled muzzle 0.235)
 });
 
 /**
@@ -303,7 +303,7 @@ export function shouldDropSpentMag(
   const resetDropped = Boolean(!reloading || !alive || (hasProg && reloadProg < prevReloadProg - 0.1));
   const eligible = weapon === 1 || weapon === 2 || weapon === 3;
   const effDropped = resetDropped ? false : Boolean(alreadyDropped);
-  const trigger = hasProg ? (reloadProg >= 0.14 && reloadProg < 0.30) : (prevReload === 0);
+  const trigger = hasProg ? (reloadProg >= 0.28 && reloadProg < 0.44) : (prevReload === 0);
   const drop = Boolean(alive && visible && reloading && !effDropped && eligible && trigger);
   return { drop, resetDropped };
 }
@@ -1003,10 +1003,12 @@ void main() {
     float tL = (V.y + sqrt(V.y * V.y + 2.0 * g * h0)) / g;
     vec3 c;
     float spinT;
+    float air;
     if (age < tL) {
       c = P + V * age;
       c.y -= 0.5 * g * age * age;
       spinT = age;
+      air = 1.0;
     } else {
       vec3 land = P + V * tL;
       land.y = ${FLOOR_Y};
@@ -1016,25 +1018,44 @@ void main() {
       c = land + vec3(V.x, 0.0, V.z) * 0.4 * a2;
       c.y += vy2 * a2 - 0.5 * g * a2 * a2;
       spinT = tL + a2 * 0.5;
+      air = a2 < t2 ? 0.35 : 0.0;
     }
     float ang = iE.y * 6.2831 + iE.z * spinT;
     float cs = cos(ang);
     float sn = sin(ang);
-    vec2 qq = q * vec2(iE.w, 1.0);
-    vec2 r = vec2(qq.x * cs - qq.y * sn, qq.x * sn + qq.y * cs);
+    bool isBlood = iC.r > max(iC.g, iC.b) * 3.0;
+    float spNorm = 0.0;
+    vec2 r;
+    if (isBlood && air > 0.5) {
+      vec3 vel = vec3(V.x, V.y - g * age, V.z);
+      vec2 dv = vec2(dot(vel, camR), dot(vel, camU));
+      float sp = length(dv);
+      spNorm = clamp(sp / 8.0, 0.0, 1.0);
+      vec2 vd = sp > 1e-3 ? dv / sp : vec2(cs, sn);
+      vec2 rawD = mix(vec2(cs, sn), vd, smoothstep(0.35, 1.4, sp));
+      float dLen = length(rawD);
+      vec2 d = dLen > 1e-4 ? rawD / dLen : vec2(1.0, 0.0);
+      vec2 qq = q * vec2(max(iE.w, mix(1.0, 2.25, spNorm)), 0.68);
+      r = vec2(qq.x * d.x - qq.y * d.y, qq.x * d.y + qq.y * d.x);
+    } else {
+      vec2 qq = isBlood ? q * vec2(max(iE.w, 1.08), 0.78) : q * vec2(iE.w, 1.0);
+      r = vec2(qq.x * cs - qq.y * sn, qq.x * sn + qq.y * cs);
+    }
     float s = max(size, 0.75 * uPx);
     wp = c + (camR * r.x + camU * r.y) * s * 2.0;
     wp.y = max(wp.y, 0.02);
-    vB.x = ang;
+    vB = vec4(ang, air, spNorm, 0.0);
   } else if (kind == ${K_RING} || kind == ${K_POOL}) {
     wp = P + vec3(q.x, 0.0, q.y) * size * 2.0;
   } else if (kind == ${K_BEAM}) {
     float L = length(V);
-    vec3 dir = V / max(L, 1e-4);
+    vec3 dir = L > 1e-4 ? V / L : vec3(1.0, 0.0, 0.0);
     float hv = age / max(iD.z, 1e-3) * L;
     float hEnd = min(hv, L);
-    vec3 side = normalize(cross(dir, camF));
-    float w = max(iD.x, 1.7 * uPx);
+    vec3 cr = cross(dir, camF);
+    float crLen = length(cr);
+    vec3 side = crLen > 1e-4 ? cr / crLen : camU;
+    float w = max(iD.x, (iD.y > 0.0 ? 1.25 : 0.95) * uPx);
     float s = (q.x + 0.5) * hEnd;
     wp = P + dir * s + side * q.y * 2.0 * w;
     vB = vec4(hv, L, iE.w, iD.y);
@@ -1055,9 +1076,12 @@ void main() {
     // A flat band is foreshortened by the camera pitch, hence the 2.7 px floor.
     vB = vec4(iD.z, iD.w, clamp(max(iD.y, 2.7 * uPx) / R, 0.04, 0.55), clamp(uPx / R, 0.012, 0.06));
   } else {
-    vec3 dir = normalize(V);
-    vec3 side = normalize(cross(dir, camF));
-    float pulse = 1.0 - t * 0.45;
+    float vLen = length(V);
+    vec3 dir = vLen > 1e-4 ? V / vLen : vec3(1.0, 0.0, 0.0);
+    vec3 cr = cross(dir, camF);
+    float crLen = length(cr);
+    vec3 side = crLen > 1e-4 ? cr / crLen : camU;
+    float pulse = 1.0 - t * 0.40;
     wp = P + dir * (q.x + 0.5) * iD.x * pulse + side * q.y * iD.y * pulse;
   }
 
@@ -1084,6 +1108,9 @@ varying vec4 vK;
 varying vec4 vB;
 varying vec3 vW;
 ${GLSL_NOISE}
+float chipCut(vec2 p, float a, float off) {
+  return dot(p, vec2(cos(a), sin(a))) - off;
+}
 void main() {
   int kind = int(vK.x + 0.5);
   float t = vK.y;
@@ -1095,10 +1122,18 @@ void main() {
   float a = 0.0;
 
   if (kind == ${K_GLOW}) {
-    // Hot core over a wide dim halo: at HDR gains only the core exceeds 1, so the edge
-    // stays soft instead of clamping into a hard-rimmed disc.
-    float halo = max(exp(-r * r * 4.0) - 0.018, 0.0);
-    a = (0.2 * halo + exp(-r * r * 24.0)) * pow(1.0 - t, 1.5);
+    // Ultra-soft optical falloff with squared radial vignette + subtle organic breakup
+    // so even high-gain HE blasts (HDR.fire * 0.9) never show a circular disc rim.
+    float vig = smoothstep(1.0, 0.16, r);
+    float vig2 = vig * vig;
+    float wN = vnoise(uv * 3.8 + vec2(seed * 17.3, t * 1.4));
+    float halo = exp(-r * r * 8.2) * vig2 * (0.86 + 0.28 * wN);
+    float core = exp(-r * r * 28.0);
+    float warmth = clamp((col.r - col.b) / max(max(col.r, col.b), 1e-3) * 2.4, 0.0, 1.0) * smoothstep(0.08, 0.20, col.g / max(col.r, 1e-3));
+    float heat = clamp(exp(-r * r * 11.5) * (1.0 - t * 0.5) + (wN - 0.5) * 0.18, 0.0, 1.0);
+    vec3 fireTint = mix(col * vec3(1.15, 0.22, 0.03), col * vec3(1.12, 0.88, 0.52), smoothstep(0.22, 0.88, heat));
+    col = mix(col, fireTint, warmth * 0.90);
+    a = (0.12 * halo + 0.68 * core) * vig * pow(max(1.0 - t, 1e-4), 1.65);
   } else if (kind == ${K_SPARK}) {
     float d = abs(uv.y) * 2.0;
     float al = uv.x + 0.5;
@@ -1106,20 +1141,105 @@ void main() {
     a *= 1.0 - t * t;
     col *= mix(0.55, 1.5, al);
   } else if (kind == ${K_STAR}) {
-    float ang = atan(uv.y, uv.x);
-    float sp = pow(abs(cos(ang * aux * 0.5)), 9.0);
-    float R = mix(0.2, 1.0, sp);
-    a = 0.55 * smoothstep(R, R * 0.1, r) * smoothstep(1.0, 0.7, r) + exp(-r * r * 14.0);
-    a *= pow(1.0 - t, 1.2);
+    // Warm combustion (muzzle/HE): non-periodic domain-warped boiling fireball crown
+    // (zero periodic sin(ang*N) petals or sausage fingers).
+    // Neutral/cool optical (flashbang/shield): blinding core + razor-thin anamorphic glint
+    // + delicate diffraction needles (zero grey paint-splatter lobes).
+    float warmth = clamp((col.r - col.b) / max(max(col.r, col.b), 1e-3) * 2.6, 0.0, 1.0) * smoothstep(0.08, 0.20, col.g / max(col.r, 1e-3));
+    float cool = clamp((col.b - col.r) / max(max(col.r, col.b), 1e-3) * 2.6, 0.0, 1.0);
+    float isFire = smoothstep(0.12, 0.42, warmth);
+    // Domain-warped Cartesian fire turbulence (2 cheap vnoise taps, zero periodic lobes)
+    vec2 wuv = uv * 2.8 + vec2(seed * 19.7, -seed * 11.3);
+    float nw1 = vnoise(wuv + vec2(0.0, -t * 2.2));
+    vec2 warp = vec2(nw1 - 0.5, vnoise(wuv.yx + vec2(4.3, 1.7 + t * 2.0)) - 0.5);
+    float nw2 = vnoise(uv * 6.4 + warp * 2.2 + vec2(seed * 7.9, -t * 3.8));
+    float nw3 = vnoise(uv * 11.5 - warp * 1.4 + vec2(-seed * 13.1, t * 2.6));
+    float turb = nw1 * 0.42 + nw2 * 0.36 + nw3 * 0.22;
+    float fireR = r + (turb - 0.50) * 0.68 - t * 0.16;
+    float fireShell = smoothstep(0.76, 0.20, fireR) * smoothstep(0.18, 0.72, turb + (0.48 - r) * 0.9);
+    float fireCore = exp(-r * r * 26.0) * (0.85 + 0.30 * nw2);
+    float fireWisps = smoothstep(0.68, 0.30, fireR) * smoothstep(0.46, 0.80, nw2 * 0.6 + nw3 * 0.4) * 0.65;
+    float fireA = (fireCore * 0.85 + fireShell * 0.72 + fireWisps) * smoothstep(0.96, 0.44, r);
+    // Clean optical diffraction flare for flashbang & ballistic shield hits
+    float ang = r > 1e-4 ? atan(uv.y, uv.x) : 0.0;
+    float lFreq = max(aux, 4.0);
+    float optVig = smoothstep(0.95, 0.28, r);
+    float flareH = exp(-abs(uv.y) * 72.0) * exp(-abs(uv.x) * 4.4);
+    float flareV = exp(-abs(uv.x) * 80.0) * exp(-abs(uv.y) * 8.0) * 0.45;
+    float needleBase = abs(cos(ang * (lFreq * 0.5) + seed * 6.2831));
+    float needles = pow(max(needleBase, 1e-4), 68.0) * exp(-r * 6.5);
+    float optHalo = exp(-r * r * 12.0) * optVig * 0.22;
+    float optCore = exp(-r * r * 26.0);
+    float optA = (optCore * 0.90 + optHalo + 0.38 * flareH + flareV + 0.22 * needles) * optVig;
+    // Rich thermal ramp for fire: smoky crimson rim -> vivid orange -> gold -> monotonic white-hot center
+    float peakR = max(col.r, 0.8);
+    float fHeat = clamp(1.0 - fireR * 1.45 + (nw2 - 0.5) * 0.38 - t * 0.35, 0.0, 1.0);
+    vec3 fireCol = mix(col * vec3(0.42, 0.055, 0.012), col * vec3(1.12, 0.26, 0.03), smoothstep(0.0, 0.34, fHeat));
+    fireCol = mix(fireCol, col * vec3(1.15, 0.76, 0.22), smoothstep(0.32, 0.68, fHeat));
+    fireCol = mix(fireCol, vec3(1.18, 1.08, 0.90) * peakR, smoothstep(0.68, 0.98, fHeat));
+    float peakB = max(col.b, 1.0);
+    vec3 coolRamp = mix(col * vec3(0.42, 0.82, 1.25), vec3(1.0, 1.02, 1.05) * peakB, smoothstep(0.24, 0.0, r));
+    vec3 optCol = mix(col, coolRamp, cool * 0.85);
+    col = mix(optCol, fireCol, isFire);
+    a = mix(optA, fireA, isFire) * pow(max(1.0 - t, 1e-4), mix(1.45, 1.95, isFire));
   } else if (kind == ${K_CHIP}) {
-    vec2 e = abs(uv) * 2.0;
-    a = smoothstep(1.0, 0.75, max(e.x, e.y)) * smoothstep(1.0, 0.82, t);
-    col *= 0.72 + 0.38 * sin(vB.x * 2.0 + seed * 9.0);
+    // Material-aware gain-invariant SDF fragments (zero flat rectangles, zero fbm/atan).
+    vec2 p = uv * 2.0;
+    vec3 c = vCol.rgb;
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float tumble = 0.76 + 0.30 * sin(vB.x * 2.0 + seed * 9.0);
+    float air = vB.y;
+    if (c.r > max(c.g, c.b) * 3.0) {
+      // Wet glossy arterial blood teardrop (+x leading nose, tapered tail) -> compact bead when landed.
+      float taper = air > 0.5 ? mix(0.20, 0.86, smoothstep(-0.88, 0.52, p.x)) : 0.74;
+      vec2 q = vec2(p.x - (air > 0.5 ? 0.16 : 0.0), p.y / max(taper, 0.15));
+      float sd = length(q) - 0.72;
+      a = smoothstep(0.08, -0.07, sd);
+      float rim = smoothstep(0.05, -0.18, sd);
+      float specD = max(0.0, 1.0 - length(p - vec2(0.20, 0.16)) * 2.4);
+      float spec = pow(max(specD, 1e-4), 3.0) * step(1e-4, specD);
+      col = mix(col * 0.52, col * 1.30, rim) + vec3(0.55, 0.10, 0.10) * spec * mix(0.45, 1.0, air);
+      a *= mix(0.76, 0.96, air) * smoothstep(1.0, air > 0.5 ? 0.52 : 0.28, t);
+    } else if (c.b > c.r * 1.8 && c.b > c.g * 1.1) {
+      // Frosted polycarbonate shield shard: razor 4-cut polygon + bevel + diagonal specular glint.
+      float b = seed * 6.2832;
+      float sd = max(max(chipCut(p, b, 0.56), chipCut(p, b + 1.55, 0.42)),
+                     max(chipCut(p, b + 3.05, 0.58), chipCut(p, b + 4.75, 0.44)));
+      a = smoothstep(0.06, -0.03, sd);
+      float bevel = smoothstep(-0.18, -0.02, sd);
+      float sheen = smoothstep(0.20, 0.0, abs(p.x * 0.75 + p.y * 0.65 - sin(vB.x + seed * 6.0) * 0.55));
+      col = mix(col * 0.78, col * 1.30 + vec3(0.42, 0.70, 0.95), sheen * 0.52 + bevel * 0.28);
+      a *= 0.66 * smoothstep(1.0, 0.36, t);
+    } else if (c.r > c.g * 1.25 && c.g > c.b * 1.45) {
+      // Wood splinter: tapered jagged sliver along x with longitudinal grain streak (contained inside [-1,1]).
+      float sk = (hash21(vec2(seed * 13.7, 3.1)) - 0.5) * 0.22;
+      float sd = abs(p.y + sk * p.x) * 1.45 + abs(p.x) * 0.88 - 0.78;
+      a = smoothstep(0.08, -0.04, sd);
+      col *= tumble * (0.85 + 0.28 * sin(p.y * 14.0 + seed * 19.0));
+      a *= smoothstep(1.0, 0.40, t);
+    } else if (lum < 0.035) {
+      // Ceramic / Kevlar plate fragment: jagged matte dark shard with subtle mineral edge catchlight (all corners < 1).
+      float b = seed * 6.2832;
+      float sd = max(max(chipCut(p, b, 0.50), chipCut(p, b + 1.48, 0.54)),
+                     max(chipCut(p, b + 3.02, 0.46), chipCut(p, b + 4.58, 0.52)));
+      a = smoothstep(0.07, -0.03, sd);
+      float edge = smoothstep(-0.18, -0.02, sd);
+      col = col * tumble + vec3(0.042, 0.046, 0.052) * edge;
+      a *= 0.92 * smoothstep(1.0, 0.38, t);
+    } else {
+      // Rough angular concrete / jersey / polymer chunk: 5-cut bevelled mineral fragment.
+      float b = seed * 6.2832;
+      float sd = max(max(chipCut(p, b, 0.62), chipCut(p, b + 1.28, 0.56)),
+                     max(chipCut(p, b + 2.52, 0.62), max(chipCut(p, b + 3.85, 0.52), chipCut(p, b + 5.05, 0.58))));
+      a = smoothstep(0.08, -0.04, sd);
+      col *= tumble * mix(0.84, 1.14, smoothstep(0.5, -0.5, p.y));
+      a *= smoothstep(1.0, 0.40, t);
+    }
   } else if (kind == ${K_RING}) {
     if (vW.x < 0.0 || vW.z < 0.0 || vW.x > uArena.x || vW.z > uArena.y) discard;
     float th = max(aux, 0.01);
     float band = clamp(1.0 - abs(r - (1.0 - th)) / th, 0.0, 1.0);
-    a = band * band * pow(1.0 - t, 1.3);
+    a = band * band * pow(max(1.0 - t, 1e-4), 1.3);
   } else if (kind == ${K_PUFF}) {
     float n = fbm(uv * 3.2 + seed * 37.0 + vec2(0.0, -t * 0.7));
     float dens = (1.0 - r) + (n - 0.5) * 0.95 - t * 0.32;
@@ -1133,38 +1253,47 @@ void main() {
     col *= uKeyCol * ndl * 0.95 + uSkyCol * 0.3;
     col *= 0.8 + 0.4 * n;
   } else if (kind == ${K_BEAM}) {
+    // Aerodynamic supersonic tracer needle: feathered leading nose, razor white-hot core,
+    // clean tapering trailing wake (zero blunt square ends).
     float s = vW.x;
     float d = vB.x - s; // distance behind the (virtual) head
     float across = abs(uv.y) * 2.0;
-    float halo = (1.0 - across) * (1.0 - across);
-    float nearShooter = smoothstep(0.0, 0.5, s);
+    float nearShooter = smoothstep(0.0, min(0.45, max(vB.y, 1e-3) * 0.25), s);
+    float endFade = smoothstep(max(vB.y, 1e-3), max(vB.y - 0.18, 0.0), s);
     if (vB.w > 0.0) {
-      // Head: short white-hot slug that exists only while in flight.
-      float taper = 1.0 - 0.75 * clamp(d / vB.w, 0.0, 1.0); // slug narrows toward its tail
-      float core = smoothstep(0.55 * taper, 0.0, across);
-      float flying = 1.0 - step(vB.y + vB.w * 0.5, vB.x);
-      a = smoothstep(vB.w, 0.0, d) * (0.35 * halo + core) * flying * nearShooter;
+      float u = clamp(d / max(vB.w, 1e-3), 0.0, 1.0);
+      float nose = smoothstep(0.0, 0.18, u);
+      float prof = mix(0.20, 0.68, smoothstep(0.0, 0.16, u)) * pow(max(1.0 - u, 1e-4), 0.9);
+      float wNorm = across / max(prof, 0.04);
+      float core = exp(-wNorm * wNorm * 10.5);
+      float halo = exp(-across * across * 4.2) * (1.0 - u);
+      float flying = 1.0 - step(vB.y + vB.w * 0.32, vB.x);
+      float peak = max(max(col.r, col.g), max(col.b, 1.0));
+      col = mix(col, vec3(1.12, 1.06, 0.92) * peak, core * 0.72 * (1.0 - u));
+      a = (core + 0.24 * halo) * nose * (1.0 - u) * flying * nearShooter;
     } else {
-      // Tail: tinted glow that decays behind the head, plus a faint lingering trace.
-      float tail = exp(-max(d, 0.0) / max(vB.z, 0.01) * 2.6);
-      float linger = 0.12 * (1.0 - t) * (1.0 - t);
-      a = (tail + linger) * halo * nearShooter * (1.0 - t * t * t);
+      float tail = exp(-max(d, 0.0) / max(vB.z, 0.05) * 3.4);
+      float headSoft = smoothstep(-0.02, 0.12, d);
+      float linger = 0.06 * (1.0 - t) * (1.0 - t);
+      float core = exp(-across * across * 16.0);
+      float halo = exp(-across * across * 3.6);
+      a = (tail * headSoft + linger) * (0.62 * core + 0.32 * halo) * nearShooter * endFade * (1.0 - t * t);
     }
   } else if (kind == ${K_POOL}) {
     if (vW.x < 0.0 || vW.z < 0.0 || vW.x > uArena.x || vW.z > uArena.y) discard;
-    a = max(exp(-r * r * 4.2) - 0.015, 0.0) * pow(1.0 - t, 2.0);
+    a = max(exp(-r * r * 4.8) - 0.012, 0.0) * smoothstep(1.0, 0.45, r) * pow(max(1.0 - t, 1e-4), 2.0);
   } else if (kind == ${K_ARC}) {
     float th = vB.z;
     float aa = vB.w;
     if (r > 1.0 || r < 1.0 - th - 2.0 * aa) discard;
-    float ang = atan(uv.y, uv.x);
+    float ang = r > 1e-4 ? atan(uv.y, uv.x) : 0.0;
     float s = (vB.x - vB.y * ang) / (2.0 * max(vB.x, 1e-3)); // 0 where the sweep starts, 1 where it ends
     if (s <= 0.0 || s >= 1.0) discard;
     // The head crosses the arc in the first 45% of the life, keeping pace with the rig's knife
     // hand, then keeps going so the tail peels away in the sweep direction instead of freezing.
     float p = t / 0.45;
-    float head = p < 1.0 ? 1.0 - pow(1.0 - p, 1.3) : 1.0 + (p - 1.0) * 0.55;
-    float trail = smoothstep(-0.04, 0.01, head - s) * exp(-max(head - s, 0.0) / max(aux, 0.05)) * pow(1.0 - t, 1.3);
+    float head = p < 1.0 ? 1.0 - pow(max(1.0 - p, 1e-4), 1.3) : 1.0 + (p - 1.0) * 0.55;
+    float trail = smoothstep(-0.04, 0.01, head - s) * exp(-max(head - s, 0.0) / max(aux, 0.05)) * pow(max(1.0 - t, 1e-4), 1.3);
     float endTaper = smoothstep(0.0, 0.14, s) * smoothstep(1.0, 0.76, s);
     // Crescent: thickest mid-arc, sharp bright outer edge, soft inner edge.
     float locTh = max(th * (0.22 + 0.78 * sin(s * 3.14159265)), aa * 1.2);
@@ -1173,11 +1302,28 @@ void main() {
     float u = clamp((rOuter - 0.5 * aa - r) / max(locTh - 0.5 * aa, aa), 0.0, 1.0);
     a = rim * (1.0 - u) * (1.0 - u) * smoothstep(1.0, 0.85, u) * endTaper * trail;
   } else {
-    float x = uv.x + 0.5;
-    float w = (1.0 - x) * (0.3 + 0.7 * smoothstep(0.0, 0.22, x));
-    float d = abs(uv.y) * 2.0 / max(w, 1e-3);
-    a = smoothstep(1.0, 0.15, d) * smoothstep(1.0, 0.55, x) * (1.0 - t);
-    col *= 1.0 + 1.6 * (1.0 - x);
+    // Turbulent supersonic muzzle flame tongue with Mach shock-diamond taper & thermal ramp.
+    // Tightened natural length (fades out cleanly by x ~ 0.76) so SG/AR plumes feel crisp
+    // and explosive instead of flat razor-edged cream triangles.
+    float x = clamp((uv.x + 0.5) / 0.76, 0.0, 1.0);
+    if (x >= 1.0) discard;
+    float n1 = vnoise(vec2(x * 4.2 - t * 3.8 + seed * 19.1, uv.y * 6.5 + seed * 7.3));
+    float n2 = vnoise(vec2(x * 8.6 - t * 6.2 + seed * 11.4, uv.y * 12.0 - seed * 5.1));
+    float env = pow(max(1.0 - x, 1e-4), 0.82) * (0.24 + 0.76 * smoothstep(0.0, 0.16, x));
+    float mach = 1.0 + 0.16 * sin(x * 18.8495) * (1.0 - x);
+    float w = max(env * mach * (0.58 + 0.50 * n1), 0.02);
+    float d = abs(uv.y) * 2.0 / w;
+    float erode = smoothstep(0.20 + 0.44 * x + 0.22 * t, 0.90, n1 * 0.62 + n2 * 0.38 + (1.0 - d) * 0.55);
+    float throat = exp(-x * 7.8) * exp(-d * d * 2.8);
+    float tipFade = smoothstep(1.0, 0.46, x) * smoothstep(0.0, 0.06, x);
+    float heat = clamp((1.0 - x * 1.15) * (1.0 - d * 0.42) * (1.0 - t * 0.42) + (n2 - 0.5) * 0.26, 0.0, 1.0);
+    vec3 therm = mix(col * vec3(0.42, 0.07, 0.018), col * vec3(0.95, 0.32, 0.05), smoothstep(0.0, 0.38, heat));
+    therm = mix(therm, col * vec3(1.08, 0.72, 0.22), smoothstep(0.35, 0.72, heat));
+    therm = mix(therm, vec3(1.18, 1.08, 0.90) * max(col.r, 0.65), smoothstep(0.70, 0.98, heat));
+    float diamondWave = max(cos(x * 12.5663 - 0.4), 0.0);
+    float diamond = pow(max(diamondWave, 1e-4), 6.0) * exp(-d * d * 6.5) * (1.0 - x);
+    col = therm + vec3(0.95, 0.78, 0.45) * diamond * 0.45;
+    a = (smoothstep(1.0, 0.14, d) * erode * 0.72 + throat * 0.82) * tipFade * pow(max(1.0 - t, 1e-4), 1.45);
   }
 
   a *= vCol.a;
@@ -1308,28 +1454,32 @@ void main() {
     float n1 = fbm(uv * 2.3 + sv + vec2(tt, -tt * 1.6));
     float n2 = fbm(uv * 4.6 - sv * 1.3 + vec2(-tt * 1.3, -tt * 2.3) + n1 * 0.9);
     float n = mix(n1, n2, 0.55);
-    float dens = (1.0 - r * r) + (n - 0.5) * 1.15 - erosion;
-    a = smoothstep(0.08, 0.46, dens) * smoothstep(1.0, 0.84, r);
+    float dens = (1.0 - r * r * 0.92) + (n - 0.5) * 0.95 - erosion;
+    // Softer outer feather + dome-dominant lighting merges overlapping puffs into one mass.
+    a = smoothstep(0.02, 0.58, dens) * smoothstep(1.0, 0.56, r);
     vec3 nw;
     float lit = 1.0;
     if (vMode.x < 0.5) {
       vec3 camR = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
       vec3 camU = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
       vec3 camF = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
-      vec2 bump = (vec2(n1, n2) - 0.5) * 1.1;
-      vec3 nv = normalize(vec3(uv * 2.0 + bump, 0.35 + sqrt(max(0.0, 1.0 - r * r))));
-      vec3 dome = normalize(vDome);
-      nw = normalize((camR * nv.x + camU * nv.y + camF * nv.z) * 0.6 + dome);
+      vec2 bump = (vec2(n1, n2) - 0.5) * 0.55;
+      vec3 nv = normalize(vec3(uv * 1.4 + bump, 0.75 + sqrt(max(0.0, 1.0 - r * r))));
+      float domeLen = length(vDome);
+      vec3 dome = domeLen > 1e-4 ? vDome / domeLen : vec3(0.0, 1.0, 0.0);
+      vec3 nwRaw = (camR * nv.x + camU * nv.y + camF * nv.z) * 0.22 + dome * 1.1;
+      float nwLen = length(nwRaw);
+      nw = nwLen > 1e-4 ? nwRaw / nwLen : vec3(0.0, 1.0, 0.0);
       // the side of the cloud turned away from the sun sits in the cloud's own shade
-      lit = mix(0.56, 1.0, smoothstep(-0.35, 0.45, dot(dome, uSun)));
+      lit = mix(0.74, 1.0, smoothstep(-0.45, 0.45, dot(dome, uSun)));
       a *= smoothstep(0.0, 0.5, vW.y); // soft contact where the billboard meets the floor
     } else {
-      nw = normalize(vec3((n1 - 0.5) * 0.8, 1.0, (n2 - 0.5) * 0.8));
+      nw = normalize(vec3((n1 - 0.5) * 0.5, 1.0, (n2 - 0.5) * 0.5));
       a *= 0.8;
     }
-    float ndl = clamp(dot(nw, uSun) * 0.62 + 0.4, 0.0, 1.0);
-    float cavity = 0.62 + 0.55 * n2;
-    col = uAlbedo * (uKeyCol * ndl * 0.92 * lit + uSkyCol * (0.26 + 0.12 * nw.y)) * cavity * vQ.w;
+    float ndl = clamp(dot(nw, uSun) * 0.42 + 0.58, 0.0, 1.0);
+    float cavity = 0.80 + 0.26 * n2;
+    col = uAlbedo * (uKeyCol * ndl * 0.92 * lit + uSkyCol * (0.22 + 0.10 * nw.y)) * cavity * vQ.w;
     a *= vQ.y * uDensity;
   }
   if (a < 0.004) discard;

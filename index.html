@@ -174,6 +174,9 @@
             <button type="button" class="popover-item on" id="roundSummaryToggle" data-setting="roundSummary" title="Round-end summary: victory strip + dismissible corner card" aria-pressed="true">
               <span>Round Summary</span><span class="item-state" data-state>CARD</span>
             </button>
+            <button type="button" class="popover-item on" id="instantReplayToggle" data-showcase-only title="Play a 5-second 0.5× slow-motion replay of the peak moment before match results" aria-pressed="true">
+              <span>Instant Replay</span><span class="item-state" data-state>ON</span>
+            </button>
             <button type="button" class="popover-item on" id="gaugesToggle" data-setting="gauges" title="Toggle Broadcast Gauges &amp; Win Probability HUD [G]" aria-pressed="true">
               <span>Broadcast Gauges</span><span class="item-right"><kbd class="item-key">G</kbd><span class="item-state" data-state>ON</span></span>
             </button>
@@ -414,6 +417,9 @@
         </div>
         <div class="moment-banner" id="momentBanner" role="status" aria-live="polite" aria-label="Broadcast moment banner" hidden></div>
       </div>
+
+      <!-- Sibling of #arenaTopCenter (keeps pinned top-slot layout intact and shows REPLAY badge on mobile) -->
+      <div class="instant-replay-overlay" id="instantReplayOverlay" role="status" aria-live="polite" aria-label="Play of the Round instant replay" hidden></div>
 
       <!-- Dismissible post-round summary card, docked bottom-right (never centered over the final positions) -->
       <section class="round-end-card-wrap" id="roundEndCardWrap" aria-label="Round summary" hidden>
@@ -990,6 +996,13 @@ import {
   summarizeOperatorTitles,
 } from "./static/broadcast/moments.js";
 import {
+  DEFAULT_INSTANT_REPLAY_SPEED,
+  countUniqueTicks,
+  createInstantReplayMachine,
+  findEndHoldStartIdx,
+  renderInstantReplayOverlay,
+} from "./static/broadcast/instant_replay.js";
+import {
   createVoiceScheduler,
   loadVoiceMuted,
   loadVoiceVolume,
@@ -1284,6 +1297,8 @@ import {
     ruleChip: document.getElementById("ruleChip"),
     killFeed: document.getElementById("killFeed"),
     momentBanner: document.getElementById("momentBanner"),
+    instantReplayOverlay: document.getElementById("instantReplayOverlay"),
+    instantReplayToggle: document.getElementById("instantReplayToggle"),
     titlesSection: document.getElementById("titlesSection"),
     titlesCountBadge: document.getElementById("titlesCountBadge"),
     titlesSummaryBody: document.getElementById("titlesSummaryBody"),
@@ -1527,6 +1542,10 @@ import {
   if (reducedMotionMq && typeof reducedMotionMq.addEventListener === "function") {
     reducedMotionMq.addEventListener("change", (ev) => {
       prefersReducedMotion = Boolean(ev && ev.matches);
+      if (typeof applyDisplayVars === "function") applyDisplayVars();
+      if (prefersReducedMotion && replayState.isInstantReplay && typeof skipInstantReplay === "function") {
+        skipInstantReplay();
+      }
     });
   }
   let shakeEnabled = !prefersReducedMotion;
@@ -1586,6 +1605,8 @@ import {
   const showcaseTickToIdx = new Map(); // Map<frameTick, bufferIdx>
   const replayState = {
     active: false,
+    isInstantReplay: false,
+    speedOverride: null,
     idx: 0,
     lastShownIdx: -1,
     playing: false,
@@ -1599,6 +1620,10 @@ import {
     frozenGaugeFrames: [],
     frozenGaugesAnalytics: null,
   };
+  const instantReplayMachine = createInstantReplayMachine();
+  let instantReplayEnabled = false;
+  let instantReplayBattleKey = "";
+  let instantReplayEntering = false;
   let winProbModel = null;
   let liveGaugeFrames = [];
   let showcaseWinProbMc = null;
@@ -4676,7 +4701,11 @@ import {
   }
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) SFX.setRoomToneActive(false);
+      if (document.hidden) {
+        SFX.setRoomToneActive(false);
+      } else {
+        lastRenderMs = performance.now();
+      }
     });
   }
 
@@ -4755,6 +4784,192 @@ import {
     if (!showTicker && ui.eventTicker) ui.eventTicker.replaceChildren();
   }
   applyDisplayVars();
+
+  // Play-of-the-Round Instant Replay (#430): stored alongside clutchEnabled outside PRESET_SETTING_KEYS
+  instantReplayEnabled = testMode
+    ? false
+    : typeof savedUiPrefs.instantReplayEnabled === "boolean"
+      ? savedUiPrefs.instantReplayEnabled
+      : isShowcaseBoot;
+  function syncInstantReplayToggleUI() {
+    if (!ui.instantReplayToggle) return;
+    ui.instantReplayToggle.classList.toggle("on", instantReplayEnabled);
+    ui.instantReplayToggle.setAttribute("aria-pressed", String(instantReplayEnabled));
+    const st = ui.instantReplayToggle.querySelector("[data-state]");
+    if (st) st.textContent = instantReplayEnabled ? "ON" : "OFF";
+  }
+  syncInstantReplayToggleUI();
+
+  function syncInstantReplayUi() {
+    const st = instantReplayMachine.getState();
+    const active = Boolean(st.active && replayState.isInstantReplay);
+    if (canvasFrame) canvasFrame.classList.toggle("is-instant-replay", active);
+    renderInstantReplayOverlay(
+      ui.instantReplayOverlay,
+      active ? st : { phase: st.phase, active: false },
+      { onSkip: skipInstantReplay }
+    );
+  }
+
+  function isMidSeriesShowcaseRound(detail) {
+    const ptr = detail && detail.meta && detail.meta.league;
+    const S = window.TactiSwarmShowcase;
+    const L = window.TactiSwarmLeague;
+    if (!ptr || !S || !L || typeof S.manifest !== "function" || typeof L.filmedBattles !== "function") {
+      return false;
+    }
+    const manifest = S.manifest();
+    const matches = manifest && manifest.league && Array.isArray(manifest.league.matches)
+      ? manifest.league.matches
+      : null;
+    if (!matches) return false;
+    const match = matches.find((m) => m && m.id === ptr.match);
+    if (!match) return false;
+    const filmed = L.filmedBattles(match);
+    if (!Array.isArray(filmed) || filmed.length <= 1) return false;
+    return filmed[filmed.length - 1] !== detail.battle;
+  }
+
+  function handoffInstantReplayEnd(saved) {
+    if (!saved || !saved.detail) return;
+    const S = window.TactiSwarmShowcase;
+    if (!S) return;
+    if (typeof S.pos === "function" && saved.pos !== undefined && S.pos() !== saved.pos) return;
+    if (saved.battleKey && instantReplayBattleKey && saved.battleKey !== instantReplayBattleKey) return;
+    const proceed = window.dispatchEvent(
+      new CustomEvent("tactiswarm:showcase-battle-end", {
+        cancelable: true,
+        detail: { ...saved.detail, instantReplayDone: true },
+      })
+    );
+    if (proceed && typeof S.next === "function") {
+      S.next(1).catch((err) => {
+        console.error("Next battle failed to load:", err);
+        setTimeout(() => {
+          if (typeof S.pos === "function" && saved.pos !== undefined && S.pos() !== saved.pos) return;
+          if (saved.battleKey && instantReplayBattleKey && saved.battleKey !== instantReplayBattleKey) return;
+          S.next(1).catch(() => {});
+        }, 3000);
+      });
+    }
+  }
+
+  function abortInstantReplay({ resetBattleKey = null } = {}) {
+    const wasActive = replayState.isInstantReplay || instantReplayMachine.getState().active;
+    // Preserve pending battle-end on manual inspect (step/scrub/marker) so leaving replay
+    // (LIVE / KeyL / reaching end) still delivers markWatched/.lg-card/autoplay (B1).
+    instantReplayMachine.abort({ clearPending: resetBattleKey !== null });
+    if (resetBattleKey !== null) {
+      instantReplayBattleKey = resetBattleKey;
+      instantReplayMachine.reset(resetBattleKey);
+    }
+    replayState.isInstantReplay = false;
+    replayState.speedOverride = null;
+    if (wasActive || ui.instantReplayOverlay?.classList.contains("is-active")) {
+      syncInstantReplayUi();
+    }
+  }
+
+  function skipInstantReplay() {
+    const res = instantReplayMachine.skip();
+    if (!res.shouldHandoff) return;
+    replayState.isInstantReplay = false;
+    replayState.speedOverride = null;
+    exitReplayMode({ flushPendingEnd: false });
+    syncInstantReplayUi();
+    handoffInstantReplayEnd(res.pendingEnd);
+  }
+
+  function completeInstantReplay() {
+    const saved = instantReplayMachine.takePendingEnd();
+    replayState.isInstantReplay = false;
+    replayState.speedOverride = null;
+    exitReplayMode({ flushPendingEnd: false });
+    syncInstantReplayUi();
+    handoffInstantReplayEnd(saved);
+  }
+
+  function startInstantReplayForEvent(ev, opts = {}) {
+    if (!isShowcaseBoot && !opts.force) return false;
+    const detail = (ev && ev.detail) || {};
+    const buf = liveReplayBuf;
+    const totalFrames = Array.isArray(buf) ? buf.length : 0;
+    const timeline = typeof getActiveMomentTimeline === "function" ? getActiveMomentTimeline() : null;
+    const moments = timeline && Array.isArray(timeline.moments) ? timeline.moments : [];
+    const endHoldStartIdx = findEndHoldStartIdx(buf);
+    const uniqueTicks = countUniqueTicks(buf);
+    const battleKey =
+      (detail.meta && detail.meta.file ? String(detail.meta.file) : "") ||
+      instantReplayBattleKey ||
+      `battle_${detail.pos ?? 0}`;
+    if (opts.force) instantReplayMachine.reset(battleKey);
+
+    const pendingEnd = opts.force ? null : { detail, battleKey, pos: detail.pos };
+    const startRes = instantReplayMachine.tryStart({
+      battleKey,
+      pendingEnd,
+      enabled: opts.force ? true : instantReplayEnabled,
+      testMode: opts.force ? false : testMode,
+      reducedMotion: opts.force ? false : prefersReducedMotion,
+      humanActive: humanState.active,
+      replayActive: opts.force ? false : replayState.active,
+      moments,
+      totalFrames,
+      endHoldStartIdx,
+      uniqueTicks,
+      isMidSeriesRound: opts.force ? false : isMidSeriesShowcaseRound(detail),
+      tickToIdx: showcaseTickToIdx,
+      frames: buf,
+      policyHz: POLICY_HZ,
+      speed: DEFAULT_INSTANT_REPLAY_SPEED,
+    });
+    if (!startRes.started) return false;
+
+    instantReplayBattleKey = battleKey;
+    if (followAgentId !== null) setFollowTarget(null);
+    if (renderMode === "2.5d" && diorama && typeof diorama.resetCamera === "function") {
+      try { diorama.resetCamera(true); } catch (_) {}
+    }
+
+    instantReplayEntering = true;
+    try {
+      replayState.isInstantReplay = true;
+      replayState.speedOverride = startRes.speed;
+      enterReplayMode(startRes.window.startIdx);
+      replayState.playing = true;
+      replayState.playAccum = 0;
+    } finally {
+      instantReplayEntering = false;
+    }
+    updateReplayBarUI();
+    syncInstantReplayUi();
+    return true;
+  }
+
+  function onShowcaseBattleEndCapture(ev) {
+    if (ev && ev.detail && ev.detail.instantReplayDone === true) return;
+    if (!startInstantReplayForEvent(ev)) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+  }
+  window.addEventListener("tactiswarm:showcase-battle-end", onShowcaseBattleEndCapture, { capture: true });
+
+  window.__instantReplayDebug = {
+    getState: () => ({
+      enabled: instantReplayEnabled,
+      testMode,
+      prefersReducedMotion,
+      speedOverride: replayState.speedOverride,
+      isInstantReplay: replayState.isInstantReplay,
+      ...instantReplayMachine.getState(),
+    }),
+    previewCurrent: () => startInstantReplayForEvent({ detail: { pos: window.TactiSwarmShowcase?.pos?.() ?? 0 } }, { force: true }),
+    skip: () => skipInstantReplay(),
+    abort: () => {
+      abortInstantReplay();
+      exitReplayMode();
+    },
+  };
 
   function persistDisplayState() {
     chrome.saveUiPrefs({
@@ -7069,6 +7284,7 @@ import {
 
   function jumpToHighlightTick(targetTick) {
     if (humanState.active || !Number.isFinite(targetTick)) return;
+    if (replayState.isInstantReplay) abortInstantReplay();
     const buf = replayState.active ? replayState.frozenBuf : liveReplayBuf;
     if (!Array.isArray(buf) || buf.length === 0) return;
     let bestIdx = 0;
@@ -7213,7 +7429,9 @@ import {
       if (trigKey && trigKey !== lastTriggeredBannerKey && !triggeredBannerKeysInRound.has(trigKey)) {
         lastTriggeredBannerKey = trigKey;
         triggeredBannerKeysInRound.add(trigKey);
-        SFX.playMomentStinger(active.stage.tier, { upgraded: active.upgraded });
+        if (!replayState.isInstantReplay) {
+          SFX.playMomentStinger(active.stage.tier, { upgraded: active.upgraded });
+        }
         // Legendary moments (tier 3) may trigger existing spectator clutch slow-mo ONLY if user enabled it
         if (active.stage.tier === 3 && clutchSlowMoEnabled && !humanState.active && !replayState.active) {
           triggerClutchSlowMo();
@@ -8186,6 +8404,7 @@ import {
       return;
     }
     if (replayState.frozenBuf.length === 0) return;
+    if (!replayState.isInstantReplay) replayState.speedOverride = null;
     if (replayState.idx >= replayState.frozenBuf.length - 1) {
       replayState.idx = 0;
       replayState.playing = true;
@@ -8271,10 +8490,12 @@ import {
 
   function enterReplayMode(targetIdx) {
     if (humanState.active) return;
+    if (!instantReplayEntering && replayState.isInstantReplay) abortInstantReplay();
     if (!replayState.active) {
       if (liveReplayBuf.length === 0) return;
       replayState.active = true;
       SFX.clearDropIn();
+      SFX.stopFlashRing();
       resetDropInCues();
       replayState.frozenBuf = liveReplayBuf.slice();
       replayState.frozenMaps = new Map(mapTilesByVersion);
@@ -8303,12 +8524,18 @@ import {
     applyReplayFrame();
   }
 
-  function exitReplayMode({ unpause = false } = {}) {
+  function exitReplayMode({ unpause = false, flushPendingEnd = false } = {}) {
+    if (replayState.isInstantReplay || instantReplayMachine.getState().active) {
+      abortInstantReplay();
+    }
+    const deferredEnd = flushPendingEnd ? instantReplayMachine.takePendingEnd() : null;
+    replayState.speedOverride = null;
     if (!replayState.active) {
       if (unpause && serverState && serverState.paused) {
         postControl({ paused: false });
       }
       updateReplayBarUI();
+      if (deferredEnd) handoffInstantReplayEnd(deferredEnd);
       return;
     }
     replayState.active = false;
@@ -8356,10 +8583,12 @@ import {
       postControl({ paused: false });
     }
     pipForceRedraw = true;
+    if (deferredEnd) handoffInstantReplayEnd(deferredEnd);
   }
 
   function stepReplay(delta) {
     if (humanState.active) return;
+    if (replayState.isInstantReplay) abortInstantReplay();
     if (!replayState.active) {
       if (liveReplayBuf.length === 0) return;
       // Pre-hydrated showcase timelines hold the whole round, so stepping
@@ -8378,6 +8607,7 @@ import {
   // Alt+ArrowLeft / Alt+ArrowRight: jump to the previous/next recorded event marker.
   function jumpToEventMarker(dir) {
     if (humanState.active) return;
+    if (replayState.isInstantReplay) abortInstantReplay();
     const markers = replayState.active ? replayState.frozenMarkers : liveReplayMarkers;
     if (markers.length === 0) return;
     const cur = replayState.active
@@ -8396,6 +8626,10 @@ import {
     if (!detail || !Array.isArray(detail.steps) || detail.steps.length === 0) return;
     const base = Number(detail.mapVersionBase) || 0;
     if (showcasePrehydrated && base === showcaseTimelineBase) return; // duplicate announce
+    const nextBattleKey = detail.battleId || (detail.meta && detail.meta.file) || `battle_${detail.pos ?? 0}`;
+    if (typeof abortInstantReplay === "function") {
+      abortInstantReplay({ resetBattleKey: nextBattleKey });
+    }
     const origInit = Number(detail.origInitMapVersion) || 0;
     const remap = (mv) => base + Math.max(0, (Number(mv) || 0) - origInit);
     liveReplayBuf = [];
@@ -8848,30 +9082,46 @@ import {
   }
 
   // ================= 60 FPS INTERPOLATION & RENDER LOOP =================
-  function buildInterpolatedAgents(alpha) {
-    if (!currFrame) return [];
-    const curList = currFrame.agents || [];
-    const prevById = new Map();
-    if (prevFrame && prevFrame.tick <= currFrame.tick && prevFrame.agents) {
-      for (const a of prevFrame.agents) prevById.set(a.id, a);
-    }
-    return curList.map((ca) => {
-      const pa = prevById.get(ca.id);
-      if (!pa || Math.abs(ca.x - pa.x) + Math.abs(ca.y - pa.y) > 10) {
-        return ca;
+  function buildInterpolatedAgents(alpha, fromFrame = prevFrame, toFrame = currFrame, baseIsFrom = false) {
+    if (!toFrame) return [];
+    const baseFrame = baseIsFrom ? fromFrame : toFrame;
+    const otherFrame = baseIsFrom ? toFrame : fromFrame;
+    if (!baseFrame) return [];
+    const baseList = baseFrame.agents || [];
+    const otherById = new Map();
+    if (otherFrame && otherFrame.agents) {
+      const okTick = baseIsFrom
+        ? otherFrame.tick >= baseFrame.tick && otherFrame.tick - baseFrame.tick <= 2
+        : otherFrame.tick <= baseFrame.tick;
+      if (okTick) {
+        for (const a of otherFrame.agents) otherById.set(a.id, a);
       }
+    }
+    return baseList.map((ba) => {
+      const oa = otherById.get(ba.id);
+      if (!oa || Math.abs(oa.x - ba.x) + Math.abs(oa.y - ba.y) > 10) {
+        return ba;
+      }
+      if (baseIsFrom) {
+        if (Boolean(ba.alive) !== Boolean(oa.alive) || !ba.alive || ba.downed || oa.downed) {
+          return ba;
+        }
+      }
+      const pa = baseIsFrom ? ba : oa;
+      const ca = baseIsFrom ? oa : ba;
       const rays = [];
-      const cRays = ca.rays || [];
+      const bRays = ba.rays || [];
       const pRays = pa.rays || [];
-      for (let r = 0; r < cRays.length; r++) {
-        if (pRays[r]) {
+      const cRays = ca.rays || [];
+      for (let r = 0; r < bRays.length; r++) {
+        if (pRays[r] && cRays[r]) {
           rays.push([lerp(pRays[r][0], cRays[r][0], alpha), lerp(pRays[r][1], cRays[r][1], alpha)]);
         } else {
-          rays.push(cRays[r]);
+          rays.push(bRays[r]);
         }
       }
       return {
-        ...ca,
+        ...ba,
         x: lerp(pa.x, ca.x, alpha),
         y: lerp(pa.y, ca.y, alpha),
         // displacement over the last tick (the 2D evade streak points along it)
@@ -8882,22 +9132,22 @@ import {
         reload_prog: lerp(pa.reload_prog ?? 0, ca.reload_prog ?? 0, alpha),
         suppression: lerp(pa.suppression ?? 0, ca.suppression ?? 0, alpha),
         armor: lerp(pa.armor ?? 0, ca.armor ?? 0, alpha),
-        max_armor: ca.max_armor ?? 0,
-        has_helmet: Boolean(ca.has_helmet),
-        crouched: Boolean(ca.crouched),
-        prone: Boolean(ca.prone),
-        posture_shift: Boolean(ca.posture_shift),
-        prone_revealed: Boolean(ca.prone_revealed),
-        prone_concealed: Boolean(ca.prone_concealed),
-        vaulting: Boolean(ca.vaulting),
-        in_smoke: Boolean(ca.in_smoke),
-        blind_ticks: ca.blind_ticks ?? 0,
-        healing_target: ca.healing_target ?? -1,
-        med_pool: ca.med_pool ?? 0,
+        max_armor: ba.max_armor ?? 0,
+        has_helmet: Boolean(ba.has_helmet),
+        crouched: Boolean(ba.crouched),
+        prone: Boolean(ba.prone),
+        posture_shift: Boolean(ba.posture_shift),
+        prone_revealed: Boolean(ba.prone_revealed),
+        prone_concealed: Boolean(ba.prone_concealed),
+        vaulting: Boolean(ba.vaulting),
+        in_smoke: Boolean(ba.in_smoke),
+        blind_ticks: ba.blind_ticks ?? 0,
+        healing_target: ba.healing_target ?? -1,
+        med_pool: ba.med_pool ?? 0,
         shield_hp: lerp(pa.shield_hp ?? 0, ca.shield_hp ?? 0, alpha),
-        max_shield_hp: ca.max_shield_hp ?? 0,
-        shield_up: Boolean(ca.shield_up),
-        in_cover: Boolean(ca.in_cover),
+        max_shield_hp: ba.max_shield_hp ?? 0,
+        shield_up: Boolean(ba.shield_up),
+        in_cover: Boolean(ba.in_cover),
         rays,
       };
     });
@@ -8959,25 +9209,45 @@ import {
       fpsLastMs = now;
     }
 
-    // Local replay playback advance (20 Hz x speed)
+    // Local replay playback advance (20 Hz x speed; instant replay uses isolated speedOverride)
     if (replayState.active && replayState.playing && replayState.frozenBuf.length > 0) {
-      const playSpeed = (serverState && serverState.speed) || 1.0;
+      const playSpeed = (replayState.speedOverride > 0 ? replayState.speedOverride : null) || (serverState && serverState.speed) || 1.0;
+      const irState = replayState.isInstantReplay ? instantReplayMachine.getState() : null;
+      const endLimit = irState && irState.active && irState.window
+        ? Math.min(irState.window.endIdx, replayState.frozenBuf.length - 1)
+        : replayState.frozenBuf.length - 1;
       replayState.playAccum += dt * POLICY_HZ * playSpeed;
       let stepped = false;
+      let irFinished = false;
+      let manualFinishedWithDeferred = false;
       while (replayState.playAccum >= 1.0) {
         replayState.playAccum -= 1.0;
-        if (replayState.idx < replayState.frozenBuf.length - 1) {
+        if (replayState.idx < endLimit) {
           replayState.idx++;
           stepped = true;
         } else {
           replayState.playing = false;
           replayState.playAccum = 0;
-          updateReplayBarUI();
+          if (replayState.isInstantReplay) irFinished = true;
+          else if (instantReplayMachine.getState().hasPendingEnd) manualFinishedWithDeferred = true;
+          else updateReplayBarUI();
           break;
         }
       }
-      if (stepped && replayState.idx !== replayState.lastShownIdx) {
-        applyReplayFrame();
+      if (irFinished) {
+        const adv = instantReplayMachine.advance(endLimit);
+        if (adv.shouldHandoff) completeInstantReplay();
+      } else if (manualFinishedWithDeferred) {
+        exitReplayMode({ flushPendingEnd: true });
+      } else {
+        if (stepped && replayState.idx !== replayState.lastShownIdx) {
+          applyReplayFrame();
+        }
+        if (replayState.isInstantReplay) {
+          const adv = instantReplayMachine.advance(replayState.idx + clamp(replayState.playAccum, 0, 1));
+          if (adv.shouldHandoff) completeInstantReplay();
+          else syncInstantReplayUi();
+        }
       }
     }
 
@@ -9009,11 +9279,18 @@ import {
       } catch (_) {}
     }
 
-    // Build agents ONCE per rAF (no live interpolation blur in replay mode)
+    // Build agents ONCE per rAF (smooth 60 FPS forward interpolation during instant replay slow-mo; exact frames when paused/scrubbed)
     let agents = [];
     if (displayFrame) {
       if (replayState.active) {
-        agents = displayFrame.agents || [];
+        const nextEntry = replayState.playing && replayState.isInstantReplay && replayState.playAccum > 0 && replayState.idx + 1 < replayState.frozenBuf.length
+          ? replayState.frozenBuf[replayState.idx + 1]
+          : null;
+        if (nextEntry && nextEntry.frame) {
+          agents = buildInterpolatedAgents(clamp(replayState.playAccum, 0, 1), displayFrame, nextEntry.frame, true);
+        } else {
+          agents = displayFrame.agents || [];
+        }
       } else {
         const alpha = (displayFrame.paused || displayFrame.done)
           ? 1.0
@@ -12800,18 +13077,41 @@ import {
     ui.connChip.classList.toggle("offline", !ok);
   }
 
+  // ==== LIVE STREAM RECONNECT ====
+  // EventSource retries by itself only while CONNECTING. A stream the server refused
+  // (503 at the subscriber cap) or dropped mid-restart ends CLOSED and never comes back,
+  // so the viewer reopens it: 1 s, doubling, at most 30 s, and back to 1 s once open.
+  let sseRetryTimer = null;
+  let sseRetryAttempt = 0;
+  function sseRetryDelayMs(attempt) {
+    return Math.min(30000, 1000 * 2 ** Math.min(attempt, 5));
+  }
+
   function connectSSE() {
+    if (sseRetryTimer) { clearTimeout(sseRetryTimer); sseRetryTimer = null; }
     if (sse) { try { sse.close(); } catch (_) {} }
     transportMode = "sse";
-    sse = new EventSource("/api/stream");
-    sse.addEventListener("open", () => setConnStatus("LIVE · SSE", true));
-    sse.addEventListener("map", (e) => handleIncomingMessage(JSON.parse(e.data)));
-    sse.addEventListener("frame", (e) => handleIncomingMessage(JSON.parse(e.data)));
-    sse.addEventListener("state", (e) => handleIncomingMessage(JSON.parse(e.data)));
-    sse.addEventListener("coach", (e) => handleIncomingMessage(JSON.parse(e.data)));
-    sse.onerror = () => {
+    const source = new EventSource("/api/stream");
+    sse = source;
+    source.addEventListener("open", () => {
+      sseRetryAttempt = 0;
+      setConnStatus("LIVE · SSE", true);
+    });
+    source.addEventListener("map", (e) => handleIncomingMessage(JSON.parse(e.data)));
+    source.addEventListener("frame", (e) => handleIncomingMessage(JSON.parse(e.data)));
+    source.addEventListener("state", (e) => handleIncomingMessage(JSON.parse(e.data)));
+    source.addEventListener("coach", (e) => handleIncomingMessage(JSON.parse(e.data)));
+    source.onerror = () => {
       SFX.stopFlashRing();
       setConnStatus("RECONNECTING", false);
+      // 2 is EventSource.CLOSED. The recorded-replay stand-in (static_replay_shim.js)
+      // reports a failed load while still at 0, so it never loops here.
+      if (source === sse && source.readyState === 2 && !sseRetryTimer) {
+        sseRetryTimer = setTimeout(() => {
+          sseRetryTimer = null;
+          if (source === sse) connectSSE();
+        }, sseRetryDelayMs(sseRetryAttempt++));
+      }
     };
   }
 
@@ -12955,10 +13255,15 @@ import {
       chrome.openHelp();
       return;
     }
-    // Single ordered Escape cascade: (1) input blur above -> (2) chrome top layer -> (3) exit Human -> (4) clear Follow
+    // Single ordered Escape cascade: (1) input blur above -> (2) chrome top layer -> (3) instant replay skip -> (4) exit Human -> (5) clear Follow
     if (e.code === "Escape" && !e.repeat) {
       if (chrome.dismissTopLayer()) {
         e.preventDefault();
+        return;
+      }
+      if (replayState.isInstantReplay && instantReplayMachine.getState().active) {
+        e.preventDefault();
+        skipInstantReplay();
         return;
       }
       if (humanState.active) {
@@ -13087,9 +13392,28 @@ import {
         return;
       }
       if ((e.code === "BracketRight" || e.code === "ArrowRight") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.code === "ArrowRight" && !e.shiftKey && !e.repeat && replayState.isInstantReplay && instantReplayMachine.getState().active) {
+          if (!chrome.hasOpenOverlay() && !document.querySelector(".lg-veil")) {
+            e.preventDefault();
+            skipInstantReplay();
+            return;
+          }
+        }
         e.preventDefault();
         stepReplay(e.shiftKey ? 20 : 1);
         return;
+      }
+      if ((e.code === "Space" || e.code === "Enter") && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        if (replayState.isInstantReplay && instantReplayMachine.getState().active) {
+          if (!chrome.hasOpenOverlay() && !document.querySelector(".lg-veil")) {
+            const ae = document.activeElement;
+            if (!ae || !ae.matches || !ae.matches('button, a, [role="button"], [role="tab"], [role="switch"], [role="menuitem"], input, select, textarea')) {
+              e.preventDefault();
+              skipInstantReplay();
+              return;
+            }
+          }
+        }
       }
       if (e.code === "Space" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (chrome.hasOpenOverlay()) return;
@@ -13118,7 +13442,7 @@ import {
       }
       if (e.code === "KeyL" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        exitReplayMode({ unpause: true });
+        exitReplayMode({ unpause: true, flushPendingEnd: true });
         return;
       }
       return;
@@ -13532,6 +13856,7 @@ import {
     roundCardDismissedKey = "";
     hideRoundEndCard();
     cancelClutchSlowMo(true);
+    abortInstantReplay({ resetBattleKey: e && e.detail ? (e.detail.battleId || (e.detail.meta && e.detail.meta.file) || `battle_${e.detail.pos ?? 0}`) : "" });
     if (e && e.detail && e.detail.meta && !e.detail.meta.league) {
       const detail = e.detail;
       const bst = detail.state && typeof detail.state === "object" ? detail.state : {};
@@ -13703,6 +14028,18 @@ import {
     });
   }
 
+  if (ui.instantReplayToggle) {
+    ui.instantReplayToggle.addEventListener("click", (e) => {
+      if (e.detail > 0) ui.instantReplayToggle.blur();
+      instantReplayEnabled = !instantReplayEnabled;
+      chrome.saveUiPrefs({ instantReplayEnabled });
+      syncInstantReplayToggleUI();
+      if (!instantReplayEnabled && replayState.isInstantReplay) {
+        skipInstantReplay();
+      }
+    });
+  }
+
   if (ui.sfxVolume) {
     const showVolume = () => {
       if (ui.sfxVolumeVal) ui.sfxVolumeVal.textContent = `${ui.sfxVolume.value}%`;
@@ -13836,6 +14173,7 @@ import {
   if (ui.replaySlider) {
     ui.replaySlider.addEventListener("input", () => {
       if (humanState.active) return;
+      if (replayState.isInstantReplay) abortInstantReplay();
       const val = parseInt(ui.replaySlider.value, 10) || 0;
       if (!replayState.active) {
         enterReplayMode(val);
@@ -13854,7 +14192,7 @@ import {
     ui.replayLiveBtn.addEventListener("click", (e) => {
       if (e.detail > 0) ui.replayLiveBtn.blur();
       if (humanState.active) return;
-      exitReplayMode({ unpause: true });
+      exitReplayMode({ unpause: true, flushPendingEnd: true });
     });
   }
   if (ui.rosterToggleBtn && ui.rosterSection) {

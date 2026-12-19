@@ -6013,3 +6013,335 @@ html.is-fullscreen #fullscreenBtn .icon-fs-exit { display: inline; }
   background: rgba(56, 189, 248, 0.22);
   color: #e0f2fe;
 }
+
+/* ================= PLAY-OF-THE-ROUND INSTANT REPLAY (#430) ================= */
+.instant-replay-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 15;
+  opacity: 0;
+  transition: opacity 120ms ease;
+  /* Crisp 1px amber viewfinder outline — zero darkening or vignette wash */
+  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.34);
+  border-radius: inherit;
+}
+.instant-replay-overlay[hidden] {
+  display: none;
+}
+.instant-replay-overlay.is-active {
+  opacity: 1;
+}
+.instant-replay-overlay .ir-corner {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  border-color: rgba(245, 158, 11, 0.72);
+  border-style: solid;
+  border-width: 0;
+}
+.instant-replay-overlay .ir-corner.tl { top: 6px; left: 6px; border-top-width: 2px; border-left-width: 2px; }
+.instant-replay-overlay .ir-corner.tr { top: 6px; right: 6px; border-top-width: 2px; border-right-width: 2px; }
+.instant-replay-overlay .ir-corner.bl { bottom: 6px; left: 6px; border-bottom-width: 2px; border-left-width: 2px; }
+.instant-replay-overlay .ir-corner.br { bottom: 6px; right: 6px; border-bottom-width: 2px; border-right-width: 2px; }
+
+.instant-replay-overlay .ir-header {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: max(280px, calc(100% - 560px));
+  padding: 6px 14px 6px 10px;
+  border-radius: 10px;
+  background: rgba(8, 13, 24, 0.90);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(245, 158, 11, 0.58);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52), 0 0 18px rgba(245, 158, 11, 0.14);
+}
+.canvas-frame:has(.sound-hint:not([hidden])) .instant-replay-overlay .ir-header {
+  top: 48px;
+}
+.instant-replay-overlay[data-team="blue"] .ir-header {
+  border-color: rgba(56, 189, 248, 0.62);
+}
+.instant-replay-overlay[data-team="red"] .ir-header {
+  border-color: rgba(251, 113, 133, 0.62);
+}
+.instant-replay-overlay[data-tier="3"] .ir-header {
+  border-color: rgba(250, 204, 21, 0.85);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.58), 0 0 22px rgba(250, 204, 21, 0.24);
+}
+.instant-replay-overlay .ir-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.65);
+  color: #fde68a;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+.instant-replay-overlay .ir-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f59e0b;
+  box-shadow: 0 0 8px #f59e0b;
+}
+.instant-replay-overlay .ir-speed {
+  color: #fef3c7;
+  padding-left: 4px;
+  border-left: 1px solid rgba(245, 158, 11, 0.40);
+}
+.instant-replay-overlay .ir-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.instant-replay-overlay .ir-top-line {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.instant-replay-overlay .ir-kicker {
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  color: #cbd5e1;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.instant-replay-overlay .ir-title {
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  color: #f8fafc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.instant-replay-overlay .ir-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.instant-replay-overlay .ir-meta-line[hidden],
+.instant-replay-overlay .ir-ops[hidden],
+.instant-replay-overlay .ir-detail[hidden] {
+  display: none;
+}
+.instant-replay-overlay .ir-ops {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  background: rgba(30, 41, 59, 0.85);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+.instant-replay-overlay .ir-ops.team-blue {
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(2, 132, 199, 0.20);
+}
+.instant-replay-overlay .ir-ops.team-red {
+  color: #fda4af;
+  border-color: rgba(251, 113, 133, 0.55);
+  background: rgba(225, 29, 72, 0.20);
+}
+.instant-replay-overlay .ir-detail {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: #cbd5e1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.instant-replay-overlay .ir-footer {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 6px 5px 12px;
+  border-radius: 999px;
+  background: rgba(8, 13, 24, 0.88);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.50);
+  max-width: calc(100% - 24px);
+}
+.instant-replay-overlay .ir-progress-track {
+  width: clamp(96px, 22vw, 210px);
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.28);
+  overflow: hidden;
+  flex-shrink: 1;
+}
+.instant-replay-overlay .ir-progress-fill {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: linear-gradient(90deg, #f59e0b, #fde68a);
+  will-change: transform;
+}
+.instant-replay-overlay .ir-skip-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 158, 11, 0.65);
+  background: rgba(245, 158, 11, 0.16);
+  color: #fef3c7;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.instant-replay-overlay .ir-skip-btn:hover {
+  background: rgba(245, 158, 11, 0.30);
+  border-color: #fbbf24;
+}
+.instant-replay-overlay .ir-skip-btn:focus-visible {
+  outline: 2px solid #fde68a;
+  outline-offset: 2px;
+}
+.instant-replay-overlay .ir-skip-kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  color: #fde68a;
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+/* Suppress competing transient overlays while instant replay owns the stage */
+.canvas-frame.is-instant-replay #momentBanner,
+.canvas-frame.is-instant-replay #roundBanner,
+.canvas-frame.is-instant-replay #defuseMarginPill,
+.canvas-frame.is-instant-replay #roundEndCardWrap,
+.canvas-frame.is-instant-replay #captionOverlay {
+  display: none !important;
+}
+
+/* Compact / narrow desktop widths (960x720, 1080x760) avoid colliding with gauges/killFeed */
+@media (max-width: 1160px) {
+  .instant-replay-overlay .ir-header {
+    max-width: calc(100% - 24px);
+    padding: 5px 11px 5px 8px;
+    gap: 8px;
+  }
+  .instant-replay-overlay .ir-kicker {
+    display: none;
+  }
+  .instant-replay-overlay .ir-title {
+    font-size: 13px;
+  }
+  /* Hide corner panels cleanly during the 4.5s replay so narrow/mobile arenas stay crisp and collision-free */
+  .canvas-frame.is-instant-replay #broadcastGauges,
+  .canvas-frame.is-instant-replay #killFeed {
+    display: none !important;
+  }
+}
+
+/* Mobile (390x844): wide-open arena, unmistakable REPLAY badge, >= 40px touch Skip */
+@media (max-width: 767px) {
+  .canvas-frame.is-instant-replay #broadcastGauges,
+  .canvas-frame.is-instant-replay #killFeed,
+  .canvas-frame.is-instant-replay .arena-meta .meta-chip {
+    display: none !important;
+  }
+  .instant-replay-overlay .ir-corner {
+    display: none;
+  }
+  .instant-replay-overlay .ir-header {
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    transform: none;
+    max-width: none;
+    width: auto;
+    padding: 6px 10px 6px 8px;
+    gap: 8px;
+  }
+  .canvas-frame:has(.sound-hint:not([hidden])) .instant-replay-overlay .ir-header {
+    top: 52px;
+  }
+  .instant-replay-overlay .ir-badge {
+    padding: 3px 6px;
+    font-size: 9.5px;
+  }
+  .instant-replay-overlay .ir-title {
+    font-size: 12.5px;
+  }
+  .instant-replay-overlay .ir-footer {
+    bottom: 10px;
+    left: 10px;
+    right: 10px;
+    transform: none;
+    max-width: none;
+    width: auto;
+    justify-content: space-between;
+    padding: 4px 5px 4px 12px;
+  }
+  .instant-replay-overlay .ir-progress-track {
+    width: auto;
+    flex: 1 1 auto;
+  }
+  .instant-replay-overlay .ir-skip-btn {
+    min-height: 40px;
+    padding: 8px 14px;
+    font-size: 12px;
+  }
+  .instant-replay-overlay .ir-skip-kbd {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .instant-replay-overlay.is-active .ir-dot {
+    animation: irDotPulse 1.1s ease-in-out infinite;
+  }
+  @keyframes irDotPulse {
+    50% { opacity: 0.35; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .instant-replay-overlay {
+    transition: none;
+  }
+}

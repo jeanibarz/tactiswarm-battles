@@ -108,7 +108,7 @@ export const THRESHOLDS = Object.freeze({
 });
 
 // Deterministic tie-breaker within equal tier (higher wins)
-const TITLE_PRIORITY = Object.freeze({
+export const TITLE_PRIORITY = Object.freeze({
   "CLUTCH ACE": 100,
   "IMPOSSIBLE CLUTCH": 96,
   MIRACLE: 94,

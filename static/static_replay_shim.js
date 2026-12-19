@@ -184,10 +184,13 @@
   }
 
   async function loadBattle(pos) {
-    player.pos = ((pos % player.order.length) + player.order.length) % player.order.length;
-    const meta = player.manifest.battles[player.order[player.pos]];
+    const target = ((pos % player.order.length) + player.order.length) % player.order.length;
+    const meta = player.manifest.battles[player.order[target]];
     const bundle = await loadJson(`battles/${meta.file}`);
     const voice = await loadBattleVoice(meta, bundle);
+    // Move only once the battle has loaded: a failed load keeps the battle on screen, so a
+    // retry of next() loads the same battle instead of skipping one.
+    player.pos = target;
     player.shimMapVersionBase += 100;
     player.origInitMapVersion = Number(bundle.init_map && bundle.init_map.map_version) || 0;
     // Backward-compatible with unversioned v1 bundles (victim-only events) and v2+ shooter-aware bundles.
@@ -307,10 +310,7 @@
         })
       );
       if (!proceed) return;
-      nextBattle().catch((err) => {
-        console.error("Next battle failed to load:", err);
-        setTimeout(() => nextBattle().catch(() => {}), 3000);
-      });
+      advanceAfterBattleEnd(0);
       return;
     }
     const step = steps[player.idx++];
@@ -332,7 +332,33 @@
     player.timer = null;
   }
 
+  // The next battle failing to load at the end of a battle (a network blip) is retried
+  // until it loads: 3 s, doubling, at most 30 s. Any later navigation (Next, Prev, or
+  // another battle end) cancels the pending retry, and a load that fails after such a
+  // navigation started schedules none, so the retry never pulls the player elsewhere.
+  let nextRetryTimer = null;
+  let navGeneration = 0;
+  function cancelNextRetry() {
+    if (nextRetryTimer) clearTimeout(nextRetryTimer);
+    nextRetryTimer = null;
+  }
+  function advanceAfterBattleEnd(attempt) {
+    const load = nextBattle();
+    const generation = navGeneration;
+    load.catch((err) => {
+      console.error("Next battle failed to load:", err);
+      if (generation !== navGeneration) return;
+      const delay = Math.min(30000, 3000 * 2 ** Math.min(attempt, 4));
+      nextRetryTimer = setTimeout(() => {
+        nextRetryTimer = null;
+        advanceAfterBattleEnd(attempt + 1);
+      }, delay);
+    });
+  }
+
   async function nextBattle(delta = 1) {
+    navGeneration++;
+    cancelNextRetry();
     await ready;
     stopTimer();
     player.paused = false;

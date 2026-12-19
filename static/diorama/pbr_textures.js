@@ -105,34 +105,33 @@ export function createPbrTextures(opts = {}) {
   const aniso = opts.low ? 1 : (opts.anisotropy || 4);
   const nPix = size * size;
 
-  // 1. tRipstop: Nyquist-safe ripstop crosshatch + pronounced diagonal cloth folds & creases
+  // 1. tRipstop: Nyquist-safe isotropic tactical ripstop weave + soft organic cloth folds (zero diagonal zebra moire)
   const ripData = new Uint8Array(nPix * 4);
   const ripH = new Float32Array(nPix);
-  const ripFreq = size === 256 ? 24 : 16;
-  const ripMicroFreq = size === 256 ? 48 : 24;
+  const ripFreq = size === 256 ? 16 : 12;
+  const ripMicroFreq = size === 256 ? 24 : 16;
   for (let y = 0; y < size; y++) {
     const v = y / size;
     for (let x = 0; x < size; x++) {
       const u = x / size;
       const gx = (u * ripFreq) % 1;
       const gy = (v * ripFreq) % 1;
-      const ribX = Math.exp(-Math.pow(Math.min(gx, 1 - gx) / 0.055, 2));
-      const ribY = Math.exp(-Math.pow(Math.min(gy, 1 - gy) / 0.055, 2));
-      const rip = Math.max(ribX, ribY) * 0.45;
-      const twill = size === 256 ? Math.sin((u * 32 + v * 32) * TAU) * 0.5 + 0.5 : 0.5;
-      // Natural diagonal cloth wrinkle waves (sleeves/trousers/shirt folds)
-      const crease = 0.5 + 0.5 * Math.sin((u * 2 + v * 5 + periodicFbm(u, v, 4, 2, 113) * 1.6) * TAU);
-      const fold = periodicFbm(u, v, 3, 3, 101);
-      const micro = periodicNoise(u, v, ripMicroFreq, 155);
-      const h = (0.14 * rip + 0.08 * twill + 0.42 * crease + 0.36 * fold + 0.06 * micro) / 1.06;
+      const ribX = Math.exp(-Math.pow(Math.min(gx, 1 - gx) / 0.14, 2));
+      const ribY = Math.exp(-Math.pow(Math.min(gy, 1 - gy) / 0.14, 2));
+      const rip = Math.max(ribX, ribY) * 0.24;
+      // Soft isotropic cloth folds/creases (no coherent diagonal sine wave that bands on dark uniforms)
+      const fold = periodicFbm(u, v, 2, 3, 101);
+      const warp = periodicNoise(u, v, 4, 155);
+      const micro = periodicNoise(u, v, ripMicroFreq, 173);
+      const h = (0.12 * rip + 0.56 * fold + 0.22 * warp + 0.10 * micro);
       const i = y * size + x;
       ripH[i] = h;
       const o = i * 4;
-      ripData[o + 2] = clampByte(128 + (fold - 0.5) * 68 + (crease - 0.5) * 44 + (rip - 0.08) * 26);
-      ripData[o + 3] = clampByte(128 + (0.5 - fold) * 76 + (0.5 - crease) * 34 - rip * 22);
+      ripData[o + 2] = clampByte(128 + (fold - 0.5) * 26 + (warp - 0.5) * 14 + (rip - 0.08) * 12);
+      ripData[o + 3] = clampByte(128 + (0.5 - fold) * 32 + (0.5 - warp) * 14 - rip * 10);
     }
   }
-  bakeNormalFromHeight(ripData, ripH, size, size === 256 ? 3.10 : 2.25);
+  bakeNormalFromHeight(ripData, ripH, size, size === 256 ? 1.35 : 1.05);
 
   // 2. tGear: crisp Cordura 1000D weave + pebbled ballistic texture (Nyquist-safe)
   const gearData = new Uint8Array(nPix * 4);

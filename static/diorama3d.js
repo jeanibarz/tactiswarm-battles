@@ -15,7 +15,7 @@ import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/c
 import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=25';
 import { createVfx } from './diorama/vfx.js?v=27';
 import { createEnvironment } from './diorama/environment.js?v=28';
-import { createOperators } from './diorama/operators.js?v=26';
+import { createOperators } from './diorama/operators.js?v=27';
 import { createPbrTextures } from './diorama/pbr_textures.js?v=1';
 import { agentBoreZ, isPointVisibleToSquad, lowCoverOccludesZ, SIGHT_Z_STAND } from './diorama/vlos.js?v=27';
 import { AUTOCAM_CONFIG, createAutoCamDirector, springTowardCapped } from './diorama/autocam.js?v=1';
