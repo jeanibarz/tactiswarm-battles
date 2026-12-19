@@ -21,18 +21,97 @@ import {
   TILE_DOOR, THIN_H, LOW_H, WALL_H,
   buildTileField, makeSunSampler, bakeFloor, createFloorDetailMaps,
   valueNoiseCanvas, cssHex,
-} from './env_bake.js?v=25';
+} from './env_bake.js?v=26';
 import {
   GeoBuilder, buildWallGeometry, buildThinCoverGeometry, buildLowCoverGeometry, doorIsHorizontal,
+  findDoorPairs, PAIRED_DOOR_LEAF_SX, PAIRED_DOOR_LEAF_SHIFT,
   createBoardConcreteTexture, createPlainConcreteTexture, createPlywoodTexture, createDoorLeafTexture,
   createDoorLeafGeometry,
-} from './env_walls.js?v=27';
+} from './env_walls.js?v=28';
 
 const POLICY_HZ = 20;
 const FRAME_W = 1.6; // flat engraved rim around the map
 const FRAME_BEVEL = 0.32;
 const PLINTH_H = 1.5;
 const ARC_SEGMENTS = 48;
+
+export const DOOR_BREACH_DURATION_S = 0.78;
+const DOOR_FALLEN_Y = 0.085;
+const _evalDoorDummy = new THREE.Object3D();
+
+/**
+ * Pure stateless pose evaluator for a door leaf along its 3-beat breach trajectory.
+ * Writes position, rotation (temporarily YXZ, restored to XYZ), and scale into outDummy,
+ * updates its local matrix, and returns outDummy.
+ */
+export function evalDoorPose(rec, t, outDummy = _evalDoorDummy) {
+  const hh = (WALL_H - 0.24) * 0.5;
+  const sx = rec.sx ?? 1;
+  const clampedT = t <= 0 ? 0 : t >= DOOR_BREACH_DURATION_S ? DOOR_BREACH_DURATION_S : t;
+  let fwd = 0;
+  let lat = 0;
+  let y = hh;
+  let pitch = 0;
+  let yaw = rec.baseYaw;
+  let roll = 0;
+
+  if (clampedT > 0) {
+    if (clampedT <= 0.10) {
+      // Beat 1: Latch Snap & Hinge-Shear Whip
+      const s = clampedT / 0.10;
+      const s2 = s * s;
+      fwd = rec.breachFwd * 0.10 * s2;
+      lat = rec.breachLat * 0.08 * s2;
+      y = hh;
+      pitch = rec.pitchSign * (Math.PI * 0.5) * 0.14 * s2;
+      yaw = rec.baseYaw + rec.breachYawDelta * 0.28 * s2;
+      roll = 0.08 * rec.tauY * rec.pitchSign * s;
+    } else if (clampedT <= 0.48) {
+      // Beat 2: Ballistic Kick & Pitch-Over
+      const u = (clampedT - 0.10) / 0.38;
+      fwd = rec.breachFwd * (0.10 + 0.78 * (1 - Math.pow(1 - u, 1.85)));
+      lat = rec.breachLat * (0.08 + 0.80 * (1 - Math.pow(1 - u, 1.6)));
+      y = hh * (1 - u) + DOOR_FALLEN_Y * u + 0.34 * u * (1 - u);
+      pitch = rec.pitchSign * (Math.PI * 0.5) * (0.14 + 0.86 * (1 - Math.pow(1 - u, 2.1)));
+      yaw = rec.baseYaw + rec.breachYawDelta * (0.28 + 0.57 * (1 - Math.pow(1 - u, 1.7)));
+      roll = 0.08 * rec.tauY * rec.pitchSign * (1 - u);
+    } else {
+      // Beat 3: Slab Slap-Bounce & Skid Settle
+      const v = clampedT >= DOOR_BREACH_DURATION_S ? 1 : (clampedT - 0.48) / 0.30;
+      const settle = 1 - (1 - v) * (1 - v);
+      fwd = rec.breachFwd * (0.88 + 0.12 * settle);
+      lat = rec.breachLat * (0.88 + 0.12 * settle);
+      yaw = rec.baseYaw + rec.breachYawDelta * (0.85 + 0.15 * settle);
+      roll = 0;
+      if (v >= 1) {
+        y = DOOR_FALLEN_Y;
+        pitch = rec.pitchSign * (Math.PI * 0.5);
+      } else if (v < 0.58) {
+        const b1 = v / 0.58;
+        const sb1 = Math.sin(Math.PI * b1);
+        y = DOOR_FALLEN_Y + 0.068 * sb1;
+        pitch = rec.pitchSign * (Math.PI * 0.5 - 0.09 * sb1);
+      } else {
+        const b2 = (v - 0.58) / 0.42;
+        const sb2 = Math.sin(Math.PI * b2);
+        y = DOOR_FALLEN_Y + 0.016 * sb2;
+        pitch = rec.pitchSign * (Math.PI * 0.5 - 0.022 * sb2);
+      }
+    }
+  }
+
+  outDummy.position.set(
+    rec.baseX + rec.nx * fwd + rec.hx * lat,
+    y,
+    rec.baseZ + rec.nz * fwd + rec.hz * lat,
+  );
+  outDummy.rotation.order = 'YXZ';
+  outDummy.rotation.set(pitch, yaw, roll);
+  outDummy.scale.set(sx, 1, 1);
+  outDummy.updateMatrix();
+  outDummy.rotation.order = 'XYZ';
+  return outDummy;
+}
 
 const _tmpM4 = new THREE.Matrix4();
 const _tmpQ = new THREE.Quaternion();
@@ -720,49 +799,94 @@ export function createEnvironment(opts) {
     };
     doorInst = mk(doorLeafGeom, doorMat, nDoor);
 
+    const { byTile } = findDoorPairs(tiles, w, h);
+    const isOpen = (x, y) => x >= 0 && y >= 0 && x < w && y < h && tiles[y * w + x] === 0;
+    const bayDir = (bay) => {
+      const { paired, horiz, ax, ay, bx, by } = bay;
+      let posCount = 0;
+      let negCount = 0;
+      if (horiz) {
+        if (isOpen(ax, ay + 1)) posCount++;
+        if (isOpen(ax, ay - 1)) negCount++;
+        if (paired) {
+          if (isOpen(bx, by + 1)) posCount++;
+          if (isOpen(bx, by - 1)) negCount++;
+        }
+      } else {
+        if (isOpen(ax + 1, ay)) posCount++;
+        if (isOpen(ax - 1, ay)) negCount++;
+        if (paired) {
+          if (isOpen(bx + 1, by)) posCount++;
+          if (isOpen(bx - 1, by)) negCount++;
+        }
+      }
+      if (posCount > negCount) return 1;
+      if (negCount > posCount) return -1;
+      // On horizontal doorways with both sides equally open, blow south (+1) into the
+      // south-facing 2.5D camera foreground rather than hiding fallen leaves behind the wall.
+      if (horiz) return 1;
+      return ((ax + ay) & 1) ? 1 : -1;
+    };
+
     let iDoor = 0;
     for (let ty = 0; ty < h; ty++) {
       for (let tx = 0; tx < w; tx++) {
-        if (tiles[ty * w + tx] !== TILE_DOOR) continue;
-        const wx = tx + 0.5;
-        const wz = ty + 0.5;
-        const horiz = doorIsHorizontal(tiles, w, h, tx, ty);
-        const baseYaw = horiz ? 0 : Math.PI / 2;
-        _dummy.position.set(wx, (WALL_H - 0.24) * 0.5, wz);
-        _dummy.rotation.order = 'XYZ';
-        _dummy.rotation.set(0, baseYaw, 0);
-        _dummy.scale.set(1, 1, 1);
-        _dummy.updateMatrix();
-        const mat4 = new THREE.Matrix4().copy(_dummy.matrix);
-        doorInst.setMatrixAt(iDoor, mat4);
+        const tileIdx = ty * w + tx;
+        if (tiles[tileIdx] !== TILE_DOOR) continue;
+        const info = byTile.get(tileIdx);
+        const bay = info ? info.bay : {
+          paired: false,
+          horiz: doorIsHorizontal(tiles, w, h, tx, ty),
+          ax: tx, ay: ty, bx: tx, by: ty,
+        };
+        const slot = info ? info.slot : 0;
+        const { paired, horiz } = bay;
+        const dir = bayDir(bay);
 
-        const isOpen = (x, y) => x >= 0 && y >= 0 && x < w && y < h && tiles[y * w + x] === 0;
-        const openPos = horiz ? isOpen(tx, ty + 1) : isOpen(tx + 1, ty);
-        const openNeg = horiz ? isOpen(tx, ty - 1) : isOpen(tx - 1, ty);
-        let dir = ((tx + ty) & 1) ? 1 : -1;
-        if (openPos && !openNeg) dir = 1;
-        else if (openNeg && !openPos) dir = -1;
+        let hx, hz, baseYaw;
+        if (horiz) {
+          if (paired && slot === 1) {
+            hx = -1; hz = 0; baseYaw = Math.PI;
+          } else {
+            hx = 1; hz = 0; baseYaw = 0;
+          }
+        } else {
+          if (paired && slot === 0) {
+            hx = 0; hz = 1; baseYaw = -Math.PI / 2;
+          } else {
+            hx = 0; hz = -1; baseYaw = Math.PI / 2;
+          }
+        }
+
+        const sx = paired ? PAIRED_DOOR_LEAF_SX : 1.0;
+        const shift = paired ? PAIRED_DOOR_LEAF_SHIFT : 0;
+        const baseX = tx + 0.5 + hx * shift;
+        const baseZ = ty + 0.5 + hz * shift;
         const nx = horiz ? 0 : dir;
         const nz = horiz ? dir : 0;
-        const lx = horiz ? 1 : 0;
-        const lz = horiz ? 0 : 1;
+        const pitchSign = (Math.sin(baseYaw) * nx + Math.cos(baseYaw) * nz) >= 0 ? 1 : -1;
+        const tauY = hz * nx - hx * nz;
         const hash = ((((tx * 73856093) ^ (ty * 19349663)) >>> 0) % 100) / 100;
-        const breachYaw = baseYaw + dir * (0.28 + 0.22 * hash);
-        const breachLat = 0.14 * (hash - 0.5);
-        _dummy.position.set(wx + nx * 1.18 + lx * breachLat, 0.085, wz + nz * 1.18 + lz * breachLat);
-        _dummy.rotation.order = 'YXZ';
-        _dummy.rotation.set(dir * Math.PI * 0.5, breachYaw, 0);
-        _dummy.scale.set(1, 1, 1);
-        _dummy.updateMatrix();
-        const breachMat4 = new THREE.Matrix4().copy(_dummy.matrix);
-        _dummy.rotation.order = 'XYZ';
+        const breachFwd = 1.46 + 0.14 * hash;
+        const breachLat = paired ? -(0.16 + 0.08 * hash) : 0.14 * (hash - 0.5);
+        const breachYawDelta = tauY * (0.24 + 0.14 * hash);
 
-        doorRecords.push({
-          tileIdx: ty * w + tx, tx, ty, instIdx: iDoor, intact: true,
-          horiz, baseYaw,
-          animating: false, animT: 0, dir,
-          mat4, breachMat4, breachYaw, breachLat,
-        });
+        const rec = {
+          tileIdx, tx, ty, instIdx: iDoor, intact: true,
+          paired, slot, horiz, dir,
+          baseX, baseZ, baseYaw, sx,
+          hx, hz, nx, nz, pitchSign, tauY,
+          breachFwd, breachLat, breachYawDelta,
+          animating: false, animT: 0,
+          mat4: null, breachMat4: null,
+        };
+        evalDoorPose(rec, 0, _dummy);
+        rec.mat4 = new THREE.Matrix4().copy(_dummy.matrix);
+        evalDoorPose(rec, DOOR_BREACH_DURATION_S, _dummy);
+        rec.breachMat4 = new THREE.Matrix4().copy(_dummy.matrix);
+        doorInst.setMatrixAt(iDoor, rec.mat4);
+
+        doorRecords.push(rec);
         iDoor++;
       }
     }
@@ -1354,45 +1478,20 @@ export function createEnvironment(opts) {
     const dt = lastEnvNowSec >= 0 ? clamp(nowSec - lastEnvNowSec, 0, 0.1) : 0;
     lastEnvNowSec = nowSec;
     if (doorInst && doorRecords.length && dt > 0) {
-      const hh = (WALL_H - 0.24) * 0.5;
       let dirty = false;
       for (let i = 0; i < doorRecords.length; i++) {
         const rec = doorRecords[i];
         if (!rec.animating) continue;
         rec.animT += dt;
-        const t = rec.animT;
-        const nx = rec.horiz ? 0 : rec.dir;
-        const nz = rec.horiz ? rec.dir : 0;
-        const lx = rec.horiz ? 1 : 0;
-        const lz = rec.horiz ? 0 : 1;
-        if (t < 0.55) {
-          const u = clamp(t / 0.55, 0, 1);
-          const e = u * u * (3 - 2 * u);
-          const travel = 1.18 * e;
-          const lat = rec.breachLat * e;
-          const y = hh * (1 - e) + 0.085 * e + 0.26 * Math.sin(Math.PI * Math.min(1, u * 1.1));
-          _dummy.position.set(rec.tx + 0.5 + nx * travel + lx * lat, y, rec.ty + 0.5 + nz * travel + lz * lat);
-          _dummy.rotation.order = 'YXZ';
-          _dummy.rotation.set(rec.dir * (Math.PI * 0.5) * e, rec.baseYaw + (rec.breachYaw - rec.baseYaw) * u, 0);
-          _dummy.scale.set(1, 1, 1);
-          _dummy.updateMatrix();
-          doorInst.setMatrixAt(rec.instIdx, _dummy.matrix);
-        } else if (t < 0.72) {
-          const bu = clamp((t - 0.55) / 0.17, 0, 1);
-          const y = 0.085 + 0.045 * Math.sin(Math.PI * bu);
-          _dummy.position.set(rec.tx + 0.5 + nx * 1.18 + lx * rec.breachLat, y, rec.ty + 0.5 + nz * 1.18 + lz * rec.breachLat);
-          _dummy.rotation.order = 'YXZ';
-          _dummy.rotation.set(rec.dir * Math.PI * 0.5, rec.breachYaw, 0);
-          _dummy.scale.set(1, 1, 1);
-          _dummy.updateMatrix();
-          doorInst.setMatrixAt(rec.instIdx, _dummy.matrix);
-        } else {
+        if (rec.animT >= DOOR_BREACH_DURATION_S) {
           doorInst.setMatrixAt(rec.instIdx, rec.breachMat4);
           rec.animating = false;
+        } else {
+          evalDoorPose(rec, rec.animT, _dummy);
+          doorInst.setMatrixAt(rec.instIdx, _dummy.matrix);
         }
         dirty = true;
       }
-      _dummy.rotation.order = 'XYZ';
       if (dirty) doorInst.instanceMatrix.needsUpdate = true;
     }
     if (!motes) return;

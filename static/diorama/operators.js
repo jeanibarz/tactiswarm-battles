@@ -36,6 +36,9 @@ const WEAPON_BORE_Y = 0.05; // bore axis above the grip, before weapon scale
 const WEAPON_SUPPORT = [0.4, 0.37, 0.43, 0.025, 0.0]; // support-hand position along the barrel, before weapon scale
 const WEAPON_SCALE = 1.08;
 const RECOIL_AMP = [1.0, 0.42, 0.78, 0.34, 0.0];
+const RECOIL_DECAY = [12, 19, 14, 26, 16];
+const RECOIL_PITCH = [0.17, 0.11, 0.15, 0.26, 0];
+const RECOIL_KICK = [0.095, 0.065, 0.085, 0.055, 0];
 const DRAW_TICKS = [8, 8, 8, 5, 4];
 const MELEE_TICKS = 6;
 // Tunables that depend on the light rig / post owned by other slices.
@@ -172,6 +175,138 @@ function wrapPi(a) {
 }
 function approachAngle(cur, target, k) {
   return cur + wrapPi(target - cur) * k;
+}
+
+export const FLINCH_NONE = 0;
+export const FLINCH_ARMOR_GRAZE = 1;
+export const FLINCH_ARMOR_BREAK = 2;
+export const FLINCH_FLESH_HEAVY = 3;
+export const FLINCH_SHIELD_SHATTER = 4;
+
+// Pure impact classifier (writes into optional `out` scratch object for 0 hot-path allocations).
+export function classifyRigImpact(hpDrop, arDrop, curArmor, prevArmor, prevShieldHp, curShieldHp, hitKind, out = null) {
+  const hpd = hpDrop > 0 ? hpDrop : 0;
+  const ard = arDrop > 0 ? arDrop : 0;
+  const cAr = curArmor > 0 ? curArmor : 0;
+  const pAr = prevArmor > 0 ? prevArmor : 0;
+  const pSh = prevShieldHp > 0 ? prevShieldHp : 0;
+  const cSh = curShieldHp > 0 ? curShieldHp : 0;
+  const hk = hitKind | 0;
+  let kind = FLINCH_NONE;
+  let severity = 0;
+  if (pSh > 0.5 && cSh <= 0.5) {
+    kind = FLINCH_SHIELD_SHATTER;
+    severity = 1.0;
+  } else if (pAr > 0.5 && cAr <= 0.5 && ard > 0.5) {
+    kind = FLINCH_ARMOR_BREAK;
+    severity = clamp(0.75 + (hpd + ard) / 80, 0.75, 1.0);
+  } else if (hpd >= 18 || hk === 4 || (hpd > 0.5 && cAr <= 0.5)) {
+    kind = FLINCH_FLESH_HEAVY;
+    severity = clamp(0.55 + hpd / 55, 0.55, 1.0);
+  } else if (ard > 0.5 && cAr > 0.5) {
+    kind = FLINCH_ARMOR_GRAZE;
+    severity = clamp(0.4 + ard / 45, 0.4, 0.85);
+  } else if (hpd > 0.5) {
+    kind = FLINCH_FLESH_HEAVY;
+    severity = clamp(0.45 + hpd / 60, 0.45, 0.85);
+  }
+  if (out) {
+    out.kind = kind;
+    out.severity = severity;
+    return out;
+  }
+  return { kind, severity };
+}
+
+export const THROW_SMOKE = 0;
+export const THROW_FLASH = 1;
+export const THROW_HE = 2;
+export const THROW_DUR = 0.56;
+
+const BLIND_PH_WRAP = 100 * TAU;
+
+export function classifyThrowKind(flKind) {
+  if (flKind === 'he') return THROW_HE;
+  if (flKind === 'flash') return THROW_FLASH;
+  return THROW_SMOKE;
+}
+
+// Pure 4-beat biomechanical throw evaluator over THROW_DUR (writes into optional `out` for 0 hot-path allocations).
+export function evalThrowPhase(throwT, throwKind, crouched, out = null) {
+  const o = out || {
+    u: 0, env: 0, p1: 0, p2: 0, p3: 0, p4: 0,
+    pYaw: 0, pRoll: 0, px: 0, py: 0,
+    cYaw: 0, cPitch: 0, cRoll: 0,
+    underhand: 0, heGain: 1,
+  };
+  const active = throwT >= 0 && throwT < THROW_DUR;
+  const u = active ? clamp(throwT / THROW_DUR, 0, 1) : (throwT >= THROW_DUR ? 1 : 0);
+  const env = active ? smooth01(u / 0.12) * (1 - smooth01((u - 0.78) / 0.22)) : 0;
+  const isHe = (throwKind | 0) === THROW_HE;
+  const isSmoke = (throwKind | 0) === THROW_SMOKE;
+  const c = crouched ? 1 : 0;
+  const heGain = isHe ? 1.15 : 1.0;
+  const underhand = isSmoke ? (c > 0.5 ? 1.0 : 0.45) : 0;
+
+  const p1 = active ? smooth01(u / 0.14) * (1 - smooth01((u - 0.14) / 0.08)) : 0;
+  const p2 = active ? smooth01((u - 0.14) / 0.16) * (1 - smooth01((u - 0.36) / 0.10)) : 0;
+  const p3 = active ? smooth01((u - 0.36) / 0.14) * (1 - smooth01((u - 0.62) / 0.14)) : 0;
+  const p4 = active ? smooth01((u - 0.58) / 0.14) * (1 - smooth01((u - 0.80) / 0.20)) : 0;
+
+  o.u = u;
+  o.env = env;
+  o.p1 = p1;
+  o.p2 = p2;
+  o.p3 = p3;
+  o.p4 = p4;
+  o.underhand = underhand;
+  o.heGain = heGain;
+
+  if (env <= 0) {
+    o.pYaw = 0; o.pRoll = 0; o.px = 0; o.py = 0;
+    o.cYaw = 0; o.cPitch = 0; o.cRoll = 0;
+    return o;
+  }
+
+  o.pYaw = (-0.05 * p1 + 0.24 * p2 - 0.18 * p3 - 0.10 * p4) * heGain * env;
+  o.pRoll = (-0.02 * p1 + (0.08 + 0.04 * underhand) * p2 - 0.08 * p3 - 0.04 * p4) * heGain * env;
+  o.px = (-0.015 * p1 - 0.045 * p2 + 0.055 * p3 + 0.030 * p4) * heGain * env;
+  o.py = (-0.025 * p1 - (0.038 + 0.025 * underhand) * p2 - 0.048 * p3 - 0.025 * p4) * heGain * env;
+  o.cYaw = (-0.10 * p1 + 0.56 * p2 - 0.46 * p3 - 0.24 * p4) * heGain * env;
+  o.cPitch = (0.08 * p1 + (-0.14 + 0.18 * underhand) * p2 + 0.22 * p3 + 0.14 * p4) * heGain * env;
+  o.cRoll = (-0.04 * p1 + (0.16 + 0.12 * underhand) * p2 - 0.15 * p3 - 0.07 * p4) * heGain * env;
+  return o;
+}
+
+// Pure flash-blind onset, disorientation & recovery evaluator (writes into optional `out` for 0 hot-path allocations).
+export function evalBlindReaction(blindOnsetT, blindRecT, blindK, blindPh, out = null) {
+  const o = out || { onset: 0, rec: 0, shake: 0, browWipe: 0, sway: 0, tremor: 0 };
+  const onset = (blindOnsetT >= 0 && blindOnsetT < 0.42) ? flEnv(blindOnsetT, 9.5, 0.30, 0.035) : 0;
+  const rec = (blindRecT >= 0 && blindRecT < 0.55) ? smooth01(blindRecT / 0.08) * (1 - smooth01((blindRecT - 0.36) / 0.19)) : 0;
+  const shake = rec > 0 ? Math.sin(blindRecT * 24.0) * rec : 0;
+  const browWipe = (blindRecT >= 0 && blindRecT < 0.28) ? smooth01(blindRecT / 0.06) * (1 - smooth01((blindRecT - 0.12) / 0.16)) : 0;
+  const bk = blindK > 0 ? blindK : 0;
+  const sway = bk * (Math.sin(blindPh) * 0.72 + Math.sin(blindPh * 2.35) * 0.28);
+  const tremor = bk * Math.sin(blindPh * 1.68 + 0.9);
+  o.onset = onset;
+  o.rec = rec;
+  o.shake = shake;
+  o.browWipe = browWipe;
+  o.sway = sway;
+  o.tremor = tremor;
+  return o;
+}
+
+const _thPhase = {
+  u: 0, env: 0, p1: 0, p2: 0, p3: 0, p4: 0,
+  pYaw: 0, pRoll: 0, px: 0, py: 0,
+  cYaw: 0, cPitch: 0, cRoll: 0,
+  underhand: 0, heGain: 1,
+};
+const _blReact = { onset: 0, rec: 0, shake: 0, browWipe: 0, sway: 0, tremor: 0 };
+
+function flEnv(t, decay, fadeStart, attack = 0.04) {
+  return smooth01(t / attack) * Math.exp(-decay * Math.max(0, t - attack)) * (1 - smooth01((t - fadeStart) / 0.12));
 }
 // Pure deterministic integer hash -> [0, 1) for per-agent stance and calm-idle variation.
 function idHash(aid, salt) {
@@ -825,6 +960,47 @@ function buildWeaponGeometry(w, team) {
   return bake(L, false);
 }
 
+// Popped-off 3D helmet prop for death choreography (<= 150 tris each, baked for dropWeaponMat).
+// Local origin at helmet base rim (y = 0), dome rises above y = 0.
+function buildPoppedHelmetGeometry(team) {
+  const L = [];
+  const isBlue = team === 1;
+  const P = (geom, hex, glow, mat, px, py, pz, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) =>
+    part(L, 0, geom, hex, glow, px, py, pz, rx, ry, rz, sx, sy, sz, mat[0], mat[1]);
+  if (isBlue) {
+    // CT FAST high-cut Kevlar dome (56 + 8 + 16 + 12 + 12 + 24 + 12 = 140 tris)
+    P(new THREE.SphereGeometry(0.184, 8, 4, 0, TAU, 0, Math.PI * 0.56), PALETTE.teamBlue, 0, MAT_ARMOR, 0, 0.034, 0, 0, 0, 0, 1.07, 0.98, 1.0);
+    P(new THREE.CircleGeometry(0.174, 8), COL.boots, 0, MAT_RUBBER, 0, 0.014, 0, Math.PI / 2, 0, 0, 1.07, 1.0, 1.0);
+    P(new THREE.CylinderGeometry(0.186, 0.190, 0.030, 8, 1, true), PALETTE.teamBlueDeep, 0, MAT_ARMOR, 0, 0.020, 0, 0, 0, 0, 1.07, 1.0, 1.0);
+    // front NVG shroud + rear battery pack
+    P(new THREE.BoxGeometry(0.044, 0.062, 0.068), COL.gunDark, 0, MAT_GUN, 0.188, 0.095, 0, 0, 0, -0.25);
+    P(new THREE.BoxGeometry(0.056, 0.070, 0.112), COL.gunDark, 0, MAT_GUN, -0.184, 0.078, 0, 0, 0, 0.22);
+    // twin side ARC rails
+    for (const sz of [-1, 1]) {
+      P(new THREE.BoxGeometry(0.145, 0.026, 0.020), COL.steel, 0, MAT_STEEL, 0.012, 0.052, sz * 0.178);
+    }
+    // top IFF strobe (glow = 0 so popped helmet reads cleanly on floor)
+    P(new THREE.BoxGeometry(0.046, 0.022, 0.036), PALETTE.teamBlueEdge, 0, MAT_OPTIC, -0.030, 0.214, 0);
+  } else {
+    // T Altyn assault helmet (56 + 8 + 12 + 12 + 12 + 12 + 12 + 24 = 148 tris)
+    P(new THREE.SphereGeometry(0.188, 8, 4, 0, TAU, 0, Math.PI * 0.62), COL.tAltyn, 0, MAT_ARMOR, 0, 0.069, 0, 0, 0, 0, 1.07, 0.99, 1.02);
+    P(new THREE.CircleGeometry(0.174, 8), COL.boots, 0, MAT_RUBBER, 0, 0.016, 0, Math.PI / 2, 0, 0, 1.07, 1.02, 1.0);
+    // armored visor brow shield + steel lip bar
+    P(new THREE.BoxGeometry(0.064, 0.036, 0.220), COL.tVest, 0, MAT_ARMOR, 0.178, 0.142, 0, 0, 0, -0.24);
+    P(new THREE.BoxGeometry(0.038, 0.018, 0.212), COL.steel, 0, MAT_STEEL, 0.192, 0.128, 0, 0, 0, -0.22);
+    // iconic dorsal ridge crest + dorsal spine highlight (glow = 0)
+    P(new THREE.BoxGeometry(0.275, 0.072, 0.060), PALETTE.teamRedDeep, 0, MAT_ARMOR, -0.015, 0.246, 0);
+    P(new THREE.BoxGeometry(0.255, 0.018, 0.024), PALETTE.teamRedEdge, 0, MAT_KEVLAR, -0.015, 0.286, 0);
+    // rear nape flap
+    P(new THREE.BoxGeometry(0.068, 0.088, 0.245), PALETTE.teamRedDeep, 0, MAT_ARMOR, -0.155, 0.112, 0, 0, 0, 0.24);
+    // twin visor hinge pucks
+    for (const sz of [-1, 1]) {
+      P(new THREE.BoxGeometry(0.036, 0.036, 0.022), COL.steel, 0, MAT_STEEL, 0.045, 0.114, sz * 0.198, 0, 0, Math.PI / 4);
+    }
+  }
+  return bake(L, false);
+}
+
 // Consolidated ballistic shield chassis (+X forward at theta = PI/2), single baked mesh per team.
 // Viewport cutout occupies y = 0.16..0.40, theta = PI/2 +/- 0.44 (filled by shieldGlassGeom).
 function buildShieldChassisGeometry(team) {
@@ -915,8 +1091,32 @@ function buildShieldChassisGeometry(team) {
 const _vx = new THREE.Vector3();
 const _vy = new THREE.Vector3();
 const _vz = new THREE.Vector3();
-const _hit = { ang: NaN, kind: 0 };
+const _hit = { ang: NaN, kind: 0, weapon: -1, dist: 6.0 };
+const _killEv = {
+  found: false,
+  weapon: -1,
+  isHe: false,
+  isHeadshot: false,
+  isFlank: false,
+  isMelee: false,
+  isBackstab: false,
+  helmetBreak: false,
+  killerId: -1,
+};
+const _corpsePalms = new Float64Array(6);
+const _corpseToes = new Float64Array(6);
 const _agById = new Array(32).fill(null);
+
+// Expressive death choreography classes (V3D-4)
+const DC_STD = 0;
+const DC_SG = 1;
+const DC_DMR = 2;
+const DC_MELEE = 3;
+const DC_HEADSHOT = 4;
+const DC_HE = 5;
+const DC_PRONE = 6;
+const DC_FLANK = 7;
+const DC_NAMES = ['std', 'sg', 'dmr', 'melee', 'headshot', 'he', 'prone', 'flank'];
 
 function corpseSeed(agentId, x, y) {
   let h = (Math.imul((agentId | 0) + 1, 0x9e3779b1) ^ Math.imul(Math.round(x * 4) | 0, 0x85ebca6b) ^ Math.imul(Math.round(y * 4) | 0, 0xc2b2ae35)) >>> 0;
@@ -1104,6 +1304,10 @@ function makeRigMaterial(rimHex, rimGain, dead) {
   const u = {
     uRim: { value: new THREE.Color(rimHex).multiplyScalar(rimGain) },
     uFlash: { value: 0 },
+    uFlashCol: { value: new THREE.Color(1, 1, 1) },
+    uWound: { value: 0 },
+    uBlind: { value: 0 },
+    uTime: { value: 0 },
     uDead: { value: dead ? 1 : 0 },
     uGlow: { value: HDR.teamGlow },
   };
@@ -1112,11 +1316,24 @@ function makeRigMaterial(rimHex, rimGain, dead) {
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uRim = u.uRim;
     sh.uniforms.uFlash = u.uFlash;
+    sh.uniforms.uFlashCol = u.uFlashCol;
+    sh.uniforms.uWound = u.uWound;
+    sh.uniforms.uBlind = u.uBlind;
+    sh.uniforms.uTime = u.uTime;
     sh.uniforms.uDead = u.uDead;
     sh.uniforms.uGlow = u.uGlow;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 pbr;\nvarying vec3 vPbr;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPbr = pbr;')
+      .replace('#include <common>', '#include <common>\nattribute vec3 pbr;\nvarying vec3 vPbr;\nvarying vec3 vBodyPos;\nvarying float vIsHead;')
+      .replace('#include <begin_vertex>', [
+        '#include <begin_vertex>',
+        'vPbr = pbr;',
+        'vBodyPos = position;',
+        '#ifdef USE_SKINNING',
+        'vIsHead = step(1.5, skinIndex.x) * step(skinIndex.x, 2.5);',
+        '#else',
+        'vIsHead = 0.0;',
+        '#endif',
+      ].join('\n'))
       // Every vertex follows exactly one bone (see bake): one bone-matrix fetch instead of
       // the stock four-influence blend. This matters most where vertex shading runs on the
       // CPU (software WebGL, as in the headless test gates).
@@ -1124,19 +1341,55 @@ function makeRigMaterial(rimHex, rimGain, dead) {
       .replace('#include <skinnormal_vertex>', '#ifdef USE_SKINNING\nobjectNormal = (opsBone * vec4(objectNormal, 0.0)).xyz;\n#endif')
       .replace('#include <skinning_vertex>', '#ifdef USE_SKINNING\ntransformed = (opsBone * vec4(transformed, 1.0)).xyz;\n#endif');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uRim;\nuniform float uFlash;\nuniform float uDead;\nuniform float uGlow;\nvarying vec3 vPbr;')
+      .replace('#include <common>', [
+        '#include <common>',
+        'uniform vec3 uRim;',
+        'uniform float uFlash;',
+        'uniform vec3 uFlashCol;',
+        'uniform float uWound;',
+        'uniform float uBlind;',
+        'uniform float uTime;',
+        'uniform float uDead;',
+        'uniform float uGlow;',
+        'varying vec3 vPbr;',
+        'varying vec3 vBodyPos;',
+        'varying float vIsHead;',
+      ].join('\n'))
       .replace('#include <color_fragment>', [
         '#include <color_fragment>',
         'float opsLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));',
         'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(opsLum) * 0.95, uDead * 0.6);',
+        'float woundMask = 0.0;',
+        'if (uWound > 0.001 && uDead < 0.5 && vPbr.z < 0.35 && vPbr.x < 0.5) {',
+        '  float wA = 0.5 + 0.5 * sin(vBodyPos.x * 13.5 + vBodyPos.y * 9.0 + 0.7) * cos(vBodyPos.z * 14.0 - vBodyPos.y * 11.5);',
+        '  float wB = 0.5 + 0.5 * sin(vBodyPos.x * 27.0 - vBodyPos.z * 21.0) * cos(vBodyPos.y * 23.0 + vBodyPos.x * 16.0);',
+        '  float wNoise = wA * 0.65 + wB * 0.35;',
+        '  float wThresh = mix(0.76, 0.24, uWound);',
+        '  woundMask = smoothstep(wThresh, wThresh + 0.14, wNoise) * uWound;',
+        '  vec3 wCol = mix(vec3(0.28, 0.014, 0.016), vec3(0.065, 0.004, 0.005), smoothstep(wThresh + 0.10, wThresh + 0.34, wNoise));',
+        '  diffuseColor.rgb = mix(diffuseColor.rgb, wCol, woundMask * 0.90);',
+        '}',
         'vec3 opsBase = diffuseColor.rgb;',
-        'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), uFlash);',
+        'diffuseColor.rgb = mix(diffuseColor.rgb, uFlashCol, uFlash);',
       ].join('\n'))
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(mix(vPbr.y, 0.85, uDead * 0.5), 0.08, 1.0);')
+      .replace('#include <roughnessmap_fragment>', [
+        '#include <roughnessmap_fragment>',
+        'roughnessFactor = clamp(mix(vPbr.y, 0.85, uDead * 0.5), 0.08, 1.0);',
+        'roughnessFactor = mix(roughnessFactor, 0.28, woundMask * 0.65);',
+      ].join('\n'))
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = clamp(vPbr.z, 0.0, 1.0);')
       .replace('#include <emissivemap_fragment>', [
         '#include <emissivemap_fragment>',
-        'totalEmissiveRadiance += opsBase * vPbr.x * uGlow * (1.0 - uDead * 0.9) + vec3(uFlash * 1.4);',
+        'totalEmissiveRadiance += opsBase * vPbr.x * uGlow * (1.0 - uDead * 0.9) + uFlashCol * (uFlash * 1.35);',
+        'float bStrobe = 0.68 + 0.32 * sin(uTime * 14.0);',
+        'float bHead = uBlind * (1.0 - uDead) * vIsHead;',
+        'float bGlow = bHead * bStrobe;',
+        'if (bHead > 0.01) {',
+        '  float frontGoggles = smoothstep(0.05, 0.16, vBodyPos.x);',
+        '  float upperHelmet = smoothstep(0.10, 0.26, vBodyPos.y);',
+        '  totalEmissiveRadiance += vec3(2.8, 2.7, 2.4) * (vPbr.x * 1.9 * bGlow);',
+        '  totalEmissiveRadiance += vec3(2.1, 2.05, 1.9) * (frontGoggles * 0.42 + upperHelmet * 0.24) * bGlow;',
+        '}',
       ].join('\n'))
       .replace('#include <lights_physical_fragment>', 'diffuseColor.rgb *= mix(0.84, 1.04, smoothstep(-0.7, 0.65, normal.y));\n#include <lights_physical_fragment>')
       .replace('#include <lights_fragment_begin>', [
@@ -1148,6 +1401,10 @@ function makeRigMaterial(rimHex, rimGain, dead) {
         'float opsRim = smoothstep(0.64, 0.97, 1.0 - saturate(dot(normal, geometryViewDir)));',
         'opsRim *= 0.22 + 0.78 * smoothstep(-0.15, 0.75, normal.y);',
         'totalEmissiveRadiance += uRim * opsRim * (1.0 - uDead);',
+        'if (bHead > 0.01) {',
+        '  float topRim = smoothstep(0.14, 0.28, vBodyPos.y);',
+        '  totalEmissiveRadiance += vec3(2.35, 2.30, 2.10) * (opsRim * topRim * 1.35 * bGlow);',
+        '}',
       ].join('\n'))
       .replace('#include <lights_fragment_maps>', OPS_ENV_FALLBACK_GLSL);
   };
@@ -1579,6 +1836,14 @@ export function createOperators(o) {
   }
   const weaponGeoms = [0, 1].map((team) => [0, 1, 2, 3, 4].map((w) => trackGeom(buildWeaponGeometry(w, team))));
   const dropWeaponGeoms = [0, 1, 2].map((w) => trackGeom(buildWeaponGeometry(w, -1)));
+  const clatterWeaponGeoms = [
+    dropWeaponGeoms[0],
+    dropWeaponGeoms[1],
+    dropWeaponGeoms[2],
+    trackGeom(buildWeaponGeometry(3, -1)),
+    trackGeom(buildWeaponGeometry(4, -1)),
+  ];
+  const helmetPropGeoms = [0, 1].map((t) => trackGeom(buildPoppedHelmetGeometry(t)));
   const dropWeaponMat = trackMat(makePropMaterial(false));
   const decalGeom = trackGeom(new THREE.PlaneGeometry(2.8, 2.8));
   const hudGeom = trackGeom(new THREE.PlaneGeometry(1, 1));
@@ -1634,7 +1899,9 @@ export function createOperators(o) {
     motion.push({
       init: false, x: 0, y: 0, vx: 0, vz: 0, vxS: 0, vzS: 0, vxL: 0, vzL: 0, speed: 0,
       torsoYaw: 0, legYaw: 0, turnRate: 0, strideSign: 1,
-      crouchK: 0, proneK: 0, moveK: 0, sprintK: 0, leanK: 0,
+      crouchK: 0, proneK: 0, proneDir: 0, moveK: 0, sprintK: 0, leanK: 0,
+      brakeK: 0, brakeFwd: 1, brakeLat: 0, aFwdS: 0, aLatS: 0,
+      tickX: 0, tickY: 0, tickLast: -1, tickAge: 0, tvx: 0, tvz: 0, tvxL: 0, tvzL: 0,
       vaultP: 0, reloadK: 0, shieldK: 0, blindK: 0,
       // gait: cycle phase, duty factor, crawl phase and the two feet (0 = left, 1 = right)
       gph: 0, gduty: 0.6, crawlPh: 0,
@@ -1643,8 +1910,10 @@ export function createOperators(o) {
       fmode: new Uint8Array(2), // 0 planted, 1 gait swing, 2 settling step
       froll: new Float64Array(2), fsw: new Float64Array(2), fswW: new Float64Array(2), pelDrop: 0,
       recoilT: 9, recoilAmp: 0, recoilW: 1, flinchT: 9, fdx: 0, fdz: 0,
+      flKind: 0, flSev: 0, flSpin: 1, blastT: 9, blastDx: 0, blastDz: 0, blastSev: 0,
       dinkT: 9, dinkDir: 1, helmetPrev: false,
-      workK: 0, throwT: 9, smokesPrev: -1, lastActPrev: 0,
+      workK: 0, throwT: 9, throwKind: THROW_SMOKE, smokesPrev: -1, lastActPrev: 0,
+      blindPrev: false, blindOnsetT: 9, blindRecT: 9, blindFx: -1, blindFz: 0, blindSpin: 1, blindPh: 0,
       shieldHpPrev: -1, shieldHitT: 9, shDx: 1, shDz: 0,
       vaultPrev: 0, landT: 9,
       // context evade: kind, phase 0..1, duration (ticks), last evade_ticks seen, travel direction (world yaw)
@@ -1653,11 +1922,15 @@ export function createOperators(o) {
       pistolK: 0, knifeK: 0, drawK: 0, slashK: 0, slashU: 0, slashTargetPrev: -1,
       hpLag: 1, armorLag: 1, lagHold: 0, hpPrev: -1, armorPrev: -1, alivePrev: false,
       team: 0, role: 1, weapon: 1, helmet: false, aim: 0,
-      // world muzzle position of the last displayed pose (read by muzzleOf)
+      // world muzzle, weapon grip and head centre of the last displayed pose
       mzx: 0, mzy: 1, mzz: 0, mzOk: false,
+      gripX: 0, gripY: 1.05, gripZ: 0, gripOk: false,
+      headX: 0, headY: 1.56, headZ: 0, headOk: false,
     });
   }
   let prevFlashMask = 0;
+  let prevPoppedFlashMask = 0;
+  const _flImpact = { kind: 0, severity: 0 };
   function resetMotion(m) {
     m.init = false;
     m.vxS = 0;
@@ -1667,13 +1940,28 @@ export function createOperators(o) {
     m.recoilT = 9;
     m.recoilW = 1;
     m.flinchT = 9;
+    m.flKind = 0;
+    m.flSev = 0;
+    m.flSpin = 1;
+    m.blastT = 9;
+    m.blastDx = 0;
+    m.blastDz = 0;
+    m.blastSev = 0;
     m.dinkT = 9;
     m.dinkDir = 1;
     m.helmetPrev = false;
     m.workK = 0;
     m.throwT = 9;
+    m.throwKind = THROW_SMOKE;
     m.smokesPrev = -1;
     m.lastActPrev = 0;
+    m.blindPrev = false;
+    m.blindOnsetT = 9;
+    m.blindRecT = 9;
+    m.blindFx = -1;
+    m.blindFz = 0;
+    m.blindSpin = 1;
+    m.blindPh = 0;
     m.shieldHpPrev = -1;
     m.shieldHitT = 9;
     m.shDx = 1;
@@ -1699,6 +1987,8 @@ export function createOperators(o) {
     m.hpPrev = -1;
     m.armorPrev = -1;
     m.mzOk = false;
+    m.gripOk = false;
+    m.headOk = false;
     m.froll[0] = 0;
     m.froll[1] = 0;
     m.fsw[0] = 0;
@@ -1706,9 +1996,24 @@ export function createOperators(o) {
     m.fswW[0] = 0;
     m.fswW[1] = 0;
     m.pelDrop = 0;
+    m.proneDir = 0;
+    m.brakeK = 0;
+    m.brakeFwd = 1;
+    m.brakeLat = 0;
+    m.aFwdS = 0;
+    m.aLatS = 0;
+    m.tickX = 0;
+    m.tickY = 0;
+    m.tickLast = -1;
+    m.tickAge = 0;
+    m.tvx = 0;
+    m.tvz = 0;
+    m.tvxL = 0;
+    m.tvzL = 0;
   }
   function resetAllMotion() {
     prevFlashMask = 0;
+    prevPoppedFlashMask = 0;
     for (let i = 0; i < 32; i++) resetMotion(motion[i]);
   }
 
@@ -1926,14 +2231,23 @@ export function createOperators(o) {
     scene.add(group);
     corpses.push({
       active: false, agentId: -1, group, yawGroup, pivot, body, bones, skin,
-      stain, stainU, born: 0, animate: false, laidDown: false, pendingDir: false,
-      fallAng: 0, aim: 0, done: false, variant: 0, seed: 0, spinSign: 1,
+      stain, stainU, born: 0, simAge: 0, animate: false, laidDown: false, pendingDir: false,
+      fallAng: 0, aim: 0, done: false, variant: 0, dc: DC_STD, seed: 0, spinSign: 1,
       dismemberMask: 0, launchDist: 0.12, launchH: 0, backOff: 0,
       blastX: 0, blastZ: 0, blastDist: 99, isBomb: false,
+      killWeapon: -1, victimWeapon: 1, hitDist: 6.0, isBackstab: false, isHeadshot: false,
+      helmetPop: false,
+      handX: 0, handY: 1.05, handZ: 0,
+      headX: 0, headY: 1.56, headZ: 0,
+      velX: 0, velY: 0.85, velZ: 0,
       info: {
         active: false, agentId: -1, x: 0, y: 0, aim: 0, fallAng: 0,
         team: 0, role: 1, helmet: false, variant: 0, dismemberMask: 0,
         blastX: 0, blastZ: 0, blastDist: 99, isBomb: false, seed: 0, launchDist: 0.12,
+        deathClass: 'std', killWeapon: -1, victimWeapon: 1, hitDist: 6.0,
+        isBackstab: false, isHeadshot: false, laidDown: false, helmetPop: false,
+        handX: 0, handY: 1.05, handZ: 0, headX: 0, headY: 1.56, headZ: 0,
+        velX: 0, velY: 0.85, velZ: 0, spinSign: 1,
       },
     });
   }
@@ -1963,15 +2277,19 @@ export function createOperators(o) {
     return mask;
   }
 
-  function safeSlideDist(ox, oz, ang, targetDist) {
+  function safeSlideDist(ox, oz, ang, targetDist, reach = 0.45) {
     const ca = Math.cos(ang);
     const sa = Math.sin(ang);
     const step = 0.22;
     let safe = 0;
     for (let d = step; d <= targetDist + 1e-4; d += step) {
       const dd = Math.min(d, targetDist);
-      // Keep a small margin from solid walls so the fallen torso never clips through concrete
+      // Probe past the feet (and along the full fallen torso/head reach for non-HE corpses)
       if (isSolidTile(ox + ca * (dd + 0.45), oz + sa * (dd + 0.45))) break;
+      if (reach > 0.45) {
+        if (isSolidTile(ox + ca * (dd + 1.15), oz + sa * (dd + 1.15))) break;
+        if (isSolidTile(ox + ca * (dd + reach), oz + sa * (dd + reach))) break;
+      }
       safe = dd;
     }
     return safe;
@@ -2034,6 +2352,9 @@ export function createOperators(o) {
   let lastTick = -1;
   let lastCont = false;
   let clockSec = 0;
+  let corpseBudget = 0;
+  let corpseRate = 1;
+  let corpseTickWall = -1;
 
   function syncCorpseInfo(slot, team, role, helmet) {
     const inf = slot.info;
@@ -2054,12 +2375,73 @@ export function createOperators(o) {
     inf.isBomb = slot.isBomb;
     inf.seed = slot.seed;
     inf.launchDist = slot.launchDist;
+    inf.deathClass = DC_NAMES[slot.dc] || 'std';
+    inf.killWeapon = slot.killWeapon;
+    inf.victimWeapon = slot.victimWeapon;
+    inf.hitDist = slot.hitDist;
+    inf.isBackstab = slot.isBackstab;
+    inf.isHeadshot = slot.isHeadshot;
+    inf.laidDown = slot.laidDown;
+    inf.helmetPop = slot.helmetPop;
+    inf.handX = slot.handX;
+    inf.handY = slot.handY;
+    inf.handZ = slot.handZ;
+    inf.headX = slot.headX;
+    inf.headY = slot.headY;
+    inf.headZ = slot.headZ;
+    inf.velX = slot.velX;
+    inf.velY = slot.velY;
+    inf.velZ = slot.velZ;
+    inf.spinSign = slot.spinSign;
+  }
+
+  function computeCorpseVel(slot, m) {
+    let pvx = m.init ? m.vx : 0;
+    let pvz = m.init ? m.vz : 0;
+    const psp = Math.hypot(pvx, pvz);
+    if (psp > 7.5) {
+      const sc = 7.5 / psp;
+      pvx *= sc;
+      pvz *= sc;
+    }
+    const ca = Math.cos(slot.fallAng);
+    const sa = Math.sin(slot.fallAng);
+    let kickH = 1.35;
+    let kickY = 0.90;
+    if (slot.dc === DC_HE) {
+      const pwr = clamp(1.3 - slot.blastDist / 6.5, 0.4, 1.25);
+      kickH = 3.8 + 3.2 * pwr;
+      kickY = 3.0 + 1.8 * pwr;
+    } else if (slot.dc === DC_SG) {
+      const sgP = clamp(1.35 - slot.hitDist / 10, 0.48, 1.25);
+      kickH = 2.2 + 1.8 * sgP;
+      kickY = 1.35 + 0.55 * sgP;
+    } else if (slot.dc === DC_DMR) {
+      kickH = 1.1;
+      kickY = 1.05;
+    } else if (slot.dc === DC_HEADSHOT) {
+      kickH = 1.15;
+      kickY = 1.15;
+    } else if (slot.dc === DC_MELEE) {
+      kickH = slot.isBackstab ? 1.45 : 0.95;
+      kickY = 0.85;
+    } else if (slot.dc === DC_FLANK) {
+      kickH = 1.65;
+      kickY = 1.05;
+    } else if (slot.dc === DC_PRONE) {
+      kickH = 0.45;
+      kickY = 0.35;
+    }
+    slot.velX = 0.45 * pvx + ca * kickH;
+    slot.velY = kickY;
+    slot.velZ = 0.45 * pvz + sa * kickH;
   }
 
   function setupCorpse(slot, agentId, x, y, aim, team, animate) {
     const m = motion[agentId & 31];
     const t = team === 1 ? 1 : 0;
     const role = clamp(m.role | 0, 0, 2);
+    const vw = (m.weapon === 0 || m.weapon === 1 || m.weapon === 2 || m.weapon === 3 || m.weapon === 4) ? m.weapon : -1;
     slot.active = true;
     slot.agentId = agentId;
     slot.group.visible = true;
@@ -2068,29 +2450,60 @@ export function createOperators(o) {
     slot.fallAng = slot.aim + Math.PI; // default: fall backwards
     slot.animate = animate;
     slot.born = clockSec;
+    slot.simAge = animate ? 0 : 4.0;
     slot.done = !animate;
     slot.seed = corpseSeed(agentId, x, y);
     slot.variant = 0;
+    slot.dc = DC_STD;
     slot.spinSign = (slot.seed & 1) ? 1 : -1;
     slot.dismemberMask = 0;
-    slot.launchDist = 0.14;
+    slot.launchDist = 0.18;
     slot.launchH = 0;
     slot.blastX = x;
     slot.blastZ = y;
     slot.blastDist = 99;
     slot.isBomb = false;
+    slot.killWeapon = -1;
+    slot.victimWeapon = vw;
+    slot.hitDist = 6.0;
+    slot.isBackstab = false;
+    slot.isHeadshot = false;
+    slot.helmetPop = false;
     slot.skin.visible = true;
     // Killed while lying prone (and on screen): no fall. The body stays where it lay, face
-    // down along its aim, and only goes limp. The corpse pivots at its feet, so those go to
+    // down along its aim, and slumps smoothly. The corpse pivots at its feet, so those go to
     // where the prone body's feet were.
     slot.laidDown = Boolean(animate && m.init && m.proneK > 0.5);
     let back = 0;
     if (slot.laidDown) {
       back = (0.8 - PRONE_X) * BODY_SCALE;
       slot.fallAng = slot.aim;
+      slot.dc = DC_PRONE;
+      slot.launchDist = 0;
       slot.group.position.set(x - Math.cos(slot.aim) * back, 0, y - Math.sin(slot.aim) * back);
     }
     slot.backOff = back;
+    const ca = Math.cos(slot.aim);
+    const sa = Math.sin(slot.aim);
+    if (m.init && m.gripOk) {
+      slot.handX = m.gripX;
+      slot.handY = m.gripY;
+      slot.handZ = m.gripZ;
+    } else {
+      slot.handX = x + ca * 0.25;
+      slot.handY = slot.laidDown ? 0.24 : 1.05;
+      slot.handZ = y + sa * 0.25;
+    }
+    if (m.init && m.headOk) {
+      slot.headX = m.headX;
+      slot.headY = m.headY;
+      slot.headZ = m.headZ;
+    } else {
+      slot.headX = x;
+      slot.headY = slot.laidDown ? 0.28 : 1.56;
+      slot.headZ = y;
+    }
+    computeCorpseVel(slot, m);
     slot.skin.geometry = bodyGeom(t, role, m.helmet, role === 0);
     slot.skin.material = matDead[t];
     slot.stainU.uTeam.value.copy(teamCol[t]);
@@ -2102,45 +2515,327 @@ export function createOperators(o) {
     poseCorpse(slot);
   }
 
-  // Limp body in its own upright frame: k = 0 as it is hit, 1 once it has gone slack.
-  // Limbs only splay sideways and along the body, so they never dig into the floor whether
-  // the body ends on its back or on its front.
-  function poseCorpseBones(slot, k, buckle = 0) {
+  // Zero-alloc helper for C-infinity floor clearance deficit evaluation
+  function floorDeficit(curMax, minY, basePivY, uBx, uBy, uBz, bx, by, bz) {
+    const d = minY - (basePivY + uBx * bx + uBy * by + uBz * bz);
+    return d > curMax ? d : curMax;
+  }
+
+  // Expressive death choreography bone solver in body local space (zero allocations).
+  // `k` is limp/settle progress 0..1; `faceUp` tells whether the body settles supine (+X up) or prone (-X up).
+  function poseCorpseBones(slot, k, buckle = 0, whip = 0, flail = 0, clutch = 0, faceUp = true) {
     const P = pose;
+    const dc = slot.dc;
     const seed = slot.seed >>> 0;
     const s0 = ((seed & 0xff) / 127.5) - 1;
     const s1 = (((seed >>> 8) & 0xff) / 127.5) - 1;
     const s2 = (((seed >>> 16) & 0xff) / 127.5) - 1;
     const flip = (seed & 0x1000000) ? -1 : 1;
-    P.px = 0; P.py = lerp(H_STAND, 0.8, k) - 0.24 * buckle; P.pz = 0;
-    P.pYaw = (0.12 * flip + 0.04 * s0) * k; P.pPitch = -0.04 * k + 0.16 * buckle; P.pRoll = 0;
-    P.cYaw = (-0.22 * flip + 0.06 * s1) * k; P.cPitch = -0.1 * k + 0.22 * buckle; P.cRoll = (0.1 * flip + 0.04 * s2) * k;
-    P.hYaw = (0.52 * flip + 0.18 * s2) * k; P.hPitch = (-0.14 + 0.06 * s1) * k + 0.18 * buckle; P.hRoll = (0.28 * flip + 0.12 * s0) * k;
-    solveTorso(P);
-    const F = P.foot;
-    const bendR = flip > 0;
-    for (let s = 0; s < 2; s++) {
-      const o = s * 9;
-      const sgn = s ? 1 : -1;
-      const bent = s ? bendR : !bendR;
-      F[o] = 0;
-      F[o + 1] = ANKLE_H + (bent ? (0.24 + 0.05 * s0) * k : 0);
-      F[o + 2] = sgn * (0.12 + (bent ? 0.1 + 0.04 * s1 : 0.13 + 0.05 * s0) * k);
-      F[o + 3] = 1 - 0.6 * k; F[o + 4] = 0; F[o + 5] = sgn * 0.9 * k;
-      F[o + 6] = bent ? (1 - 0.8 * k) : 0.6;
-      F[o + 7] = 0.1;
-      F[o + 8] = sgn * (bent ? 1.2 : 0.8) * k;
+    const upX = faceUp ? 1 : -1;
+
+    if (dc === DC_PRONE) {
+      // Smooth cheek-flat slump from prone firing pose (k = 0 propped, k = 1 slack)
+      P.px = 0;
+      P.py = lerp(H_STAND, 0.80, k);
+      P.pz = 0;
+      P.pYaw = (0.06 * flip + 0.03 * s0) * k;
+      P.pPitch = lerp(-0.04, -0.02, k);
+      P.pRoll = (0.04 * flip) * k;
+      P.cYaw = (-0.10 * flip + 0.04 * s1) * k;
+      P.cPitch = lerp(-0.22, -0.03, k);
+      P.cRoll = (0.08 * flip + 0.03 * s2) * k;
+      P.hYaw = (0.62 * flip + 0.12 * s2) * k;
+      P.hPitch = lerp(-0.34, 0.04, k);
+      P.hRoll = (0.28 * flip + 0.06 * s0) * k;
+    } else if (dc === DC_MELEE) {
+      // Close-quarters fetal crumple: persistent C-spine curl (pYaw & cYaw same sign, forward curl)
+      const c = Math.max(k, clutch);
+      P.px = 0;
+      P.py = lerp(H_STAND, 0.72, c) - 0.18 * buckle;
+      P.pz = 0;
+      P.pYaw = (0.20 * flip + 0.04 * s0) * c;
+      P.pPitch = 0.24 * c + 0.16 * buckle;
+      P.pRoll = (0.06 * flip) * c;
+      P.cYaw = (0.34 * flip + 0.05 * s1) * c;
+      P.cPitch = 0.42 * c + 0.22 * buckle;
+      P.cRoll = (0.14 * flip + 0.04 * s2) * c;
+      P.hYaw = (0.38 * flip + 0.12 * s2) * c;
+      P.hPitch = 0.34 * c + 0.14 * buckle;
+      P.hRoll = (0.22 * flip + 0.08 * s0) * c;
+    } else if (dc === DC_DMR) {
+      // High-velocity snap-fold: crisp early head/chest whip back, then straight-down fold
+      P.px = 0;
+      P.py = lerp(H_STAND, 0.76, k) - 0.26 * buckle;
+      P.pz = 0;
+      P.pYaw = (0.10 * flip + 0.03 * s0) * k;
+      P.pPitch = -0.02 * k + 0.20 * buckle;
+      P.pRoll = (0.04 * flip) * k;
+      P.cYaw = (-0.16 * flip + 0.05 * s1) * k;
+      P.cPitch = -0.06 * k + 0.26 * buckle - 0.26 * whip;
+      P.cRoll = (0.09 * flip + 0.04 * s2) * k;
+      P.hYaw = (0.48 * flip + 0.14 * s2) * k + 0.22 * flip * whip;
+      P.hPitch = (-0.08 + 0.05 * s1) * k + 0.16 * buckle - 0.62 * whip;
+      P.hRoll = (0.26 * flip + 0.10 * s0) * k + 0.16 * flip * whip;
+    } else if (dc === DC_SG) {
+      // Heavy shotgun punch-back: violent chest snap, arched ribs, wide sprawl
+      P.px = 0;
+      P.py = lerp(H_STAND, 0.82, k) - 0.12 * buckle;
+      P.pz = 0;
+      P.pYaw = (0.16 * flip + 0.05 * s0) * k;
+      P.pPitch = -0.10 * k - 0.12 * whip;
+      P.pRoll = (0.05 * s1) * k;
+      P.cYaw = (-0.26 * flip + 0.07 * s1) * k;
+      P.cPitch = -0.18 * k - 0.30 * whip;
+      P.cRoll = (0.12 * flip + 0.05 * s2) * k;
+      P.hYaw = (0.46 * flip + 0.18 * s2) * k;
+      P.hPitch = (-0.22 + 0.06 * s1) * k - 0.48 * whip;
+      P.hRoll = (0.24 * flip + 0.12 * s0) * k;
+    } else if (dc === DC_HE) {
+      // Explosive blast: airborne flail arch settling into twisted asymmetric wreck
+      P.px = 0;
+      P.py = lerp(H_STAND, 0.79, k) - 0.08 * flail;
+      P.pz = 0;
+      P.pYaw = (0.24 * flip + 0.08 * s0) * k + 0.20 * slot.spinSign * flail;
+      P.pPitch = -0.08 * k - 0.18 * flail;
+      P.pRoll = (0.10 * s1) * k + 0.14 * slot.spinSign * flail;
+      P.cYaw = (-0.34 * flip + 0.10 * s1) * k - 0.25 * slot.spinSign * flail;
+      P.cPitch = -0.14 * k - 0.32 * flail;
+      P.cRoll = (0.16 * flip + 0.08 * s2) * k;
+      P.hYaw = (0.58 * flip + 0.20 * s2) * k;
+      P.hPitch = (-0.18 + 0.08 * s1) * k - 0.38 * flail;
+      P.hRoll = (0.34 * flip + 0.12 * s0) * k;
+    } else {
+      // DC_STD, DC_FLANK, DC_HEADSHOT: weighted asymmetric tactical collapse
+      const spinLead = dc === DC_FLANK ? 0.38 * slot.spinSign * Math.sin(Math.PI * k) : 0;
+      const hsExtra = dc === DC_HEADSHOT ? 1 : 0;
+      P.px = 0;
+      P.py = lerp(H_STAND, 0.79, k) - 0.24 * buckle;
+      P.pz = 0;
+      P.pYaw = (0.14 * flip + 0.04 * s0) * k;
+      P.pPitch = -0.04 * k + 0.16 * buckle;
+      P.pRoll = (0.04 * flip) * k;
+      P.cYaw = (-0.20 * flip + 0.06 * s1) * k + spinLead;
+      P.cPitch = -0.09 * k + 0.22 * buckle - 0.16 * whip;
+      P.cRoll = (0.11 * flip + 0.04 * s2) * k;
+      P.hYaw = ((0.56 + 0.10 * hsExtra) * flip + 0.16 * s2) * k + 0.32 * flip * whip;
+      P.hPitch = (-0.14 + 0.06 * s1) * k + 0.18 * buckle - 0.56 * whip;
+      P.hRoll = ((0.30 + 0.08 * hsExtra) * flip + 0.10 * s0) * k;
     }
+    solveTorso(P);
+
+    const F = P.foot;
     const S = P.shoulder;
+    const C = P.chest;
     const H = P.hand;
-    // arms splay sideways and along the torso safely above floor height
-    const lHi = flip > 0 ? 0.14 : -0.34;
-    const rHi = flip > 0 ? -0.34 : 0.14;
-    H[0] = S[0] + 0.025; H[1] = S[1] + lerp(-0.5, lHi + 0.13 * s1, k); H[2] = S[2] - 0.08 - (0.35 + 0.09 * s2) * k;
-    H[3] = -0.2; H[4] = -0.5 * (1 - k) - 0.1; H[5] = -1;
-    H[6] = S[3] + 0.02; H[7] = S[4] + lerp(-0.5, rHi - 0.13 * s2, k); H[8] = S[5] + 0.08 + (0.35 + 0.09 * s1) * k;
-    H[9] = -0.2; H[10] = -0.4; H[11] = 1;
+    const bendR = flip > 0;
+
+    // ---- legs
+    if (dc === DC_PRONE) {
+      for (let s = 0; s < 2; s++) {
+        const o = s * 9;
+        const sgn = s ? 1 : -1;
+        const bent = s ? bendR : !bendR;
+        F[o] = 0;
+        F[o + 1] = ANKLE_H + (bent ? 0.14 * k : 0.02 * k);
+        F[o + 2] = sgn * (0.15 + (bent ? 0.11 : 0.05) * k);
+        F[o + 3] = 1 - 0.45 * k; F[o + 4] = 0; F[o + 5] = sgn * 0.75 * k;
+        F[o + 6] = -0.25; F[o + 7] = 0.1; F[o + 8] = sgn * (0.9 + 0.3 * k);
+      }
+    } else if (dc === DC_SG) {
+      // Wide splayed & twisted boots
+      for (let s = 0; s < 2; s++) {
+        const o = s * 9;
+        const sgn = s ? 1 : -1;
+        const bent = s ? bendR : !bendR;
+        F[o] = 0.02 * upX * k;
+        F[o + 1] = ANKLE_H + (bent ? (0.18 + 0.04 * s0) * k : 0.02 * k);
+        F[o + 2] = sgn * (0.14 + (bent ? 0.26 + 0.05 * s1 : 0.22 + 0.05 * s0) * k);
+        F[o + 3] = 1 - 0.75 * k; F[o + 4] = 0; F[o + 5] = sgn * (0.95 * k);
+        F[o + 6] = faceUp ? (bent ? 0.5 : 0.4) : -0.15;
+        F[o + 7] = 0.1;
+        F[o + 8] = sgn * (1.1 + 0.25 * k);
+      }
+    } else if (dc === DC_DMR) {
+      // Compact legs folded sharply together sideways
+      for (let s = 0; s < 2; s++) {
+        const o = s * 9;
+        const sgn = s ? 1 : -1;
+        const lead = s ? bendR : !bendR;
+        const foldZ = flip * (lead ? 0.19 : 0.05) * k;
+        F[o] = (faceUp ? 0.04 : -0.02) * k;
+        F[o + 1] = ANKLE_H + (lead ? (0.34 + 0.04 * s0) : (0.24 + 0.03 * s1)) * k;
+        F[o + 2] = sgn * 0.11 * (1 - 0.35 * k) + foldZ;
+        F[o + 3] = 1 - 0.65 * k; F[o + 4] = 0; F[o + 5] = flip * 0.85 * k;
+        F[o + 6] = faceUp ? 0.45 : -0.18;
+        F[o + 7] = 0.15;
+        F[o + 8] = flip * (1.05 * k) + sgn * 0.25 * (1 - k);
+      }
+    } else if (dc === DC_MELEE) {
+      // Drawn-up fetal knees curled asymmetrically toward flip side
+      const c = Math.max(k, clutch);
+      for (let s = 0; s < 2; s++) {
+        const o = s * 9;
+        const sgn = s ? 1 : -1;
+        const lead = s ? bendR : !bendR;
+        F[o] = (faceUp ? 0.06 : -0.02) * c;
+        F[o + 1] = ANKLE_H + (lead ? (0.36 + 0.04 * s0) : (0.22 + 0.04 * s1)) * c;
+        F[o + 2] = sgn * 0.11 * (1 - 0.3 * c) + flip * (lead ? 0.20 : 0.06) * c;
+        F[o + 3] = 1 - 0.6 * c; F[o + 4] = 0; F[o + 5] = flip * 0.8 * c;
+        F[o + 6] = faceUp ? 0.55 : -0.15;
+        F[o + 7] = 0.2;
+        F[o + 8] = flip * (1.15 * c) + sgn * 0.25 * (1 - c);
+      }
+    } else if (dc === DC_HE) {
+      // Airborne flail settling into awkward splayed wreck
+      for (let s = 0; s < 2; s++) {
+        const o = s * 9;
+        const sgn = s ? 1 : -1;
+        const bent = s ? bendR : !bendR;
+        F[o] = (0.04 * upX) * k + (s ? 0.14 : -0.10) * flail;
+        F[o + 1] = ANKLE_H + (bent ? (0.28 + 0.06 * s0) : (0.08 + 0.04 * s1)) * k + 0.16 * flail;
+        F[o + 2] = sgn * (0.13 + (bent ? 0.20 : 0.26) * k + 0.18 * flail);
+        F[o + 3] = 1 - 0.7 * k; F[o + 4] = 0; F[o + 5] = sgn * 0.95 * k;
+        F[o + 6] = faceUp ? 0.5 : -0.2;
+        F[o + 7] = 0.12;
+        F[o + 8] = sgn * (1.15 * k + 0.4 * flail);
+      }
+    } else {
+      // DC_STD / DC_FLANK / DC_HEADSHOT: asymmetric knee tuck + natural boot splay
+      for (let s = 0; s < 2; s++) {
+        const o = s * 9;
+        const sgn = s ? 1 : -1;
+        const bent = s ? bendR : !bendR;
+        F[o] = (faceUp ? 0.03 : -0.02) * k;
+        F[o + 1] = ANKLE_H + (bent ? (0.28 + 0.05 * s0) * k : 0.02 * k);
+        F[o + 2] = sgn * (0.12 + (bent ? 0.13 + 0.04 * s1 : 0.16 + 0.04 * s0) * k);
+        F[o + 3] = 1 - 0.65 * k; F[o + 4] = 0; F[o + 5] = sgn * 0.88 * k;
+        F[o + 6] = faceUp ? (bent ? 0.6 : 0.45) : -0.15;
+        F[o + 7] = 0.1;
+        F[o + 8] = sgn * (bent ? 1.15 : 0.85) * k;
+      }
+    }
+
+    // ---- arms (differentiated silhouettes per death class, landing-side aware)
+    const tuckL = flip > 0;
+    if (dc === DC_PRONE) {
+      // Prone slump: hands relax from forward rifle hold to slack beside shoulders
+      const lEndY = S[1] + (tuckL ? 0.06 : -0.20) + 0.05 * s1;
+      const rEndY = S[4] + (tuckL ? -0.20 : 0.06) - 0.05 * s2;
+      H[0] = lerp(S[0] + 0.05, S[0] - 0.02, k);
+      H[1] = lerp(S[1] + 0.24, lEndY, k);
+      H[2] = lerp(S[2] - 0.06, S[2] - (tuckL ? 0.26 : 0.34), k);
+      H[3] = -0.35; H[4] = -0.15; H[5] = -1;
+      H[6] = lerp(S[3] + 0.05, S[3] - 0.02, k);
+      H[7] = lerp(S[4] + 0.24, rEndY, k);
+      H[8] = lerp(S[5] + 0.06, S[5] + (tuckL ? 0.34 : 0.26), k);
+      H[9] = -0.35; H[10] = -0.15; H[11] = 1;
+    } else if (dc === DC_SG) {
+      // Wide flung-open asymmetric shotgun sprawl (wide lateral spread)
+      const lHi = tuckL ? 0.22 : -0.16;
+      const rHi = tuckL ? -0.16 : 0.22;
+      const armX = faceUp ? 0.025 : -0.03;
+      H[0] = S[0] + armX;
+      H[1] = S[1] + lerp(-0.46, lHi + 0.09 * s1, k) + 0.16 * whip;
+      H[2] = S[2] - 0.08 - (0.46 + 0.05 * Math.abs(s2)) * k - 0.12 * whip;
+      H[3] = -0.2 * upX; H[4] = -0.4 * (1 - k) - 0.1; H[5] = -1;
+      H[6] = S[3] + armX;
+      H[7] = S[4] + lerp(-0.46, rHi - 0.09 * s2, k) + 0.16 * whip;
+      H[8] = S[5] + 0.08 + (0.46 + 0.05 * Math.abs(s1)) * k + 0.12 * whip;
+      H[9] = -0.2 * upX; H[10] = -0.4 * (1 - k) - 0.1; H[11] = 1;
+    } else if (dc === DC_DMR) {
+      // Compact folded asymmetric drop: one hand tucked tightly across waist/chest, one close beside hip
+      const tuckX = faceUp ? 0.15 : -0.02;
+      const hipX = faceUp ? 0.05 : -0.03;
+      if (tuckL) {
+        H[0] = lerp(S[0] + 0.04, C[0] + tuckX, k);
+        H[1] = lerp(S[1] - 0.46, C[1] + 0.05 + 0.03 * s1, k);
+        H[2] = lerp(S[2] - 0.06, C[2] + 0.04, k);
+        H[6] = lerp(S[3] + 0.04, P.px + hipX, k);
+        H[7] = lerp(S[4] - 0.46, P.py + 0.02 + 0.04 * s2, k);
+        H[8] = lerp(S[5] + 0.06, P.pz + 0.24 + 0.04 * Math.abs(s1), k);
+      } else {
+        H[0] = lerp(S[0] + 0.04, P.px + hipX, k);
+        H[1] = lerp(S[1] - 0.46, P.py + 0.02 + 0.04 * s1, k);
+        H[2] = lerp(S[2] - 0.06, P.pz - 0.24 - 0.04 * Math.abs(s2), k);
+        H[6] = lerp(S[3] + 0.04, C[0] + tuckX, k);
+        H[7] = lerp(S[4] - 0.46, C[1] + 0.05 + 0.03 * s2, k);
+        H[8] = lerp(S[5] + 0.06, C[2] - 0.04, k);
+      }
+      H[3] = 0.25 * upX; H[4] = -0.35; H[5] = -1;
+      H[9] = 0.25 * upX; H[10] = -0.35; H[11] = 1;
+    } else if (dc === DC_MELEE) {
+      // Clutching hand drawn tight across chest/abdomen midline; other arm collapsed loosely near hip
+      const c = Math.max(k, clutch);
+      const clX = faceUp ? 0.17 : 0.04;
+      const looseX = faceUp ? 0.05 : -0.04;
+      if (tuckL) {
+        H[0] = lerp(S[0] + 0.05, C[0] + clX, c);
+        H[1] = lerp(S[1] - 0.42, C[1] + 0.12, c);
+        H[2] = lerp(S[2] - 0.06, C[2] + 0.03, c);
+        H[6] = lerp(S[3] + 0.04, P.px + looseX, c);
+        H[7] = lerp(S[4] - 0.44, P.py + 0.04 + 0.04 * s2, c);
+        H[8] = lerp(S[5] + 0.06, P.pz + 0.27 + 0.05 * Math.abs(s1), c);
+      } else {
+        H[0] = lerp(S[0] + 0.04, P.px + looseX, c);
+        H[1] = lerp(S[1] - 0.44, P.py + 0.04 + 0.04 * s1, c);
+        H[2] = lerp(S[2] - 0.06, P.pz - 0.27 - 0.05 * Math.abs(s2), c);
+        H[6] = lerp(S[3] + 0.05, C[0] + clX, c);
+        H[7] = lerp(S[4] - 0.42, C[1] + 0.12, c);
+        H[8] = lerp(S[5] + 0.06, C[2] - 0.03, c);
+      }
+      H[3] = 0.30 * upX; H[4] = -0.30; H[5] = -1;
+      H[9] = 0.30 * upX; H[10] = -0.30; H[11] = 1;
+    } else if (dc === DC_HE) {
+      // Airborne flail -> twisted asymmetric wreck
+      const armX = faceUp ? 0.03 : -0.03;
+      const lHi = tuckL ? 0.30 : -0.28;
+      const rHi = tuckL ? -0.28 : 0.30;
+      H[0] = S[0] + armX + 0.14 * flail;
+      H[1] = S[1] + lerp(-0.46, lHi + 0.10 * s1, k) + 0.28 * flail;
+      H[2] = S[2] - 0.08 - (0.38 + 0.10 * s2) * k - 0.16 * flail;
+      H[3] = -0.25 * upX; H[4] = -0.35; H[5] = -1;
+      H[6] = S[3] + armX - 0.10 * flail;
+      H[7] = S[4] + lerp(-0.46, rHi - 0.10 * s2, k) + 0.24 * flail;
+      H[8] = S[5] + 0.08 + (0.38 + 0.10 * s1) * k + 0.16 * flail;
+      H[9] = -0.25 * upX; H[10] = -0.35; H[11] = 1;
+    } else {
+      // DC_STD / DC_FLANK / DC_HEADSHOT: weighted asymmetric tactical collapse (one arm bent across lower torso, one trailed out)
+      const bentX = faceUp ? 0.14 : -0.02;
+      const trailX = faceUp ? 0.02 : -0.03;
+      if (tuckL) {
+        H[0] = lerp(S[0] + 0.04, C[0] + bentX, k);
+        H[1] = lerp(S[1] - 0.48, P.py + 0.14 + 0.04 * s1, k);
+        H[2] = lerp(S[2] - 0.06, P.pz - 0.10 + 0.04 * s2, k);
+        H[6] = S[3] + trailX;
+        H[7] = S[4] + lerp(-0.48, -0.22 + 0.14 * s2, k);
+        H[8] = S[5] + 0.08 + (0.34 + 0.08 * s1) * k;
+      } else {
+        H[0] = S[0] + trailX;
+        H[1] = S[1] + lerp(-0.48, -0.22 + 0.14 * s1, k);
+        H[2] = S[2] - 0.08 - (0.34 + 0.08 * s2) * k;
+        H[6] = lerp(S[3] + 0.04, C[0] + bentX, k);
+        H[7] = lerp(S[4] - 0.48, P.py + 0.14 + 0.04 * s2, k);
+        H[8] = lerp(S[5] + 0.06, P.pz + 0.10 + 0.04 * s1, k);
+      }
+      H[3] = 0.2 * upX; H[4] = -0.45 * (1 - k) - 0.15; H[5] = -1;
+      H[9] = 0.2 * upX; H[10] = -0.45 * (1 - k) - 0.15; H[11] = 1;
+    }
+
     applyPose(slot.bones, P);
+    // Record IK-reached palms and toe tips in body space for exact floor-clearance lift (zero alloc)
+    for (let s = 0; s < 2; s++) {
+      const fb = slot.bones[s ? B_FARM_R : B_FARM_L];
+      _vx.set(0, -FARM, 0).applyQuaternion(fb.quaternion).add(fb.position);
+      _corpsePalms[s * 3] = _vx.x;
+      _corpsePalms[s * 3 + 1] = _vx.y;
+      _corpsePalms[s * 3 + 2] = _vx.z;
+      const ft = slot.bones[s ? B_FOOT_R : B_FOOT_L];
+      _vx.set(0.18, -ANKLE_H, 0).applyQuaternion(ft.quaternion).add(ft.position);
+      _corpseToes[s * 3] = _vx.x;
+      _corpseToes[s * 3 + 1] = _vx.y;
+      _corpseToes[s * 3 + 2] = _vx.z;
+    }
+
     for (let b = 0; b < N_BONES; b++) slot.bones[b].scale.setScalar(1);
     const dm = slot.dismemberMask;
     if (dm > 0) {
@@ -2180,28 +2875,49 @@ export function createOperators(o) {
   }
 
   function poseCorpse(slot) {
-    const elapsed = slot.animate && !slot.laidDown ? Math.max(0, clockSec - slot.born) : 4.0;
-    let th;
+    const dc = slot.dc;
+    const seed = slot.seed >>> 0;
+    const s1 = (((seed >>> 8) & 0xff) / 127.5) - 1;
+    const flip = (seed & 0x1000000) ? -1 : 1;
+    const elapsed = slot.animate ? Math.max(0, slot.simAge) : 4.0;
+    let th = Math.PI / 2;
+    let pivRx = 0;
     let buckle = 0;
+    let whip = 0;
+    let flail = 0;
+    let clutch = 0;
     let dip = 0;
     let slide = 0;
     let launchY = 0;
-    if (!slot.animate || slot.laidDown) {
+    let boneK = 1;
+
+    if (!slot.animate) {
       th = Math.PI / 2;
-      slide = slot.variant === 3 ? slot.launchDist : (slot.laidDown ? 0 : 0.14);
-    } else if (slot.variant === 3) {
-      // Variant 3: explosive blast launch — hurled away from blast with parabolic arc, bounce, and gritty skid
-      const T = clamp(elapsed / 0.68, 0, 1.4);
+      slide = slot.laidDown ? 0 : slot.launchDist;
+      clutch = dc === DC_MELEE ? 1 : 0;
+      boneK = 1;
+    } else if (dc === DC_PRONE || slot.laidDown) {
+      // Smooth 0.42 s cheek-flat slump from prone firing posture
+      th = Math.PI / 2;
+      slide = 0;
+      boneK = smooth01(elapsed / 0.42);
+    } else if (dc === DC_HE) {
+      // HE blast (0.74 s): parabolic arc + real mid-air 3D barrel-roll + limb flail settling to pivRx = 0
+      const T = clamp(elapsed / 0.74, 0, 1.4);
       if (T < 0.62) {
         const u = T / 0.62;
-        th = (Math.PI / 2) * smooth01(u * 1.15);
+        th = (Math.PI / 2) * smooth01(u * 1.18);
         launchY = slot.launchH * Math.sin(Math.PI * u);
         slide = slot.launchDist * (0.76 * u);
+        pivRx = slot.spinSign * (1.15 + 0.45 * Math.abs(s1)) * Math.sin(Math.PI * u);
+        flail = Math.sin(Math.PI * u);
       } else if (T < 0.86) {
         const u = (T - 0.62) / 0.24;
         th = Math.PI / 2 - 0.14 * Math.sin(Math.PI * u);
-        launchY = slot.launchH * 0.22 * Math.sin(Math.PI * u);
+        launchY = slot.launchH * 0.20 * Math.sin(Math.PI * u);
         slide = slot.launchDist * (0.76 + 0.17 * u);
+        pivRx = -slot.spinSign * 0.16 * Math.sin(Math.PI * u);
+        flail = 0.25 * Math.sin(Math.PI * u);
       } else if (T < 1.0) {
         const u = (T - 0.86) / 0.14;
         th = Math.PI / 2;
@@ -2210,83 +2926,230 @@ export function createOperators(o) {
         th = Math.PI / 2;
         slide = slot.launchDist;
       }
-    } else if (slot.variant === 1) {
-      // Variant 1: headshot fast knee-buckle crumple
+      boneK = smooth01(clamp(th / (Math.PI / 2), 0, 1));
+    } else if (dc === DC_SG) {
+      // Close shotgun blowback (0.72 s): heavy 2-beat punch-back stagger, lifted-heel hop & wall-clamped skid
+      const T = clamp(elapsed / 0.72, 0, 1.4);
+      if (T < 0.42) whip = Math.sin(Math.PI * smooth01(T / 0.42));
+      if (T < 0.24) {
+        const u = T / 0.24;
+        th = 0.34 * smooth01(u);
+        launchY = slot.launchH * Math.sin(Math.PI * u * 0.5);
+        slide = slot.launchDist * (0.26 * smooth01(u));
+      } else if (T < 0.74) {
+        const u = (T - 0.24) / 0.50;
+        th = lerp(0.34, Math.PI / 2, u * u);
+        launchY = slot.launchH * Math.cos(Math.PI * u * 0.5);
+        slide = slot.launchDist * (0.26 + 0.58 * smooth01(u));
+      } else if (T < 1.0) {
+        const u = (T - 0.74) / 0.26;
+        th = Math.PI / 2 - 0.13 * Math.sin(Math.PI * u);
+        slide = slot.launchDist * (0.84 + 0.16 * smooth01(u));
+      } else {
+        th = Math.PI / 2;
+        slide = slot.launchDist;
+      }
+      boneK = smooth01(clamp(th / (Math.PI / 2), 0, 1));
+    } else if (dc === DC_DMR) {
+      // DMR snap-fold (0.48 s): crisp 130 ms head/chest snap-back, deep knee-fold straight down in place
+      const T = clamp(elapsed / 0.48, 0, 1.4);
+      if (elapsed < 0.13) whip = Math.sin(Math.PI * clamp(elapsed / 0.13, 0, 1));
+      if (T < 0.78) {
+        const u = T / 0.78;
+        th = (Math.PI / 2) * u * u * u;
+        buckle = Math.sin(Math.PI * u) * 0.95;
+      } else if (T < 1.0) {
+        const u = (T - 0.78) / 0.22;
+        th = Math.PI / 2 - 0.05 * Math.sin(Math.PI * u);
+      } else {
+        th = Math.PI / 2;
+      }
+      dip = 0.16 * buckle;
+      const k0 = clamp(th / (Math.PI / 2), 0, 1);
+      slide = slot.launchDist * smooth01(k0);
+      boneK = smooth01(k0);
+    } else if (dc === DC_MELEE) {
+      // Close-quarters melee fetal crumple (0.48 s)
+      const T = clamp(elapsed / 0.48, 0, 1.4);
+      if (T < 0.76) {
+        const u = T / 0.76;
+        th = (Math.PI / 2) * (0.18 * smooth01(u * 2) + 0.82 * u * u);
+        buckle = Math.sin(Math.PI * u) * 0.82;
+      } else if (T < 1.0) {
+        const u = (T - 0.76) / 0.24;
+        th = Math.PI / 2 - 0.04 * Math.sin(Math.PI * u);
+      } else {
+        th = Math.PI / 2;
+      }
+      dip = 0.13 * buckle;
+      clutch = smooth01(clamp(T / 0.65, 0, 1));
+      slide = slot.launchDist * smooth01(clamp(T / 0.82, 0, 1));
+      boneK = smooth01(clamp(th / (Math.PI / 2), 0, 1));
+    } else if (dc === DC_HEADSHOT) {
+      // Headshot instant drop (0.44 s)
       const T = clamp(elapsed / 0.44, 0, 1.4);
+      if (elapsed < 0.11) whip = Math.sin(Math.PI * clamp(elapsed / 0.11, 0, 1));
       if (T < 0.76) {
         const u = T / 0.76;
         th = (Math.PI / 2) * u * u * u;
-        buckle = Math.sin(Math.PI * u) * 0.85;
+        buckle = Math.sin(Math.PI * u) * 0.88;
       } else if (T < 1.0) {
-        th = Math.PI / 2 - 0.06 * Math.sin(Math.PI * (T - 0.76) / 0.24);
+        const u = (T - 0.76) / 0.24;
+        th = Math.PI / 2 - 0.06 * Math.sin(Math.PI * u);
       } else {
         th = Math.PI / 2;
       }
       dip = 0.14 * buckle;
-      slide = 0.1 * smooth01(clamp(th / (Math.PI / 2), 0, 1));
-    } else if (slot.variant === 2) {
-      // Variant 2: flank spin-fall
+      const k0 = clamp(th / (Math.PI / 2), 0, 1);
+      slide = slot.launchDist * smooth01(k0);
+      boneK = smooth01(k0);
+    } else if (dc === DC_FLANK) {
+      // Flank spin-fall (0.58 s)
       const T = clamp(elapsed / 0.58, 0, 1.4);
       if (T < 0.74) {
         const u = T / 0.74;
         th = (Math.PI / 2) * u * u;
       } else if (T < 1.0) {
-        th = Math.PI / 2 - 0.1 * Math.sin(Math.PI * (T - 0.74) / 0.26);
+        const u = (T - 0.74) / 0.26;
+        th = Math.PI / 2 - 0.09 * Math.sin(Math.PI * u);
       } else {
         th = Math.PI / 2;
       }
       const k0 = clamp(th / (Math.PI / 2), 0, 1);
       dip = 0.05 * Math.sin(Math.PI * k0);
-      slide = 0.16 * smooth01(k0);
+      slide = slot.launchDist * smooth01(k0);
+      boneK = smooth01(k0);
     } else {
-      // Variant 0: backward 2-beat stagger
-      const T = clamp(elapsed / 0.62, 0, 1.4);
-      if (T < 0.34) {
-        const u = smooth01(T / 0.34);
-        th = 0.24 * u;
-        buckle = 0.25 * Math.sin(Math.PI * u);
+      // DC_STD (0.60 s): weighted asymmetric 2-beat tactical collapse
+      const T = clamp(elapsed / 0.60, 0, 1.4);
+      if (T < 0.30) {
+        const u = smooth01(T / 0.30);
+        th = 0.22 * u;
+        buckle = 0.28 * Math.sin(Math.PI * u);
       } else if (T < 0.76) {
-        const u = (T - 0.34) / 0.42;
-        th = lerp(0.24, Math.PI / 2, u * u);
+        const u = (T - 0.30) / 0.46;
+        th = lerp(0.22, Math.PI / 2, u * u);
       } else if (T < 1.0) {
-        th = Math.PI / 2 - 0.12 * Math.sin(Math.PI * (T - 0.76) / 0.24);
+        const u = (T - 0.76) / 0.24;
+        th = Math.PI / 2 - 0.10 * Math.sin(Math.PI * u);
       } else {
         th = Math.PI / 2;
       }
       const k0 = clamp(th / (Math.PI / 2), 0, 1);
       dip = 0.06 * Math.sin(Math.PI * k0);
-      slide = 0.16 * smooth01(k0);
+      slide = slot.launchDist * smooth01(k0);
+      boneK = smooth01(k0);
     }
+
     if (elapsed > 3.8 || !slot.animate) slot.done = true;
     const k = th / (Math.PI / 2);
     slot.yawGroup.rotation.y = -slot.fallAng;
-    // The body twists as it falls so it lands flat on its back or on its front, never on its side.
+    // Body twists as it falls toward a natural settled side (supine, prone, or 3/4 prone for backstab)
     const rel = wrapPi(slot.aim - slot.fallAng);
-    const flat = Math.abs(rel) > Math.PI / 2 ? Math.PI * Math.sign(rel || 1) : 0;
-    const twistDelta = (slot.variant === 2 || slot.variant === 3)
+    const flat = (dc === DC_MELEE && slot.isBackstab)
+      ? 0
+      : (Math.abs(rel) > Math.PI / 2 ? Math.PI * Math.sign(rel || 1) : 0);
+    const restCant = dc === DC_MELEE ? (slot.isBackstab ? 0.34 * flip : 0.22 * flip) : 0;
+    const twistDelta = (dc === DC_FLANK || dc === DC_HE)
       ? wrapPi(flat - rel) + slot.spinSign * Math.PI
-      : wrapPi(flat - rel);
-    slot.body.rotation.y = -(rel + twistDelta * smooth01(k * 1.25));
-    // knees buckle during the fall, body ends resting cleanly on the floor
-    slot.pivot.rotation.z = -th;
+      : wrapPi(flat + restCant - rel);
+    const bodyYawRest = -(rel + twistDelta);
+    const bodyYaw = (dc === DC_PRONE || slot.laidDown)
+      ? 0
+      : -(rel + twistDelta * smooth01(k * 1.25));
+    const faceUp = Math.cos(bodyYawRest) < 0 && dc !== DC_PRONE && !slot.laidDown;
+
+    slot.body.rotation.y = bodyYaw;
+    slot.pivot.rotation.set(pivRx, 0, -th);
     slot.pivot.position.x = slide;
-    slot.pivot.position.y = 0.21 * k - dip + launchY;
+    const basePivY = 0.21 * k - dip + launchY;
     slot.skin.visible = (slot.dismemberMask & 32) === 0;
-    poseCorpseBones(slot, smooth01(k), buckle);
+    poseCorpseBones(slot, boneK, buckle, whip, flail, clutch, faceUp);
+
+    // Exact C-infinity soft floor-clearance lift: guarantees every non-dismembered bone/limb stays >= 0.045
+    const dm = slot.dismemberMask;
+    if ((dm & 32) === 0) {
+      const cY = Math.cos(bodyYaw);
+      const sY = Math.sin(bodyYaw);
+      const cT = Math.cos(th);
+      const sT = Math.sin(th);
+      const cX = Math.cos(pivRx);
+      const sX = Math.sin(pivRx);
+      const uBx = BODY_SCALE * (-cY * sT * cX + sY * sX);
+      const uBy = BODY_SCALE * (cT * cX);
+      const uBz = BODY_SCALE * (-sY * sT * cX - cY * sX);
+      const P = pose;
+      const b = slot.bones;
+      let maxDef = -1e9;
+      let bp = b[B_PELVIS].position;
+      maxDef = floorDeficit(maxDef, 0.145, basePivY, uBx, uBy, uBz, bp.x, bp.y, bp.z);
+      bp = b[B_CHEST].position;
+      maxDef = floorDeficit(maxDef, 0.155, basePivY, uBx, uBy, uBz, bp.x, bp.y, bp.z);
+      if ((dm & 1) === 0) {
+        bp = b[B_HEAD].position;
+        maxDef = floorDeficit(maxDef, 0.110, basePivY, uBx, uBy, uBz, bp.x, bp.y, bp.z);
+        maxDef = floorDeficit(
+          maxDef, 0.165, basePivY, uBx, uBy, uBz,
+          P.neck[0] + _frHead[3] * HEAD_C, P.neck[1] + _frHead[4] * HEAD_C, P.neck[2] + _frHead[5] * HEAD_C,
+        );
+        maxDef = floorDeficit(
+          maxDef, 0.095, basePivY, uBx, uBy, uBz,
+          P.neck[0] + _frHead[3] * HEAD_TOP, P.neck[1] + _frHead[4] * HEAD_TOP, P.neck[2] + _frHead[5] * HEAD_TOP,
+        );
+      }
+      if ((dm & 2) === 0) {
+        bp = b[B_UARM_L].position;
+        maxDef = floorDeficit(maxDef, 0.100, basePivY, uBx, uBy, uBz, bp.x, bp.y, bp.z);
+        bp = b[B_FARM_L].position;
+        maxDef = floorDeficit(maxDef, 0.075, basePivY, uBx, uBy, uBz, bp.x, bp.y, bp.z);
+        maxDef = floorDeficit(maxDef, 0.065, basePivY, uBx, uBy, uBz, _corpsePalms[0], _corpsePalms[1], _corpsePalms[2]);
+      }
+      if ((dm & 4) === 0) {
+        bp = b[B_UARM_R].position;
+        maxDef = floorDeficit(maxDef, 0.100, basePivY, uBx, uBy, uBz, bp.x, bp.y, bp.z);
+        bp = b[B_FARM_R].position;
+        maxDef = floorDeficit(maxDef, 0.075, basePivY, uBx, uBy, uBz, bp.x, bp.y, bp.z);
+        maxDef = floorDeficit(maxDef, 0.065, basePivY, uBx, uBy, uBz, _corpsePalms[3], _corpsePalms[4], _corpsePalms[5]);
+      }
+      if ((dm & 8) === 0) {
+        bp = b[B_THIGH_L].position;
+        maxDef = floorDeficit(maxDef, 0.105, basePivY, uBx, uBy, uBz, bp.x, bp.y, bp.z);
+        bp = b[B_SHIN_L].position;
+        maxDef = floorDeficit(maxDef, 0.085, basePivY, uBx, uBy, uBz, bp.x, bp.y, bp.z);
+        bp = b[B_FOOT_L].position;
+        maxDef = floorDeficit(maxDef, 0.075, basePivY, uBx, uBy, uBz, bp.x, bp.y, bp.z);
+        maxDef = floorDeficit(maxDef, 0.045, basePivY, uBx, uBy, uBz, _corpseToes[0], _corpseToes[1], _corpseToes[2]);
+      }
+      if ((dm & 16) === 0) {
+        bp = b[B_THIGH_R].position;
+        maxDef = floorDeficit(maxDef, 0.105, basePivY, uBx, uBy, uBz, bp.x, bp.y, bp.z);
+        bp = b[B_SHIN_R].position;
+        maxDef = floorDeficit(maxDef, 0.085, basePivY, uBx, uBy, uBz, bp.x, bp.y, bp.z);
+        bp = b[B_FOOT_R].position;
+        maxDef = floorDeficit(maxDef, 0.075, basePivY, uBx, uBy, uBz, bp.x, bp.y, bp.z);
+        maxDef = floorDeficit(maxDef, 0.045, basePivY, uBx, uBy, uBz, _corpseToes[3], _corpseToes[4], _corpseToes[5]);
+      }
+      const floorLift = 0.5 * (maxDef + Math.sqrt(maxDef * maxDef + 0.000064));
+      slot.pivot.position.y = basePivY + floorLift;
+    } else {
+      slot.pivot.position.y = basePivY;
+    }
 
     // Position the organic blood pool under the resting torso with its trail extending back behind the corpse
     const ca = Math.cos(slot.fallAng);
     const sa = Math.sin(slot.fallAng);
-    const torsoOff = slot.laidDown ? slot.backOff : ((slot.dismemberMask & 32) ? 0.18 : (slide + 0.78));
+    const torsoOff = slot.laidDown ? slot.backOff : ((dm & 32) ? 0.18 : (slide + 0.78));
     slot.stain.position.set(ca * torsoOff, 0.048, sa * torsoOff);
     slot.stainU.uDir.value.set(ca, sa);
     slot.stainU.uStyle.value = slot.variant;
     slot.stainU.uTrail.value = slot.variant === 3
       ? clamp(0.85 + slide * 0.75, 0.85, 1.95)
-      : (slot.laidDown ? 0.55 : clamp(0.82 + slide * 0.9, 0.82, 1.35));
+      : (dc === DC_SG
+        ? clamp(1.05 + slide * 0.95, 1.05, 2.0)
+        : (slot.laidDown ? 0.55 : clamp(0.82 + slide * 0.9, 0.82, 1.35)));
     const seepStart = slot.variant === 3 ? 0.12 : 0.22;
     const seepSpan = slot.variant === 3 ? 2.4 : 3.2;
-    slot.stainU.uA.value = slot.animate ? clamp((clockSec - slot.born - seepStart) / seepSpan, 0, 1) : 1;
+    slot.stainU.uA.value = slot.animate ? clamp((elapsed - seepStart) / seepSpan, 0, 1) : 1;
   }
 
   function findCorpse(agentId) {
@@ -2319,29 +3182,102 @@ export function createOperators(o) {
     }
   }
 
-  // Hit direction: the tracer of this tick that ends closest to (x, y). Populates `_hit` and returns angle or NaN.
+  // Hit direction: prefer lethal flesh/head/melee tracers closest to (x, y). Populates `_hit` and returns angle or NaN.
   function hitDirAt(frame, x, y) {
     _hit.ang = NaN;
     _hit.kind = 0;
+    _hit.weapon = -1;
+    _hit.dist = 6.0;
     const trs = frame && frame.tracers;
     if (!trs || !trs.length) return NaN;
-    let best = 1.6 * 1.6;
+    const maxD2 = 1.6 * 1.6;
+    let bestScore = maxD2;
     for (let i = 0; i < trs.length; i++) {
       const tr = trs[i];
+      if (!tr) continue;
       const dx = tr.x1 - x;
       const dy = tr.y1 - y;
       const d2 = dx * dx + dy * dy;
-      if (d2 < best) {
-        best = d2;
+      if (d2 >= maxD2) continue;
+      const hk = tr.hit_kind | 0;
+      const isLethal = hk === 3 || hk === 4 || hk === 6 || hk === 9 || hk === 10;
+      const score = d2 * (isLethal ? 0.25 : 1.0);
+      if (score < bestScore) {
+        bestScore = score;
         _hit.ang = Math.atan2(tr.y1 - tr.y0, tr.x1 - tr.x0);
-        _hit.kind = tr.hit_kind | 0;
+        _hit.kind = hk;
+        const tw = tr.weapon;
+        _hit.weapon = (tw === 0 || tw === 1 || tw === 2 || tw === 3 || tw === 4) ? tw : -1;
+        const d = Math.hypot(tr.x1 - tr.x0, tr.y1 - tr.y0);
+        _hit.dist = Number.isFinite(d) && d > 1e-3 ? d : 6.0;
       }
     }
     return _hit.ang;
   }
 
+  function findKillEvent(frame, agentId) {
+    _killEv.found = false;
+    _killEv.weapon = -1;
+    _killEv.isHe = false;
+    _killEv.isHeadshot = false;
+    _killEv.isFlank = false;
+    _killEv.isMelee = false;
+    _killEv.isBackstab = false;
+    _killEv.helmetBreak = false;
+    _killEv.killerId = -1;
+    const evs = frame && frame.events;
+    if (!Array.isArray(evs)) return _killEv;
+    for (let i = 0; i < evs.length; i++) {
+      const e = evs[i];
+      if (!e) continue;
+      if (e.kind === 'helmet_break' && (e.victim === agentId || e.id === agentId)) {
+        _killEv.helmetBreak = true;
+        continue;
+      }
+      if ((e.kind === 'kill' || e.kind === 'team_kill') && (e.victim === agentId || e.id === agentId)) {
+        _killEv.found = true;
+        if (Number.isInteger(e.killer) && e.killer >= 0) _killEv.killerId = e.killer;
+        const w = e.weapon;
+        if (w === 0 || w === 'SG') _killEv.weapon = 0;
+        else if (w === 1 || w === 'AR') _killEv.weapon = 1;
+        else if (w === 2 || w === 'DMR') _killEv.weapon = 2;
+        else if (w === 3 || w === 'PIS' || w === 'PISTOL') _killEv.weapon = 3;
+        else if (w === 4 || w === 'KNIFE' || w === 'MELEE') {
+          _killEv.weapon = 4;
+          _killEv.isMelee = true;
+        } else if (w === 'BACKSTAB') {
+          _killEv.weapon = 4;
+          _killEv.isMelee = true;
+          _killEv.isBackstab = true;
+        } else if (w === 'HE') {
+          _killEv.isHe = true;
+        }
+        const flags = e.flags;
+        if (Array.isArray(flags)) {
+          for (let k = 0; k < flags.length; k++) {
+            const fl = flags[k];
+            if (fl === 'he') _killEv.isHe = true;
+            else if (fl === 'headshot') _killEv.isHeadshot = true;
+            else if (fl === 'flank') _killEv.isFlank = true;
+            else if (fl === 'melee') _killEv.isMelee = true;
+            else if (fl === 'backstab') {
+              _killEv.isMelee = true;
+              _killEv.isBackstab = true;
+            } else if (fl === 'pistol' && _killEv.weapon < 0) {
+              _killEv.weapon = 3;
+            }
+          }
+        }
+      }
+    }
+    return _killEv;
+  }
+
   function resolveFallDir(slot, frame, x, y) {
     slot.pendingDir = false;
+    const m = motion[slot.agentId & 31];
+    const t = slot.info.team === 1 ? 1 : 0;
+    const role = clamp(slot.info.role | 0, 0, 2);
     // Only a death seen live (alive on the previous tick) can be a blast kill: a corpse re-recorded
     // after a replay scrub or rewind must not be torn apart by a grenade in the frame it lands on.
     const blast = slot.animate ? detectExplosionKill(frame, slot.agentId, x, y) : null;
@@ -2355,7 +3291,12 @@ export function createOperators(o) {
       slot.backOff = 0;
       slot.group.position.set(x, 0, y);
       slot.fallAng = blastAng;
+      slot.dc = DC_HE;
       slot.variant = 3;
+      slot.killWeapon = 5;
+      slot.hitDist = blast.dist;
+      slot.isHeadshot = false;
+      slot.isBackstab = false;
       slot.blastX = blast.bx;
       slot.blastZ = blast.bz;
       slot.blastDist = blast.dist;
@@ -2368,35 +3309,134 @@ export function createOperators(o) {
         ? 0
         : safeSlideDist(x, y, blastAng, 0.85 + power * 1.35);
       slot.launchH = (slot.dismemberMask & 32) ? 0 : (0.55 + power * 0.85);
-      syncCorpseInfo(slot, slot.info.team, slot.info.role, slot.info.helmet);
+      slot.helmetPop = Boolean(slot.animate && m.helmet && (slot.dismemberMask & 1) === 0);
+      if (slot.helmetPop) slot.skin.geometry = bodyGeom(t, role, false, role === 0);
+      computeCorpseVel(slot, m);
+      syncCorpseInfo(slot, t, role, slot.info.helmet);
       poseCorpse(slot);
       return;
     }
-    const a = hitDirAt(frame, x, y);
+
+    findKillEvent(frame, slot.agentId);
+    let a = hitDirAt(frame, x, y);
+    let hitDist = _hit.dist;
+    let agVictim = null;
+    if (frame && Array.isArray(frame.agents)) {
+      const ags = frame.agents;
+      for (let i = 0; i < ags.length; i++) {
+        const ag = ags[i];
+        if (!ag) continue;
+        const id = ag.id ?? i;
+        if (id === slot.agentId) agVictim = ag;
+        if (Number.isNaN(a) && _killEv.killerId >= 0 && id === _killEv.killerId) {
+          const kdx = x - ag.x;
+          const kdz = y - ag.y;
+          const kd = Math.hypot(kdx, kdz);
+          if (kd > 1e-3) {
+            a = Math.atan2(kdz, kdx);
+            hitDist = kd;
+          }
+        }
+      }
+    }
     if (!Number.isNaN(a) && !slot.laidDown) slot.fallAng = a;
+    slot.hitDist = Number.isFinite(hitDist) ? hitDist : 6.0;
+
+    const lostHelmetOnKill = Boolean(
+      slot.animate && m.helmet && ((agVictim && !agVictim.has_helmet) || _killEv.helmetBreak),
+    );
+    const resolvedWeapon = _killEv.weapon >= 0 ? _killEv.weapon : _hit.weapon;
+    const isHeadshot = Boolean(_hit.kind === 6 || _killEv.isHeadshot || lostHelmetOnKill);
+    const isMelee = Boolean(
+      _killEv.isMelee || resolvedWeapon === 4 || (!_killEv.found && (_hit.kind === 9 || _hit.kind === 10)),
+    );
+    const isBackstab = Boolean(_killEv.isBackstab || (!_killEv.found && _hit.kind === 10) || (isMelee && _hit.kind === 10));
     const rel = wrapPi(slot.fallAng - slot.aim);
     const absRel = Math.abs(rel);
-    if (_hit.kind === 6) {
-      slot.variant = 1;
-    } else if (_hit.kind === 4 || _hit.kind === 9 || _hit.kind === 10 || (absRel > 0.85 && absRel < 2.3)) {
+    if (absRel > 0.1) slot.spinSign = rel >= 0 ? 1 : -1;
+
+    slot.isHeadshot = isHeadshot;
+    slot.isBackstab = isBackstab;
+    slot.killWeapon = _killEv.isHe
+      ? 5
+      : (resolvedWeapon >= 0 ? resolvedWeapon : (isMelee ? 4 : -1));
+    slot.launchH = 0;
+
+    // Full fallen body reach (~1.90 m from feet pivot to top of helmet + wall margin) for non-HE slides
+    const BODY_WALL_REACH = 1.90;
+    if (slot.laidDown) {
+      slot.dc = DC_PRONE;
+      slot.variant = isHeadshot ? 1 : 0;
+      slot.launchDist = 0;
+    } else if (isMelee) {
+      slot.dc = DC_MELEE;
       slot.variant = 2;
-      if (absRel > 0.1) slot.spinSign = rel >= 0 ? 1 : -1;
-    } else {
+      slot.launchDist = safeSlideDist(x, y, slot.fallAng, isBackstab ? 0.22 : 0.14, BODY_WALL_REACH);
+    } else if (resolvedWeapon === 0) {
+      slot.dc = DC_SG;
       slot.variant = 0;
+      const sgPower = clamp(1.35 - slot.hitDist / 10, 0.48, 1.25);
+      slot.launchDist = safeSlideDist(x, y, slot.fallAng, 0.42 + 0.58 * sgPower, BODY_WALL_REACH);
+      slot.launchH = 0.08 + 0.10 * sgPower;
+    } else if (resolvedWeapon === 2) {
+      slot.dc = DC_DMR;
+      slot.variant = 1;
+      slot.launchDist = safeSlideDist(x, y, slot.fallAng, 0.09 + 0.03 * ((slot.seed & 15) / 15), BODY_WALL_REACH);
+    } else if (isHeadshot) {
+      slot.dc = DC_HEADSHOT;
+      slot.variant = 1;
+      slot.launchDist = safeSlideDist(x, y, slot.fallAng, 0.10, BODY_WALL_REACH);
+    } else if (_hit.kind === 4 || _killEv.isFlank || (absRel > 0.85 && absRel < 2.3)) {
+      slot.dc = DC_FLANK;
+      slot.variant = 2;
+      slot.launchDist = safeSlideDist(x, y, slot.fallAng, 0.24, BODY_WALL_REACH);
+    } else {
+      slot.dc = DC_STD;
+      slot.variant = 0;
+      slot.launchDist = safeSlideDist(x, y, slot.fallAng, 0.18, BODY_WALL_REACH);
     }
-    syncCorpseInfo(slot, slot.info.team, slot.info.role, slot.info.helmet);
+
+    slot.helmetPop = Boolean(
+      slot.animate && m.helmet && (slot.dismemberMask & 1) === 0 && (
+        slot.dc === DC_HEADSHOT || isHeadshot
+        || (slot.dc === DC_DMR && (isHeadshot || (slot.seed & 1) === 0))
+        || (slot.dc === DC_SG && slot.hitDist < 4.5 && (slot.seed & 3) !== 0)
+        || slot.dc === DC_HE
+      ),
+    );
+    if (slot.helmetPop) {
+      slot.skin.geometry = bodyGeom(t, role, false, role === 0);
+    }
+    computeCorpseVel(slot, m);
+    syncCorpseInfo(slot, t, role, slot.info.helmet);
     poseCorpse(slot);
   }
 
   function clearDowned() {
     for (let i = 0; i < MAX_DOWNED; i++) {
-      corpses[i].active = false;
-      corpses[i].agentId = -1;
-      corpses[i].group.visible = false;
-      corpses[i].dismemberMask = 0;
-      corpses[i].skin.visible = true;
-      corpses[i].info.active = false;
+      const slot = corpses[i];
+      slot.active = false;
+      slot.agentId = -1;
+      slot.group.visible = false;
+      slot.dismemberMask = 0;
+      slot.dc = DC_STD;
+      slot.variant = 0;
+      slot.simAge = 0;
+      slot.helmetPop = false;
+      slot.laidDown = false;
+      slot.isBackstab = false;
+      slot.isHeadshot = false;
+      slot.killWeapon = -1;
+      slot.pivot.rotation.set(0, 0, 0);
+      slot.skin.visible = true;
+      slot.info.active = false;
+      slot.info.helmetPop = false;
+      slot.info.dismemberMask = 0;
+      slot.info.deathClass = 'std';
     }
+    corpseBudget = 0;
+    corpseRate = 1;
+    corpseTickWall = -1;
     resetAllMotion();
   }
 
@@ -2410,8 +3450,20 @@ export function createOperators(o) {
         slot.agentId = -1;
         slot.group.visible = false;
         slot.dismemberMask = 0;
+        slot.dc = DC_STD;
+        slot.variant = 0;
+        slot.simAge = 0;
+        slot.helmetPop = false;
+        slot.laidDown = false;
+        slot.isBackstab = false;
+        slot.isHeadshot = false;
+        slot.killWeapon = -1;
+        slot.pivot.rotation.set(0, 0, 0);
         slot.skin.visible = true;
         slot.info.active = false;
+        slot.info.helmetPop = false;
+        slot.info.dismemberMask = 0;
+        slot.info.deathClass = 'std';
       }
     }
   }
@@ -2419,6 +3471,8 @@ export function createOperators(o) {
   // Shots: prefer frame.events 'shot' (carry the shooter id), else match tracers to the nearest
   // same-team operator within ~1 tile of the tracer origin.
   const shotThisTick = new Uint8Array(32);
+  const blindFlashThisTick = new Uint8Array(32);
+  const blindFlashBestD2 = new Float64Array(32);
   function triggerRecoil(m, weapon) {
     const w = clamp(weapon | 0, 0, 4);
     if (w === 4) return;
@@ -2473,15 +3527,32 @@ export function createOperators(o) {
       const aliveNow = Boolean(ag.alive) && !ag.downed;
       let hitAng = NaN;
       let tookDmg = false;
-      if (m.hpPrev >= 0) {
-        const drop = (m.hpPrev + m.armorPrev) - ((ag.hp || 0) + (ag.armor || 0));
-        if (drop > 0.5) {
-          tookDmg = true;
-          m.flinchT = 0;
-          hitAng = hitDirAt(frame, ag.x, ag.y);
+      const hpDrop = m.hpPrev >= 0 ? Math.max(0, m.hpPrev - (ag.hp || 0)) : 0;
+      const arDrop = m.armorPrev >= 0 ? Math.max(0, m.armorPrev - (ag.armor || 0)) : 0;
+      const curShHp = ag.shield_hp ?? 0;
+      const shieldShatter = m.shieldHpPrev > 0.5 && curShHp <= 0.5;
+      if ((m.hpPrev >= 0 && (hpDrop > 0.5 || arDrop > 0.5)) || shieldShatter) {
+        tookDmg = hpDrop > 0.5 || arDrop > 0.5;
+        hitAng = hitDirAt(frame, ag.x, ag.y);
+        const hitKind = Number.isNaN(hitAng) ? 0 : _hit.kind;
+        classifyRigImpact(
+          hpDrop,
+          arDrop,
+          ag.armor || 0,
+          Math.max(0, m.armorPrev),
+          m.shieldHpPrev,
+          curShHp,
+          hitKind,
+          _flImpact,
+        );
+        if (_flImpact.kind !== FLINCH_NONE) {
           const ang = Number.isNaN(hitAng) ? (ag.aim || 0) + Math.PI : hitAng;
+          m.flinchT = 0;
+          m.flKind = _flImpact.kind;
+          m.flSev = _flImpact.severity;
           m.fdx = Math.cos(ang);
           m.fdz = Math.sin(ang);
+          m.flSpin = wrapPi(ang - (ag.aim || 0)) >= 0 ? 1 : -1;
         }
       }
       // Helmet-dink ballistic head-whip: surviving target takes headshot (_hit.kind === 6) or loses helmet
@@ -2500,27 +3571,115 @@ export function createOperators(o) {
       const curSm = ag.smoke_ammo ?? ag.smokes ?? -1;
       if (m.smokesPrev >= 0 && curSm >= 0 && curSm < m.smokesPrev) {
         m.throwT = 0;
+        m.throwKind = THROW_SMOKE;
       }
       if (ag.last_act === 3 && m.lastActPrev !== 3 && m.throwT > 0.35) {
         m.throwT = 0;
+        m.throwKind = THROW_SMOKE;
       }
       // Shield impact flinch: shield_hp drop
-      const curShHp = ag.shield_hp ?? 0;
       if (m.shieldHpPrev > 0 && (m.shieldHpPrev - curShHp) > 0.5) {
         m.shieldHitT = 0;
-        const a = hitDirAt(frame, ag.x, ag.y);
+        const a = Number.isNaN(hitAng) ? hitDirAt(frame, ag.x, ag.y) : hitAng;
         const ang = Number.isNaN(a) ? (ag.aim || 0) + Math.PI : a;
         m.shDx = Math.cos(ang);
         m.shDz = Math.sin(ang);
       }
     }
-    // Utility throw: newly spawned unpopped flash / smoke canisters
+    // Blast shockwave brace: nearby HE detonations (<= 7.0 m)
+    if (Array.isArray(evs)) {
+      for (let eIdx = 0; eIdx < evs.length; eIdx++) {
+        const e = evs[eIdx];
+        if (!e || e.kind !== 'he_detonate') continue;
+        const ex = Number(e.x);
+        const ez = Number(e.y);
+        if (!Number.isFinite(ex) || !Number.isFinite(ez)) continue;
+        for (let i = 0; i < nAgents; i++) {
+          const ag = agents[i];
+          if (!ag || !ag.alive || ag.downed) continue;
+          const aid = ag.id ?? i;
+          if (aid < 0 || aid >= 32) continue;
+          const dx = ag.x - ex;
+          const dz = ag.y - ez;
+          const d = Math.hypot(dx, dz);
+          if (d <= 7.0) {
+            const m = motion[aid];
+            const sev = clamp(1 - d / 7.0, 0.3, 1.0);
+            if (m.blastT > 0.05 || sev > m.blastSev) {
+              m.blastT = 0;
+              m.blastSev = sev;
+              if (d > 1e-4) {
+                m.blastDx = dx / d;
+                m.blastDz = dz / d;
+              } else {
+                m.blastDx = -Math.cos(ag.aim || 0);
+                m.blastDz = -Math.sin(ag.aim || 0);
+              }
+            }
+          }
+        }
+      }
+    }
+    // Utility throw: newly spawned unpopped flash / smoke canisters, plus blast brace & flash away-vector on newly popped flashes
     const flashes = frame.flashes || [];
     let curMask = 0;
+    let curPoppedMask = 0;
+    blindFlashThisTick.fill(0);
+    blindFlashBestD2.fill(196.0);
     for (let idx = 0; idx < flashes.length; idx++) {
       const fl = flashes[idx];
-      if (!fl || fl.popped) continue;
+      if (!fl) continue;
       const bit = 1 << ((fl.id ?? idx) & 31);
+      if (fl.popped) {
+        curPoppedMask |= bit;
+        if ((prevPoppedFlashMask & bit) === 0) {
+          const fx = Number(fl.x);
+          const fz = Number(fl.y);
+          const isFlashBang = fl.kind !== 'smoke' && fl.kind !== 'he';
+          if (Number.isFinite(fx) && Number.isFinite(fz)) {
+            for (let i = 0; i < nAgents; i++) {
+              const ag = agents[i];
+              if (!ag || !ag.alive || ag.downed) continue;
+              const aid = ag.id ?? i;
+              if (aid < 0 || aid >= 32) continue;
+              const dx = ag.x - fx;
+              const dz = ag.y - fz;
+              const d = Math.hypot(dx, dz);
+              const m = motion[aid];
+              if (d <= 5.5) {
+                const sev = clamp(1 - d / 5.5, 0.3, 1.0);
+                if (m.blastT > 0.05 || sev > m.blastSev) {
+                  m.blastT = 0;
+                  m.blastSev = sev;
+                  if (d > 1e-4) {
+                    m.blastDx = dx / d;
+                    m.blastDz = dz / d;
+                  } else {
+                    m.blastDx = -Math.cos(ag.aim || 0);
+                    m.blastDz = -Math.sin(ag.aim || 0);
+                  }
+                }
+              }
+              if (isFlashBang && d <= 14.0) {
+                const d2 = d * d;
+                if (!blindFlashThisTick[aid] || d2 < blindFlashBestD2[aid]) {
+                  blindFlashThisTick[aid] = 1;
+                  blindFlashBestD2[aid] = d2;
+                  if (d > 1e-4) {
+                    m.blindFx = dx / d;
+                    m.blindFz = dz / d;
+                  } else {
+                    m.blindFx = -Math.cos(ag.aim || 0);
+                    m.blindFz = -Math.sin(ag.aim || 0);
+                  }
+                  m.blindSpin = wrapPi(Math.atan2(fz - ag.y, fx - ag.x) - (ag.aim || 0)) >= 0 ? 1 : -1;
+                }
+              }
+            }
+          }
+        }
+        continue;
+      }
       curMask |= bit;
       if ((prevFlashMask & bit) === 0) {
         let bestScore = 1.96;
@@ -2539,10 +3698,34 @@ export function createOperators(o) {
             bestId = ag.id ?? i;
           }
         }
-        if (bestId >= 0 && bestId < 32) motion[bestId].throwT = 0;
+        if (bestId >= 0 && bestId < 32) {
+          motion[bestId].throwT = 0;
+          motion[bestId].throwKind = classifyThrowKind(fl.kind);
+        }
       }
     }
     prevFlashMask = curMask;
+    prevPoppedFlashMask = curPoppedMask;
+    // Detect flash-blind onset & recovery transitions on alive operators
+    for (let i = 0; i < nAgents; i++) {
+      const ag = agents[i];
+      if (!ag || !ag.alive || ag.downed) continue;
+      const aid = ag.id ?? i;
+      if (aid < 0 || aid >= 32) continue;
+      const m = motion[aid];
+      const blindNow = (ag.blind_ticks || 0) > 0;
+      if (!m.blindPrev && blindNow) {
+        m.blindOnsetT = 0;
+        if (!blindFlashThisTick[aid]) {
+          const aim = ag.aim || 0;
+          m.blindFx = -Math.cos(aim);
+          m.blindFz = -Math.sin(aim);
+          m.blindSpin = (aid & 1) ? 1 : -1;
+        }
+      } else if (m.blindPrev && !blindNow) {
+        m.blindRecT = 0;
+      }
+    }
     // Shield impact flinch (hit_kind === 7) and helmet-dink headshot tracer (hit_kind === 6)
     const trsAll = frame.tracers || [];
     for (let t = 0; t < trsAll.length; t++) {
@@ -2588,8 +3771,33 @@ export function createOperators(o) {
     if (newTick) {
       if (!cont) {
         prevFlashMask = 0;
+        corpseBudget = 0;
+        corpseRate = 1;
+        corpseTickWall = nowSec;
         resetAllMotion();
+        const flsInit = frame && frame.flashes;
+        if (Array.isArray(flsInit)) {
+          let initPop = 0;
+          for (let i = 0; i < flsInit.length; i++) {
+            if (flsInit[i] && flsInit[i].popped) initPop |= 1 << ((flsInit[i].id ?? i) & 31);
+          }
+          prevPoppedFlashMask = initPop;
+        }
       } else {
+        const step = tick - lastTick;
+        if (step > 0) {
+          const tickSpan = step / 20;
+          if (corpseTickWall >= 0) {
+            const wallGap = nowSec - corpseTickWall;
+            corpseRate = (wallGap > 1e-3 && wallGap < 1.5)
+              ? clamp(tickSpan / wallGap, 0.05, 4)
+              : 1;
+          } else {
+            corpseRate = 1;
+          }
+          corpseTickWall = nowSec;
+          corpseBudget = Math.min(0.25, corpseBudget + tickSpan);
+        }
         processTick(frame, agents, nAgents);
       }
     }
@@ -2626,7 +3834,9 @@ export function createOperators(o) {
         const aid = ag.id ?? i;
         if (aid < 0 || aid >= 32) continue;
         const m = motion[aid];
-        m.alivePrev = Boolean(ag.alive) && !ag.downed;
+        const aliveNow = Boolean(ag.alive) && !ag.downed;
+        m.alivePrev = aliveNow;
+        m.blindPrev = aliveNow && (ag.blind_ticks || 0) > 0;
         m.hpPrev = ag.hp || 0;
         m.armorPrev = ag.armor || 0;
         m.smokesPrev = ag.smoke_ammo ?? ag.smokes ?? -1;
@@ -2741,7 +3951,7 @@ export function createOperators(o) {
   // to where the body will need it. While moving, a cycle phase schedules the swings; the
   // faster the operator, the shorter the ground contact (a run has flight phases). Standing
   // still, a foot steps back under the hip only when it has drifted away from its rest spot.
-  function footRest(m, s, kneel, wx, wz, out, absLat = 0, role = 1, aid = 0) {
+  function footRest(m, s, kneel, wx, wz, out, absLat = 0, role = 1, aid = 0, leanW = 0, crouchW = 0, brakeW = 0) {
     const cl = Math.cos(m.legYaw);
     const sl = Math.sin(m.legYaw);
     // kneel: support (left) foot forward, trigger-side (right) knee down with the foot behind
@@ -2750,16 +3960,27 @@ export function createOperators(o) {
     const rIdx = clamp(role | 0, 0, 2);
     const roleHalfW = standStill > 0 ? (ROLE_FOOT_HALF_W[rIdx] + (idHash(aid, 1) - 0.5) * 0.01) * standStill : 0;
     const roleStag = standStill > 0 ? (ROLE_FOOT_STAGGER[rIdx] + (idHash(aid, 2) - 0.5) * 0.014) * standStill : 0;
-    const fwd = kneel * (s ? -0.37 : 0.27) + standStill * (s ? -0.085 : 0.075) + (s ? -roleStag : roleStag);
-    const lSide = m.leanK * standStill;
-    const side = (s ? 1 : -1) * (0.12 + roleHalfW - 0.025 * clamp(m.speed / 5, 0, 1) + 0.04 * Math.abs(lSide) + 0.045 * absLat * (1 - kneel)) + lSide * 0.075;
+    const lStand = leanW * standStill;
+    const lKneel = leanW * kneel * still;
+    const lMove = leanW * (1 - still);
+    const brPlant = brakeW * (1 - kneel);
+    const crouchMove = crouchW * (1 - kneel) * (1 - still);
+    const fwd = kneel * (s ? -0.37 : 0.27) + standStill * (s ? -0.085 : 0.075) + (s ? -roleStag : roleStag)
+      + 0.035 * (s ? 1 : -1) * lStand + 0.010 * Math.abs(lStand)
+      + (s === 0 ? 0.03 * Math.abs(lKneel) : 0)
+      + brPlant * (s ? -0.10 : 0.22);
+    const side = (s ? 1 : -1) * (
+      0.12 + roleHalfW - 0.025 * clamp(m.speed / 5, 0, 1)
+      + 0.045 * Math.abs(lStand) + 0.055 * Math.abs(lKneel) + 0.035 * Math.abs(lMove)
+      + 0.045 * absLat * (1 - kneel) + 0.045 * crouchMove + 0.055 * brPlant
+    ) + lStand * 0.085 + lKneel * 0.095 + lMove * 0.055;
     out[0] = wx + cl * fwd - sl * side;
     out[1] = wz + sl * fwd + cl * side;
   }
   const _rest = new Float64Array(2);
-  function plantFeet(m, kneel, wx, wz, absLat = 0, role = 1, aid = 0) {
+  function plantFeet(m, kneel, wx, wz, absLat = 0, role = 1, aid = 0, leanW = 0, crouchW = 0, brakeW = 0) {
     for (let s = 0; s < 2; s++) {
-      footRest(m, s, kneel, wx, wz, _rest, absLat, role, aid);
+      footRest(m, s, kneel, wx, wz, _rest, absLat, role, aid, leanW, crouchW, brakeW);
       m.ftx[s] = _rest[0];
       m.ftz[s] = _rest[1];
       m.fty[s] = 0;
@@ -2770,7 +3991,7 @@ export function createOperators(o) {
     }
     m.pelDrop = 0;
   }
-  function stepGait(m, kneel, wx, wz, dt, kFast, absLat = 0, role = 1, aid = 0) {
+  function stepGait(m, kneel, wx, wz, dt, kFast, absLat = 0, role = 1, aid = 0, leanW = 0, crouchW = 0, brakeW = 0) {
     const sp = m.speed;
     const moving = sp > 0.3;
     const cyc = 0.8 + 0.17 * Math.min(sp, 9); // gait cycles per second
@@ -2785,7 +4006,7 @@ export function createOperators(o) {
       m.gph = (m.gph + cyc * dt) % 1;
     }
     for (let s = 0; s < 2; s++) {
-      footRest(m, s, kneel, wx, wz, _rest, absLat, role, aid);
+      footRest(m, s, kneel, wx, wz, _rest, absLat, role, aid, leanW, crouchW, brakeW);
       let mode = m.fmode[s];
       if (moving) {
         const q = (m.gph + (s ? 0.5 : 0)) % 1;
@@ -2810,7 +4031,7 @@ export function createOperators(o) {
           const e = smooth01(u);
           m.ftx[s] = lerp(m.fsx[s], _rest[0] + m.vx * tRem + vxn * lead, e);
           m.ftz[s] = lerp(m.fsz[s], _rest[1] + m.vz * tRem + vzn * lead, e);
-          m.fty[s] = (0.06 + 0.038 * Math.min(sp, 7.5) + 0.028 * absLat) * Math.sin(Math.PI * sw) * smooth01(u * 4);
+          m.fty[s] = (0.06 + 0.038 * Math.min(sp, 7.5) + 0.028 * absLat) * (1 - 0.45 * crouchW) * Math.sin(Math.PI * sw) * smooth01(u * 4);
         } else {
           mode = 0;
           m.fsw[s] = 0;
@@ -2893,6 +4114,10 @@ export function createOperators(o) {
     const kIdleIn = 1 - Math.exp(-dt / IDLE_IN_TAU);
     const kIdleOut = 1 - Math.exp(-dt / IDLE_OUT_TAU);
     const P = pose;
+    // Sim-time step shared by flinch/blast choreography and corpses (freezes cleanly on pause, scales in slow-mo)
+    const simStep = corpseBudget > 0 ? Math.min(corpseBudget, clamp(dt || 0, 0, 0.1) * corpseRate) : 0;
+    corpseBudget = Math.max(0, corpseBudget - simStep);
+    const fxStep = (corpseTickWall < 0 || lastTick < 0) ? dt : simStep;
     _agById.fill(null);
     for (let i = 0; i < nAgents; i++) {
       const a = agents[i];
@@ -2973,10 +4198,19 @@ export function createOperators(o) {
         // Start from the posture the operator is in, not the one it is shifting to, so one first
         // seen mid-dive or mid-get-up (fog reveal, replay seek) still plays the rest of the move.
         m.proneK = ag.prone ? 1 : 0;
+        m.proneDir = (wantProne && !ag.vaulting) ? 1 : (ag.prone ? -1 : 0);
         m.moveK = 0; m.sprintK = 0;
         m.leanK = clamp(ag.lean || 0, -1, 1);
+        m.brakeK = 0; m.brakeFwd = 1; m.brakeLat = 0; m.aFwdS = 0; m.aLatS = 0;
+        m.tickX = ag.x; m.tickY = ag.y; m.tickLast = (frame.tick | 0); m.tickAge = 0;
+        m.tvx = 0; m.tvz = 0; m.tvxL = 0; m.tvzL = 0;
         m.vaultP = 0; m.reloadK = 0; m.shieldK = shieldUp ? 1 : 0; m.blindK = 0;
-        m.workK = 0; m.throwT = 9; m.shieldHitT = 9; m.shDx = 1; m.shDz = 0;
+        m.workK = 0; m.throwT = 9; m.throwKind = THROW_SMOKE; m.shieldHitT = 9; m.shDx = 1; m.shDz = 0;
+        m.blindPrev = (ag.blind_ticks || 0) > 0; m.blindOnsetT = 9; m.blindRecT = 9;
+        m.blindFx = -Math.cos(aim); m.blindFz = -Math.sin(aim); m.blindSpin = (aid & 1) ? 1 : -1;
+        m.blindPh = (aid * 1.3) % TAU;
+        m.flinchT = 9; m.flKind = 0; m.flSev = 0; m.flSpin = 1;
+        m.blastT = 9; m.blastDx = 0; m.blastDz = 0; m.blastSev = 0;
         m.dinkT = 9; m.dinkDir = 1; m.helmetPrev = helmet;
         m.vaultPrev = 0; m.landT = 9;
         m.evKind = 0; m.evU = 0; m.evPrevT = 0;
@@ -3009,8 +4243,33 @@ export function createOperators(o) {
       m.vz = m.vzS;
       m.speed = Math.hypot(m.vx, m.vz);
       const sp = m.speed;
-      const ax = (m.vxS - m.vxL) * 4.55;
-      const az = (m.vzS - m.vzL) * 4.55;
+      // Tick-boundary velocity estimator for braking: immune to 20 Hz stepped-replay sawtooth ripples
+      const curTick = frame.tick | 0;
+      if (curTick > m.tickLast) {
+        const dTicks = curTick - m.tickLast;
+        if (dTicks <= 4) {
+          const dtT = dTicks * 0.05;
+          const ivx = (ag.x - m.tickX) / dtT;
+          const ivz = (ag.y - m.tickY) / dtT;
+          const kTS = 1 - Math.exp(-dtT / 0.06);
+          const kTL = 1 - Math.exp(-dtT / 0.24);
+          m.tvx += (ivx - m.tvx) * kTS;
+          m.tvz += (ivz - m.tvz) * kTS;
+          m.tvxL += (m.tvx - m.tvxL) * kTL;
+          m.tvzL += (m.tvz - m.tvzL) * kTL;
+        } else {
+          m.tvx = 0; m.tvz = 0; m.tvxL = 0; m.tvzL = 0;
+        }
+        m.tickX = ag.x;
+        m.tickY = ag.y;
+        m.tickLast = curTick;
+        m.tickAge = 0;
+      } else if (curTick < m.tickLast) {
+        m.tickX = ag.x; m.tickY = ag.y; m.tickLast = curTick; m.tickAge = 0;
+        m.tvx = 0; m.tvz = 0; m.tvxL = 0; m.tvzL = 0; m.brakeK = 0; m.aFwdS = 0; m.aLatS = 0;
+      } else {
+        m.tickAge += dt;
+      }
 
       // Torso follows aim; legs follow movement (clamped relative to torso, backpedal aware)
       const prevTorso = m.torsoYaw;
@@ -3053,6 +4312,7 @@ export function createOperators(o) {
       if (fresh) m.workK = inSiteChan ? 1 : 0;
       else m.workK += ((inSiteChan ? 1 : 0) - m.workK) * kMed;
       // the dive and the get-up last exactly as long as the sim's posture shift
+      const prevProneK = m.proneK;
       if (wantProne && !ag.vaulting) m.proneK = Math.min(1, m.proneK + dt / PRONE_DOWN_S);
       else m.proneK = Math.max(0, m.proneK - dt / PRONE_UP_S);
       m.moveK += (clamp((sp - 0.25) / 0.8, 0, 1) - m.moveK) * kMed;
@@ -3079,6 +4339,15 @@ export function createOperators(o) {
         else if (m.evKind === EV_DIVE) m.proneK = Math.max(m.proneK, smooth01(m.evU)); // the dive is the drop to prone
         else if (m.evKind === EV_SLIDE || m.evKind === EV_CROUCH_ROLL) m.crouchK = Math.max(m.crouchK, smooth01(m.evU * 3));
       }
+      // Track drop (+1) vs push-up (-1) direction smoothly after EV_DIVE clamp for C1 mid-shift reversals
+      const dpk = m.proneK - prevProneK;
+      const kProneDir = 1 - Math.exp(-dt / 0.11);
+      if (dpk > 1e-6) {
+        m.proneDir = prevProneK <= 1e-4 ? 1 : m.proneDir + (1 - m.proneDir) * kProneDir;
+      } else if (dpk < -1e-6) {
+        m.proneDir = prevProneK >= 1 - 1e-4 ? -1 : m.proneDir + (-1 - m.proneDir) * kProneDir;
+      }
+      if (m.proneK <= 0 || m.proneK >= 1) m.proneDir = 0;
       m.evPrevT = evT;
       if (m.vaultP > m.vaultPrev) m.vaultPrev = m.vaultP;
       else if (m.vaultP <= 0.05) {
@@ -3121,8 +4390,12 @@ export function createOperators(o) {
         m.slashTargetPrev = -1;
       }
       m.recoilT += dt;
-      m.flinchT += dt;
-      m.throwT += dt;
+      m.flinchT += fxStep;
+      m.blastT += fxStep;
+      m.throwT += fxStep;
+      m.blindOnsetT += fxStep;
+      m.blindRecT += fxStep;
+      m.blindPh = (m.blindPh + fxStep * 3.1) % BLIND_PH_WRAP;
       m.shieldHitT += dt;
       m.landT += dt;
       m.dinkT += dt;
@@ -3135,7 +4408,7 @@ export function createOperators(o) {
         && !isHealing && m.healK < 0.05
         && !inSiteChan && m.workK < 0.05
         && meleeAnim === 0 && drawCd === 0 && m.slashK < 0.05 && m.drawK < 0.05
-        && m.throwT > 0.5 && m.flinchT > 0.7 && m.dinkT > 0.85 && m.shieldHitT > 0.5
+        && m.throwT > 0.65 && m.blindRecT > 0.60 && m.flinchT > 0.7 && m.blastT > 0.6 && m.dinkT > 0.85 && m.shieldHitT > 0.5
         && (ag.suppression || 0) <= 0.15 && m.suppK < 0.05
         && !ag.in_cover && m.covK < 0.05
         && Math.abs(leanTarget) < 0.05 && Math.abs(m.leanK) < 0.05
@@ -3146,29 +4419,58 @@ export function createOperators(o) {
       const cK = m.crouchK;
       const pk = m.proneK;
       const pe = smooth01(pk); // prone weight
-      const peH = 1 - (1 - pk) * (1 - pk); // the hips drop first...
-      const peP = smooth01((pk - 0.12) / 0.8); // ...then the chest goes down
+      const om = 1 - pk;
+      const proneDownW = smooth01(0.5 * (m.proneDir + 1)); // +1 drop -> 1, -1 push-up -> 0
+      const proneUpW = 1 - proneDownW;
+      // Directional prone curves (C1 at pk=0 and pk=1): drop drops hips first & stays upright; push-up presses chest up first while hips trail
+      const peHDown = smooth01(pk / 0.68);
+      const peHUp = 1 - smooth01((0.78 - pk) / 0.78);
+      const peH = peHUp * proneUpW + peHDown * proneDownW;
+      const pePDown = smooth01((pk - 0.18) / 0.72);
+      const pePUp = 1 - smooth01((0.86 - pk) / 0.64);
+      const peP = pePUp * proneUpW + pePDown * proneDownW;
+      const peCDown = smooth01((pk - 0.24) / 0.72);
+      const peCUp = 1 - smooth01((0.95 - pk) / 0.48);
+      const peC = peCUp * proneUpW + peCDown * proneDownW;
+      const peXDown = smooth01((pk - 0.28) / 0.66);
+      const peXUp = smooth01((pk - 0.12) / 0.68);
+      const peX = peXUp * proneUpW + peXDown * proneDownW;
+      const downBraceEnv = smooth01((pk - 0.14) / 0.28) * (1 - smooth01((pk - 0.62) / 0.32));
+      const upBraceEnv = smooth01((0.99 - pk) / 0.26) * (1 - smooth01((0.46 - pk) / 0.30));
+      const upPoleEnv = smooth01((0.99 - pk) / 0.24) * (1 - smooth01((0.44 - pk) / 0.30));
+      const downDip = smooth01((pk - 0.06) / 0.18) * (1 - smooth01((pk - 0.30) / 0.26)) * proneDownW;
+      const upDrive = smooth01((0.68 - pk) / 0.22) * (1 - smooth01((0.26 - pk) / 0.22)) * proneUpW;
+      const upSettle = smooth01((0.26 - pk) / 0.14) * (1 - smooth01((0.08 - pk) / 0.08)) * proneUpW;
       const mvK = m.moveK;
-      const spr = m.sprintK * (1 - pe);
       const run = clamp(sp / 4.5, 0, 1);
       const kneel = cK * (1 - mvK) * (1 - pe);
       const up = 1 - pe; // weight of everything that only makes sense on the feet
       const vs = Math.sin(m.vaultP * Math.PI);
       const lift = vs * 1.0;
+      const vGate = 1 - clamp(m.vaultP * 2, 0, 1);
       const wSh = m.shieldK * up;
-      const wk = m.workK * up * (1 - m.shieldK) * (1 - clamp(m.vaultP * 2, 0, 1));
-      const slashW = m.slashK * (1 - clamp(m.vaultP * 2, 0, 1)) * (1 - wk);
+      const wk = m.workK * up * (1 - m.shieldK) * vGate;
+      const slashW = m.slashK * vGate * (1 - wk);
       let tk = 0;
-      let throwU = 0;
-      if (m.throwT < 0.44) {
-        throwU = m.throwT / 0.44;
-        tk = smooth01(throwU / 0.18) * (1 - smooth01((throwU - 0.72) / 0.28)) * up * (1 - m.shieldK) * (1 - wk);
+      let thGate = 0;
+      if (m.throwT < THROW_DUR) {
+        evalThrowPhase(m.throwT, m.throwKind, cK > 0.5, _thPhase);
+        thGate = up * (1 - m.shieldK) * (1 - wk) * vGate;
+        if (slashW > 0) thGate *= (1 - slashW);
+        tk = _thPhase.env * thGate;
       }
-      if (slashW > 0) tk *= (1 - slashW);
-      const hk = m.healK * up * (1 - m.shieldK) * (1 - wk) * (1 - tk) * (1 - clamp(m.vaultP * 2, 0, 1));
+      const hk = m.healK * up * (1 - m.shieldK) * (1 - wk) * (1 - tk) * vGate;
       const spW = m.suppK * up * (1 - wSh) * (1 - wk) * (1 - tk);
       const covW = m.covK * up * (1 - wSh) * (1 - wk) * (1 - tk) * (1 - m.blindK);
-      const bk = m.blindK * up * (1 - wSh) * (1 - wk) * (1 - tk);
+      evalBlindReaction(m.blindOnsetT, m.blindRecT, m.blindK, m.blindPh, _blReact);
+      const blindGate = up * (1 - wSh) * (1 - wk) * (1 - tk) * (1 - slashW) * vGate;
+      const bk = m.blindK * blindGate;
+      const bSnap = _blReact.onset * blindGate;
+      const bRecGate = (1 - 0.65 * pe) * (1 - wSh) * (1 - wk) * (1 - tk) * (1 - slashW) * vGate;
+      const bRec = _blReact.rec * bRecGate;
+      const bShake = _blReact.shake * bRecGate;
+      const bWipe = _blReact.browWipe * blindGate;
+      const shieldEyeW = clamp(bk + bSnap * 0.95 + bWipe * 0.55, 0, 1);
       let lk = 0;
       if (m.landT < 0.28) {
         const lu = m.landT / 0.28;
@@ -3177,19 +4479,58 @@ export function createOperators(o) {
 
       const cy = Math.cos(m.torsoYaw);
       const sy = Math.sin(m.torsoYaw);
+      // Zero-ripple tick-boundary sprint-to-stop braking detector (smooth attack/release; stays active through 0.25x slow-mo)
+      const spTL = Math.hypot(m.tvxL, m.tvzL);
+      const tickFresh = 1 - smooth01((m.tickAge - 0.25) / 0.15);
+      let brakeTgt = 0;
+      if (spTL > 1.4 && tickFresh > 0.001) {
+        const spT = Math.hypot(m.tvx, m.tvz);
+        const decel = -((m.tvx - m.tvxL) * m.tvxL + (m.tvz - m.tvzL) * m.tvzL) / (0.18 * spTL);
+        const relDrop = (spTL - spT) / spTL;
+        brakeTgt = clamp((decel - 2.0) / 8.0, 0, 1) * smooth01((relDrop - 0.15) / 0.22) * tickFresh * up * (1 - wk);
+        if (brakeTgt > 0.05) {
+          m.brakeFwd = (m.tvxL * cy + m.tvzL * sy) / spTL;
+          m.brakeLat = (-m.tvxL * sy + m.tvzL * cy) / spTL;
+        }
+      }
+      const kBrakeIn = 1 - Math.exp(-26 * dt);
+      const kBrakeOut = 1 - Math.exp(-7.5 * dt);
+      m.brakeK += (brakeTgt - m.brakeK) * (brakeTgt > m.brakeK ? kBrakeIn : kBrakeOut);
+      if (m.brakeK < 1e-5 && brakeTgt === 0) m.brakeK = 0;
+      const brake = m.brakeK * up * (1 - wk);
+      const bFwd = m.brakeFwd;
+      const bLat = m.brakeLat;
+      const spr = m.sprintK * (1 - pe) * (1 - 0.85 * brake);
+
       const fwd = sp > 0.01 ? (m.vx * cy + m.vz * sy) / Math.max(sp, 1e-3) : 0;
       const lat = sp > 0.01 ? (-m.vx * sy + m.vz * cy) / Math.max(sp, 1e-3) : 0;
       const absLat = Math.abs(lat) * mvK;
       const strafe = lat * mvK * up * (1 - spr);
       const absStrafe = Math.abs(strafe);
-      // Inertial acceleration lean, sprint-to-stop braking brace & cut-turn banking
-      const aFwd = clamp((ax * cy + az * sy) / 8.5, -1, 1) * up;
-      const aLat = clamp((-ax * sy + az * cy) / 8.5, -1, 1) * up;
-      const spL = Math.hypot(m.vxL, m.vzL);
-      const brake = (spL > 0.5 ? clamp(-(ax * m.vxL + az * m.vzL) / (spL * 9.0), 0, 1) : 0) * up * (1 - wk);
+      // Inertial acceleration lean & cut-turn banking (tick-boundary velocity smoothed over render time: pop-free at 1x, 0.25x slow-mo & pause)
+      const tax = (m.tvx - m.tvxL) * 4.55 * tickFresh;
+      const taz = (m.tvz - m.tvzL) * 4.55 * tickFresh;
+      const aFwdTgt = clamp((tax * cy + taz * sy) / 8.5, -1, 1) * up;
+      const aLatTgt = clamp((-tax * sy + taz * cy) / 8.5, -1, 1) * up;
+      m.aFwdS += (aFwdTgt - m.aFwdS) * kFast;
+      m.aLatS += (aLatTgt - m.aLatS) * kFast;
+      if (Math.abs(m.aFwdS) < 1e-6 && aFwdTgt === 0) m.aFwdS = 0;
+      if (Math.abs(m.aLatS) < 1e-6 && aLatTgt === 0) m.aLatS = 0;
+      const aFwd = m.aFwdS;
+      const aLat = m.aLatS;
+      // Unified corner-peek gate (standing & crouched, cleanly off during shield/reload/work/throw/slash/sprint/prone)
+      const leanGate = up * (1 - m.shieldK) * (1 - m.reloadK) * (1 - wk) * (1 - tk) * (1 - slashW) * (1 - spr);
+      const le = m.leanK * leanGate;
+      const absLe = Math.abs(le);
+      const leSq = le * le;
+      const lePos = Math.max(0, le);
+      const leNeg = Math.max(0, -le);
+      const crouchW = cK * up;
+      const crouchSp = clamp((sp - 0.35) / 2.65, 0, 1);
+      const sneak = cK * mvK * up * (1 - vs);
 
-      if (fresh) plantFeet(m, kneel, ag.x, ag.y, absLat, role, aid);
-      stepGait(m, kneel, ag.x, ag.y, dt, kFast, absLat, role, aid);
+      if (fresh) plantFeet(m, kneel, ag.x, ag.y, absLat, role, aid, le, crouchW, brake);
+      stepGait(m, kneel, ag.x, ag.y, dt, kFast, absLat, role, aid, le, crouchW, brake);
       if (pk > 0.5) m.crawlPh = (m.crawlPh + (sp * dt) / 0.95) % 1;
       const gp = m.gph * TAU;
       const sg = Math.sin(gp);
@@ -3199,10 +4540,12 @@ export function createOperators(o) {
       const ccr = Math.cos(cph) * crawl;
 
       const relLeg = clamp(wrapPi(m.legYaw - m.torsoYaw), -1.2, 1.2);
-      const blindWob = m.blindK * (Math.sin(tNow * 3.1 + aid) * 0.35 + Math.sin(tNow * 7.3 + aid * 2) * 0.12);
+      const blindWob = _blReact.sway * 0.38 + _blReact.tremor * 0.10;
+      const blindLx = bSnap > 0 ? (m.blindFx * cy + m.blindFz * sy) : 0;
+      const blindLz = bSnap > 0 ? (-m.blindFx * sy + m.blindFz * cy) : 0;
       m.breathPh = (m.breathPh + dt * (1.9 + 1.6 * m.hurtK + 1.8 * m.exhK)) % TAU;
       const breath = slashW > 0 ? Math.sin(m.breathPh) * (1 - slashW) : Math.sin(m.breathPh);
-      const kick = m.recoilT < 0.6 ? m.recoilAmp * Math.exp(-m.recoilT * (m.recoilW === 3 ? 24 : 16)) : 0;
+      const kick = m.recoilT < 0.6 ? m.recoilAmp * Math.exp(-m.recoilT * (RECOIL_DECAY[m.recoilW] ?? 16)) : 0;
       const prKick = kick * pe;
       const prIdle = pe * (1 - crawl);
       let pump = 0;
@@ -3238,21 +4581,110 @@ export function createOperators(o) {
       const dd = m.dinkDir;
       const limp = m.hurtK * mvK * up * (1 - spr);
       const fav = Math.max(0, sg);
-      let flP = 0; // flinch: pitch, roll, shove, head-snap yaw
+      let flP = 0; // differentiated flinch: chest pitch/roll/yaw, pelvis offset, head, weapon & support hand
       let flR = 0;
+      let flCY = 0;
       let flX = 0;
+      let flY = 0;
       let flZ = 0;
       let flHY = 0;
-      if (m.flinchT < 0.7) {
-        const f = Math.exp(-m.flinchT * 11);
+      let flHP = 0;
+      let flHR = 0;
+      let flWP = 0;
+      let flWR = 0;
+      let flWX = 0;
+      let flWY = 0;
+      let flRibW = 0;
+      let flFlingW = 0;
+      if (m.flinchT < 0.7 && m.flKind !== FLINCH_NONE) {
+        const ft = m.flinchT;
+        const sev = clamp(m.flSev || 0.7, 0.35, 1.0);
+        const fSpin = m.flSpin || 1;
         const lx = m.fdx * cy + m.fdz * sy;
         const lz = -m.fdx * sy + m.fdz * cy;
-        flP = lx * 0.3 * f;
-        flR = lz * 0.3 * f;
-        flX = lx * 0.07 * f;
-        flZ = lz * 0.07 * f;
-        flHY = clamp(lz, -1, 1) * 0.42 * f;
+        if (m.flKind === FLINCH_ARMOR_GRAZE) {
+          if (ft < 0.36) {
+            const f = flEnv(ft, 12.0, 0.24) * sev;
+            flP = lx * 0.19 * f;
+            flR = lz * 0.22 * f;
+            flX = lx * 0.04 * f;
+            flZ = lz * 0.045 * f;
+            flHY = clamp(lz, -1, 1) * 0.26 * f;
+            flHP = lx * 0.16 * f;
+            flHR = flR * 0.75;
+            flWP = 0.07 * f;
+            flWR = fSpin * 0.10 * f;
+          }
+        } else if (m.flKind === FLINCH_ARMOR_BREAK) {
+          if (ft < 0.58) {
+            const f = flEnv(ft, 6.5, 0.44, 0.080) * sev;
+            const sway = 0.38 * Math.sin(11.0 * ft) * f;
+            const beat = f + sway;
+            flP = lx * 0.26 * beat;
+            flR = (lz * 0.20 + fSpin * 0.22) * f + fSpin * 0.12 * sway;
+            flCY = fSpin * 0.30 * f + fSpin * 0.14 * sway;
+            flX = lx * 0.065 * f;
+            flZ = lz * 0.065 * f + fSpin * 0.025 * sway;
+            flY = 0.095 * f;
+            flHY = clamp(lz, -1, 1) * 0.38 * f + fSpin * 0.16 * sway;
+            flHP = lx * 0.22 * f;
+            flHR = flR * 0.80;
+            flWP = 0.20 * f;
+            flWR = fSpin * 0.28 * f;
+            flWX = -0.04 * f;
+          }
+        } else if (m.flKind === FLINCH_FLESH_HEAVY) {
+          if (ft < 0.50) {
+            const f = flEnv(ft, 7.5, 0.36, 0.055) * sev;
+            flP = 0.24 * f + lx * 0.12 * f;
+            flR = lz * 0.26 * f;
+            flCY = -fSpin * 0.14 * f;
+            flX = lx * 0.055 * f;
+            flZ = lz * 0.055 * f;
+            flY = 0.08 * f;
+            flHY = clamp(lz, -1, 1) * 0.32 * f;
+            flHP = 0.18 * f + lx * 0.10 * f;
+            flHR = flR * 0.75;
+            flWP = -0.14 * f;
+            flWR = -fSpin * 0.12 * f;
+            flWY = -0.045 * f;
+            flRibW = f * up;
+          }
+        } else if (m.flKind === FLINCH_SHIELD_SHATTER) {
+          if (ft < 0.66) {
+            const f = flEnv(ft, 5.5, 0.52, 0.070) * sev;
+            flP = -0.16 * f;
+            flR = 0.18 * f;
+            flCY = -0.34 * f;
+            flX = -0.075 * f;
+            flZ = lz * 0.05 * f;
+            flY = 0.115 * f;
+            flHY = -0.28 * f;
+            flHP = -0.14 * f;
+            flHR = 0.16 * f;
+            flWP = 0.24 * f;
+            flWR = 0.32 * f;
+            flWX = -0.045 * f;
+            flFlingW = f * up;
+          }
+        }
       }
+      // Blast shockwave brace (nearby HE detonate or newly popped flash)
+      let bf = 0;
+      let blastX = 0;
+      let blastZ = 0;
+      let blastY = 0;
+      if (m.blastT < 0.56) {
+        bf = flEnv(m.blastT, 6.5, 0.42, 0.060) * clamp(m.blastSev || 0.7, 0.3, 1.0) * up;
+        const blx = m.blastDx * cy + m.blastDz * sy;
+        const blz = -m.blastDx * sy + m.blastDz * cy;
+        blastX = blx * 0.045 * bf;
+        blastZ = blz * 0.045 * bf;
+        blastY = 0.11 * bf;
+      }
+      const blindDrop = 0.07 * bk + 0.085 * bSnap;
+      const throwDrop = tk > 0.001 ? Math.max(0, -_thPhase.py) * thGate : 0;
+      const reactiveDrop = Math.min(0.13, flY + blastY + blindDrop + throwDrop) * up * (1 - 0.55 * cK - 0.18 * kneel);
       // Shield impact flinch impulse
       let sf = 0;
       let slz = 0;
@@ -3261,13 +4693,38 @@ export function createOperators(o) {
         sf = Math.exp(-m.shieldHitT * 8.5) * Math.cos(m.shieldHitT * 11.0) * fade * smooth01(m.shieldK);
         slz = -m.shDx * sy + m.shDz * cy;
       }
+      // Reload beat envelopes (computed before solveTorso so seat-tap and DMR bolt-rack couple into chest motion)
+      let rk = m.reloadK * (1 - m.shieldK) * (1 - m.blindK) * (1 - wk) * (1 - tk);
+      if (wIdx === 4) rk = 0;
+      else if (slashW > 0) rk *= (1 - slashW);
+      dCheck *= (1 - rk);
+      let rStrip = 0;
+      let rTap = 0;
+      let rRack = 0;
+      if (rk > 0.001 && wIdx !== 0) {
+        if (reloadProg >= 0.14 && reloadProg <= 0.24) {
+          rStrip = Math.sin(((reloadProg - 0.14) / 0.10) * Math.PI);
+        } else if (reloadProg >= 0.64 && reloadProg <= 0.72) {
+          rTap = Math.sin(((reloadProg - 0.64) / 0.08) * Math.PI);
+        } else if (reloadProg >= 0.72 && reloadProg <= 0.94) {
+          rRack = Math.sin(((reloadProg - 0.72) / 0.22) * Math.PI);
+        }
+      }
+
+      // Directional prone ground-hand brace weights (gated off during shield/reload/slash/throw/work/heal/blind/dink & mid-air dive)
+      const diveAir = m.evKind === EV_DIVE ? Math.sin(Math.PI * clamp(m.evU, 0, 1)) : 0;
+      const braceGate = (1 - m.shieldK) * (1 - rk) * (1 - slashW) * (1 - tk) * (1 - wk) * (1 - hk) * (1 - bk) * (1 - dCheck);
+      const downBraceW = downBraceEnv * proneDownW * braceGate * (1 - diveAir);
+      const upBraceW = upBraceEnv * proneUpW * braceGate;
+      const braceW = downBraceW + upBraceW;
+      const bracePoleW = clamp(downBraceW + upPoleEnv * proneUpW * braceGate, 0, 1);
 
       // ---- torso
       // Vertical bob: walks crest near mid-stance (inverted pendulum), runs dip near mid-stance (spring-mass)
       const bobSign = clamp((m.gduty - 0.42) / 0.12, -1, 1);
-      const bob = bobSign * (0.012 + 0.008 * Math.min(sp, 7.2)) * mvK * up * (1 - vs) * Math.cos(2 * gp - m.gduty * Math.PI);
+      const bob = bobSign * (0.012 + 0.008 * Math.min(sp, 7.2)) * mvK * up * (1 - vs) * (1 - 0.55 * sneak) * Math.cos(2 * gp - m.gduty * Math.PI);
       const hUp = H_STAND - 0.03 * run - 0.05 * spr + 0.004 * breath * (1 - mvK);
-      const hLow = lerp(H_KNEEL, H_DUCK, mvK);
+      const hLow = lerp(H_KNEEL, lerp(0.525, 0.565, crouchSp), mvK);
       const piv = (m.fmode[0] === 2 ? Math.sin(Math.PI * m.fs0[0]) : 0) - (m.fmode[1] === 2 ? Math.sin(Math.PI * m.fs0[1]) : 0);
       const aimErr = clamp(wrapPi(aim - m.torsoYaw), -0.8, 0.8);
       const scanW = covW * (1 - mvK) * (1 - Math.abs(m.leanK)) * (1 - m.suppK) * (1 - m.reloadK);
@@ -3281,38 +4738,54 @@ export function createOperators(o) {
       // behind a raised shield only the head keeps checking: body sway and weapon drift would swing the shield
       const ikB = slashW > 0 ? ik * (1 - m.shieldK) * fireGate * (1 - slashW) : ik * (1 - m.shieldK) * fireGate;
       if (ik > 0) evalCalmIdle(tNow, aid, role, _idle);
-      P.px = lerp(-0.03 * kneel + flX, PRONE_X, pe) - 0.03 * sf * up - 0.038 * prKick;
+      P.px = lerp(-0.03 * kneel + flX + blastX, PRONE_X, peX) + blindLx * 0.055 * bSnap - 0.03 * sf * up - 0.038 * prKick;
       P.py = lerp(lerp(hUp, hLow, cK) + bob, H_PRONE, peH) - 0.065 * wSh * (1 - cK) - 0.11 * lk - 0.045 * fav * limp
-        - 0.055 * spW * (1 - 0.6 * cK) - 0.04 * covW * (1 - cK) - 0.06 * bk
-        - 0.055 * brake * (1 - 0.5 * cK) - 0.028 * absStrafe * (1 - 0.5 * cK) + 0.008 * breath * prIdle
+        - 0.055 * spW * (1 - 0.6 * cK) - 0.04 * covW * (1 - cK) - reactiveDrop
+        - 0.125 * brake * (1 - 0.55 * cK) - 0.048 * leSq * (1 - 0.45 * cK) - 0.028 * absStrafe * (1 - 0.5 * cK)
+        + 0.008 * breath * prIdle + 0.012 * upSettle
         + (ikB > 0 ? _idle[1] * ikB : 0);
-      P.pz = (m.leanK * 0.14 - 0.022 * sg * mvK + flZ + 0.035 * piv) * up + Math.sin(tNow * 2.6 + aid) * 0.065 * bk + 0.045 * strafe
+      P.pz = (lerp(0.19, 0.15, cK) * le - 0.022 * sg * mvK + flZ + blastZ + 0.035 * piv) * up - 0.016 * sg * sneak
+        + _blReact.sway * 0.065 * blindGate + blindLz * 0.055 * bSnap + 0.045 * strafe
         + (roleW > 0 ? idHipBias * ROLE_HIP_SHIFT[role] * roleW : 0) + (ikB > 0 ? _idle[0] * ikB : 0);
-      P.pYaw = (relLeg * 0.55 - 0.13 * sg * mvK) * up - 0.1 * scr + 0.16 * strafe + (ikB > 0 ? _idle[2] * ikB : 0);
-      P.pPitch = lerp(lerp(0.03 + 0.05 * run * fwd + 0.1 * spr, lerp(0.05, 0.3, mvK), cK) + 0.3 * vs, 1.47, peP) + 0.14 * lk + 0.11 * aFwd - 0.12 * brake;
-      P.pRoll = (0.04 * sg * mvK + 0.055 * piv) * up - 0.11 * fav * limp + 0.08 * aLat + 0.065 * strafe
+      P.pYaw = (relLeg * 0.55 - 0.13 * sg * mvK) * up - 0.09 * sg * sneak - 0.1 * scr + 0.16 * strafe + (ikB > 0 ? _idle[2] * ikB : 0);
+      P.pPitch = lerp(lerp(0.03 + 0.05 * run * fwd + 0.1 * spr, lerp(0.05, lerp(0.32, 0.38, crouchSp), mvK), cK) + 0.3 * vs, 1.47, peP)
+        + 0.14 * lk + 0.11 * aFwd - 0.22 * bFwd * brake;
+      P.pRoll = (0.04 * sg * mvK + 0.055 * piv) * up + 0.035 * sg * sneak + 0.13 * le - 0.11 * fav * limp + 0.08 * aLat + 0.065 * strafe
+        - 0.10 * bLat * brake - 0.06 * downBraceW - 0.08 * upBraceW
         + (roleW > 0 ? idHipBias * (role === 1 ? 0.045 : 0.025) * roleW : 0) + (ikB > 0 ? _idle[3] * ikB : 0);
-      const rollBase = clamp(m.turnRate * 0.045, -0.16, 0.16) + m.blindK * Math.sin(tNow * 5.2 + aid) * 0.16 + m.leanK * 0.2094 + 0.13 * aLat;
+      const rollBase = clamp(m.turnRate * 0.045, -0.16, 0.16) + _blReact.tremor * 0.15 + 0.13 * aLat;
       const roll = rollBase + flR;
       // bladed firing stance: support shoulder forward; squared up behind a shield or at a sprint
       let blade = (0.42 + (roleW > 0 ? (ROLE_BLADE_DELTA[role] + (idHash(aid, 3) - 0.5) * 0.06) * roleW : 0))
-        * (1 - m.sprintK) * (1 - m.shieldK) * (1 - 0.4 * pe);
+        * (1 - m.sprintK * (1 - 0.85 * brake)) * (1 - m.shieldK) * (1 - 0.4 * pe);
       if (m.pistolK > 0.001) blade *= (1 - 0.55 * m.pistolK);
-      if (m.knifeK > 0.001) blade += 0.16 * m.knifeK * (1 - m.sprintK) * (1 - m.shieldK) * (1 - 0.4 * pe);
-      P.cYaw = blade + (0.11 + 0.14 * spr) * sg * mvK * up + 0.12 * scr + blindWob * 0.4 - 0.06 * pump
+      if (m.knifeK > 0.001) blade += 0.16 * m.knifeK * (1 - m.sprintK * (1 - 0.85 * brake)) * (1 - m.shieldK) * (1 - 0.4 * pe);
+      P.cYaw = blade + (0.11 + 0.14 * spr) * sg * mvK * up - 0.06 * sg * sneak + 0.07 * sneak * (1 - m.shieldK)
+        - 0.06 * lePos + 0.14 * leNeg + 0.16 * bFwd * brake * (1 - wSh) - 0.14 * downBraceW - 0.18 * upBraceW
+        + 0.12 * scr + blindWob * 0.4 - 0.32 * m.blindSpin * bSnap - 0.06 * pump + flCY * (1 - 0.65 * pe)
         + 0.12 * covW + 0.14 * aimErr * up - 0.12 * strafe - 0.16 * shPeek + (ikB > 0 ? _idle[4] * ikB : 0);
-      P.cPitch = lerp(lerp(0.05 + 0.09 * run * fwd + 0.27 * spr + 0.012 * (1 + 1.8 * m.hurtK + 1.6 * m.exhK) * breath, lerp(0.2, 0.48, mvK), cK) + 0.3 * vs, 1.2, peP)
-        + flP - kick * 0.05 + 0.14 * wSh - 0.12 * sf + 0.16 * lk + (0.09 * m.hurtK + 0.10 * m.exhK) * up - 0.075 * ds + 0.24 * hk
-        + 0.22 * spW + 0.12 * covW + 0.24 * bk + 0.14 * aFwd - 0.10 * brake
+      if (kick > 0) P.cYaw += 0.05 * kick * up;
+      if (rRack > 0 && wIdx === 2) P.cYaw -= 0.06 * rRack * rk;
+      P.cPitch = lerp(lerp(0.05 + 0.09 * run * fwd + 0.27 * spr + 0.012 * (1 + 1.8 * m.hurtK + 1.6 * m.exhK) * breath, lerp(0.2, 0.50, mvK), cK) + 0.3 * vs, 1.2, peC)
+        + flP * (1 - 0.55 * pe) + 0.26 * bf - kick * 0.05 + 0.14 * wSh - 0.12 * sf + 0.16 * lk + (0.09 * m.hurtK + 0.10 * m.exhK) * up - 0.075 * ds + 0.24 * hk
+        + 0.22 * spW + 0.12 * covW + 0.24 * bk + 0.26 * bSnap + 0.14 * aFwd - 0.24 * bFwd * brake + 0.05 * absLe * (1 - 0.6 * cK)
+        + 0.18 * upDrive - 0.05 * upSettle
         - 0.09 * prKick - 0.055 * prDs + 0.018 * breath * prIdle - 0.14 * dWhip;
-      P.cRoll = roll * (1 - 0.7 * pe) - 0.075 * strafe + 0.045 * shAdv * sg + 0.08 * shPeek
+      P.cRoll = roll * (1 - 0.7 * pe) + 0.34 * le - 0.045 * sg * sneak - 0.14 * bLat * brake - 0.16 * downBraceW - 0.14 * upBraceW
+        - 0.075 * strafe + 0.045 * shAdv * sg + 0.08 * shPeek
         + 0.08 * prKick - 0.06 * ccr + 0.16 * dd * dWhip
         - (roleW > 0 ? idHipBias * (role === 1 ? 0.032 : 0.018) * roleW : 0) + (ikB > 0 ? _idle[5] * ikB : 0);
-      P.hYaw = blindWob * 0.8 + flHY + 0.28 * scS * Math.abs(scS) * scanW + 0.32 * aimErr * up * (1 - m.blindK)
+      if (rTap > 0) {
+        P.cPitch -= 0.04 * rTap * rk;
+        P.cRoll += 0.035 * rTap * rk;
+      }
+      P.hYaw = blindWob * 0.8 - 0.42 * m.blindSpin * bSnap + 0.34 * bShake + flHY + 0.28 * scS * Math.abs(scS) * scanW + 0.32 * aimErr * up * (1 - m.blindK)
         + 0.42 * dd * dWhip + 0.26 * dShake + (ik > 0 ? _idle[6] * ik : 0);
-      P.hPitch = lerp(0.07 + 0.08 * spr + 0.1 * cK, 0.2, pe) + 0.35 * m.blindK + flP * 1.1 + 0.055 * ds + 0.14 * spW
+      const hPitchBase = lerp(0.07 + 0.08 * spr + 0.1 * cK, 0.2, pe) + 0.05 * sneak + 0.04 * absLe * (1 - 0.6 * cK) + 0.12 * bFwd * brake
+        + 0.35 * m.blindK + 0.32 * bSnap + 0.10 * bRec + 0.055 * ds + 0.14 * spW
         - 0.08 * prKick + 0.045 * prDs - 0.46 * dWhip + 0.12 * Math.abs(dShake) + (ik > 0 ? _idle[7] * ik : 0);
-      P.hRoll = (rollBase - m.leanK * 0.32) * 0.45 * up + flR * 0.85 + 0.035 * Math.sin(tNow * 24 + aid * 3.1) * spW
+      P.hPitch = hPitchBase + Math.max(flHP, Math.min(0, -0.22 - hPitchBase)) + 0.22 * bf;
+      P.hRoll = rollBase * 0.45 * up + 0.10 * le - 0.02 * sg * sneak + flHR + 0.15 * bShake + 0.035 * Math.sin(tNow * 24 + aid * 3.1) * spW
         - 0.07 * aLat * up + 0.38 * dd * dWhip + 0.14 * dShake + (ik > 0 ? _idle[8] * ik : 0);
       // Plant / defuse kneeling work torso lean
       if (wk > 0.001) {
@@ -3321,18 +4794,16 @@ export function createOperators(o) {
         P.cYaw *= (1 - 0.85 * wk);
         P.hYaw += 0.08 * Math.sin(tNow * 2.4 + aid) * wk;
       }
-      // Grenade / flash / smoke overhand throw torso counter-twist
+      // 4-beat biomechanical grenade / flash / smoke throw pelvis & chest coil / whip / follow-through
       if (tk > 0.001) {
-        let twist;
-        if (throwU < 0.38) {
-          twist = 0.52 * smooth01(throwU / 0.38);
-        } else if (throwU < 0.68) {
-          twist = lerp(0.52, -0.48, smooth01((throwU - 0.38) / 0.3));
-        } else {
-          twist = lerp(-0.48, 0, smooth01((throwU - 0.68) / 0.32));
-        }
-        P.cYaw += twist * tk;
-        P.cPitch += (-0.12 * smooth01(throwU / 0.38) + 0.22 * smooth01((throwU - 0.38) / 0.3)) * tk;
+        P.px += _thPhase.px * thGate;
+        P.pYaw += _thPhase.pYaw * thGate;
+        P.pRoll += _thPhase.pRoll * thGate;
+        P.cYaw += _thPhase.cYaw * thGate;
+        P.cPitch += _thPhase.cPitch * thGate;
+        P.cRoll += _thPhase.cRoll * thGate;
+        P.hPitch += Math.max(0, _thPhase.cPitch) * 0.95 * thGate;
+        P.hRoll += _thPhase.cRoll * 0.35 * thGate;
       }
       // Melee slash torso counter-twist (wind-up right -> follow-through left -> recovery)
       if (slashW > 0.001) {
@@ -3359,7 +4830,12 @@ export function createOperators(o) {
 
       // ---- feet
       const F = P.foot;
-      const legW = smooth01((pk - 0.2) / 0.7); // legs kick back into the prone position
+      // Only engage downward right-knee kneel pole once pelvis is near kneeling height (eliminates floor clip & 2-frame snap)
+      const kneelLeg = kneel * (1 - smooth01(pk / 0.28)) * smooth01((P.py - 0.36) / 0.085);
+      const dropKneeW = smooth01((pk - 0.06) / 0.22) * (1 - smooth01((pk - 0.58) / 0.30)) * proneDownW;
+      const driveL = smooth01((0.84 - pk) / 0.24) * (1 - smooth01((0.30 - pk) / 0.28)) * proneUpW;
+      const driveR = smooth01((0.78 - pk) / 0.24) * (1 - smooth01((0.22 - pk) / 0.22)) * proneUpW;
+      const transBell = smooth01(pk / 0.14) * (1 - smooth01((pk - 0.84) / 0.16));
       const cr = Math.cos(relLeg);
       const sr = Math.sin(relLeg);
       const gaitW = mvK * up * (1 - vs);
@@ -3462,11 +4938,15 @@ export function createOperators(o) {
         // toes drop while the foot is in the air (heel kick); trailing stance rolls over the toe; pivot step rolls toe; kneeling foot rests on its toes
         let tp = Math.max(clamp(m.fty[s] * 3.2, 0, 1.0), aRoll);
         if (m.fmode[s] === 2) tp = Math.max(tp, 0.35 * Math.sin(Math.PI * m.fs0[s]));
+        if (s === 0 && brake > 0.15 && m.fmode[0] === 0 && kneel < 0.5) {
+          const brDig = smooth01((brake - 0.15) / 0.45) * (1 - kneel) * Math.max(0, bFwd);
+          tp = lerp(tp, -0.22, brDig);
+        }
         let kx = cr;
         let ky = 0.3;
         let kz = sr;
-        if (s === 1 && kneel > 0.001) {
-          const kn = kneel * (m.fmode[1] === 0 ? 1 : 0.5);
+        if (s === 1 && kneelLeg > 0.001) {
+          const kn = kneelLeg * (m.fmode[1] === 0 ? 1 : 0.5);
           tp = Math.max(tp, 1.15 * kn);
           ay += 0.03 * kn;
           kx = lerp(kx, 0.55, kn);
@@ -3484,9 +4964,12 @@ export function createOperators(o) {
         let tx = cr * ctp;
         let ty = -Math.sin(tp);
         let tz = sr * ctp;
+        const legWDown = s ? smooth01((pk - 0.16) / 0.68) : smooth01((pk - 0.24) / 0.68);
+        const legWUp = s ? smooth01((pk - 0.10) / 0.62) : smooth01((pk - 0.24) / 0.60);
+        const legW = legWUp * proneUpW + legWDown * proneDownW;
+        const sgn = s ? 1 : -1;
         if (legW > 0) {
           // prone: legs trail flat behind, toes out; crawl adds asymmetric heel-kick & toe-dig
-          const sgn = s ? 1 : -1;
           const pull = Math.max(0, s ? -scr : scr);
           const push = Math.max(0, s ? scr : -scr);
           const liftCrawl = Math.max(0, s ? -ccr : ccr);
@@ -3500,6 +4983,40 @@ export function createOperators(o) {
           ky = lerp(ky, 0.08 + 0.06 * pull, legW);
           kz = lerp(kz, sgn, legW);
         }
+        // Directional athletic knee/foot clearance during prone drop & push-up (strictly 0 at pk=0 and pk=1)
+        // Slight outward ankle sweep keeps foot-to-hip non-collinear with knee pole (zero 180-deg IK flip)
+        const legSweep = legW * (1 - legW) * 4;
+        if (legSweep > 0.001) {
+          az += sgn * 0.14 * legSweep;
+          kx = lerp(kx, 0.55, 0.5 * legSweep);
+          ky = Math.max(ky, 0.28 * legSweep);
+          kz += sgn * 0.95 * legSweep;
+        }
+        if (dropKneeW > 0.001) {
+          kx += 0.35 * dropKneeW;
+          ky += 0.25 * dropKneeW;
+          kz += sgn * 0.85 * dropKneeW;
+          if (s === 1) ay += 0.03 * dropKneeW;
+        }
+        if (!s && driveL > 0.001) {
+          ax += 0.14 * driveL;
+          az -= 0.08 * driveL;
+          ay += 0.035 * Math.sin(Math.PI * smooth01((0.80 - pk) / 0.42)) * driveL;
+          kx += 0.45 * driveL;
+          ky += 0.30 * driveL;
+          kz -= 0.75 * driveL;
+        }
+        if (s && driveR > 0.001) {
+          az += 0.08 * driveR;
+          ay += 0.04 * driveR;
+          kx += 0.35 * driveR;
+          ky += 0.35 * driveR;
+          kz += 0.95 * driveR;
+        }
+        if (transBell > 0.001 && cK > 0.001) {
+          ky += 0.20 * transBell * cK;
+          kz += sgn * 0.55 * transBell * cK;
+        }
         F[o] = ax; F[o + 1] = ay; F[o + 2] = az;
         F[o + 3] = tx; F[o + 4] = ty; F[o + 5] = tz;
         F[o + 6] = kx; F[o + 7] = ky; F[o + 8] = kz;
@@ -3509,7 +5026,7 @@ export function createOperators(o) {
       const S = P.shoulder;
       const C = P.chest;
       const wSpr = slashW > 0 ? spr * (1 - m.shieldK) * (1 - slashW) : spr * (1 - m.shieldK);
-      const aimBob = 0.012 * mvK * Math.sin(2 * gp + 0.6) + 0.005 * breath;
+      const aimBob = 0.012 * (1 - 0.65 * cK) * mvK * Math.sin(2 * gp + 0.6) + 0.005 * breath;
       let gx = S[3] + 0.245;
       let gy = S[4] - 0.1 + aimBob - 0.045 * lk;
       let gz = S[5] - 0.115;
@@ -3560,13 +5077,33 @@ export function createOperators(o) {
         wYaw -= 0.08 * shPeek;
         wRoll -= 0.14 * shPeek;
       }
-      if (pe > 0.001) {
-        gx = lerp(gx, PRONE_X + 0.7 + 0.03 * scr - 0.035 * prKick, pe);
-        gy = lerp(gy, 0.215 + 0.003 * breath * prIdle + 0.014 * Math.abs(ccr) + 0.024 * prKick, pe);
-        gz = lerp(gz, 0.085 + 0.025 * ccr, pe);
-        wYaw = lerp(wYaw, 0.06 * scr, pe);
-        wPitch = lerp(wPitch, 0.055 * prKick + 0.07 * prDs + 0.03 * ccr, pe);
-        wRoll = lerp(wRoll, -0.08 * ccr + 0.06 * prKick, pe);
+      const peWDown = smooth01((pk - 0.10) / 0.84);
+      const peWUp = 1 - smooth01((0.92 - pk) / 0.72);
+      const peW = peWUp * proneUpW + peWDown * proneDownW;
+      if (peW > 0.001) {
+        gx = lerp(gx, PRONE_X + 0.7 + 0.03 * scr - 0.035 * prKick, peW);
+        gy = lerp(gy, 0.215 + 0.003 * breath * prIdle + 0.014 * Math.abs(ccr) + 0.024 * prKick, peW);
+        gz = lerp(gz, 0.085 + 0.025 * ccr, peW);
+        wYaw = lerp(wYaw, 0.06 * scr, peW);
+        wPitch = lerp(wPitch, 0.055 * prKick + 0.07 * prDs + 0.03 * ccr, peW);
+        wRoll = lerp(wRoll, -0.08 * ccr + 0.06 * prKick, peW);
+      }
+      if (downDip > 0.001) {
+        gy -= 0.045 * downDip;
+        wPitch -= 0.06 * downDip;
+      }
+      if (downBraceW > 0.001) {
+        gy += 0.045 * downBraceW;
+        gz += 0.055 * downBraceW;
+        wPitch += 0.18 * downBraceW;
+        wRoll += 0.28 * downBraceW;
+      }
+      if (upBraceW > 0.001) {
+        gx -= 0.06 * upBraceW;
+        gy += 0.055 * upBraceW;
+        gz += 0.065 * upBraceW;
+        wPitch += 0.22 * upBraceW;
+        wRoll += 0.34 * upBraceW;
       }
       // Knife ready stance (low-forward right hand, blade flat facing up toward overhead camera)
       const knifeW = m.knifeK * (1 - wSh) * (1 - wk) * (1 - tk);
@@ -3584,17 +5121,15 @@ export function createOperators(o) {
       // Aim-sweep, acceleration/braking & lateral cut-turn weapon inertia
       const inertK = up * (1 - m.reloadK) * (1 - wk) * (1 - tk);
       if (inertK > 0.001) {
-        wYaw -= clamp(m.turnRate * 0.028, -0.18, 0.18) * inertK;
-        wRoll += (clamp(m.turnRate * 0.032, -0.2, 0.2) + 0.14 * aLat) * inertK;
-        gx += (-0.032 * aFwd + 0.024 * brake) * inertK;
-        gy -= 0.022 * brake * inertK;
+        const brInert = brake * inertK * (1 - wSh);
+        wYaw -= clamp(m.turnRate * 0.028, -0.18, 0.18) * inertK + 0.06 * bFwd * brInert;
+        wPitch -= 0.11 * bFwd * brInert;
+        wRoll += (clamp(m.turnRate * 0.032, -0.2, 0.2) + 0.14 * aLat) * inertK + (0.09 * bFwd - 0.14 * bLat) * brInert;
+        gx += -0.032 * aFwd * inertK + 0.058 * bFwd * brInert;
+        gy -= 0.048 * brInert;
         gz -= (clamp(m.turnRate * 0.008, -0.04, 0.04) + 0.028 * aLat) * inertK;
       }
-      // Multi-phase tactical reload weapon tilt
-      let rk = m.reloadK * (1 - m.shieldK) * (1 - m.blindK) * (1 - wk) * (1 - tk);
-      if (wIdx === 4) rk = 0;
-      else if (slashW > 0) rk *= (1 - slashW);
-      dCheck *= (1 - rk);
+      // Multi-phase tactical reload weapon tilt (synced to spent-mag release, seat-tap & bolt/slide rack)
       if (rk > 0.001) {
         if (wIdx === 0) {
           const portK = rk * (1 - smooth01((reloadProg - 0.78) / 0.12));
@@ -3605,21 +5140,21 @@ export function createOperators(o) {
           gy -= 0.03 * rk;
         } else {
           const endFade = 1 - smooth01((reloadProg - 0.92) / 0.08);
-          const tap = (reloadProg >= 0.64 && reloadProg <= 0.72)
-            ? Math.sin(((reloadProg - 0.64) / 0.08) * Math.PI) : 0;
-          const rack = (reloadProg >= 0.72 && reloadProg <= 0.94)
-            ? Math.sin(((reloadProg - 0.72) / 0.22) * Math.PI) : 0;
-          wPitch += (0.5 * endFade + 0.08 * tap - 0.08 * rack) * rk;
+          const baseRoll = wIdx === 3 ? 0.62 : 0.48;
+          const rackRoll = wIdx === 2 ? 0.30 : (wIdx === 1 ? 0.24 : 0.18);
+          const rackBack = wIdx === 2 ? 0.038 : 0.025;
+          wPitch += (0.5 * endFade + 0.11 * rTap - 0.08 * rRack) * rk;
           wYaw += 0.22 * endFade * rk;
-          wRoll += (0.48 * endFade - 0.18 * rack) * rk;
-          gx -= (0.05 * endFade + 0.025 * rack) * rk;
-          gy += (-0.03 * endFade + 0.035 * tap) * rk;
+          wRoll += (baseRoll * endFade + 0.09 * rStrip - rackRoll * rRack) * rk;
+          gx -= (0.05 * endFade + rackBack * rRack) * rk;
+          gy += (-0.03 * endFade - 0.018 * rStrip + 0.042 * rTap) * rk;
         }
       }
-      // blind: sagging & cant; recoil: kick back and up + DMR cheek re-weld + SG pump cant; strafe counter-roll; helmet-dink jolt; suppression & cover rifle tuck
-      wPitch += -0.62 * m.blindK + kick * (m.recoilW === 3 ? 0.22 : 0.11) + 0.085 * ds + 0.14 * dWhip;
-      wYaw += 0.11 * dd * dWhip;
+      // blind: slack one-handed low-right rifle hang; recoil: kick back and up + DMR cheek re-weld + SG pump cant; strafe counter-roll; helmet-dink jolt; suppression & cover rifle tuck
+      wPitch += -0.62 * m.blindK - 0.20 * bSnap + 0.10 * _blReact.tremor * blindGate + kick * (RECOIL_PITCH[m.recoilW] ?? 0.11) + 0.085 * ds + 0.14 * dWhip;
+      wYaw += 0.11 * dd * dWhip + 0.14 * _blReact.sway * blindGate;
       wRoll += -0.14 * pump - 0.11 * strafe * (1 - rk) * (1 - wk) * (1 - tk) + 0.22 * dd * dWhip;
+      if (kick > 0) wRoll += (m.recoilW === 3 ? 0.09 : 0.05) * kick * (1 - pe);
       if (dWhip > 0.001) {
         gx -= 0.03 * dWhip;
         gy += 0.025 * dWhip;
@@ -3632,15 +5167,26 @@ export function createOperators(o) {
         gx -= 0.03 * covW;
         wRoll += 0.08 * covW;
       }
-      if (bk > 0.001) {
-        wRoll += 0.32 * bk;
-        gz += 0.06 * bk;
+      if (bk > 0.001 || bSnap > 0.001) {
+        wRoll += 0.34 * bk + 0.14 * bSnap + 0.08 * _blReact.tremor * blindGate;
+        gz += 0.11 * bk + 0.05 * bSnap;
+        gy -= 0.04 * bk + 0.03 * bSnap;
       }
-      // Expressive CQB corner-lean cant & cheek shift
-      const le = m.leanK * up * (1 - wSh) * (1 - wSpr);
-      if (Math.abs(le) > 0.001) {
-        wRoll += 0.34 * le * (1 - rk) * (1 - wk) * (1 - tk);
-        gz += 0.035 * le;
+      // Low-profile crouch-sneak CQB weapon tuck & counter-roll stabilization
+      const sneakW = sneak * (1 - wSh) * (1 - wSpr) * (1 - rk) * (1 - wk) * (1 - tk);
+      if (sneakW > 0.001) {
+        gx -= 0.022 * sneakW;
+        gy += 0.018 * sneakW;
+        wPitch += 0.035 * sneakW;
+        wRoll -= 0.055 * sneakW * sg;
+      }
+      // Expressive CQB corner-lean cant & cheek-weld shift (compensates S[4] height roll on left vs right)
+      if (absLe > 0.001) {
+        wRoll += 0.50 * lePos - 0.58 * leNeg;
+        gz += 0.032 * lePos - 0.075 * leNeg;
+        gx += 0.015 * lePos + 0.018 * leNeg;
+        gy += 0.018 * lePos - 0.045 * leNeg;
+        wYaw += 0.025 * le;
       }
       // Field-medic buddy-heal low-right rifle sling
       if (hk > 0.001) {
@@ -3657,20 +5203,28 @@ export function createOperators(o) {
         wPitch = lerp(wPitch, -0.62, wk);
         wRoll = lerp(wRoll, 0.35, wk);
       }
-      // Throw low-ready weapon hold in left hand
+      // Throw low-ready weapon hold cradled tightly across left chest
       if (tk > 0.001) {
-        gx = lerp(gx, C[0] + 0.2, tk);
-        gy = lerp(gy, C[1] + 0.02, tk);
-        gz = lerp(gz, C[2] - 0.1, tk);
-        wPitch = lerp(wPitch, -0.45, tk);
-        wYaw = lerp(wYaw, -0.35, tk);
-        wRoll = lerp(wRoll, -0.25, tk);
+        gx = lerp(gx, C[0] + 0.16, tk);
+        gy = lerp(gy, C[1] - 0.04, tk);
+        gz = lerp(gz, C[2] - 0.14, tk);
+        wPitch = lerp(wPitch, -0.52, tk);
+        wYaw = lerp(wYaw, -0.42, tk);
+        wRoll = lerp(wRoll, -0.30, tk);
       }
       // Weapon draw dip & pitch-down (rises smoothly as draw_cd -> 0)
       const drawW = m.drawK * (1 - wk) * (1 - tk) * (1 - slashW) * (1 - wSh);
       if (drawW > 0.001) {
         gy -= lerp(0.14, 0.06, pe) * drawW;
         wPitch -= 0.75 * drawW;
+      }
+      // Differentiated combat flinch weapon disruption (knock off-axis on armor break / shield shatter, dip on heavy flesh)
+      const wFlGate = (1 - wk) * (1 - tk) * (1 - slashW) * (1 - 0.65 * pe);
+      if (wFlGate > 0.001 && (flWP !== 0 || flWR !== 0 || flWX !== 0 || flWY !== 0)) {
+        wPitch += flWP * wFlGate;
+        wRoll += flWR * wFlGate;
+        gx += flWX * wFlGate;
+        gy += flWY * wFlGate;
       }
       // Melee slash arc: wind-up right (+Z) -> wide horizontal chest sweep to left (-Z) -> recovery
       if (slashW > 0.001) {
@@ -3734,9 +5288,10 @@ export function createOperators(o) {
       const ux = u0x * crw + (fy * u0z - fz * u0y) * srw;
       const uy = u0y * crw + (fz * u0x - fx * u0z) * srw;
       const uz = u0z * crw + (fx * u0y - fy * u0x) * srw;
-      gx -= fx * kick * 0.07;
-      gy -= fy * kick * 0.07;
-      gz -= fz * kick * 0.07;
+      const kickBack = kick * (RECOIL_KICK[m.recoilW] ?? 0.07);
+      gx -= fx * kickBack;
+      gy -= fy * kickBack;
+      gz -= fz * kickBack;
       setBoneXY(rig.weapon, gx, gy, gz, fx, fy, fz, ux, uy, uz);
 
       // ---- hands follow the weapon / reload / shield / blind / throw / plant-defuse work
@@ -3835,24 +5390,32 @@ export function createOperators(o) {
             ty = my + uy * 0.045 * tap;
             tz = mz + uz * 0.045 * tap;
           } else if (reloadProg < 0.94) {
-            const chX = gx + fx * 0.06 * ws + ux * 0.09 * ws;
-            const chY = gy + fy * 0.06 * ws + uy * 0.09 * ws;
-            const chZ = gz + fz * 0.06 * ws + uz * 0.09 * ws;
+            const chFwd = wIdx === 1 ? 0.02 : (wIdx === 3 ? 0.08 : 0.06);
+            const chUp = wIdx === 1 ? 0.10 : (wIdx === 3 ? 0.07 : 0.09);
+            const chStroke = wIdx === 2 ? 0.16 : (wIdx === 3 ? 0.09 : 0.13);
+            const chX = gx + fx * chFwd * ws + ux * chUp * ws;
+            const chY = gy + fy * chFwd * ws + uy * chUp * ws;
+            const chZ = gz + fz * chFwd * ws + uz * chUp * ws;
             if (reloadProg < 0.79) {
               const u = smooth01((reloadProg - 0.72) / 0.07);
               tx = lerp(mx, chX, u);
               ty = lerp(my, chY, u);
               tz = lerp(mz, chZ, u);
             } else {
-              const pull = Math.sin(((reloadProg - 0.79) / 0.15) * Math.PI);
-              tx = chX - fx * 0.13 * ws * pull;
-              ty = chY - fy * 0.13 * ws * pull;
-              tz = chZ - fz * 0.13 * ws * pull;
+              const rawU = (reloadProg - 0.79) / 0.15;
+              const pull = wIdx === 3
+                ? (rawU < 0.65 ? smooth01(rawU / 0.65) : 1 - smooth01((rawU - 0.65) / 0.35))
+                : Math.sin(rawU * Math.PI);
+              tx = chX - fx * chStroke * ws * pull;
+              ty = chY - fy * chStroke * ws * pull;
+              tz = chZ - fz * chStroke * ws * pull;
             }
           } else {
-            const chX = gx + fx * 0.06 * ws + ux * 0.09 * ws;
-            const chY = gy + fy * 0.06 * ws + uy * 0.09 * ws;
-            const chZ = gz + fz * 0.06 * ws + uz * 0.09 * ws;
+            const chFwd = wIdx === 1 ? 0.02 : (wIdx === 3 ? 0.08 : 0.06);
+            const chUp = wIdx === 1 ? 0.10 : (wIdx === 3 ? 0.07 : 0.09);
+            const chX = gx + fx * chFwd * ws + ux * chUp * ws;
+            const chY = gy + fy * chFwd * ws + uy * chUp * ws;
+            const chZ = gz + fz * chFwd * ws + uz * chUp * ws;
             const u = smooth01((reloadProg - 0.94) / 0.06);
             tx = lerp(chX, lx, u);
             ty = lerp(chY, ly, u);
@@ -3869,11 +5432,11 @@ export function createOperators(o) {
         ly = lerp(ly, C[1] + 0.16 + shBobY, wSh);
         lz = lerp(lz, C[2] - 0.1 + shSwayZ - 0.09 * shPeek, wSh);
       }
-      if (bk > 0.001) {
-        // shielding the eyes: raise support forearm across visor
-        lx = lerp(lx, P.neck[0] + 0.20, bk);
-        ly = lerp(ly, P.neck[1] + 0.19, bk);
-        lz = lerp(lz, P.neck[2] + 0.06, bk);
+      if (shieldEyeW > 0.001) {
+        // shielding the eyes: raise support forearm across visor (always x >= neck.x + 0.20 for head clearance)
+        lx = lerp(lx, P.neck[0] + 0.21, shieldEyeW);
+        ly = lerp(ly, P.neck[1] + 0.16 + 0.03 * _blReact.tremor, shieldEyeW);
+        lz = lerp(lz, P.neck[2] + 0.07 + 0.04 * _blReact.sway, shieldEyeW);
       }
       if (dCheck > 0.001) {
         // helmet-dink reflex temple-check: support hand briefly touches helmet rim
@@ -3882,26 +5445,46 @@ export function createOperators(o) {
         lz = lerp(lz, P.neck[2] - 0.17, dCheck);
       }
       if (tk > 0.001) {
-        // Overhand throw: right palm arcs behind shoulder -> overhead whip -> follow-through dip
+        // 4-beat utility throw: P1 pin-pull -> P2 wind-up coil -> P3 whip release -> P4 follow-through
+        const tu = _thPhase.u;
+        const uh = _thPhase.underhand;
+        const p1x = C[0] + 0.24;
+        const p1y = C[1] + 0.08;
+        const p1z = C[2] + 0.08;
+        const p2x = lerp(S[3] - 0.20, S[3] - 0.16, uh);
+        const p2y = lerp(S[4] + 0.24, S[4] - 0.04, uh);
+        const p2z = lerp(S[5] + 0.22, S[5] + 0.24, uh);
+        const p3x = S[3] + 0.40;
+        const p3y = S[4] + lerp(0.10, -0.04, uh);
+        const p3z = S[5] - 0.06;
+        const p4x = S[3] + 0.22;
+        const p4y = S[4] - 0.22;
+        const p4z = S[5] - 0.18;
         let thx;
         let thy;
         let thz;
-        if (throwU < 0.38) {
-          const u = smooth01(throwU / 0.38);
-          thx = lerp(rx, S[3] - 0.18, u);
-          thy = lerp(ry, S[4] + 0.24, u);
-          thz = lerp(rz, S[5] + 0.16, u);
-        } else if (throwU < 0.68) {
-          const u = smooth01((throwU - 0.38) / 0.3);
-          const arc = Math.sin(u * Math.PI) * 0.14;
-          thx = lerp(S[3] - 0.18, S[3] + 0.38, u);
-          thy = lerp(S[4] + 0.24, S[4] + 0.14, u) + arc;
-          thz = lerp(S[5] + 0.16, S[5] - 0.05, u);
+        if (tu < 0.18) {
+          const q = smooth01(tu / 0.18);
+          thx = lerp(rx, p1x, q);
+          thy = lerp(ry, p1y, q);
+          thz = lerp(rz, p1z, q);
+        } else if (tu < 0.40) {
+          const q = smooth01((tu - 0.18) / 0.22);
+          const outArc = Math.sin(q * Math.PI);
+          thx = lerp(p1x, p2x, q);
+          thy = lerp(p1y, p2y, q);
+          thz = lerp(p1z, p2z, q) + outArc * 0.22;
+        } else if (tu < 0.64) {
+          const q = smooth01((tu - 0.40) / 0.24);
+          const arc = Math.sin(q * Math.PI);
+          thx = lerp(p2x, p3x, q);
+          thy = lerp(p2y, p3y, q) + arc * lerp(0.16, 0.02, uh);
+          thz = lerp(p2z, p3z, q) + arc * 0.10 * uh;
         } else {
-          const u = smooth01((throwU - 0.68) / 0.32);
-          thx = lerp(S[3] + 0.38, S[3] + 0.28, u);
-          thy = lerp(S[4] + 0.14, S[4] - 0.14, u);
-          thz = lerp(S[5] - 0.05, S[5] - 0.12, u);
+          const q = smooth01((tu - 0.64) / 0.36);
+          thx = lerp(p3x, p4x, q);
+          thy = lerp(p3y, p4y, q);
+          thz = lerp(p3z, p4z, q);
         }
         rx = lerp(rx, thx, tk);
         ry = lerp(ry, thy, tk);
@@ -3976,14 +5559,71 @@ export function createOperators(o) {
         ly = lerp(ly, gly, slashW);
         lz = lerp(lz, glz, slashW);
       }
+      if (braceW > 0.001) {
+        // Support-hand floor brace ahead-left on drop-to-prone / palm push-off beside shoulder on push-up-to-stand
+        let bx = S[0] + lerp(0.24, 0.30, proneDownW);
+        let by = lerp(0.060, 0.068, proneDownW);
+        let bz = S[2] + lerp(-0.04, -0.05, proneDownW);
+        const ddx = bx - S[0];
+        const ddy = by - S[1];
+        const ddz = bz - S[2];
+        const dd = Math.hypot(ddx, ddy, ddz);
+        if (dd > 0.53) {
+          const sc = 0.53 / dd;
+          bx = S[0] + ddx * sc;
+          by = Math.max(0.055, S[1] + ddy * sc);
+          bz = S[2] + ddz * sc;
+        }
+        lx = lerp(lx, bx, braceW);
+        ly = lerp(ly, by, braceW);
+        lz = lerp(lz, bz, braceW);
+      }
+      // Differentiated combat flinch & blast shockwave support-hand responses
+      const ribW = flRibW * (1 - rk) * (1 - wSh) * (1 - slashW) * (1 - tk) * (1 - wk) * (1 - hk) * (1 - bk) * (1 - dCheck) * (1 - braceW);
+      if (ribW > 0.001) {
+        lx = lerp(lx, C[0] + 0.21, ribW * 0.85);
+        ly = lerp(ly, C[1] + 0.04, ribW * 0.85);
+        lz = lerp(lz, C[2] + 0.02, ribW * 0.85);
+      }
+      const flingW = flFlingW * (1 - rk) * (1 - slashW) * (1 - tk) * (1 - wk) * (1 - hk) * (1 - bk) * (1 - braceW);
+      if (flingW > 0.001) {
+        lx = lerp(lx, S[0] - 0.12, flingW);
+        ly = lerp(ly, S[1] - 0.16, flingW);
+        lz = lerp(lz, S[2] - 0.22, flingW);
+      }
+      const blastArmW = bf * (1 - wSh) * (1 - rk) * (1 - slashW) * (1 - tk) * (1 - wk) * (1 - hk) * (1 - shieldEyeW) * (1 - dCheck) * (1 - braceW);
+      if (blastArmW > 0.001) {
+        lx = lerp(lx, P.neck[0] + 0.21, blastArmW);
+        ly = lerp(ly, P.neck[1] + 0.17, blastArmW);
+        lz = lerp(lz, P.neck[2] + 0.04, blastArmW);
+      }
       H[0] = lx; H[1] = ly; H[2] = lz;
       H[3] = lerp(0.05, 0.1 + 0.16 * Math.max(0, ccr), pe);
-      H[4] = lerp(lerp(lerp(-0.9, -1, pe), -0.25, bk), -0.18, dCheck);
-      H[5] = lerp(-0.42, -0.5, pe) + 0.14 * spW - 0.24 * Math.max(0, ccr) * pe;
+      H[4] = lerp(lerp(lerp(lerp(-0.9, -1, pe), -0.15, shieldEyeW), -0.18, dCheck), -0.22, blastArmW);
+      H[5] = lerp(lerp(-0.42, -0.5, pe) + 0.14 * spW - 0.24 * Math.max(0, ccr) * pe, -0.85, shieldEyeW);
       H[6] = rx; H[7] = ry; H[8] = rz;
       H[9] = lerp(-0.25, 0.1 + 0.16 * Math.max(0, -ccr), pe);
       H[10] = lerp(-0.75, -1, pe);
       H[11] = lerp(0.6, 0.5, pe) - 0.14 * spW + 0.24 * Math.max(0, -ccr) * pe;
+      if (tk > 0.001) {
+        const thPoleW = tk * clamp(_thPhase.p2 + _thPhase.p3, 0, 1);
+        if (thPoleW > 0.001) {
+          H[9] = lerp(H[9], -0.15, thPoleW);
+          H[10] = lerp(H[10], lerp(-0.18, -0.55, _thPhase.underhand), thPoleW);
+          H[11] = lerp(H[11], 0.98, thPoleW);
+        }
+      }
+      if (bracePoleW > 0.001) {
+        // Keep left elbow pole firmly outward (-Z) so it never crosses collinearity while tilting slightly up
+        H[3] = lerp(H[3], lerp(-0.32, -0.24, proneDownW), bracePoleW);
+        H[4] = lerp(H[4], lerp(0.18, 0.05, proneDownW), bracePoleW);
+        H[5] = lerp(H[5], -1.15, bracePoleW);
+        const rLift = upPoleEnv * proneUpW * braceGate;
+        if (rLift > 0.001) {
+          H[10] += 0.35 * rLift;
+          H[11] += 0.45 * rLift;
+        }
+      }
       if (slashW > 0.001) {
         H[9] = lerp(H[9], 0.10, slashW * up);
         H[10] = lerp(H[10], 0.15, slashW * up);
@@ -4028,7 +5668,25 @@ export function createOperators(o) {
         rig.body.position.set(0, lift, 0);
         rig.body.rotation.set(0, -m.torsoYaw, 0);
       }
-      rig.mat.userData.u.uFlash.value = m.flinchT < 0.3 ? 0.85 * Math.exp(-m.flinchT * 20) : 0;
+      const flFlash = m.flinchT < 0.3 ? 0.85 * Math.exp(-m.flinchT * 20) : 0;
+      const shFlash = m.shieldHitT < 0.25 ? 0.78 * Math.exp(-m.shieldHitT * 20) : 0;
+      const dkFlash = m.dinkT < 0.28 ? 0.88 * Math.exp(-m.dinkT * 18) : 0;
+      const uMat = rig.mat.userData.u;
+      uMat.uFlash.value = Math.max(flFlash, shFlash, dkFlash);
+      if (m.dinkT < 0.28 && dkFlash >= flFlash * 0.9 && dkFlash >= shFlash) {
+        uMat.uFlashCol.value.setRGB(1.0, 0.91, 0.54);
+      } else if ((m.flinchT < 0.3 && (m.flKind === FLINCH_ARMOR_GRAZE || m.flKind === FLINCH_ARMOR_BREAK || m.flKind === FLINCH_SHIELD_SHATTER)) || (m.shieldHitT < 0.25 && shFlash >= flFlash)) {
+        uMat.uFlashCol.value.setRGB(0.55, 0.89, 1.0);
+      } else if (m.flinchT < 0.3 && m.flKind === FLINCH_FLESH_HEAVY) {
+        uMat.uFlashCol.value.setRGB(1.0, 0.44, 0.49);
+      } else {
+        uMat.uFlashCol.value.setRGB(1, 1, 1);
+      }
+      uMat.uWound.value = hpF < 0.55
+        ? clamp(((0.55 - hpF) / 0.55) * 0.55 + clamp((0.30 - hpF) / 0.30, 0, 1) * 0.45, 0, 1)
+        : 0;
+      uMat.uBlind.value = m.blindK;
+      uMat.uTime.value = tNow;
       const sk = smooth01(m.shieldK);
       rig.shieldGroup.visible = m.shieldK > 0.05 || shieldUp;
       if (rig.shieldGroup.visible) {
@@ -4057,6 +5715,18 @@ export function createOperators(o) {
       m.mzy = mry;
       m.mzz = ag.y + mrz;
       m.mzOk = true;
+      // last-alive world weapon-grip and head-centre anchors for death weapon clatter / helmet pop
+      m.gripX = ag.x + (gx * cy - gz * sy) * BODY_SCALE;
+      m.gripY = gy * BODY_SCALE + lift;
+      m.gripZ = ag.y + (gx * sy + gz * cy) * BODY_SCALE;
+      m.gripOk = true;
+      const hbx = P.neck[0] + _frHead[3] * HEAD_C;
+      const hby = P.neck[1] + _frHead[4] * HEAD_C;
+      const hbz = P.neck[2] + _frHead[5] * HEAD_C;
+      m.headX = ag.x + (hbx * cy - hbz * sy) * BODY_SCALE;
+      m.headY = hby * BODY_SCALE + lift;
+      m.headZ = ag.y + (hbx * sy + hbz * cy) * BODY_SCALE;
+      m.headOk = true;
 
       // ---- ground decal
       const du = rig.decalU;
@@ -4167,10 +5837,14 @@ export function createOperators(o) {
     }
     wedgeBatchMesh.visible = wedgeCount > 0;
 
-    // corpses: advance falls
+    // corpses: advance falls in lockstep with sim-time (freezes cleanly on pause, scales smoothly in slow-mo)
     for (let i = 0; i < MAX_DOWNED; i++) {
       const s = corpses[i];
-      if (s.active && !s.done) poseCorpse(s);
+      if (!s.active || s.done) continue;
+      if (simStep > 0) {
+        s.simAge += simStep;
+        poseCorpse(s);
+      }
     }
     return humanAgent;
   }
@@ -4182,6 +5856,6 @@ export function createOperators(o) {
 
   return {
     beginFrame, update, recordDowned, clearDowned, reconcileDowned, muzzleOf, getCorpseInfo, dispose,
-    dropWeaponGeoms, dropWeaponMat,
+    dropWeaponGeoms, dropWeaponMat, clatterWeaponGeoms, helmetPropGeoms,
   };
 }

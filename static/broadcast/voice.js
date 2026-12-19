@@ -16,6 +16,7 @@
  */
 
 export const VOICE_MUTED_STORAGE_KEY = "tactiswarm.voice_muted.v1";
+export const VOICE_VOLUME_STORAGE_KEY = "tactiswarm.commentary_volume.v1";
 
 export const DEFAULT_STALE_THRESHOLD_S = 0.75;
 // Fade-out of a line interrupted by a cut-in line (seconds of brief overlap).
@@ -23,7 +24,9 @@ export const CUT_IN_FADE_S = 0.25;
 export const DEFAULT_LOOKAHEAD_S = 0.14;
 export const DEFAULT_PREFETCH_LOOKAHEAD_S = 8.0;
 export const DEFAULT_MAX_SPEED_FOR_VOICE = 2.5;
-export const VOICE_CLIP_VOLUME = 1.05;
+// Raised +4.0 dB from 1.05 (~1.585x -> 1.66) so battle commentators cut clearly through firefights.
+export const VOICE_CLIP_VOLUME = 1.66;
+export const DEFAULT_VOICE_VOLUME = 1.0;
 
 const SAFE_AUDIO_FILE_RE = /^[A-Za-z0-9._-]+\.(?:mp3|ogg)$/;
 const MAX_HISTORY_ENTRIES = 120;
@@ -71,6 +74,44 @@ export function saveVoiceMuted(muted, storage) {
   if (!store || typeof store.setItem !== "function") return false;
   try {
     store.setItem(VOICE_MUTED_STORAGE_KEY, muted ? "true" : "false");
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * Load persisted commentary volume (0..1) from Web Storage.
+ *
+ * @param {Storage | null | undefined} [storage]
+ * @returns {number | null}
+ */
+export function loadVoiceVolume(storage) {
+  const store = storage !== undefined ? storage : defaultStorage();
+  if (!store || typeof store.getItem !== "function") return null;
+  try {
+    const raw = store.getItem(VOICE_VOLUME_STORAGE_KEY);
+    if (raw === null || raw === "") return null;
+    const v = parseFloat(raw);
+    return Number.isFinite(v) ? clamp(v, 0, 1) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * Persist commentary volume (0..1) in Web Storage.
+ *
+ * @param {number} volume
+ * @param {Storage | null | undefined} [storage]
+ * @returns {boolean}
+ */
+export function saveVoiceVolume(volume, storage) {
+  const store = storage !== undefined ? storage : defaultStorage();
+  if (!store || typeof store.setItem !== "function") return false;
+  const v = clamp(Number.isFinite(Number(volume)) ? Number(volume) : DEFAULT_VOICE_VOLUME, 0, 1);
+  try {
+    store.setItem(VOICE_VOLUME_STORAGE_KEY, String(v));
     return true;
   } catch (_) {
     return false;
@@ -254,6 +295,7 @@ export function computeVoicePlaybackRate(speed) {
  *   onStateChange?: (snapshot: object) => void,
  *   initialMuted?: boolean,
  *   staleThresholdS?: number,
+ *   openingGraceS?: number,
  *   lookaheadS?: number,
  *   prefetchLookaheadS?: number,
  *   maxSpeedForVoice?: number,
@@ -271,13 +313,23 @@ export function createVoiceScheduler({
   onDuckChange = () => {},
   onStateChange = () => {},
   initialMuted = false,
+  initialVolume = DEFAULT_VOICE_VOLUME,
   staleThresholdS = DEFAULT_STALE_THRESHOLD_S,
+  openingGraceS = 0,
   lookaheadS = DEFAULT_LOOKAHEAD_S,
   prefetchLookaheadS = DEFAULT_PREFETCH_LOOKAHEAD_S,
   maxSpeedForVoice = DEFAULT_MAX_SPEED_FOR_VOICE,
 } = {}) {
+  const effOpeningGraceS =
+    Number.isFinite(openingGraceS) && openingGraceS > 0 ? openingGraceS : 0;
+  const cueStaleThreshold = (idx) =>
+    idx === 0 && effOpeningGraceS > 0
+      ? Math.max(staleThresholdS, effOpeningGraceS)
+      : staleThresholdS;
+
   let cues = [];
   let muted = Boolean(initialMuted);
+  let volume = clamp(Number.isFinite(Number(initialVolume)) ? Number(initialVolume) : DEFAULT_VOICE_VOLUME, 0, 1);
   let battleGen = 0;
   let lastSimTimeS = null;
   let lastSpeed = 1.0;
@@ -321,14 +373,54 @@ export function createVoiceScheduler({
     }
   }
 
+  function effectiveBusGain() {
+    return VOICE_CLIP_VOLUME * volume * volume;
+  }
+
+  function applyBusGain(bus, ac) {
+    if (!bus || !bus.gain) return;
+    const target = effectiveBusGain();
+    if (ac && typeof bus.gain.setTargetAtTime === "function" && Number.isFinite(ac.currentTime)) {
+      try {
+        bus.gain.setTargetAtTime(target, ac.currentTime, 0.02);
+        return;
+      } catch (_) {}
+    }
+    bus.gain.value = target;
+  }
+
+  function setVolume(v) {
+    volume = clamp(Number.isFinite(Number(v)) ? Number(v) : DEFAULT_VOICE_VOLUME, 0, 1);
+    applyBusGain(voiceBus, voiceBusAc);
+  }
+
+  function getVolume() {
+    return volume;
+  }
+
   function ensureVoiceBus(ac) {
     if (!ac) return null;
     if (voiceBus && voiceBusAc === ac) return voiceBus;
     const dst = getDestination();
     if (!dst || typeof ac.createGain !== "function") return null;
     const bus = ac.createGain();
-    bus.gain.value = VOICE_CLIP_VOLUME;
-    bus.connect(dst);
+    bus.gain.value = effectiveBusGain();
+    if (typeof ac.createDynamicsCompressor === "function") {
+      try {
+        const comp = ac.createDynamicsCompressor();
+        comp.threshold.value = -2;
+        comp.knee.value = 6;
+        comp.ratio.value = 12;
+        comp.attack.value = 0.003;
+        comp.release.value = 0.08;
+        bus.connect(comp);
+        comp.connect(dst);
+      } catch (_) {
+        bus.connect(dst);
+      }
+    } else {
+      bus.connect(dst);
+    }
     voiceBus = bus;
     voiceBusAc = ac;
     return voiceBus;
@@ -692,9 +784,10 @@ export function createVoiceScheduler({
     // Autoplay policy gate: until user interacts and AudioContext runs, skip passing lines
     // so unlocking mid-battle starts cleanly on the next live cue instead of a stale burst.
     if (!isAudioUnlocked()) {
-      for (const cue of cues) {
+      for (let i = 0; i < cues.length; i++) {
+        const cue = cues[i];
         if (handled.has(cue.id)) continue;
-        if (simTimeS - cue.t_start > staleThresholdS) {
+        if (simTimeS - cue.t_start > cueStaleThreshold(i)) {
           handled.set(cue.id, "gesture_skipped");
           recordEvent({
             type: "skipped",
@@ -774,7 +867,7 @@ export function createVoiceScheduler({
     for (let i = 0; i < cues.length; i++) {
       const cue = cues[i];
       if (handled.has(cue.id) || i <= highestStartedIdx) continue;
-      if (cue.t_start >= simTimeS - staleThresholdS && cue.t_start <= prefetchHorizon) {
+      if (cue.t_start >= simTimeS - cueStaleThreshold(i) && cue.t_start <= prefetchHorizon) {
         prefetchCue(cue);
       }
     }
@@ -797,7 +890,7 @@ export function createVoiceScheduler({
         continue;
       }
       const ageS = simTimeS - cue.t_start;
-      if (ageS > staleThresholdS) {
+      if (ageS > cueStaleThreshold(i)) {
         handled.set(cue.id, "stale_skipped");
         recordEvent({
           type: "skipped",
@@ -827,13 +920,15 @@ export function createVoiceScheduler({
       }
 
       const wasDeferred = deferredBehindActive.has(cue.id);
+      const withinOpeningGrace = i === 0 && effOpeningGraceS > 0 && ageS > 0;
       const deltaSimS = cue.t_start - simTimeS;
       const delayWallS = deltaSimS > 0 ? deltaSimS / Math.max(0.1, effSpeed) : 0;
-      const offsetS = wasDeferred
-        ? 0
-        : ageS > 0.15
-          ? Math.min(ageS, Math.max(0, cue.duration_s - 0.25))
-          : 0;
+      const offsetS =
+        wasDeferred || withinOpeningGrace
+          ? 0
+          : ageS > 0.15
+            ? Math.min(ageS, Math.max(0, cue.duration_s - 0.25))
+            : 0;
       if (
         startCuePlayback(cue, buf, {
           simTimeS,
@@ -865,9 +960,12 @@ export function createVoiceScheduler({
       cueCount: cues.length,
       decodedCount: buffers.size,
       muted,
+      volume,
+      busGain: voiceBus && voiceBus.gain ? voiceBus.gain.value : effectiveBusGain(),
       ducked,
       unlocked: Boolean(isAudioUnlocked()),
       masterEnabled: Boolean(isMasterEnabled()),
+      openingGraceS: effOpeningGraceS,
       activeId: active ? active.cue.id : null,
       pausedId: pausedClip ? pausedClip.cue.id : null,
       lastSimTimeS,
@@ -884,6 +982,8 @@ export function createVoiceScheduler({
     resetPlayback,
     setMuted,
     isMuted,
+    setVolume,
+    getVolume,
     update,
     getActiveSpeech,
     getDebugState,

@@ -1,6 +1,7 @@
 // Season hub (league.html): renders the recorded league season from battles/manifest.json.
 // Results the visitor has not watched yet stay hidden (league_common.js `revealed`), unless
-// they tick "Show every result". Every "watch" link opens the replay viewer (./?battle=K).
+// they tick "Show every result". Every "watch" link opens the replay viewer (./?battle=K;
+// a top play adds &t=S to start a few seconds before it).
 (() => {
   "use strict";
   const L = window.TactiSwarmLeague;
@@ -128,6 +129,154 @@
     return h("div", { class: "box", id: "favouritesBox" }, h("div", { class: "kicker" }, "Did the ratings call it?"), lines);
   }
 
+  // Team identities and season awards (issue #407), from the rounds of the matches in
+  // `rev.shown` only, so an unwatched round never moves a number.
+  //
+  // Per team: rounds played (drawn rounds included), kills, round wins split by how they were
+  // won (`winsBy`: detonation, defuse, elimination, time, other), wins on defence, and the
+  // ticks of its attack wins. A median of an even count is the mean of the middle two.
+  //
+  // Tags compare a team with fixed shares, or with the revealed league as a whole, and need
+  // a minimum sample (TAG_MIN). A team gets at most 2 tags: the ones it beats its threshold
+  // by most, ties in TAGS order. Calibrated on the recorded 8-team season, where they tag
+  // 5 teams and no team gets every tag.
+  //
+  // `awards` stay `{ locked: true, seen, needed }` (no team at all) until every match of the
+  // season is shown, or "Show every result" is on. Ties go to the team listed first in
+  // `league.teams` (Retake kings first prefers fewer rounds played); awards nobody qualifies
+  // for are left out. Minimums: 6 rounds (kills), 3 attack wins (fastest), 2 defuses (retake).
+  const TAG_MIN = { wins: 4, rounds: 6, attackWins: 3 };
+  const TAGS = [
+    { id: "post_plant", label: "Post-Plant Specialists", hint: "40% or more of its round wins by detonation" },
+    { id: "retake", label: "Retake Kings", hint: "25% or more of its round wins by defusing the bomb" },
+    { id: "fraggers", label: "Fraggers", hint: "20% more kills per round than the league" },
+    { id: "fast", label: "Fast Executes", hint: "wins its attack rounds in 80% of the league's usual time, or less" },
+    { id: "lockdown", label: "Lockdown Defence", hint: "60% or more of its round wins on defence" },
+  ];
+  const WIN_KIND = {
+    site_detonated: "detonation",
+    bomb_defused: "defuse",
+    attackers_eliminated: "elimination",
+    defenders_eliminated: "elimination",
+    timeout: "time",
+  };
+
+  function median(values) {
+    if (!values.length) return null;
+    const s = [...values].sort((a, b) => a - b);
+    const mid = s.length >> 1;
+    return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+  }
+
+  function teamProfiles(idx, rev) {
+    const league = idx.league;
+    const order = league.teams.map((t) => t.id);
+    const stats = new Map(order.map((id) => [id, {
+      team: id, rounds: 0, kills: 0, wins: 0, defenceWins: 0,
+      winsBy: { detonation: 0, defuse: 0, elimination: 0, time: 0, other: 0 }, attackWinTicks: [],
+    }]));
+    const shown = league.matches.filter((m) => rev.shown.has(m.id));
+    let leagueRounds = 0;
+    let leagueKills = 0;
+    const leagueAttackTicks = [];
+    for (const m of shown) {
+      for (const r of m.rounds) {
+        for (const id of [r.attacker, r.defender]) {
+          const s = stats.get(id);
+          if (!s) continue;
+          const k = Number((r.kills || {})[id]) || 0;
+          s.rounds += 1;
+          s.kills += k;
+          leagueRounds += 1;
+          leagueKills += k;
+        }
+        const w = r.winner && stats.get(r.winner);
+        if (!w) continue;
+        w.wins += 1;
+        w.winsBy[WIN_KIND[r.win_reason] || "other"] += 1;
+        const ticks = Number(r.ticks);
+        if (r.winner === r.defender) w.defenceWins += 1;
+        else if (r.winner === r.attacker && Number.isFinite(ticks)) {
+          w.attackWinTicks.push(ticks);
+          leagueAttackTicks.push(ticks);
+        }
+      }
+    }
+    const leagueKpr = leagueRounds ? leagueKills / leagueRounds : 0;
+    const leagueAttackMedian = median(leagueAttackTicks);
+    const teams = order.map((id) => {
+      const s = stats.get(id);
+      const attackMedian = median(s.attackWinTicks);
+      // Each entry: how far past its threshold the team is (1 = exactly on it), or null.
+      const share = (n, need) => (s.wins >= TAG_MIN.wins && n * 100 >= need * s.wins ? (n / s.wins) / (need / 100) : null);
+      const strength = {
+        post_plant: share(s.winsBy.detonation, 40),
+        retake: share(s.winsBy.defuse, 25),
+        lockdown: share(s.defenceWins, 60),
+        fraggers: s.rounds >= TAG_MIN.rounds && leagueKpr > 0 && s.kills * leagueRounds * 5 >= leagueKills * s.rounds * 6
+          ? (s.kills / s.rounds) / (1.2 * leagueKpr) : null,
+        fast: s.attackWinTicks.length >= TAG_MIN.attackWins && leagueAttackMedian > 0 && attackMedian * 5 <= leagueAttackMedian * 4
+          ? (0.8 * leagueAttackMedian) / Math.max(attackMedian, 1) : null,
+      };
+      const tags = TAGS.map((t, i) => ({ ...t, i, by: strength[t.id] }))
+        .filter((t) => t.by != null)
+        .sort((a, b) => b.by - a.by || a.i - b.i)
+        .slice(0, 2)
+        .map(({ id: tag, label, hint }) => ({ id: tag, label, hint }));
+      return {
+        team: id, rounds: s.rounds, kills: s.kills, wins: s.wins, defenceWins: s.defenceWins, winsBy: s.winsBy,
+        attackWins: s.attackWinTicks.length, attackWinMedianTicks: attackMedian, tags,
+      };
+    });
+    const needed = league.matches.length;
+    const seen = shown.length;
+    if (!rev.all && seen < needed) return { teams, awards: { locked: true, seen, needed } };
+    // The best qualifying team by `better(a, b) < 0`; the first in `teams` (league order) on a tie.
+    const best = (ok, better) => teams.filter(ok).reduce((top, t) => (top && better(top, t) <= 0 ? top : t), null);
+    const list = [];
+    const kpr = best((t) => t.rounds >= TAG_MIN.rounds, (a, b) => b.kills * a.rounds - a.kills * b.rounds);
+    if (kpr) list.push({ id: "kills", title: "Most kills per round", team: kpr.team, value: kpr.kills / kpr.rounds });
+    const fast = best((t) => t.attackWins >= TAG_MIN.attackWins, (a, b) => a.attackWinMedianTicks - b.attackWinMedianTicks);
+    if (fast) list.push({ id: "fast", title: "Fastest executes", team: fast.team, value: fast.attackWinMedianTicks });
+    // Most defuses; on equal counts, the team that needed fewer rounds for them.
+    const retake = best((t) => t.winsBy.defuse >= 2,
+      (a, b) => b.winsBy.defuse - a.winsBy.defuse || a.rounds - b.rounds);
+    if (retake) list.push({ id: "retake", title: "Retake kings", team: retake.team, value: retake.winsBy.defuse });
+    return { teams, awards: { locked: false, list } };
+  }
+
+  function identitiesBox(idx, rev, order, name, tps) {
+    const p = teamProfiles(idx, rev);
+    const byTeam = new Map(p.teams.map((t) => [t.team, t]));
+    const tagged = order.map((id) => byTeam.get(id)).filter((t) => t && t.tags.length);
+    const lines = [];
+    if (tagged.length) {
+      lines.push(h("div", { class: "list", style: "padding:0;border:0;background:none" }, tagged.map((t) => h("div", { "data-team-tags": t.team },
+        h("span", {}, name(t.team)),
+        h("span", { style: "display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px" },
+          t.tags.map((tag) => h("span", { class: "chip", title: tag.hint, "data-tag": tag.id }, tag.label)))))));
+      lines.push(h("div", { class: "small muted" }, `From ${rev.all ? "every result this season" : "the results you have seen"}, at most 2 per team. Hover a tag for what it means.`));
+    } else {
+      lines.push(h("div", { class: "small muted" }, "No team has a clear style yet. Tags appear once a team has enough rounds in the results you have seen."));
+    }
+    const a = p.awards;
+    if (a.locked) {
+      lines.push(h("div", { class: "small", style: "color:var(--soft)", "data-awards": "locked" },
+        `🔒 Season awards unlock once every match is revealed (${a.seen} of ${a.needed} so far).`));
+    } else {
+      const text = (aw) => (aw.id === "kills" ? `${aw.value.toFixed(2)} kills a round`
+        : aw.id === "fast" ? `wins attacks in ${L.clock(aw.value, tps)} (median)`
+          : `${aw.value} defuses`);
+      lines.push(h("div", { class: "kicker", style: "margin-top:4px" }, "Season awards"));
+      lines.push(a.list.length
+        ? h("div", { class: "list", style: "padding:0;border:0;background:none", "data-awards": "open" }, a.list.map((aw) => h("div", { "data-award": aw.id },
+            h("span", {}, `${aw.title}: `, h("b", {}, name(aw.team))),
+            h("span", { class: "small muted", style: "white-space:nowrap" }, text(aw)))))
+        : h("div", { class: "small muted", "data-awards": "open" }, "Too few rounds this season for any award."));
+    }
+    return h("div", { class: "box", id: "identitiesBox" }, h("div", { class: "kicker" }, "Team identities & awards"), lines);
+  }
+
   // Regular-season results, team against team (issue #305): one row per team of `order`,
   // one cell per opponent, read from the row team's side. A result fills its cell only when
   // its match is in `rev.shown`, the set the standings are built from, so the grid shows
@@ -196,10 +345,167 @@
         "Regular season. Each row reads from that team's side. · = not watched yet. Underlined scores are filmed: they open the replay."));
   }
 
+  // Pick'Em row of the hero (issue #390): two buttons while the match can still be picked,
+  // the locked pick (and how it went, once revealed) afterwards. Never called while the
+  // teams are hidden, so a hidden final shows no buttons and no chances.
+  function pickRow(idx, m, rev, nm) {
+    const state = L.loadPicks(idx.league);
+    const mine = state.picks[String(m.id)];
+    const open = L.pickOpen(idx, m, rev, state.sealed);
+    if (!open && !mine) return null;
+    const pct = (id) => L.pickPct(m, id);
+    const label = (id) => `${nm(id)}${pct(id) != null ? ` · ${pct(id)}%` : ""}`;
+    // Picking the side the ratings gave under 50% earns a flair; its % is kept within 1–49.
+    const bold = mine && L.pickChance(m, mine) != null && L.pickChance(m, mine) < 0.5
+      ? h("span", { class: "flair", "data-flair": "" }, `Bold pick! ${Math.min(49, pct(mine))}% upset`) : null;
+    if (!open) {
+      const outcome = L.pickOutcome(m, mine, rev);
+      const verdict = outcome === "upset" ? "🔥 Upset nailed!" : outcome === "fav" ? "✓ Called it" : outcome === "miss" ? "✗ Missed" : "Locked";
+      return h("div", { class: "pickrow", "data-pickem": "locked" },
+        h("span", { class: "small", style: "color:var(--soft)" }, `Your pick: ${nm(mine)}`),
+        h("span", { class: `verdict ${outcome || ""}` }, verdict), outcome ? null : bold);
+    }
+    const button = (id) => {
+      const b = h("button", { type: "button", class: "pick", "data-pick": id, "aria-pressed": mine === id ? "true" : "false" }, `Pick ${label(id)}`);
+      b.addEventListener("click", () => {
+        if (L.setPick(idx, m, id)) rerender(`[data-pick="${id}"]`);
+      });
+      return b;
+    };
+    return h("div", { class: "pickrow", "data-pickem": "open", role: "group", "aria-label": "Pick'Em: who wins this match?" },
+      h("span", { class: "kicker" }, "Who wins? Call it"),
+      button(m.home), button(m.away), bold,
+      h("span", { class: "small muted", style: "flex-basis:100%" },
+        mine ? "Saved in this browser. You can change it until round 1 is watched." : "Your call is scored against the ratings once you watch the result."));
+  }
+
+  // "You vs. the Elo ratings" (issue #390): the visitor's revealed picks only, against the
+  // rating favourite on those same matches, plus a spoiler-free scorecard to share.
+  function pickemBox(idx, rev) {
+    const state = L.loadPicks(idx.league);
+    const rec = L.pickemRecord(idx, rev, state.picks);
+    const lines = [];
+    if (rec.picked) {
+      lines.push(h("div", { style: "font:800 18px var(--mono)", "data-pickem-score": "" },
+        `You ${rec.hits}/${rec.picked} · Elo ${rec.eloHits}/${rec.eloDecided}`,
+        h("span", { class: "small muted", style: "font:500 13px Inter,system-ui,sans-serif" }, " on your picks")));
+      if (rec.eloTies) lines.push(h("div", { class: "small muted" }, `${rec.eloTies} of your picks had equal ratings: no rating favourite to compare.`));
+      lines.push(h("div", { class: "small", style: "color:var(--soft)", "data-pickem-streak": "" },
+        `Streak ${rec.streak} · Upsets nailed ${rec.upsets}`));
+    } else {
+      lines.push(h("div", { class: "small", style: "color:var(--soft)" },
+        "Pick the winner on the next match card, before round 1. Each call is scored against the rating favourite once you watch the result."));
+    }
+    if (rec.pending) lines.push(h("div", { class: "small muted" }, `${rec.pending} pick${rec.pending === 1 ? "" : "s"} waiting for a result.`));
+    if (state.sealed) lines.push(h("div", { class: "small muted", "data-pickem-sealed": "" }, "Picks are closed: “Show every result” was turned on in this browser."));
+    if (rec.picked) {
+      const status = h("span", { class: "small muted", role: "status", "aria-live": "polite" });
+      const copy = h("button", { type: "button", class: "btn", id: "pickemCopy", style: "align-self:flex-start;white-space:normal" }, "Copy spoiler-free Pick'Em scorecard");
+      copy.addEventListener("click", () => {
+        shareText(L.pickemScorecard(idx.league, rec)).then((how) => { status.textContent = how; });
+      });
+      lines.push(h("div", { style: "display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px" }, copy, status));
+    }
+    return h("div", { class: "box", id: "pickemBox" }, h("div", { class: "kicker" }, "Pick'Em: you vs the ratings"), lines);
+  }
+
+  // Clipboard, then the share sheet, then a prompt to copy by hand. Never rejects.
+  async function shareText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return "Copied.";
+    } catch (_err) { /* no clipboard access: try the next way */ }
+    try {
+      if (navigator.share) {
+        await navigator.share({ text });
+        return "Shared.";
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") return ""; // the visitor closed the share sheet
+    }
+    try {
+      window.prompt("Copy your scorecard:", text);
+    } catch (_err) { /* no dialogs */ }
+    return "";
+  }
+
+  // Seconds of lead-in before a top play, so its link opens just before the play.
+  const PLAY_LEAD_S = 3;
+
+  // The "Top Plays of the Season" cards (issue #406) the visitor may see, best first, from
+  // `manifest.top_plays` (none in older exports: no cards). A play names no team or side;
+  // a card names the match's teams only once its result is shown, and gives the round only
+  // then too (an unwatched "Round 3" would say the match stood 1–1). Knockout plays are
+  // left out until the knockout is on screen (regular season revealed, or a knockout match
+  // up next) and its teams may be named: a semi-final or 3rd-place match is filmed only
+  // when the followed team plays it, so even a nameless card would tell how far it went.
+  // An unwatched match gets one card at most: three "Matchday 4" cards would say it went
+  // to a third round. Following a card does not count earlier matches as watched
+  // (league_common.js `markWatched` on a ?t= page).
+  // `current` is the battle up next (`idx.battleOf` entry) or null.
+  function topPlayCards(manifest, idx, rev, current) {
+    const plays = Array.isArray(manifest.top_plays) ? manifest.top_plays : [];
+    const regularDone = rev.all || rev.day >= idx.league.standings_after.length;
+    const knockoutOpen = regularDone || Boolean(current && current.match.stage !== "regular");
+    const cards = [];
+    const unwatched = new Set(); // ids of unwatched matches that already have a card
+    for (const p of plays) {
+      if (!p || !Number.isInteger(p.battle) || typeof p.title !== "string" || !Number.isFinite(p.t)) continue;
+      const at = idx.battleOf.get(p.battle);
+      if (!at) continue;
+      const m = at.match;
+      if (m.stage !== "regular" && (!knockoutOpen || L.sidesHidden(idx, m, rev))) continue;
+      const shown = rev.shown.has(m.id);
+      if (!shown) {
+        if (unwatched.has(m.id)) continue;
+        unwatched.add(m.id);
+      }
+      cards.push({
+        battle: p.battle,
+        title: p.title,
+        tier: Number.isInteger(p.tier) ? p.tier : 1,
+        href: `./?battle=${p.battle}&t=${Math.max(0, Math.floor(p.t - PLAY_LEAD_S))}`,
+        label: shown ? `${L.stageLabel(m)} · Round ${at.round.n}` : L.stageLabel(m),
+        match: shown ? m : null,
+      });
+    }
+    return cards;
+  }
+
+  function topPlaysStrip(manifest, idx, rev, current, name) {
+    const box = document.getElementById("topPlays");
+    if (!box) return;
+    const cards = topPlayCards(manifest, idx, rev, current);
+    if (!cards.length) {
+      box.hidden = true;
+      box.replaceChildren();
+      return;
+    }
+    box.replaceChildren(
+      h("div", { style: "display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px" },
+        h("h2", { id: "topPlaysTitle" }, "Top Plays of the Season"),
+        h("a", { class: "btn primary", id: "bestPlay", href: cards[0].href }, "▶ Watch the best play")),
+      h("div", { class: "plays" }, cards.map((c) => h("a", { class: "play", href: c.href, "data-tier": String(c.tier) },
+        h("span", { class: "title" }, c.title),
+        h("span", { class: "kicker" }, c.label),
+        c.match ? h("span", { class: "small", style: "color:var(--soft)" }, `${name(c.match.home)} vs ${name(c.match.away)}`) : null))),
+      h("div", { class: "small muted" }, "Each one opens the replay a few seconds before the play. Unwatched matches show no team names."));
+    box.hidden = false;
+  }
+
+  let rerender = () => {};
+
   function render(manifest) {
+    rerender = (focusSel) => {
+      render(manifest);
+      const el = focusSel && document.querySelector(focusSel);
+      if (el) el.focus({ preventScroll: true });
+    };
     const idx = L.index(manifest);
     const league = idx.league;
     const progress = L.loadProgress(league);
+    // Results already shown (also when ticked before Pick'Em existed): no new picks.
+    if (progress.reveal) L.sealPicks(league);
     const rev = L.revealed(idx, progress);
     const total = manifest.battles.length;
     const focus = league.focus_team;
@@ -233,6 +539,8 @@
       watchTop.textContent = progress.done < 0 ? "Watch the season" : `Continue: ${L.stageLabel(current.match)}`;
       watchTop.href = watchHref(nextBattle);
     }
+
+    topPlaysStrip(manifest, idx, rev, current, name);
 
     // --- Hero: the next match to watch, or the champion once everything was seen.
     const heroRow = document.getElementById("heroRow");
@@ -276,7 +584,8 @@
       const nameStyle = (id) => (hidden ? "font-size:22px" : id === focus ? `color:${FOCUS}` : "");
       const sub = (id) => (hidden ? (id === m.home ? "1st v 4th" : "2nd v 3rd") : posText(id));
       const started = before[m.home] + before[m.away] > 0 || m.rounds.some((r) => r.battle != null && r.battle < nextBattle);
-      heroRow.append(h("a", { class: "hero", href: watchHref(nextBattle), style: "text-decoration:none;color:inherit" },
+      // A <div>, not a link: the Pick'Em buttons inside it must not navigate (issue #390).
+      heroRow.append(h("div", { class: "hero" },
         h("div", { style: "display:flex;flex-wrap:wrap;align-items:center;gap:10px" },
           h("span", { class: "tag" }, started ? "IN PROGRESS" : "UP NEXT"),
           h("span", { class: "kicker" }, `${L.stageLabel(m)} · on ${m.map_name}${isNewMap.get(m.map_id) ? " (new map)" : ""} · first to 2 rounds`)),
@@ -294,8 +603,9 @@
           h("div", { class: "bar", role: "img", "aria-label": `${name(m.home)} ${pct}%, ${name(m.away)} ${100 - pct}%` },
             h("div", { style: `width:${pct}%;background:${m.home === focus ? FOCUS : "#94a3b8"}` }),
             h("div", { style: `flex:1;background:${m.away === focus ? FOCUS : "#475569"}` }))),
+        hidden ? null : pickRow(idx, m, rev, nm),
         h("div", { class: "rounds" }, tiles),
-        h("span", { class: "btn primary big", style: "align-self:flex-start" }, started ? "Continue the match" : "Watch the match")));
+        h("a", { class: "btn primary big", style: "align-self:flex-start", href: watchHref(nextBattle) }, started ? "Continue the match" : "Watch the match")));
     } else {
       const fin = league.matches.find((m) => m.stage === "final");
       heroRow.append(h("div", { class: "hero" },
@@ -494,6 +804,8 @@
         h("div", { class: "small muted" }, `Only ${ft.name}'s matches and the final are filmed; the other matches are recorded for the table.`),
         endingsBox(idx, rev, focus, ft.name),
         favouritesBox(idx, rev),
+        pickemBox(idx, rev),
+        identitiesBox(idx, rev, rows.map((r) => r.team), name, tps),
         h("div", { class: "box" },
           h("div", { class: "kicker" }, "Season build"),
           h("div", { class: "small", style: "color:var(--soft)" },
@@ -518,6 +830,6 @@
       app.setAttribute("aria-busy", "false");
     }
   }
-  window.TactiSwarmLeagueHub = { roundEndings, resultsGrid, favouritesRecord };
+  window.TactiSwarmLeagueHub = { roundEndings, resultsGrid, favouritesRecord, teamProfiles, topPlayCards };
   if (typeof document !== "undefined") main();
 })();

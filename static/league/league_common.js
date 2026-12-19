@@ -39,10 +39,22 @@
     }
   }
 
+  // A page opened on a moment link (?t=: a Top Play on the hub, or a shared clip) can start
+  // ahead of the visitor's progress. Watching on from there must not count the season as
+  // watched up to that battle, or the hub would show every earlier result: on such a page,
+  // progress only moves to the next battle in order.
+  const openedAtMoment = (() => {
+    try {
+      return new URLSearchParams(window.location.search).has("t");
+    } catch (_err) {
+      return false; // no page address (tests): a normal page
+    }
+  })();
+
   // Record that battle `pos` (index into manifest.battles) was watched to the end.
   function markWatched(league, pos) {
     const progress = loadProgress(league);
-    if (pos > progress.done) {
+    if (pos > progress.done && (!openedAtMoment || pos === progress.done + 1)) {
       progress.done = pos;
       saveProgress(league, progress);
     }
@@ -171,9 +183,143 @@
     return team.lineage || team.checkpoint || "learned";
   }
 
+  // --- Pick'Em (issue #390): the visitor calls each filmed match before it starts and is
+  // scored against the rating favourite. Kept next to the progress, in this browser only:
+  // { picks: { [matchId]: teamId }, sealed }. `sealed` is set once "Show every result" was
+  // turned on: from then on no new pick can be made, since the visitor has seen the results.
+  const SITE_URL = "https://www.jean-ibarz.com/tactiswarm/league.html";
+
+  function picksKey(league) {
+    return `${storageKey(league)}:picks`;
+  }
+
+  function loadPicks(league) {
+    const fallback = { picks: {}, sealed: false };
+    try {
+      const raw = window.localStorage.getItem(picksKey(league));
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      const picks = {};
+      const byId = new Map(league.matches.map((m) => [String(m.id), m]));
+      for (const [id, team] of Object.entries((parsed && parsed.picks) || {})) {
+        const m = byId.get(id);
+        if (m && (team === m.home || team === m.away)) picks[id] = team; // drop stale or foreign ids
+      }
+      return { picks, sealed: parsed.sealed === true };
+    } catch (_err) {
+      return fallback; // storage blocked or corrupt: no picks
+    }
+  }
+
+  function savePicks(league, state) {
+    try {
+      window.localStorage.setItem(picksKey(league), JSON.stringify({ picks: state.picks, sealed: state.sealed === true }));
+    } catch (_err) {
+      /* private mode or full storage: picks just are not remembered */
+    }
+  }
+
+  // Chance (0..1) the rating gave `team` before `match`, or null without ratings.
+  function pickChance(match, team) {
+    const r = match.rating_before;
+    if (!r) return null;
+    const other = team === match.home ? match.away : match.home;
+    const p = expectedScore(r[team], r[other]);
+    return Number.isFinite(p) ? p : null;
+  }
+
+  // Percent shown for a side: rounded, and kept within 1–99 so a long shot never reads 0%.
+  function pickPct(match, team) {
+    const p = pickChance(match, team);
+    return p == null ? null : Math.min(99, Math.max(1, Math.round(p * 100)));
+  }
+
+  // Whether the visitor may still pick `match`: its teams are named, its result is not
+  // shown, "Show every result" is off and was never used, and no round of it was watched
+  // (so a 1–0 lead cannot be picked after the fact).
+  function pickOpen(idx, match, rev, sealed) {
+    if (sealed || rev.all || rev.shown.has(match.id)) return false;
+    if (sidesHidden(idx, match, rev)) return false;
+    const battles = filmedBattles(match);
+    return battles.length > 0 && !battles.some((b) => b <= rev.done);
+  }
+
+  // Set (or change) the pick for `match` when it is still open; returns whether it was saved.
+  // The lock is checked against the stored progress at the time of the click, not a page's
+  // snapshot, so a round watched in another tab meanwhile still closes the match.
+  function setPick(idx, match, team) {
+    const state = loadPicks(idx.league);
+    if (team !== match.home && team !== match.away) return false;
+    if (!pickOpen(idx, match, revealed(idx, loadProgress(idx.league)), state.sealed)) return false;
+    state.picks[String(match.id)] = team;
+    savePicks(idx.league, state);
+    return true;
+  }
+
+  function sealPicks(league) {
+    const state = loadPicks(league);
+    if (!state.sealed) savePicks(league, { ...state, sealed: true });
+  }
+
+  // How a scored pick went: "fav" (hit, the picked side was not the underdog), "upset"
+  // (hit on the side the ratings gave under 50%), "miss"; null when not picked or not
+  // revealed yet, so an unwatched result is never scored.
+  function pickOutcome(match, team, rev) {
+    if (!team || !match.winner || !rev.shown.has(match.id)) return null;
+    if (team !== match.winner) return "miss";
+    const p = pickChance(match, team);
+    return p != null && p < 0.5 ? "upset" : "fav";
+  }
+
+  // You vs. the ratings, on the same matches: every revealed match the visitor picked.
+  // The ratings "pick" the side they gave over 50%; a match with equal ratings (exactly
+  // 0.5) has no rating pick, so it counts in `eloTies` and not in `eloDecided`.
+  // `streak` is the run of hits ending at the latest scored pick, in season order.
+  // `cells` holds one entry per revealed filmed match, in season order: fav|upset|miss|none.
+  function pickemRecord(idx, rev, picks) {
+    const out = { picked: 0, hits: 0, eloDecided: 0, eloHits: 0, eloTies: 0, upsets: 0, streak: 0, pending: 0, cells: [] };
+    for (const m of idx.league.matches) {
+      const team = picks[String(m.id)];
+      const shown = rev.shown.has(m.id);
+      if (team && !shown) out.pending += 1;
+      if (!m.featured || !shown || !m.winner) continue;
+      const outcome = pickOutcome(m, team, rev);
+      out.cells.push(outcome || "none");
+      if (!outcome) continue;
+      out.picked += 1;
+      if (outcome === "miss") out.streak = 0;
+      else {
+        out.hits += 1;
+        out.streak += 1;
+        if (outcome === "upset") out.upsets += 1;
+      }
+      const p = pickChance(m, m.home);
+      if (p == null || p === 0.5) out.eloTies += 1;
+      else {
+        out.eloDecided += 1;
+        if ((p > 0.5 ? m.home : m.away) === m.winner) out.eloHits += 1;
+      }
+    }
+    return out;
+  }
+
+  // The share block: counts and one emoji per revealed filmed match, never a team name or
+  // a score, so it spoils nothing for whoever reads it.
+  function pickemScorecard(league, record) {
+    const icon = { fav: "🟩", upset: "🔥", miss: "🟥", none: "⬜" };
+    const elo = `Elo ${record.eloHits}/${record.eloDecided}${record.eloTies ? ` (+${record.eloTies} even)` : ""}`;
+    const upsets = `${record.upsets} upset${record.upsets === 1 ? "" : "s"}${record.upsets ? " 🔥" : ""}`;
+    return [
+      `TactiSwarm Season ${league.season} Pick'Em · You ${record.hits}/${record.picked} vs ${elo} · ${upsets}`,
+      record.cells.map((c) => icon[c] || icon.none).join(""),
+      SITE_URL,
+    ].join("\n");
+  }
+
   window.TactiSwarmLeague = {
     storageKey, loadProgress, saveProgress, markWatched, resumePos, expectedScore, index,
     filmedBattles, matchWatched, revealed, sidesHidden, sideName, standingsAt, stageLabel, ordinal, clock, reasonText,
-    teamDescriptor,
+    teamDescriptor, picksKey, loadPicks, savePicks, pickChance, pickPct, pickOpen, setPick, sealPicks, pickOutcome,
+    pickemRecord, pickemScorecard,
   };
 })();

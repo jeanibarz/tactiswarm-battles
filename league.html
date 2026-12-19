@@ -54,6 +54,10 @@ p{margin:0}
 .stats3 span{font-size:12px;color:var(--muted)}
 .muted{color:var(--muted)}.small{font-size:13px}
 .chip{display:inline-block;font-weight:700;font-size:12px;color:var(--text);background:#1a2335;border:1px solid #475569;border-radius:999px;padding:2px 8px}
+#topPlays{display:flex;flex-direction:column;gap:10px}#topPlays[hidden]{display:none}
+.plays{display:flex;gap:12px;overflow-x:auto;padding-bottom:4px;scroll-snap-type:x proximity}
+.play{flex:0 0 176px;scroll-snap-align:start;color:var(--text);text-decoration:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+a.play:hover{border-color:var(--accent)}.play .title{font:800 16px var(--mono);letter-spacing:.04em;color:var(--focus)}.play[data-tier="3"]{border-color:var(--focus)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px}
 .tile{color:var(--text);text-decoration:none;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:6px;min-height:156px}
 .tile.next{border:2px solid var(--accent)}.tile.later{border-style:dashed;border-color:#5b7699}
@@ -92,6 +96,14 @@ table.xt{width:100%;min-width:480px;border-collapse:separate;border-spacing:0;ba
 .list div{display:flex;justify-content:space-between;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);font-size:14px}
 .list div:last-child{border-bottom:0}
 .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;gap:8px}
+.pickrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;min-width:0}
+.pick{font:700 14px Inter,system-ui,sans-serif;padding:9px 14px;border-radius:10px;border:1px solid var(--line2);background:var(--panel2);color:var(--text);cursor:pointer;max-width:100%;white-space:normal;text-align:left}
+.pick:hover{border-color:var(--accent)}
+.pick[aria-pressed=true]{border-color:var(--accent);background:#0d2a3d;box-shadow:inset 0 0 0 1px var(--accent)}
+.pick[aria-pressed=true]::before{content:"✓ "}
+.flair{font:800 12px var(--mono);color:#06111c;background:var(--focus);border-radius:6px;padding:4px 8px}
+.verdict{font:800 12px var(--mono);border-radius:6px;padding:4px 8px;background:var(--panel2);color:var(--soft)}
+.verdict.fav{background:#0f2e24;color:var(--win)}.verdict.upset{background:#3b2a0b;color:var(--focus)}.verdict.miss{background:#3a1520;color:var(--loss)}
 label.toggle{display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer}
 #error{display:none;padding:24px;border:1px solid #fb7185;border-radius:12px}
 @media (max-width:760px){header.top{padding:14px 16px}main{padding:20px 16px 48px}.hero,.side{padding:18px}
@@ -134,6 +146,7 @@ label.toggle{display:flex;align-items:center;gap:10px;font-size:14px;cursor:poin
       <h1>AI teams that taught themselves to fight, playing a full season</h1>
       <p class="lead">Every team here is an AI. Two teams of 5 take turns attacking and defending a bomb site. Pick a match and watch it play out, round by round.</p>
     </div>
+    <div id="topPlays" hidden></div>
     <div class="cards" id="how">
       <div class="card"><span class="kicker">The teams</span><span class="txt" id="howTeams">8 teams. Most learned by playing against themselves; 3 follow fixed scripts.</span></div>
       <div class="card"><span class="kicker">A round</span><span class="txt">One side attacks and tries to set off a bomb. The other defends. Either side also wins by wiping out the other.</span></div>

@@ -13,12 +13,17 @@ import { PALETTE, SUN_DIR } from './common.js?v=25';
 import {
   TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR, WALL_H, THIN_H, LOW_H,
   shadowTintFor, valueNoiseCanvas, speckleCanvas,
-} from './env_bake.js?v=25';
+  doorIsHorizontal, findDoorPairs,
+} from './env_bake.js?v=26';
+
+export { doorIsHorizontal, findDoorPairs };
 
 export const THIN_COVER_GAP = 0.06;
 export const THIN_STEP_DROP = 0.22;
 export const LOW_COVER_GAP = 0.06;
 export const LOW_SANDBAG_DROP = 0.055;
+export const PAIRED_DOOR_LEAF_SX = 0.446 / 0.40;
+export const PAIRED_DOOR_LEAF_SHIFT = 0.046;
 
 const CHAMFER = 0.09;
 const PARAPET = 0.24; // parapet width on roofed blocks
@@ -104,14 +109,6 @@ export class GeoBuilder {
 
 const DX = [0, 1, 0, -1]; // N, E, S, W
 const DZ = [-1, 0, 1, 0];
-
-/** Door leaf orientation: true when the wall runs east-west (leaf spans x). */
-export function doorIsHorizontal(tiles, w, h, tx, ty) {
-  const solid = (x, y) => x >= 0 && y >= 0 && x < w && y < h && (tiles[y * w + x] === TILE_WALL || tiles[y * w + x] === TILE_DOOR);
-  const lr = solid(tx - 1, ty) || solid(tx + 1, ty);
-  const ud = solid(tx, ty - 1) && solid(tx, ty + 1);
-  return lr && !ud;
-}
 
 /**
  * Pure deterministic selection of multi-tile rooftop hero assembly rectangles.
@@ -271,13 +268,17 @@ export function buildWallGeometry(field) {
   const cFrameTop = new THREE.Color(PALETTE.wallTrim).multiplyScalar(0.55);
   const cHvacWell = new THREE.Color(0x22262e);
   const cHvacPit = new THREE.Color(0x15181e);
-  const cDoorFrame = new THREE.Color(0x3b414c);
-  const cDoorFrameTop = new THREE.Color(0x67707e);
-  const cHingeSide = new THREE.Color(0x555f6e);
-  const cHingeTop = new THREE.Color(0x7a8596);
-  const cCloserSide = new THREE.Color(0x47505e);
-  const cCloserTop = new THREE.Color(0x6e7888);
-  const cTread = new THREE.Color(0x242830);
+  const cDoorFrame = clampLinear(new THREE.Color(0x3b414c), 0.74);
+  const cDoorFrameTop = clampLinear(new THREE.Color(0x67707e), 0.74);
+  const cTransomSide = clampLinear(new THREE.Color(0x303640), 0.74);
+  const cTransomTop = clampLinear(new THREE.Color(0x58616f), 0.74);
+  const cStrikeSide = clampLinear(new THREE.Color(0x5e6878), 0.74);
+  const cStrikeTop = clampLinear(new THREE.Color(0x8893a4), 0.74);
+  const cHingeSide = clampLinear(new THREE.Color(0x555f6e), 0.74);
+  const cHingeTop = clampLinear(new THREE.Color(0x7a8596), 0.74);
+  const cCloserSide = clampLinear(new THREE.Color(0x47505e), 0.74);
+  const cCloserTop = clampLinear(new THREE.Color(0x6e7888), 0.74);
+  const cTread = clampLinear(new THREE.Color(0x242830), 0.74);
   const cHatchCurb = clampLinear(new THREE.Color(0x3a404a));
   const cHatchCurbLo = clampLinear(cHatchCurb.clone().multiplyScalar(0.62));
   const cHatchLid = clampLinear(new THREE.Color(0x525a66));
@@ -927,17 +928,23 @@ export function buildWallGeometry(field) {
 
   // ---- Door frames: gunmetal jambs, stepped lintel notch, steel threshold sill with grip-tread,
   //      barrel hinge knuckles, and overhead hydraulic door-closer box (all static, survive breach).
+  //      Paired adjacent same-orientation doors merge into a single 2-tile double-door breach bay
+  //      with NO center jamb, a stepped blast-transom header, center strike hardware, mirrored hinges,
+  //      and opposed dual overhead closers.
   const HINGE_YS = [0.28, 0.80, 1.32];
-  for (let ty = 0; ty < h; ty++) {
-    for (let tx = 0; tx < w; tx++) {
-      if (tiles[ty * w + tx] !== TILE_DOOR) continue;
-      const horiz = doorIsHorizontal(tiles, w, h, tx, ty);
-      const J = 0.1; // jamb thickness
-      const D0 = 0.3, D1 = 0.7; // frame depth across the wall
-      const yL0 = WALL_H - 0.24;
-      const yL1 = WALL_H - 0.10;
-      const ySill = 0.025;
-      const yTread = ySill + 0.003;
+  const { bays: doorBays } = findDoorPairs(tiles, w, h);
+  for (let bi = 0; bi < doorBays.length; bi++) {
+    const bay = doorBays[bi];
+    const { paired, horiz, ax, ay } = bay;
+    const J = 0.1; // jamb thickness
+    const D0 = 0.3, D1 = 0.7; // frame depth across the wall
+    const yL0 = WALL_H - 0.24;
+    const yL1 = WALL_H - 0.10;
+    const yTransomTop = WALL_H - 0.025;
+    const ySill = 0.025;
+    const yTread = ySill + 0.003;
+    if (!paired) {
+      const tx = ax, ty = ay;
       if (horiz) {
         tops.box(tx, 0, ty + D0, tx + J, WALL_H, ty + D1, cDoorFrameTop, cDoorFrame, 0.5);
         tops.box(tx + 1 - J, 0, ty + D0, tx + 1, WALL_H, ty + D1, cDoorFrameTop, cDoorFrame, 0.5);
@@ -985,6 +992,80 @@ export function buildWallGeometry(field) {
           cTread, cTread, cTread, cTread, up,
         );
       }
+    } else if (horiz) {
+      // Paired horizontal 2-tile double-door tactical breach bay (ax..ax+2, no center jamb).
+      tops.box(ax, 0, ay + D0, ax + J, WALL_H, ay + D1, cDoorFrameTop, cDoorFrame, 0.5);
+      tops.box(ax + 2 - J, 0, ay + D0, ax + 2, WALL_H, ay + D1, cDoorFrameTop, cDoorFrame, 0.5);
+      // Continuous 2-tile heavy steel lintel + stepped overhead armored blast-transom header cap.
+      tops.box(ax + J, yL0, ay + 0.41, ax + 2 - J, yL1, ay + 0.59, cDoorFrameTop, cDoorFrame, 0.8);
+      tops.box(ax + J, yL1, ay + 0.34, ax + 2 - J, yTransomTop, ay + 0.66, cTransomTop, cTransomSide, 0.72);
+      // Centered steel lintel strike tie-bracket proud on both faces (y >= yL0 + 0.015 avoids leaf cap clip).
+      tops.box(ax + 0.91, yL0 + 0.015, ay + 0.385, ax + 1.09, yL1 - 0.01, ay + 0.615, cStrikeTop, cStrikeSide, 0.75);
+      // 3 steel barrel hinge knuckles mirrored symmetrically on the inner faces of BOTH outer jambs.
+      for (let k = 0; k < 3; k++) {
+        const hy = HINGE_YS[k];
+        tops.box(ax + J - 0.008, hy - 0.055, ay + 0.56, ax + J + 0.022, hy + 0.055, ay + 0.608, cHingeTop, cHingeSide, 0.65);
+        tops.box(ax + 2 - J - 0.022, hy - 0.055, ay + 0.56, ax + 2 - J + 0.008, hy + 0.055, ay + 0.608, cHingeTop, cHingeSide, 0.65);
+      }
+      // Dual opposed overhead hydraulic door-closer housings + inward linkage arm stubs on visible south lintel face.
+      tops.box(ax + J + 0.06, yL0 + 0.02, ay + 0.59, ax + J + 0.32, yL1 - 0.015, ay + 0.64, cCloserTop, cCloserSide, 0.72);
+      tops.box(ax + J + 0.32, yL0 + 0.045, ay + 0.605, ax + J + 0.42, yL0 + 0.075, ay + 0.632, cStrikeTop, cStrikeSide, 0.75);
+      tops.box(ax + 2 - J - 0.32, yL0 + 0.02, ay + 0.59, ax + 2 - J - 0.06, yL1 - 0.015, ay + 0.64, cCloserTop, cCloserSide, 0.72);
+      tops.box(ax + 2 - J - 0.42, yL0 + 0.045, ay + 0.605, ax + 2 - J - 0.32, yL0 + 0.075, ay + 0.632, cStrikeTop, cStrikeSide, 0.75);
+      // Continuous 2-tile steel threshold sill + unbroken dual grip-tread strips + flush center floor strike plate.
+      tops.box(ax + J, 0, ay + 0.35, ax + 2 - J, ySill, ay + 0.65, cDoorFrameTop, cDoorFrame, 0.72);
+      tops.quad(
+        [ax + J + 0.04, yTread, ay + 0.575], [ax + 2 - J - 0.04, yTread, ay + 0.575],
+        [ax + 2 - J - 0.04, yTread, ay + 0.625], [ax + J + 0.04, yTread, ay + 0.625],
+        cTread, cTread, cTread, cTread, up,
+      );
+      tops.quad(
+        [ax + J + 0.04, yTread, ay + 0.375], [ax + 2 - J - 0.04, yTread, ay + 0.375],
+        [ax + 2 - J - 0.04, yTread, ay + 0.425], [ax + J + 0.04, yTread, ay + 0.425],
+        cTread, cTread, cTread, cTread, up,
+      );
+      tops.quad(
+        [ax + 0.94, yTread, ay + 0.45], [ax + 1.06, yTread, ay + 0.45],
+        [ax + 1.06, yTread, ay + 0.55], [ax + 0.94, yTread, ay + 0.55],
+        cStrikeTop, cStrikeTop, cStrikeTop, cStrikeTop, up,
+      );
+    } else {
+      // Paired vertical 2-tile double-door tactical breach bay (ay..ay+2, no center jamb).
+      tops.box(ax + D0, 0, ay, ax + D1, WALL_H, ay + J, cDoorFrameTop, cDoorFrame, 0.5);
+      tops.box(ax + D0, 0, ay + 2 - J, ax + D1, WALL_H, ay + 2, cDoorFrameTop, cDoorFrame, 0.5);
+      // Continuous 2-tile heavy steel lintel + stepped overhead armored blast-transom header cap.
+      tops.box(ax + 0.41, yL0, ay + J, ax + 0.59, yL1, ay + 2 - J, cDoorFrameTop, cDoorFrame, 0.8);
+      tops.box(ax + 0.34, yL1, ay + J, ax + 0.66, yTransomTop, ay + 2 - J, cTransomTop, cTransomSide, 0.72);
+      // Centered steel lintel strike tie-bracket proud on both faces (y >= yL0 + 0.015 avoids leaf cap clip).
+      tops.box(ax + 0.385, yL0 + 0.015, ay + 0.91, ax + 0.615, yL1 - 0.01, ay + 1.09, cStrikeTop, cStrikeSide, 0.75);
+      // 3 steel barrel hinge knuckles mirrored symmetrically on the inner faces of BOTH outer jambs.
+      for (let k = 0; k < 3; k++) {
+        const hy = HINGE_YS[k];
+        tops.box(ax + 0.56, hy - 0.055, ay + J - 0.008, ax + 0.608, hy + 0.055, ay + J + 0.022, cHingeTop, cHingeSide, 0.65);
+        tops.box(ax + 0.56, hy - 0.055, ay + 2 - J - 0.022, ax + 0.608, hy + 0.055, ay + 2 - J + 0.008, cHingeTop, cHingeSide, 0.65);
+      }
+      // Dual opposed overhead hydraulic door-closer housings + inward linkage arm stubs on visible east lintel face.
+      tops.box(ax + 0.59, yL0 + 0.02, ay + J + 0.06, ax + 0.64, yL1 - 0.015, ay + J + 0.32, cCloserTop, cCloserSide, 0.72);
+      tops.box(ax + 0.605, yL0 + 0.045, ay + J + 0.32, ax + 0.632, yL0 + 0.075, ay + J + 0.42, cStrikeTop, cStrikeSide, 0.75);
+      tops.box(ax + 0.59, yL0 + 0.02, ay + 2 - J - 0.32, ax + 0.64, yL1 - 0.015, ay + 2 - J - 0.06, cCloserTop, cCloserSide, 0.72);
+      tops.box(ax + 0.605, yL0 + 0.045, ay + 2 - J - 0.42, ax + 0.632, yL0 + 0.075, ay + 2 - J - 0.32, cStrikeTop, cStrikeSide, 0.75);
+      // Continuous 2-tile steel threshold sill + unbroken dual grip-tread strips + flush center floor strike plate.
+      tops.box(ax + 0.35, 0, ay + J, ax + 0.65, ySill, ay + 2 - J, cDoorFrameTop, cDoorFrame, 0.72);
+      tops.quad(
+        [ax + 0.575, yTread, ay + J + 0.04], [ax + 0.625, yTread, ay + J + 0.04],
+        [ax + 0.625, yTread, ay + 2 - J - 0.04], [ax + 0.575, yTread, ay + 2 - J - 0.04],
+        cTread, cTread, cTread, cTread, up,
+      );
+      tops.quad(
+        [ax + 0.375, yTread, ay + J + 0.04], [ax + 0.425, yTread, ay + J + 0.04],
+        [ax + 0.425, yTread, ay + 2 - J - 0.04], [ax + 0.375, yTread, ay + 2 - J - 0.04],
+        cTread, cTread, cTread, cTread, up,
+      );
+      tops.quad(
+        [ax + 0.45, yTread, ay + 0.94], [ax + 0.55, yTread, ay + 0.94],
+        [ax + 0.55, yTread, ay + 1.06], [ax + 0.45, yTread, ay + 1.06],
+        cStrikeTop, cStrikeTop, cStrikeTop, cStrikeTop, up,
+      );
     }
   }
 
@@ -1808,7 +1889,7 @@ export function createDoorLeafGeometry(height) {
   );
   quad(
     [0.40, -hh, -0.06], [-0.40, -hh, -0.06], [-0.40, hh, -0.06], [0.40, hh, -0.06],
-    [0, 0], [1, 0], [1, 0.92], [0, 0.92],
+    [1, 0], [0, 0], [0, 0.92], [1, 0.92],
     slabLo, slabLo, slabHi, slabHi, [0, 0, -1],
   );
 

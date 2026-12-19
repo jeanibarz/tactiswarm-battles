@@ -247,13 +247,26 @@
           <button type="button" id="audioMenuBtn" aria-label="Audio Volume Settings" title="Volume &amp; Audio Status">▾</button>
         </div>
         <div class="popover-panel" id="audioPopover" hidden>
-          <div class="popover-title"><span>Audio &amp; Volume</span><span>Key M</span></div>
-          <label class="vol-ctl" title="Volume of all sounds">
-            <span>Volume</span>
-            <input type="range" id="sfxVolume" min="0" max="100" step="1" value="100" aria-label="Volume of all sounds">
+          <div class="popover-title"><span>Audio Mixer</span><span>Key M</span></div>
+          <label class="vol-ctl" title="Sound effects volume (weapons, grenades, footsteps, bomb beep)">
+            <span>SFX</span>
+            <input type="range" id="sfxVolume" min="0" max="100" step="1" value="100" aria-label="Sound effects volume">
             <output id="sfxVolumeVal" for="sfxVolume">100%</output>
           </label>
+          <label class="vol-ctl" title="Operator team communication radio squelch, cues &amp; voices">
+            <span>Op Radio</span>
+            <input type="range" id="radioVolume" min="0" max="100" step="1" value="85" aria-label="Operator radio volume">
+            <output id="radioVolumeVal" for="radioVolume">85%</output>
+          </label>
+          <label class="vol-ctl" title="Battle commentator voice volume (+4 dB boost at 100%)">
+            <span>Casters</span>
+            <input type="range" id="commentaryVolume" min="0" max="100" step="1" value="100" aria-label="Commentary voice volume">
+            <output id="commentaryVolumeVal" for="commentaryVolume">100%</output>
+          </label>
           <div class="popover-sep"></div>
+          <button type="button" class="popover-item on" id="radioVoiceToggle" title="Toggle spoken tactical operator callouts on the team radio" aria-pressed="true">
+            <span>Operator Voices</span><span class="item-right"><span class="item-state" data-state>ON</span></span>
+          </button>
           <button type="button" class="popover-item on" id="voiceToggle" title="Toggle Broadcast Caster Voice [Shift+M]" aria-pressed="true">
             <span>Caster Voice</span><span class="item-right"><kbd class="item-key">⇧M</kbd><span class="item-state" data-state>ON</span></span>
           </button>
@@ -379,12 +392,21 @@
         <div class="event-ticker" id="eventTicker"></div>
       </div>
 
-      <!-- Top-center safe slot: armed defuse margin -> round victory strip -> moment ribbon (stacked, never over mid-map) -->
+      <!-- Top-center safe slot: unmute CTA -> armed defuse margin -> round victory strip -> moment ribbon (stacked, never over mid-map) -->
       <div class="arena-top-center" id="arenaTopCenter">
+        <button type="button" class="sound-hint" id="soundHint" hidden aria-label="Unmute live casters and sound" title="Click or press [M] to unmute live casters &amp; tactical SFX">
+          <svg class="sound-hint-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          <span class="sound-hint-label sound-hint-full">Click for Live Casters &amp; Sound</span>
+          <span class="sound-hint-label sound-hint-compact">Tap for Casters &amp; Sound</span>
+        </button>
         <div class="defuse-margin-pill" id="defuseMarginPill" role="status" aria-live="off" hidden>
           <span class="dm-site" id="dmSite">SITE A</span>
           <span class="dm-status" id="dmStatus">SAFE</span>
           <span class="dm-times" id="dmTimes">FUSE 0.0s · DEF 0.0s</span>
+        </div>
+        <div class="standing-cmd-pill" id="standingCmdPill" role="status" aria-live="polite" hidden>
+          <span class="sc-tag">CMD</span>
+          <span class="sc-text" id="standingCmdText">HOLD</span>
         </div>
         <div class="round-banner" id="roundBanner" aria-live="polite">
           <div class="round-banner-title" id="roundBannerTitle">BLUE VICTORY</div>
@@ -405,6 +427,28 @@
       <button type="button" class="cinema-exit-pill" id="cinemaExitPill" hidden title="Exit Cinema mode [U / Esc]">Exit Cinema</button>
 
       <div class="caption-overlay" id="captionOverlay" role="region" aria-live="polite" aria-label="Broadcast commentary captions" hidden></div>
+
+      <div class="human-comms-wrap" id="humanCommsWrap" hidden>
+        <div class="comms-wheel" id="commsWheel" role="region" aria-label="Team Communication Comms Wheel" hidden>
+          <div class="comms-wheel-head">
+            <span>TEAM RADIO WHEEL</span>
+            <span class="comms-wheel-hint">Click or keys [3–0] · [T] close</span>
+          </div>
+          <div class="comms-wheel-grid" id="commsWheelGrid"></div>
+        </div>
+        <div class="human-comms-bar" id="humanCommsBar">
+          <span class="comms-net-pill" id="commsNetPill" title="Half-duplex team voice net status">
+            <span class="comms-net-led" id="commsNetLed"></span>
+            <span id="commsNetLabel">NET CLEAR</span>
+          </span>
+          <button type="button" class="comms-bar-btn" id="commsWheelBtn" title="Open/Close Team Comms Wheel [T]" aria-expanded="false">
+            <span class="kbd">T</span> RADIO
+          </button>
+          <button type="button" class="comms-bar-btn" id="commsCallerBtn" title="Opt in as Team Caller (IGL) for GO / HOLD / FALL BACK / ROTATE commands" aria-pressed="false">
+            IGL
+          </button>
+        </div>
+      </div>
 
       <div class="human-hud" id="humanHud">
         <div class="human-hud-dock">
@@ -606,6 +650,15 @@
           <div class="titles-summary-body" id="titlesSummaryBody"></div>
         </div>
 
+        <!-- Team Comms Radio Log (RFC v7 Slice K8) -->
+        <div class="section comms-log-section" id="commsLogSection" hidden>
+          <div class="section-head">
+            <span>TEAM COMMS RADIO</span>
+            <span class="comms-net-badge" id="commsLogNetBadge">CLEAR</span>
+          </div>
+          <div class="comms-log" id="commsLog" role="log" aria-live="off" aria-label="Team communication radio log"></div>
+        </div>
+
         <!-- Live Event Feed -->
         <div class="section event-log-section">
           <div class="section-head"><span>LIVE EVENTS</span></div>
@@ -659,6 +712,22 @@
           <div class="preset-grid" id="presetGrid"></div>
           <div class="preset-desc" id="presetDesc">
             5v5 tactical site assault &amp; defense. 100° vision cones, 2× flank damage, smokes &amp; sound rings.
+          </div>
+        </div>
+
+        <!-- Team Communication Radio Rules (RFC v7 Slice K8) -->
+        <div class="section" id="teamCommsSection" data-live-only>
+          <div class="section-head">
+            <span>Team Comms Radio (K4–K5)</span>
+            <span id="teamCommsStateBadge" style="color:var(--text-dim)">AUTO</span>
+          </div>
+          <div class="comms-rule-row">
+            <button type="button" class="comms-rule-btn" id="teamCommsToggle" aria-pressed="false" title="Enable half-duplex team voice net, honest callouts, shared contacts &amp; ally statuses">
+              Team Comms: OFF
+            </button>
+            <button type="button" class="comms-rule-btn" id="commsVoiceOnlyToggle" aria-pressed="false" title="Voice-only ablation: disable automatic K2 shared contact markers">
+              Voice-Only: OFF
+            </button>
           </div>
         </div>
       </div>
@@ -923,9 +992,23 @@ import {
 import {
   createVoiceScheduler,
   loadVoiceMuted,
+  loadVoiceVolume,
   mergeVoiceDurationsIntoCommentary,
   saveVoiceMuted,
+  saveVoiceVolume,
 } from "./static/broadcast/voice.js";
+import {
+  CALLOUT_CATALOG,
+  createCommsState,
+  formatAllyStatusBadges,
+} from "./static/ui/team_comms.js";
+import {
+  createCommsAudio,
+  loadRadioVoiceEnabled,
+  loadRadioVolume,
+  saveRadioVoiceEnabled,
+  saveRadioVolume,
+} from "./static/ui/comms_audio.js";
 import {
   formatRosterRowLabel,
   resolveRosterRowHighlight,
@@ -1155,11 +1238,33 @@ import {
     rosterBlueBar: document.getElementById("rosterBlueBar"),
     rosterRedBar: document.getElementById("rosterRedBar"),
     sfxToggle: document.getElementById("sfxToggle"),
+    soundHint: document.getElementById("soundHint"),
     sfxVolume: document.getElementById("sfxVolume"),
     sfxVolumeVal: document.getElementById("sfxVolumeVal"),
+    radioVolume: document.getElementById("radioVolume"),
+    radioVolumeVal: document.getElementById("radioVolumeVal"),
+    commentaryVolume: document.getElementById("commentaryVolume"),
+    commentaryVolumeVal: document.getElementById("commentaryVolumeVal"),
+    radioVoiceToggle: document.getElementById("radioVoiceToggle"),
     voiceToggle: document.getElementById("voiceToggle"),
     voiceStatusLine: document.getElementById("voiceStatusLine"),
     audioStatusLine: document.getElementById("audioStatusLine"),
+    standingCmdPill: document.getElementById("standingCmdPill"),
+    standingCmdText: document.getElementById("standingCmdText"),
+    humanCommsWrap: document.getElementById("humanCommsWrap"),
+    commsWheel: document.getElementById("commsWheel"),
+    commsWheelGrid: document.getElementById("commsWheelGrid"),
+    commsWheelBtn: document.getElementById("commsWheelBtn"),
+    commsCallerBtn: document.getElementById("commsCallerBtn"),
+    commsNetPill: document.getElementById("commsNetPill"),
+    commsNetLed: document.getElementById("commsNetLed"),
+    commsNetLabel: document.getElementById("commsNetLabel"),
+    commsLogSection: document.getElementById("commsLogSection"),
+    commsLog: document.getElementById("commsLog"),
+    commsLogNetBadge: document.getElementById("commsLogNetBadge"),
+    teamCommsToggle: document.getElementById("teamCommsToggle"),
+    commsVoiceOnlyToggle: document.getElementById("commsVoiceOnlyToggle"),
+    teamCommsStateBadge: document.getElementById("teamCommsStateBadge"),
     matchBreadcrumb: document.getElementById("matchBreadcrumb"),
     dropInTopPill: document.getElementById("dropInTopPill"),
     pipMinBtn: document.getElementById("pipMinBtn"),
@@ -1651,7 +1756,8 @@ import {
       const saved = parseFloat(localStorage.getItem(VOLUME_KEY));
       if (Number.isFinite(saved)) volume = Math.min(1, Math.max(0, saved));
     } catch (_) { /* storage unavailable: keep full volume */ }
-    let master = null;
+    let master = null;        // Shared output mute gate (SFX + Radio + Casters)
+    let sfxBus = null;        // Dedicated SFX bus GainNode (controlled independently by #sfxVolume)
     let sfxDuck = null;       // ducks tactical SFX under active broadcast caster speech
     let speechDuckActive = false;
     const SPEECH_DUCK_GAIN = 0.32;
@@ -1662,6 +1768,11 @@ import {
     let flashRingGain = null;
     let flashBlindActive = false;
     let listener = null;      // active Human Drop-In listener { x, y, aim, id, team, tiles, mapW, mapH } | null
+    let onAudioUnlock = null;
+
+    function setOnUnlock(fn) {
+      onAudioUnlock = typeof fn === "function" ? fn : null;
+    }
 
     function hasUrlFlag(key) {
       try {
@@ -1687,14 +1798,18 @@ import {
     let outputMuted = detectAutomatedMute();
 
     function effectiveGain() {
-      return outputMuted ? 0 : volume * volume;
+      return volume * volume;
+    }
+
+    function masterOutGain() {
+      return outputMuted ? 0 : 1;
     }
 
     function setOutputMuted(flag) {
       outputMuted = forceAudioParam ? false : Boolean(flag);
       if (master && ac) {
         master.gain.cancelScheduledValues(ac.currentTime);
-        master.gain.setValueAtTime(effectiveGain(), ac.currentTime);
+        master.gain.setValueAtTime(masterOutGain(), ac.currentTime);
       }
       if (outputMuted) {
         stopFlashRing();
@@ -1721,7 +1836,7 @@ import {
     function setVolume(v) {
       volume = Math.min(1, Math.max(0, Number(v) || 0));
       try { localStorage.setItem(VOLUME_KEY, String(volume)); } catch (_) { /* not persisted */ }
-      if (master && ac) master.gain.setTargetAtTime(effectiveGain(), ac.currentTime, 0.02);
+      if (sfxBus && ac) sfxBus.gain.setTargetAtTime(effectiveGain(), ac.currentTime, 0.02);
     }
 
     function getVolume() {
@@ -1738,11 +1853,15 @@ import {
         if (!AudioCtx) return null;
         ac = new AudioCtx();
         master = ac.createGain();
-        master.gain.value = effectiveGain();
+        master.gain.value = masterOutGain();
         master.connect(ac.destination);
+        // Allocate sfxDuck right after master so gains[0] = master and gains[1] = sfxDuck.
         sfxDuck = ac.createGain();
         sfxDuck.gain.value = speechDuckActive ? SPEECH_DUCK_GAIN : 1;
-        sfxDuck.connect(master);
+        sfxBus = ac.createGain();
+        sfxBus.gain.value = effectiveGain();
+        sfxBus.connect(master);
+        sfxDuck.connect(sfxBus);
         worldFilter = ac.createBiquadFilter();
         worldFilter.type = "lowpass";
         worldFilter.frequency.value = 20000;
@@ -1752,7 +1871,10 @@ import {
       }
       // "suspended" before the first gesture; Safari also uses "interrupted" (calls, other apps).
       if (ac.state !== "running" && ac.state !== "closed") {
-        ac.resume().catch(() => {});
+        const p = ac.resume();
+        if (p && typeof p.then === "function") {
+          p.then(() => { if (typeof onAudioUnlock === "function") onAudioUnlock(); }, () => {});
+        }
       }
       if (!outputMuted && !noiseBuf && ac) {
         const len = Math.floor(ac.sampleRate * 0.45);
@@ -2641,7 +2763,7 @@ import {
           const g = a.createGain();
           g.gain.setValueAtTime(0.042, t + i * 0.065);
           g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.065 + 0.19);
-          osc.connect(g).connect(master);
+          osc.connect(g).connect(sfxBus);
           osc.start(t + i * 0.065);
           osc.stop(t + i * 0.065 + 0.21);
         }
@@ -2658,7 +2780,7 @@ import {
         const sg = a.createGain();
         sg.gain.setValueAtTime(0.11, t);
         sg.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
-        sub.connect(sg).connect(master);
+        sub.connect(sg).connect(sfxBus);
         sub.start(t);
         sub.stop(t + 0.22);
 
@@ -2668,7 +2790,7 @@ import {
         filt.frequency.exponentialRampToValueAtTime(2800, t + 0.07);
         filt.frequency.exponentialRampToValueAtTime(1100, t + 0.45);
         filt.Q.value = 1.2;
-        filt.connect(master);
+        filt.connect(sfxBus);
 
         const chord = upgraded ? [329.63, 493.88, 659.25] : [293.66, 440.0, 587.33];
         for (let i = 0; i < chord.length; i++) {
@@ -2690,7 +2812,7 @@ import {
         const pg = a.createGain();
         pg.gain.setValueAtTime(0.036, t + 0.06);
         pg.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
-        ping.connect(pg).connect(master);
+        ping.connect(pg).connect(sfxBus);
         ping.start(t + 0.06);
         ping.stop(t + 0.44);
         return true;
@@ -2705,7 +2827,7 @@ import {
       const sg = a.createGain();
       sg.gain.setValueAtTime(0.15, t);
       sg.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
-      sub.connect(sg).connect(master);
+      sub.connect(sg).connect(sfxBus);
       sub.start(t);
       sub.stop(t + 0.45);
 
@@ -2715,7 +2837,7 @@ import {
       brassFilt.frequency.exponentialRampToValueAtTime(3600, t + 0.18);
       brassFilt.frequency.exponentialRampToValueAtTime(1400, t + 1.15);
       brassFilt.Q.value = 1.1;
-      brassFilt.connect(master);
+      brassFilt.connect(sfxBus);
 
       const step1 = [293.66, 440.0, 587.33]; // D4-A4-D5
       const step2 = [329.63, 493.88, 659.25, 880.0]; // E4-B4-E5-A5 lift
@@ -2765,7 +2887,7 @@ import {
         cg.gain.linearRampToValueAtTime(bd.peak, t + 0.48);
         cg.gain.setValueAtTime(bd.peak * 0.92, t + 0.85);
         cg.gain.exponentialRampToValueAtTime(0.001, t + 2.1);
-        src.connect(bp).connect(cg).connect(master);
+        src.connect(bp).connect(cg).connect(sfxBus);
         src.start(t + 0.04);
         src.stop(t + 2.15);
       }
@@ -3268,7 +3390,7 @@ import {
           flashRingOsc.frequency.setValueAtTime(3950, a.currentTime);
           flashRingGain = a.createGain();
           flashRingGain.gain.setValueAtTime(0.0001, a.currentTime);
-          flashRingOsc.connect(flashRingGain).connect(master);
+          flashRingOsc.connect(flashRingGain).connect(sfxBus);
           flashRingOsc.start(a.currentTime);
         }
         flashRingGain.gain.setTargetAtTime(0.055 * intensity, a.currentTime, 0.04);
@@ -3337,10 +3459,10 @@ import {
       const g = a.createGain();
       g.gain.setValueAtTime(0.11, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.036);
-      osc.connect(g).connect(master);
+      osc.connect(g).connect(sfxBus);
       osc.start(t);
       osc.stop(t + 0.04);
-      noiseBurst(a, t, { type: "bandpass", freq: 2800, endFreq: 1600, q: 2.5, gain: 0.085, dur: 0.022, dst: master });
+      noiseBurst(a, t, { type: "bandpass", freq: 2800, endFreq: 1600, q: 2.5, gain: 0.085, dur: 0.022, dst: sfxBus });
       if (isCrit) {
         const pip = a.createOscillator();
         pip.type = "triangle";
@@ -3349,7 +3471,7 @@ import {
         const pg = a.createGain();
         pg.gain.setValueAtTime(0.095, t + 0.03);
         pg.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
-        pip.connect(pg).connect(master);
+        pip.connect(pg).connect(sfxBus);
         pip.start(t + 0.03);
         pip.stop(t + 0.075);
       }
@@ -3367,7 +3489,7 @@ import {
       const nowMs = performance.now();
       if (nowMs - lastDryClickMs < 240) return false;
       lastDryClickMs = nowMs;
-      if (playSample("dry_click", { out: master, jitter: 0.03 })) return true;
+      if (playSample("dry_click", { out: sfxBus, jitter: 0.03 })) return true;
       const t = a.currentTime;
       const osc = a.createOscillator();
       osc.type = "triangle";
@@ -3376,10 +3498,10 @@ import {
       const g = a.createGain();
       g.gain.setValueAtTime(0.08, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.022);
-      osc.connect(g).connect(master);
+      osc.connect(g).connect(sfxBus);
       osc.start(t);
       osc.stop(t + 0.025);
-      noiseBurst(a, t, { type: "bandpass", freq: 3200, endFreq: 1900, q: 3.2, gain: 0.1, dur: 0.018, dst: master });
+      noiseBurst(a, t, { type: "bandpass", freq: 3200, endFreq: 1900, q: 3.2, gain: 0.1, dur: 0.018, dst: sfxBus });
       return true;
     }
 
@@ -3445,10 +3567,10 @@ import {
       if (!a) return false;
       const local = opts.local === true;
       const y = resolveY(yOrPos);
-      const sampleOpts = local ? { out: master, jitter: 0.05 } : { x, y, jitter: 0.05 };
+      const sampleOpts = local ? { out: sfxBus, jitter: 0.05 } : { x, y, jitter: 0.05 };
       if (playSample("weapon_draw", sampleOpts)) return true;
       const t = a.currentTime;
-      const dst = local ? master : worldSynthDest(a, x, y);
+      const dst = local ? sfxBus : worldSynthDest(a, x, y);
       noiseBurst(a, t, { type: "bandpass", freq: 1800, endFreq: 4200, q: 0.9, gain: 0.03, dur: 0.12, dst });
       const latch = a.createOscillator();
       latch.type = "triangle";
@@ -3488,7 +3610,7 @@ import {
         g.gain.setValueAtTime(0.001, t + b.delay);
         g.gain.linearRampToValueAtTime(b.peak, t + b.delay + 0.012);
         g.gain.exponentialRampToValueAtTime(0.001, t + b.delay + b.dur + 0.02);
-        osc.connect(g).connect(master);
+        osc.connect(g).connect(sfxBus);
         osc.start(t + b.delay);
         osc.stop(t + b.delay + b.dur + 0.03);
       }
@@ -4378,7 +4500,7 @@ import {
     }
 
     return {
-      unlock, isRunning, isSupported, setVolume, getVolume, setOutputMuted, isOutputMuted,
+      unlock, setOnUnlock, isRunning, isSupported, setVolume, getVolume, setOutputMuted, isOutputMuted,
       setSpeechDuck, getSpeechDuckState, getAudioContext, getMasterNode,
       setListener, getListener, clearDropIn, computeSpatial, getDropInAudioState,
       updateDropIn, setFlashBlind, stopFlashRing, playHitConfirm, playDryClick, playHeartbeat, maybeHeartbeat,
@@ -4512,8 +4634,19 @@ import {
           ? "Sound waiting for gesture — tap to enable"
           : "Sound on — tap to mute";
     }
+    const showSoundHint =
+      document.documentElement.dataset.mode === "showcase" &&
+      sfxEnabled &&
+      !testMode &&
+      !muteMode &&
+      supported &&
+      !running;
+    if (ui.soundHint) {
+      ui.soundHint.hidden = !showSoundHint;
+    }
     refreshVoiceUI();
   }
+  SFX.setOnUnlock(refreshAudioUI);
   refreshAudioUI();
   if (SFX.isSupported()) setInterval(refreshAudioUI, 500);
 
@@ -4576,11 +4709,14 @@ import {
   // ================= DISPLAY MODES & HUD SETTINGS (`tactiswarm.ui.v2`) =================
   // Precedence: explicit URL params > ?test=1 (bypasses storage) > localStorage v2 (or migrated v1)
   // > Broadcast preset. Every overlay flag below is derived from `displayState` in applyDisplayVars().
+  const isShowcaseBoot = document.documentElement.dataset.mode === "showcase";
   const savedUiPrefs = chrome.getUiPrefs();
-  if (typeof savedUiPrefs.clutchEnabled === "boolean") {
-    clutchSlowMoEnabled = savedUiPrefs.clutchEnabled;
-    if (ui.clutchToggle) ui.clutchToggle.classList.toggle("active", clutchSlowMoEnabled);
-  }
+  clutchSlowMoEnabled = testMode
+    ? false
+    : typeof savedUiPrefs.clutchEnabled === "boolean"
+      ? savedUiPrefs.clutchEnabled
+      : isShowcaseBoot;
+  if (ui.clutchToggle) ui.clutchToggle.classList.toggle("active", clutchSlowMoEnabled);
   const displayStorage = chrome.getStorageSnapshots();
   let displayState = resolveInitialDisplayState({
     urlParams,
@@ -4927,6 +5063,24 @@ import {
   let showcaseHoldOffset = 0;
   let commentaryRatings = testMode ? {} : loadRatings();
 
+  const savedVoiceVol = testMode ? null : loadVoiceVolume();
+  const savedRadioVol = testMode ? null : loadRadioVolume();
+  const savedRadioVoice = testMode ? null : loadRadioVoiceEnabled();
+  const commsState = createCommsState({ maxLog: 40, markerTtlTicks: 70 });
+  let commsWheelOpen = false;
+  let lastCommsMask = null;
+  let lastCommsEnabled = false;
+  let lastCommsCaller = false;
+  let lastCommsCallerOptin = false;
+  const commsAudio = createCommsAudio({
+    getAudioContext: () => SFX.getAudioContext(),
+    getDestination: () => SFX.getMasterNode(),
+    isMasterEnabled: () => sfxEnabled && !muteMode,
+    isOutputMuted: () => SFX.isOutputMuted(),
+    initialVolume: savedRadioVol !== null ? savedRadioVol : 0.85,
+    initialVoiceEnabled: savedRadioVoice !== null ? savedRadioVoice : true,
+  });
+
   voiceScheduler = createVoiceScheduler({
     getAudioContext: () => SFX.getAudioContext(),
     getDestination: () => SFX.getMasterNode(),
@@ -4934,19 +5088,187 @@ import {
     isMasterEnabled: () => sfxEnabled && !muteMode,
     onDuckChange: (ducked) => {
       SFX.setSpeechDuck(ducked);
+      commsAudio.setCasterDuck(ducked);
       refreshVoiceUI();
     },
     onStateChange: () => {
       refreshVoiceUI();
     },
+    openingGraceS: document.documentElement.dataset.mode === "showcase" ? 3.0 : 0,
     initialMuted: voiceMuted,
+    initialVolume: savedVoiceVol !== null ? savedVoiceVol : 1.0,
   });
   window.__viewerVoiceDebug = () => ({
     ...voiceScheduler.getDebugState(),
     sfxDuck: SFX.getSpeechDuckState(),
+    sfxVolume: SFX.getVolume(),
+    commsAudio: commsAudio.getDebugState(),
     activeCaptionId,
   });
   refreshVoiceUI();
+
+  function emitHumanCallout(kind) {
+    const k = Number(kind) | 0;
+    if (!humanState.active || k <= 0 || k >= CALLOUT_CATALOG.length) return false;
+    if (Array.isArray(lastCommsMask) && lastCommsMask.length > k && !lastCommsMask[k]) return false;
+    sendHumanInput({ callout: k }, true);
+    if (commsWheelOpen) setCommsWheelOpen(false);
+    return true;
+  }
+
+  function setCommsWheelOpen(open) {
+    commsWheelOpen = Boolean(open) && humanState.active && lastCommsEnabled;
+    if (ui.commsWheel) ui.commsWheel.hidden = !commsWheelOpen;
+    if (ui.commsWheelBtn) {
+      ui.commsWheelBtn.classList.toggle("active", commsWheelOpen);
+      ui.commsWheelBtn.setAttribute("aria-expanded", String(commsWheelOpen));
+    }
+  }
+
+  function buildCommsWheelButtons() {
+    if (!ui.commsWheelGrid) return;
+    ui.commsWheelGrid.replaceChildren();
+    for (let i = 1; i < CALLOUT_CATALOG.length; i++) {
+      const def = CALLOUT_CATALOG[i];
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `comms-call-btn cat-${def.cat}`;
+      btn.dataset.calloutId = String(def.id);
+      btn.title = `${def.label}${def.hotkey ? ` [${def.hotkey}]` : ""}`;
+      const ico = document.createElement("span");
+      ico.className = "cc-ico";
+      ico.textContent = def.icon || "•";
+      ico.style.color = def.color;
+      const lbl = document.createElement("span");
+      lbl.className = "cc-lbl";
+      lbl.textContent = def.short || def.label;
+      btn.appendChild(ico);
+      btn.appendChild(lbl);
+      if (def.hotkey) {
+        const kbd = document.createElement("span");
+        kbd.className = "cc-key";
+        kbd.textContent = def.hotkey;
+        btn.appendChild(kbd);
+      }
+      btn.addEventListener("click", () => emitHumanCallout(def.id));
+      ui.commsWheelGrid.appendChild(btn);
+    }
+  }
+  buildCommsWheelButtons();
+
+  function refreshTeamCommsUI(f) {
+    const comms = f && f.comms && typeof f.comms === "object" ? f.comms : null;
+    const enabled = Boolean(comms && comms.enabled);
+    lastCommsEnabled = enabled;
+    const sb = (f && f.scoreboard) || {};
+    const roundKey = `${f && f.map_seed ? f.map_seed : 0}:${sb.round_num || 1}`;
+    const freshEvents = commsState.ingest(comms, f ? f.tick : 0, roundKey);
+
+    const isHumanDropIn = Boolean(humanState.active || (f && typeof f.human_seat === "number" && f.human_seat >= 0));
+    // Play operator radio audio on newly observed comms events (skip rapid scrubbing/replay jumps).
+    if (enabled && freshEvents.length > 0 && !f.paused) {
+      const teamFilter = isHumanDropIn && comms.human ? comms.human.team : null;
+      const spd = Number(f.speed || 1.0);
+      for (let i = 0; i < freshEvents.length; i++) {
+        commsAudio.playCommsEvent(freshEvents[i], { teamFilter, speed: spd });
+      }
+    }
+
+    // Standing command banner (prefer human's team in drop-in; otherwise team 1/0 active command).
+    if (ui.standingCmdPill && ui.standingCmdText) {
+      let sc = null;
+      if (enabled) {
+        if (isHumanDropIn && comms.human) {
+          sc = commsState.getStanding(comms.human.team);
+        } else {
+          sc = commsState.getStanding(1) || commsState.getStanding(0);
+        }
+      }
+      if (sc && sc.text) {
+        ui.standingCmdPill.hidden = false;
+        ui.standingCmdText.textContent = sc.text;
+        ui.standingCmdPill.style.borderColor = sc.color || "";
+      } else {
+        ui.standingCmdPill.hidden = true;
+      }
+    }
+
+    // Human comms bar & mask-gated wheel.
+    if (ui.humanCommsWrap) {
+      const showHumanComms = Boolean(enabled && isHumanDropIn && comms && comms.human);
+      ui.humanCommsWrap.hidden = !showHumanComms;
+      if (!showHumanComms && commsWheelOpen) setCommsWheelOpen(false);
+      if (showHumanComms && comms.human) {
+        const hm = comms.human;
+        lastCommsMask = Array.isArray(hm.callout_mask) ? hm.callout_mask : null;
+        lastCommsCaller = Boolean(hm.is_caller);
+        lastCommsCallerOptin = Boolean(hm.caller_optin);
+        const busy = Boolean(hm.net_busy);
+        if (ui.commsNetPill) ui.commsNetPill.classList.toggle("busy", busy);
+        if (ui.commsNetLed) ui.commsNetLed.classList.toggle("busy", busy);
+        if (ui.commsNetLabel) {
+          const txSt = String(hm.tx_status || "idle");
+          ui.commsNetLabel.textContent = txSt === "tx"
+            ? "TX · YOU"
+            : (txSt === "queued" ? "QUEUED" : (busy ? "NET BUSY" : "NET CLEAR"));
+        }
+        if (ui.commsCallerBtn) {
+          ui.commsCallerBtn.classList.toggle("active", lastCommsCaller || lastCommsCallerOptin);
+          ui.commsCallerBtn.setAttribute("aria-pressed", String(lastCommsCallerOptin));
+          ui.commsCallerBtn.textContent = lastCommsCaller ? "IGL ★" : (lastCommsCallerOptin ? "IGL REQ" : "IGL");
+        }
+        if (ui.commsWheelGrid && Array.isArray(lastCommsMask)) {
+          const btns = ui.commsWheelGrid.querySelectorAll(".comms-call-btn");
+          for (let i = 0; i < btns.length; i++) {
+            const b = btns[i];
+            const cid = Number(b.dataset.calloutId || 0);
+            const allowed = Boolean(lastCommsMask[cid]);
+            b.disabled = !allowed;
+            b.classList.toggle("masked-out", !allowed);
+          }
+        }
+      } else {
+        lastCommsMask = null;
+      }
+    }
+
+    // Inspector Team Comms Radio Log panel.
+    if (ui.commsLogSection) {
+      ui.commsLogSection.hidden = !enabled;
+      if (enabled && ui.commsLogNetBadge) {
+        const n0 = comms.nets && comms.nets["0"];
+        const n1 = comms.nets && comms.nets["1"];
+        const anyBusy = Boolean((n0 && n0.net_busy) || (n1 && n1.net_busy));
+        ui.commsLogNetBadge.textContent = anyBusy ? "TX BUSY" : "CLEAR";
+        ui.commsLogNetBadge.classList.toggle("busy", anyBusy);
+      }
+      if (enabled && ui.commsLog && freshEvents.length > 0) {
+        const entries = commsState.getLog().slice(0, 18);
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < entries.length; i++) {
+          const ev = entries[i];
+          const row = document.createElement("div");
+          row.className = `comms-log-row team-${ev.team === 1 ? "blue" : "red"} status-${ev.status}`;
+          const sp = document.createElement("span");
+          sp.className = "cl-speaker";
+          sp.textContent = `${ev.team === 1 ? "B" : "R"}${(ev.speaker >= 0 ? (ev.speaker % 12) + 1 : "?")}`;
+          const tx = document.createElement("span");
+          tx.className = "cl-text";
+          tx.textContent = ev.text;
+          const bd = document.createElement("span");
+          bd.className = `cl-badge st-${ev.status}`;
+          bd.textContent = ev.badge;
+          row.appendChild(sp);
+          row.appendChild(tx);
+          row.appendChild(bd);
+          frag.appendChild(row);
+        }
+        ui.commsLog.replaceChildren(frag);
+      } else if (enabled && ui.commsLog && commsState.getLog().length === 0 && ui.commsLog.childElementCount > 0) {
+        ui.commsLog.replaceChildren();
+      }
+    }
+  }
 
   function updateCommentaryRatingsUI() {
     if (ui.commentaryLinesBadge) {
@@ -5349,7 +5671,7 @@ import {
     if (dioramaLoading) return dioramaLoading;
     dioramaLoading = (async () => {
       try {
-        const mod = await import("./static/diorama3d.js?v=28");
+        const mod = await import("./static/diorama3d.js?v=29");
         if (!mod || typeof mod.createDiorama3D !== "function") {
           throw new Error("createDiorama3D export missing");
         }
@@ -6263,6 +6585,7 @@ import {
       clutchTimer = null;
     }
     if (ui.clutchToggle) ui.clutchToggle.classList.remove("triggered");
+    if (ui.speedBtn) ui.speedBtn.classList.remove("triggered");
     const restore = clutchRestoreSpeed;
     clutchRestoreSpeed = null;
     if (restoreNow && restore !== null) {
@@ -6279,10 +6602,12 @@ import {
       postControl({ speed: 0.35 });
     }
     if (ui.clutchToggle) ui.clutchToggle.classList.add("triggered");
+    if (ui.speedBtn) ui.speedBtn.classList.add("triggered");
     if (clutchTimer !== null) clearTimeout(clutchTimer);
     clutchTimer = setTimeout(() => {
       clutchTimer = null;
       if (ui.clutchToggle) ui.clutchToggle.classList.remove("triggered");
+      if (ui.speedBtn) ui.speedBtn.classList.remove("triggered");
       const restore = clutchRestoreSpeed;
       clutchRestoreSpeed = null;
       if (restore !== null && !humanState.active) {
@@ -7359,8 +7684,8 @@ import {
           pushTicker(ev.kind === "team_kill" ? "TK" : "ELIM", `${side} ${role.toUpperCase()}`, victimTeam === 1 ? "elim-red" : "elim-blue");
         }
 
-        // Optional spectator-only clutch slow-mo on 1vX or final survivor kill
-        if (clutchSlowMoEnabled && !humanState.active) {
+        // Spectator-only clutch slow-mo on final kill or true 1vX clutch kill (never 5v2->5v1 stomps)
+        if (clutchSlowMoEnabled && !humanState.active && curAgents.length > 0) {
           let aliveBlue = 0;
           let aliveRed = 0;
           for (let k = 0; k < curAgents.length; k++) {
@@ -7369,7 +7694,16 @@ import {
               else aliveRed++;
             }
           }
-          if (aliveBlue <= 1 || aliveRed <= 1) {
+          const isFinalKill = aliveBlue === 0 || aliveRed === 0;
+          const killerTeamForClutch = ev.kind === "kill"
+            ? (typeof ev.killer_team === "number" && Number.isFinite(ev.killer_team)
+                ? ev.killer_team
+                : (hasKiller && (victimTeam === 0 || victimTeam === 1) ? (victimTeam === 1 ? 0 : 1) : null))
+            : null;
+          const isOneVxClutch =
+            (killerTeamForClutch === 1 && aliveBlue === 1) ||
+            (killerTeamForClutch === 0 && aliveRed === 1);
+          if (isFinalKill || isOneVxClutch) {
             triggerClutchSlowMo();
           }
         }
@@ -8744,6 +9078,7 @@ import {
           shakeY: replayState.active ? 0 : shakeState.y3d,
           ruleFlags: displayFrame.rule_flags || 0,
           isReplay: replayState.active,
+          paused: Boolean(replayState.active ? !replayState.playing : ((serverState && serverState.paused) || displayFrame.paused)),
           autoCam: autoCamEnabled && !autoCamPaused,
         };
         try {
@@ -9635,6 +9970,11 @@ import {
         if (!shouldRenderGhost(gh, agents)) continue;
         drawBeliefGhost(ctx, gh, tile, now);
       }
+    }
+
+    // 13a. Team Communication Overlays (K2 shared contacts w/ age ring, K8 map callout icons, K3 ally status badges)
+    if (!isPiP && displayFrame.comms && displayFrame.comms.enabled) {
+      drawTeamComms2D(ctx, displayFrame, tile, now);
     }
 
     // 13b. Unified Operator Call-Sign Nameplates + Radio Status Tags (Honest-View & Fog-Gated)
@@ -11459,6 +11799,121 @@ import {
     return shown.length;
   }
 
+  function drawTeamComms2D(c, displayFrame, tile, now) {
+    const comms = displayFrame && displayFrame.comms;
+    if (!comms || !comms.enabled) return;
+
+    // 1. K2 Shared Contact Memory Markers (fading diamond + freshness age ring)
+    const contacts = Array.isArray(comms.shared_contacts) ? comms.shared_contacts : [];
+    for (let i = 0; i < contacts.length; i++) {
+      const sc = contacts[i];
+      if (viewMode === "blue" && sc.team !== 1) continue;
+      if (viewMode === "red" && sc.team !== 0) continue;
+      const age = Math.max(0, Math.min(1, Number(sc.age_norm || 0)));
+      const fresh = 1 - age;
+      const alpha = Math.max(0.18, fresh * 0.9);
+      const px = sc.x * tile;
+      const py = sc.y * tile;
+      const r = Math.max(5.5 * dpr, tile * 0.56);
+      const col = sc.shared ? "#f97316" : "#fbbf24";
+
+      c.save();
+      c.globalAlpha = alpha;
+      // Outer age ring (sweeps clockwise from 12 o'clock proportional to remaining freshness)
+      c.strokeStyle = col;
+      c.lineWidth = Math.max(1.5, 1.8 * dpr);
+      c.beginPath();
+      c.arc(px, py, r, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * Math.max(0.08, fresh));
+      c.stroke();
+
+      // Inner contact diamond
+      const dr = r * 0.48;
+      c.fillStyle = sc.shared ? "rgba(249, 115, 22, 0.35)" : "rgba(251, 191, 36, 0.25)";
+      c.beginPath();
+      c.moveTo(px, py - dr);
+      c.lineTo(px + dr, py);
+      c.lineTo(px, py + dr);
+      c.lineTo(px - dr, py);
+      c.closePath();
+      c.fill();
+      c.stroke();
+
+      if (sc.shared) {
+        c.font = `700 ${Math.round(8.5 * dpr)}px var(--mono, monospace)`;
+        c.textAlign = "center";
+        c.textBaseline = "bottom";
+        c.fillStyle = "#fed7aa";
+        c.fillText("SHARED", px, py - r - 2 * dpr);
+      }
+      c.restore();
+    }
+
+    // 2. K8 Map Callout Icons at 4m quantized anchor positions
+    const markers = commsState.getMarkers(displayFrame.tick || 0);
+    for (let i = 0; i < markers.length; i++) {
+      const mk = markers[i];
+      if (viewMode === "blue" && mk.team !== 1) continue;
+      if (viewMode === "red" && mk.team !== 0) continue;
+      const fresh = Math.max(0, 1 - Number(mk.ageNorm || 0));
+      if (fresh <= 0.02) continue;
+      const px = mk.x * tile;
+      const py = mk.y * tile;
+      const pulse = 1 + 0.14 * Math.sin(now * 0.012 + i);
+      const r = Math.max(7.5 * dpr, tile * 0.65) * pulse;
+      const col = mk.color || "#38bdf8";
+
+      c.save();
+      c.globalAlpha = Math.min(1, fresh * 1.15);
+      c.fillStyle = "rgba(8, 12, 20, 0.86)";
+      c.strokeStyle = col;
+      c.lineWidth = Math.max(1.5, 1.8 * dpr);
+      c.beginPath();
+      c.arc(px, py, r, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+
+      c.fillStyle = col;
+      c.font = `800 ${Math.round(9.5 * dpr)}px var(--mono, monospace)`;
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      c.fillText(mk.icon || "!", px, py + 0.5 * dpr);
+
+      if (mk.text) {
+        c.font = `700 ${Math.round(8.5 * dpr)}px var(--mono, monospace)`;
+        c.textBaseline = "top";
+        c.strokeStyle = "rgba(4, 7, 13, 0.92)";
+        c.lineWidth = 3 * dpr;
+        c.strokeText(mk.text, px, py + r + 2 * dpr);
+        c.fillStyle = "#f8fafc";
+        c.fillText(mk.text, px, py + r + 2 * dpr);
+      }
+      c.restore();
+    }
+
+    // 3. K3 Ally Status Text Badges (compact voiced tags next to allied operators)
+    const statuses = Array.isArray(comms.ally_statuses) ? comms.ally_statuses : [];
+    for (let i = 0; i < statuses.length; i++) {
+      const st = statuses[i];
+      if (viewMode === "blue" && st.team !== 1) continue;
+      if (viewMode === "red" && st.team !== 0) continue;
+      const badges = formatAllyStatusBadges(st);
+      if (badges.length === 0) continue;
+      const tagStr = badges.slice(0, 2).map((b) => b.text).join("·");
+      const px = st.x * tile;
+      const py = st.y * tile + Math.max(10 * dpr, tile * 0.72);
+      c.save();
+      c.font = `700 ${Math.round(8 * dpr)}px var(--mono, monospace)`;
+      c.textAlign = "center";
+      c.textBaseline = "top";
+      c.strokeStyle = "rgba(4, 7, 13, 0.9)";
+      c.lineWidth = 2.8 * dpr;
+      c.strokeText(tagStr, px, py);
+      c.fillStyle = badges[0].tone === "danger" ? "#fca5a5" : (badges[0].tone === "warn" ? "#fde047" : (badges[0].tone === "good" ? "#86efac" : "#bae6fd"));
+      c.fillText(tagStr, px, py);
+      c.restore();
+    }
+  }
+
   function drawReticle(c, x, y, scale) {
     const r = 9 * scale;
     c.save();
@@ -11530,6 +11985,7 @@ import {
     if (!f) return;
     refreshKillFeed(f);
     refreshBroadcastGauges(f);
+    refreshTeamCommsUI(f);
     if (typeof refreshBattleTitlesUi === "function") {
       refreshBattleTitlesUi(null, f);
     }
@@ -12148,6 +12604,24 @@ import {
     buildOptions(ui.blueSelect, st.red_ctrl);
     buildOptions(ui.redSelect, st.blue_ctrl);
 
+    if (st.team_comms_active !== undefined && ui.teamCommsToggle) {
+      const on = Boolean(st.team_comms_active);
+      ui.teamCommsToggle.classList.toggle("active", on);
+      ui.teamCommsToggle.setAttribute("aria-pressed", String(on));
+      ui.teamCommsToggle.textContent = on ? "Team Comms: ON" : "Team Comms: OFF";
+      if (ui.teamCommsStateBadge) {
+        ui.teamCommsStateBadge.textContent = st.team_comms_override === null || st.team_comms_override === undefined
+          ? (on ? "AUTO · ON" : "AUTO · OFF")
+          : (on ? "FORCED ON" : "FORCED OFF");
+      }
+    }
+    if (st.comms_voice_only !== undefined && ui.commsVoiceOnlyToggle) {
+      const vo = Boolean(st.comms_voice_only);
+      ui.commsVoiceOnlyToggle.classList.toggle("active", vo);
+      ui.commsVoiceOnlyToggle.setAttribute("aria-pressed", String(vo));
+      ui.commsVoiceOnlyToggle.textContent = vo ? "Voice-Only: ON" : "Voice-Only: OFF";
+    }
+
     // Sync team names, AI models & ELO to scoreboard / roster / gauges
     if (st.team_meta && typeof st.team_meta === "object") {
       setTeamIdentity({
@@ -12705,6 +13179,27 @@ import {
       // RFC #128 quick-knife: one slash, then back to the held firearm
       e.preventDefault();
       sendHumanInput({ melee: true }, true);
+    } else if (e.code === "KeyT" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && lastCommsEnabled) {
+      // Team Comms RFC v7 Slice K8: toggle Human Comms Wheel
+      e.preventDefault();
+      setCommsWheelOpen(!commsWheelOpen);
+    } else if (lastCommsEnabled && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && /^Digit[03456789]$/.test(e.code)) {
+      // Quick-call hotkeys [3–0] when Team Comms is active
+      e.preventDefault();
+      const pickFirst = (ids) => {
+        for (const cid of ids) {
+          if (!Array.isArray(lastCommsMask) || lastCommsMask[cid]) return emitHumanCallout(cid);
+        }
+        return false;
+      };
+      if (e.code === "Digit3") pickFirst([1, 2]);             // CONTACT / HEARD
+      else if (e.code === "Digit4") pickFirst([5, 6]);        // BOMB / NOT_HERE
+      else if (e.code === "Digit5") pickFirst([13, 14]);      // NEED_SMOKE / NEED_FLASH
+      else if (e.code === "Digit6") pickFirst([12]);          // NEED_HEAL
+      else if (e.code === "Digit7") pickFirst([15, 17]);      // COVER_ME / I_TAKE
+      else if (e.code === "Digit8") pickFirst(lastCommsCaller ? [7, 18] : [18, 7]);     // GO / YES
+      else if (e.code === "Digit9") pickFirst(lastCommsCaller ? [8, 9, 19] : [19, 8]);  // HOLD / FALL_BACK / NO
+      else if (e.code === "Digit0") pickFirst(lastCommsCaller ? [10, 11, 4] : [4, 10]); // ROTATE / REGROUP / CLEAR
     }
   });
 
@@ -13036,6 +13531,7 @@ import {
     if (ui.roundBanner) ui.roundBanner.classList.remove("visible");
     roundCardDismissedKey = "";
     hideRoundEndCard();
+    cancelClutchSlowMo(true);
     if (e && e.detail && e.detail.meta && !e.detail.meta.league) {
       const detail = e.detail;
       const bst = detail.state && typeof detail.state === "object" ? detail.state : {};
@@ -13218,10 +13714,87 @@ import {
       showVolume();
     });
   }
+  if (ui.radioVolume) {
+    const showRadioVol = () => {
+      if (ui.radioVolumeVal) ui.radioVolumeVal.textContent = `${ui.radioVolume.value}%`;
+    };
+    ui.radioVolume.value = String(Math.round(commsAudio.getVolume() * 100));
+    showRadioVol();
+    ui.radioVolume.addEventListener("input", () => {
+      const v = Number(ui.radioVolume.value) / 100;
+      commsAudio.setVolume(v);
+      if (!testMode) saveRadioVolume(v);
+      showRadioVol();
+    });
+  }
+  if (ui.commentaryVolume) {
+    const showCommVol = () => {
+      if (ui.commentaryVolumeVal) ui.commentaryVolumeVal.textContent = `${ui.commentaryVolume.value}%`;
+    };
+    ui.commentaryVolume.value = String(Math.round(voiceScheduler.getVolume() * 100));
+    showCommVol();
+    ui.commentaryVolume.addEventListener("input", () => {
+      const v = Number(ui.commentaryVolume.value) / 100;
+      voiceScheduler.setVolume(v);
+      if (!testMode) saveVoiceVolume(v);
+      showCommVol();
+    });
+  }
+  if (ui.radioVoiceToggle) {
+    const syncRadioVoiceBtn = () => {
+      const on = commsAudio.isVoiceEnabled();
+      ui.radioVoiceToggle.classList.toggle("on", on);
+      ui.radioVoiceToggle.setAttribute("aria-pressed", String(on));
+      const st = ui.radioVoiceToggle.querySelector("[data-state]");
+      if (st) st.textContent = on ? "ON" : "OFF";
+    };
+    syncRadioVoiceBtn();
+    ui.radioVoiceToggle.addEventListener("click", () => {
+      const next = !commsAudio.isVoiceEnabled();
+      commsAudio.setVoiceEnabled(next);
+      if (!testMode) saveRadioVoiceEnabled(next);
+      syncRadioVoiceBtn();
+    });
+  }
+  if (ui.commsWheelBtn) {
+    ui.commsWheelBtn.addEventListener("click", () => setCommsWheelOpen(!commsWheelOpen));
+  }
+  if (ui.commsCallerBtn) {
+    ui.commsCallerBtn.addEventListener("click", () => {
+      const next = !lastCommsCallerOptin;
+      lastCommsCallerOptin = next;
+      sendHumanInput({ caller_optin: next }, true);
+      postControl({ human_caller_optin: next });
+    });
+  }
+  if (ui.teamCommsToggle) {
+    ui.teamCommsToggle.addEventListener("click", () => {
+      const next = ui.teamCommsToggle.getAttribute("aria-pressed") !== "true";
+      postControl({ team_comms: next });
+    });
+  }
+  if (ui.commsVoiceOnlyToggle) {
+    ui.commsVoiceOnlyToggle.addEventListener("click", () => {
+      const next = ui.commsVoiceOnlyToggle.getAttribute("aria-pressed") !== "true";
+      postControl({ comms_voice_only: next });
+    });
+  }
   if (ui.sfxToggle) {
     ui.sfxToggle.addEventListener("click", (e) => {
       if (e.detail > 0) ui.sfxToggle.blur();
       handleAudioToggle({ isTrusted: e.isTrusted });
+    });
+  }
+  if (ui.soundHint) {
+    ui.soundHint.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (e.detail > 0) ui.soundHint.blur();
+      if (!e.isTrusted || testMode || muteMode) return;
+      if (sfxEnabled && SFX.isSupported() && !SFX.isRunning()) {
+        SFX.unlock();
+        refreshAudioUI();
+        setTimeout(refreshAudioUI, 80);
+      }
     });
   }
 
@@ -13304,6 +13877,7 @@ import {
     ui.resetBtn.addEventListener("click", (e) => {
       if (e.detail > 0) ui.resetBtn.blur();
       if (replayState.active) exitReplayMode();
+      cancelClutchSlowMo(true);
       postControl({ reset: true });
     });
   }
@@ -13312,6 +13886,7 @@ import {
     ui.newSeedBtn.addEventListener("click", (e) => {
       if (e.detail > 0) ui.newSeedBtn.blur();
       if (replayState.active) exitReplayMode();
+      cancelClutchSlowMo(true);
       const nextSeed = Math.floor(1 + Math.random() * 99999);
       postControl({ map_seed: nextSeed });
     });
@@ -13322,6 +13897,7 @@ import {
       const card = e.target.closest(".map-card");
       if (!card) return;
       if (replayState.active) exitReplayMode();
+      cancelClutchSlowMo(true);
       const mid = parseInt(card.dataset.map, 10);
       postControl({ map_id: mid });
     });
@@ -13330,6 +13906,7 @@ import {
   if (ui.randomMapBtn) {
     ui.randomMapBtn.addEventListener("click", () => {
       if (replayState.active) exitReplayMode();
+      cancelClutchSlowMo(true);
       postControl({ map_id: -1 });
     });
   }

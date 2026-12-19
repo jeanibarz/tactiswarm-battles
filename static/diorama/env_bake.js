@@ -45,6 +45,68 @@ export function cssHex(hex, alpha = 1) {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
+/** Door leaf orientation: true when the wall runs east-west (leaf spans x). */
+export function doorIsHorizontal(tiles, w, h, tx, ty) {
+  const solid = (x, y) => x >= 0 && y >= 0 && x < w && y < h && (tiles[y * w + x] === TILE_WALL || tiles[y * w + x] === TILE_DOOR);
+  const lr = solid(tx - 1, ty) || solid(tx + 1, ty);
+  const ud = solid(tx, ty - 1) && solid(tx, ty + 1);
+  return lr && !ud;
+}
+
+/**
+ * Canonical row-major greedy pairing of adjacent same-orientation TILE_DOOR tiles.
+ * Returns `{ bays, byTile }`:
+ *   - `bays`: array of `{ paired, horiz, ax, ay, bx, by }` (`bx = by = -1` for lone doors)
+ *   - `byTile`: Map from `ty * w + tx` -> `{ bay, slot }` (`slot` 0 for A, 1 for B)
+ */
+export function findDoorPairs(tiles, w, h) {
+  const bays = [];
+  const byTile = new Map();
+  const claimed = new Uint8Array(w * h);
+  for (let ty = 0; ty < h; ty++) {
+    for (let tx = 0; tx < w; tx++) {
+      const idxA = ty * w + tx;
+      if (tiles[idxA] !== TILE_DOOR || claimed[idxA]) continue;
+      const horiz = doorIsHorizontal(tiles, w, h, tx, ty);
+      if (
+        horiz &&
+        tx + 1 < w &&
+        tiles[ty * w + (tx + 1)] === TILE_DOOR &&
+        !claimed[ty * w + (tx + 1)] &&
+        doorIsHorizontal(tiles, w, h, tx + 1, ty)
+      ) {
+        const idxB = ty * w + (tx + 1);
+        const bay = { paired: true, horiz: true, ax: tx, ay: ty, bx: tx + 1, by: ty };
+        claimed[idxA] = 1;
+        claimed[idxB] = 1;
+        bays.push(bay);
+        byTile.set(idxA, { bay, slot: 0 });
+        byTile.set(idxB, { bay, slot: 1 });
+      } else if (
+        !horiz &&
+        ty + 1 < h &&
+        tiles[(ty + 1) * w + tx] === TILE_DOOR &&
+        !claimed[(ty + 1) * w + tx] &&
+        !doorIsHorizontal(tiles, w, h, tx, ty + 1)
+      ) {
+        const idxB = (ty + 1) * w + tx;
+        const bay = { paired: true, horiz: false, ax: tx, ay: ty, bx: tx, by: ty + 1 };
+        claimed[idxA] = 1;
+        claimed[idxB] = 1;
+        bays.push(bay);
+        byTile.set(idxA, { bay, slot: 0 });
+        byTile.set(idxB, { bay, slot: 1 });
+      } else {
+        const bay = { paired: false, horiz, ax: tx, ay: ty, bx: -1, by: -1 };
+        claimed[idxA] = 1;
+        bays.push(bay);
+        byTile.set(idxA, { bay, slot: 0 });
+      }
+    }
+  }
+  return { bays, byTile };
+}
+
 /**
  * Per-tile description of the static map shared by the mesher and the bake.
  *   wallH[i]  height of the wall on tile i (0 when the tile is not a wall)
@@ -475,7 +537,7 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
   }
 
   const isWall = (tx, ty) => tx >= 0 && ty >= 0 && tx < mapW && ty < mapH && tiles[ty * mapW + tx] === TILE_WALL;
-  const isHorizDoor = (tx, ty) => (isWall(tx - 1, ty) || isWall(tx + 1, ty)) && !(isWall(tx, ty - 1) && isWall(tx, ty + 1));
+  const doorPairs = findDoorPairs(tiles, mapW, mapH);
 
   // 2. Indoor screed: warmer epoxy concrete, clearly readable from outdoor slab.
   for (let ty = 0; ty < mapH; ty++) {
@@ -487,50 +549,104 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
         // Subtle warm epoxy sheen tint so interior rooms read cleanly from above.
         g.fillStyle = 'rgba(248, 224, 196, 0.032)';
         g.fillRect(tx * tp, ty * tp, tp + 0.5, tp + 0.5);
-      } else if (tiles[i] === TILE_DOOR) {
-        const x0 = tx * tp;
-        const y0 = ty * tp;
-        const horiz = isHorizDoor(tx, ty);
-        g.fillStyle = '#232830'; // brushed steel threshold plate
-        g.fillRect(x0, y0, tp + 0.5, tp + 0.5);
-        g.strokeStyle = 'rgba(210, 222, 236, 0.22)';
-        g.lineWidth = Math.max(1, tp * 0.06);
-        g.strokeRect(x0 + tp * 0.1, y0 + tp * 0.1, tp * 0.8, tp * 0.8);
-        // 4 fine ribbed steel tread bars running perpendicular to foot traffic.
-        const barW = Math.max(1, tp * 0.045);
-        const grooveW = Math.max(0.75, tp * 0.028);
-        const span0 = tp * 0.20;
-        const spanLen = tp * 0.60;
-        for (let k = 0; k < 4; k++) {
-          const frac = 0.26 + k * 0.16;
-          if (horiz) {
-            const ry = y0 + tp * frac - barW * 0.5;
-            g.fillStyle = 'rgba(205, 218, 234, 0.24)';
-            g.fillRect(x0 + span0, ry, spanLen, barW);
-            g.fillStyle = 'rgba(8, 10, 14, 0.48)';
-            g.fillRect(x0 + span0, ry + barW, spanLen, grooveW);
-          } else {
-            const rx = x0 + tp * frac - barW * 0.5;
-            g.fillStyle = 'rgba(205, 218, 234, 0.24)';
-            g.fillRect(rx, y0 + span0, barW, spanLen);
-            g.fillStyle = 'rgba(8, 10, 14, 0.48)';
-            g.fillRect(rx + barW, y0 + span0, grooveW, spanLen);
-          }
+      }
+    }
+  }
+  // Brushed steel door threshold plates (lone 1-tile bays + continuous 2-tile paired breach bays).
+  const drawRivet = (cx, cy, rivR) => {
+    g.fillStyle = 'rgba(8, 10, 14, 0.55)';
+    g.beginPath();
+    g.arc(cx + 0.4, cy + 0.4, rivR * 1.15, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = 'rgba(215, 226, 240, 0.38)';
+    g.beginPath();
+    g.arc(cx, cy, rivR, 0, Math.PI * 2);
+    g.fill();
+  };
+  for (let bi = 0; bi < doorPairs.bays.length; bi++) {
+    const bay = doorPairs.bays[bi];
+    const x0 = bay.ax * tp;
+    const y0 = bay.ay * tp;
+    const horiz = bay.horiz;
+    const barW = Math.max(1, tp * 0.045);
+    const grooveW = Math.max(0.75, tp * 0.028);
+    const rivR = Math.max(0.75, tp * 0.032);
+    if (!bay.paired) {
+      g.fillStyle = '#232830'; // brushed steel threshold plate
+      g.fillRect(x0, y0, tp + 0.5, tp + 0.5);
+      g.strokeStyle = 'rgba(210, 222, 236, 0.22)';
+      g.lineWidth = Math.max(1, tp * 0.06);
+      g.strokeRect(x0 + tp * 0.1, y0 + tp * 0.1, tp * 0.8, tp * 0.8);
+      // 4 fine ribbed steel tread bars running perpendicular to foot traffic.
+      const span0 = tp * 0.20;
+      const spanLen = tp * 0.60;
+      for (let k = 0; k < 4; k++) {
+        const frac = 0.26 + k * 0.16;
+        if (horiz) {
+          const ry = y0 + tp * frac - barW * 0.5;
+          g.fillStyle = 'rgba(205, 218, 234, 0.24)';
+          g.fillRect(x0 + span0, ry, spanLen, barW);
+          g.fillStyle = 'rgba(8, 10, 14, 0.48)';
+          g.fillRect(x0 + span0, ry + barW, spanLen, grooveW);
+        } else {
+          const rx = x0 + tp * frac - barW * 0.5;
+          g.fillStyle = 'rgba(205, 218, 234, 0.24)';
+          g.fillRect(rx, y0 + span0, barW, spanLen);
+          g.fillStyle = 'rgba(8, 10, 14, 0.48)';
+          g.fillRect(rx + barW, y0 + span0, grooveW, spanLen);
         }
-        // 4 tiny corner rivets on the steel threshold plate.
-        const rivR = Math.max(0.75, tp * 0.032);
-        for (const [rxF, ryF] of [[0.15, 0.15], [0.85, 0.15], [0.15, 0.85], [0.85, 0.85]]) {
-          const cx = x0 + tp * rxF;
-          const cy = y0 + tp * ryF;
-          g.fillStyle = 'rgba(8, 10, 14, 0.55)';
-          g.beginPath();
-          g.arc(cx + 0.4, cy + 0.4, rivR * 1.15, 0, Math.PI * 2);
-          g.fill();
-          g.fillStyle = 'rgba(215, 226, 240, 0.38)';
-          g.beginPath();
-          g.arc(cx, cy, rivR, 0, Math.PI * 2);
-          g.fill();
+      }
+      // 4 tiny corner rivets on the steel threshold plate.
+      for (const [rxF, ryF] of [[0.15, 0.15], [0.85, 0.15], [0.15, 0.85], [0.85, 0.85]]) {
+        drawRivet(x0 + tp * rxF, y0 + tp * ryF, rivR);
+      }
+    } else {
+      const pw = horiz ? tp * 2 : tp;
+      const ph = horiz ? tp : tp * 2;
+      g.fillStyle = '#232830'; // continuous 2-tile brushed steel threshold plate
+      g.fillRect(x0, y0, pw + 0.5, ph + 0.5);
+      g.strokeStyle = 'rgba(210, 222, 236, 0.22)';
+      g.lineWidth = Math.max(1, tp * 0.06);
+      g.strokeRect(x0 + tp * 0.1, y0 + tp * 0.1, pw - tp * 0.2, ph - tp * 0.2);
+      // 4 continuous ribbed steel tread bars running the full 1.60*tp span across the seam.
+      const span0 = tp * 0.20;
+      const spanLen = tp * 1.60;
+      for (let k = 0; k < 4; k++) {
+        const frac = 0.26 + k * 0.16;
+        if (horiz) {
+          const ry = y0 + tp * frac - barW * 0.5;
+          g.fillStyle = 'rgba(205, 218, 234, 0.24)';
+          g.fillRect(x0 + span0, ry, spanLen, barW);
+          g.fillStyle = 'rgba(8, 10, 14, 0.48)';
+          g.fillRect(x0 + span0, ry + barW, spanLen, grooveW);
+        } else {
+          const rx = x0 + tp * frac - barW * 0.5;
+          g.fillStyle = 'rgba(205, 218, 234, 0.24)';
+          g.fillRect(rx, y0 + span0, barW, spanLen);
+          g.fillStyle = 'rgba(8, 10, 14, 0.48)';
+          g.fillRect(rx + barW, y0 + span0, grooveW, spanLen);
         }
+      }
+      // Crisp subtle center expansion seam hairline across the 2-tile plate.
+      const seamW = Math.max(1, tp * 0.032);
+      const hiW = Math.max(0.75, seamW * 0.6);
+      if (horiz) {
+        g.fillStyle = 'rgba(8, 10, 14, 0.48)';
+        g.fillRect(x0 + tp - seamW * 0.5, y0 + tp * 0.13, seamW, tp * 0.74);
+        g.fillStyle = 'rgba(205, 218, 234, 0.16)';
+        g.fillRect(x0 + tp + seamW * 0.5, y0 + tp * 0.13, hiW, tp * 0.74);
+      } else {
+        g.fillStyle = 'rgba(8, 10, 14, 0.48)';
+        g.fillRect(x0 + tp * 0.13, y0 + tp - seamW * 0.5, tp * 0.74, seamW);
+        g.fillStyle = 'rgba(205, 218, 234, 0.16)';
+        g.fillRect(x0 + tp * 0.13, y0 + tp + seamW * 0.5, tp * 0.74, hiW);
+      }
+      // 6 rivets: outer 4 corners + 2 seam-edge rivets.
+      const rivetCoords = horiz
+        ? [[0.15, 0.15], [1.0, 0.15], [1.85, 0.15], [0.15, 0.85], [1.0, 0.85], [1.85, 0.85]]
+        : [[0.15, 0.15], [0.85, 0.15], [0.15, 1.0], [0.85, 1.0], [0.15, 1.85], [0.85, 1.85]];
+      for (const [rxF, ryF] of rivetCoords) {
+        drawRivet(x0 + tp * rxF, y0 + tp * ryF, rivR);
       }
     }
   }
@@ -990,46 +1106,81 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
     p.lineWidth = Math.max(1, tp * 0.04);
     p.strokeRect(bx, by, bw, bh);
   };
-  for (let ty = 0; ty < mapH; ty++) {
-    for (let tx = 0; tx < mapW; tx++) {
-      if (tiles[ty * mapW + tx] !== TILE_DOOR) continue;
-      const horiz = isHorizDoor(tx, ty);
-      const flanks = horiz
-        ? [[tx, ty - 1, -1], [tx, ty + 1, 1]]
-        : [[tx - 1, ty, -1], [tx + 1, ty, 1]];
-      for (const [ax, ay, side] of flanks) {
-        if (ax < 0 || ay < 0 || ax >= mapW || ay >= mapH) continue;
-        const ai = ay * mapW + ax;
-        const at = tiles[ai] || 0;
-        if (at === TILE_WALL || at === TILE_DOOR) continue;
-        if (horiz) {
-          const bw = tp * 0.86;
-          const bh = tp * 0.34;
-          const bx = (tx + 0.07) * tp;
-          const by = side < 0 ? ty * tp - bh : (ty + 1) * tp;
-          drawHazardBand(bx, by, bw, bh);
-        } else {
-          const bw = tp * 0.34;
-          const bh = tp * 0.86;
-          const bx = side < 0 ? tx * tp - bw : (tx + 1) * tp;
-          const by = (ty + 0.07) * tp;
-          drawHazardBand(bx, by, bw, bh);
+  const isFlankClear = (fx, fy) => {
+    if (fx < 0 || fy < 0 || fx >= mapW || fy >= mapH) return false;
+    const ft = tiles[fy * mapW + fx] || 0;
+    return ft !== TILE_WALL && ft !== TILE_DOOR;
+  };
+  const drawSingleFlankBand = (tx, ty, horiz, side) => {
+    if (horiz) {
+      const bw = tp * 0.86;
+      const bh = tp * 0.34;
+      const bx = (tx + 0.07) * tp;
+      const by = side < 0 ? ty * tp - bh : (ty + 1) * tp;
+      drawHazardBand(bx, by, bw, bh);
+    } else {
+      const bw = tp * 0.34;
+      const bh = tp * 0.86;
+      const bx = side < 0 ? tx * tp - bw : (tx + 1) * tp;
+      const by = (ty + 0.07) * tp;
+      drawHazardBand(bx, by, bw, bh);
+    }
+  };
+  const addBootScuff = (fx, fy, horiz) => {
+    const fi = fy * mapW + fx;
+    if (scuffed[fi]) return;
+    scuffed[fi] = 1;
+    g.save();
+    g.translate((fx + 0.5) * tp, (fy + 0.5) * tp);
+    g.scale(horiz ? 1.15 : 0.85, horiz ? 0.85 : 1.15);
+    const scuffR = tp * 0.42;
+    const sg = g.createRadialGradient(0, 0, scuffR * 0.1, 0, 0, scuffR);
+    sg.addColorStop(0, 'rgba(0,0,0,0.16)');
+    sg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = sg;
+    g.beginPath();
+    g.arc(0, 0, scuffR, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  };
+  for (let bi = 0; bi < doorPairs.bays.length; bi++) {
+    const bay = doorPairs.bays[bi];
+    const { horiz, ax, ay, bx, by, paired } = bay;
+    for (const side of [-1, 1]) {
+      if (!paired) {
+        const fx = horiz ? ax : ax + side;
+        const fy = horiz ? ay + side : ay;
+        if (!isFlankClear(fx, fy)) continue;
+        drawSingleFlankBand(ax, ay, horiz, side);
+        addBootScuff(fx, fy, horiz);
+      } else {
+        const fxA = horiz ? ax : ax + side;
+        const fyA = horiz ? ay + side : ay;
+        const fxB = horiz ? bx : bx + side;
+        const fyB = horiz ? by + side : by;
+        const clearA = isFlankClear(fxA, fyA);
+        const clearB = isFlankClear(fxB, fyB);
+        if (clearA && clearB) {
+          if (horiz) {
+            const bw = tp * 1.86;
+            const bh = tp * 0.34;
+            const bandX = (ax + 0.07) * tp;
+            const bandY = side < 0 ? ay * tp - bh : (ay + 1) * tp;
+            drawHazardBand(bandX, bandY, bw, bh);
+          } else {
+            const bw = tp * 0.34;
+            const bh = tp * 1.86;
+            const bandX = side < 0 ? ax * tp - bw : (ax + 1) * tp;
+            const bandY = (ay + 0.07) * tp;
+            drawHazardBand(bandX, bandY, bw, bh);
+          }
+        } else if (clearA) {
+          drawSingleFlankBand(ax, ay, horiz, side);
+        } else if (clearB) {
+          drawSingleFlankBand(bx, by, horiz, side);
         }
-        if (!scuffed[ai]) {
-          scuffed[ai] = 1;
-          g.save();
-          g.translate((ax + 0.5) * tp, (ay + 0.5) * tp);
-          g.scale(horiz ? 1.15 : 0.85, horiz ? 0.85 : 1.15);
-          const scuffR = tp * 0.42;
-          const sg = g.createRadialGradient(0, 0, scuffR * 0.1, 0, 0, scuffR);
-          sg.addColorStop(0, 'rgba(0,0,0,0.16)');
-          sg.addColorStop(1, 'rgba(0,0,0,0)');
-          g.fillStyle = sg;
-          g.beginPath();
-          g.arc(0, 0, scuffR, 0, Math.PI * 2);
-          g.fill();
-          g.restore();
-        }
+        if (clearA) addBootScuff(fxA, fyA, horiz);
+        if (clearB) addBootScuff(fxB, fyB, horiz);
       }
     }
   }

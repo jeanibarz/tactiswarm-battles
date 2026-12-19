@@ -248,6 +248,511 @@ function coverFace(tileAt, tx, ty, x1, y1, ux, uz, dEntry) {
   return { surface, x, z, nx: -ux, nz: -uz };
 }
 
+// ---------- Weapon ejection ports & synchronized reload mag-drop ----------
+// Back offsets along -u from the drawn muzzle (derived from WEAPON_MUZZLE * 1.188) and slight
+// starboard (+right) offset so casings and breech gas originate at the weapon receiver.
+export const WEAPON_EJECT_SPEC = Object.freeze({
+  0: Object.freeze({ back: 0.68, right: 0.06 }), // SG
+  1: Object.freeze({ back: 0.83, right: 0.05 }), // AR
+  2: Object.freeze({ back: 1.27, right: 0.05 }), // DMR
+  3: Object.freeze({ back: 0.24, right: 0.04 }), // Pistol
+});
+
+/**
+ * Receiver ejection-port world coordinates derived from the muzzle position (mx, my, mz) and
+ * horizontal firing unit vector (ux, uz). Falls back to AR spec for unknown weapon ids.
+ * Writes into `out` when provided so hot paths allocate zero objects.
+ */
+export function computeEjectionPort(mx, my, mz, ux, uz, weapon, out = null) {
+  const spec = WEAPON_EJECT_SPEC[weapon] || WEAPON_EJECT_SPEC[1];
+  const safeUx = Number.isFinite(ux) ? ux : 1;
+  const safeUz = Number.isFinite(uz) ? uz : 0;
+  const safeMx = Number.isFinite(mx) ? mx : 0;
+  const safeMz = Number.isFinite(mz) ? mz : 0;
+  const safeMy = Number.isFinite(my) ? my : 0.22;
+  const rx = -safeUz;
+  const rz = safeUx;
+  const target = out || { x: 0, y: 0, z: 0, back: 0, right: 0 };
+  target.x = safeMx - safeUx * spec.back + rx * spec.right;
+  target.y = Math.max(safeMy, 0.22);
+  target.z = safeMz - safeUz * spec.back + rz * spec.right;
+  target.back = spec.back;
+  target.right = spec.right;
+  return target;
+}
+
+/**
+ * Pure state-machine decision for synchronized spent-magazine drops on reload.
+ * Fires only inside the mag-out strip window (0.14 <= reloadProg < 0.30) when reload progress
+ * is available — preventing late phantom drops after scrubbing into a mid-reload or when a hidden
+ * reloader steps out of fog of war past the strip beat — falls back to reload-start edge on
+ * legacy recordings without progress, excludes non-magazine weapons (SG, knife), and resets
+ * cleanly on cancel or back-to-back reloads.
+ */
+export function shouldDropSpentMag(
+  weapon,
+  alive,
+  visible,
+  reloading,
+  hasProg,
+  reloadProg,
+  prevReload,
+  prevReloadProg,
+  alreadyDropped,
+) {
+  const resetDropped = Boolean(!reloading || !alive || (hasProg && reloadProg < prevReloadProg - 0.1));
+  const eligible = weapon === 1 || weapon === 2 || weapon === 3;
+  const effDropped = resetDropped ? false : Boolean(alreadyDropped);
+  const trigger = hasProg ? (reloadProg >= 0.14 && reloadProg < 0.30) : (prevReload === 0);
+  const drop = Boolean(alive && visible && reloading && !effDropped && eligible && trigger);
+  return { drop, resetDropped };
+}
+
+// ---------- Expressive Death Classification & Deterministic Helpers (V3D-4) ----------
+function smooth01(t) {
+  const c = t < 0 ? 0 : t > 1 ? 1 : t;
+  return c * c * (3 - 2 * c);
+}
+
+// Deterministic hash in [0, 1) (never consumes Math.random).
+function bloodHash01(a, b, c) {
+  let h = (Math.imul(Math.round(a * 37) | 0, 0x9e3779b1) ^ Math.imul(Math.round(b * 37) | 0, 0x85ebca6b) ^ Math.imul((c | 0) + 17, 0xc2b2ae35)) >>> 0;
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x7feb352d) >>> 0;
+  h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+
+// Deterministic explosion dismemberment fallback (matches operators.js bitmask layout)
+function fallbackDismemberMask(seed, dist, isBomb) {
+  const s = seed >>> 0;
+  if ((isBomb && dist < 4.5) || dist < 1.35) return 0x3f;
+  if ((isBomb && dist < 9.5) || dist < 2.8) {
+    let mask = 0;
+    if ((s & 3) !== 0) mask |= 1;
+    mask |= (s & 4) ? 2 : 4;
+    if (s & 8) mask |= 6;
+    mask |= (s & 16) ? 8 : 16;
+    if (s & 32) mask |= 24;
+    return mask;
+  }
+  let mask = ((s & 1) ? 2 : 4) | ((s & 2) ? 8 : 16);
+  if ((s & 12) === 0) mask |= 1;
+  else if (s & 4) mask |= ((mask & 6) ^ 6);
+  else if (s & 8) mask |= ((mask & 24) ^ 24);
+  return mask;
+}
+
+function eventHasDeathFlag(ev, flag) {
+  if (!ev) return false;
+  if (ev[flag] === true) return true;
+  if (typeof ev.reason === 'string' && ev.reason.toLowerCase() === flag) return true;
+  if (Array.isArray(ev.flags)) {
+    for (let i = 0; i < ev.flags.length; i++) {
+      if (typeof ev.flags[i] === 'string' && ev.flags[i].toLowerCase() === flag) return true;
+    }
+  } else if (typeof ev.flags === 'string') {
+    if (ev.flags.toLowerCase().includes(flag)) return true;
+  }
+  return false;
+}
+
+function validWeaponId(w) {
+  return (Number.isInteger(w) && w >= 0 && w <= 4) ? w : -1;
+}
+
+/**
+ * Pure deterministic classifier for operator death choreography and equipment detach.
+ * Precedence: 'he' > 'melee' > 'shotgun_close' > 'dmr_headshot' > 'rifle'.
+ * Never calls Math.random().
+ */
+export function classifyDeathKill(
+  ag,
+  cInfo,
+  fEvents,
+  fTracers,
+  heBlastXZ,
+  tickHeBlastCount,
+  prevHelmetFlag,
+  prevWeaponVal,
+) {
+  const id = (ag && Number.isFinite(ag.id)) ? ag.id : 0;
+  const ax = (ag && Number.isFinite(ag.x)) ? ag.x : 0;
+  const ay = (ag && Number.isFinite(ag.y)) ? ag.y : 0;
+  const aim = (ag && Number.isFinite(ag.aim)) ? ag.aim : 0;
+  const haveInfo = Boolean(cInfo && cInfo.active);
+  const seed = (haveInfo && Number.isFinite(cInfo.seed))
+    ? (cInfo.seed >>> 0)
+    : ((Math.imul((id + 1) | 0, 0x9e3779b1) ^ Math.imul(Math.round(ax * 4) | 0, 0x85ebca6b) ^ Math.imul(Math.round(ay * 4) | 0, 0xc2b2ae35)) >>> 0);
+
+  // 1. Inspect kill events for this victim
+  let heKill = false;
+  let otherKill = false;
+  let evMelee = false;
+  let evBackstab = false;
+  let evSg = false;
+  let evDmr = false;
+  let evHeadshot = false;
+  let evDist = NaN;
+  const events = Array.isArray(fEvents) ? fEvents : [];
+  for (let k = 0; k < events.length; k++) {
+    const ev = events[k];
+    if (!ev || (ev.kind !== 'kill' && ev.kind !== 'team_kill') || (ev.victim !== id && ev.id !== id)) continue;
+    const wStr = typeof ev.weapon === 'string' ? ev.weapon.toUpperCase() : '';
+    if (wStr === 'HE') heKill = true;
+    else if (wStr) otherKill = true;
+    if (wStr === 'KNIFE' || wStr === 'BACKSTAB' || eventHasDeathFlag(ev, 'melee') || eventHasDeathFlag(ev, 'backstab')) {
+      evMelee = true;
+    }
+    if (wStr === 'BACKSTAB' || eventHasDeathFlag(ev, 'backstab')) evBackstab = true;
+    if (wStr === 'SG' || wStr === 'SHOTGUN') evSg = true;
+    if (wStr === 'DMR') evDmr = true;
+    if (eventHasDeathFlag(ev, 'headshot') || ev.hit_kind === 6) evHeadshot = true;
+    const dVal = Number.isFinite(ev.dist) ? ev.dist : ev.distance;
+    if (Number.isFinite(dVal)) evDist = dVal;
+  }
+
+  // 2. Find closest tracer ending on this victim (within 1.6 m)
+  let matchedTr = null;
+  let bestT2 = 1.6 * 1.6;
+  const tracers = Array.isArray(fTracers) ? fTracers : [];
+  for (let k = 0; k < tracers.length; k++) {
+    const tr = tracers[k];
+    if (!tr || !Number.isFinite(tr.x1) || !Number.isFinite(tr.y1)) continue;
+    const d2 = (tr.x1 - ax) * (tr.x1 - ax) + (tr.y1 - ay) * (tr.y1 - ay);
+    if (d2 < bestT2) {
+      bestT2 = d2;
+      matchedTr = tr;
+    }
+  }
+  const trWeapon = matchedTr && Number.isInteger(matchedTr.weapon) ? matchedTr.weapon : -1;
+  const trHitKind = matchedTr ? (matchedTr.hit_kind || 0) : 0;
+  const trDist = (matchedTr && Number.isFinite(matchedTr.x0) && Number.isFinite(matchedTr.y0))
+    ? Math.hypot(matchedTr.x1 - matchedTr.x0, matchedTr.y1 - matchedTr.y0)
+    : NaN;
+  const trAng = (matchedTr && Number.isFinite(matchedTr.x0) && Number.isFinite(matchedTr.y0) && trDist > 1e-4)
+    ? Math.atan2(matchedTr.y1 - matchedTr.y0, matchedTr.x1 - matchedTr.x0)
+    : NaN;
+
+  // 3. Resolve HE blast state (trust cInfo when active; else preserve local HE fallback semantics)
+  let isBlast = haveInfo && (cInfo.variant === 3 || cInfo.deathClass === 'he') && (cInfo.dismemberMask || 0) > 0;
+  let bx = (isBlast && Number.isFinite(cInfo.blastX)) ? cInfo.blastX : ax;
+  let bz = (isBlast && Number.isFinite(cInfo.blastZ)) ? cInfo.blastZ : ay;
+  let bDist = (isBlast && Number.isFinite(cInfo.blastDist)) ? cInfo.blastDist : 99;
+  let dMask = isBlast ? (cInfo.dismemberMask | 0) : 0;
+
+  if (!haveInfo) {
+    const nBlasts = Math.max(0, tickHeBlastCount | 0);
+    if ((heKill || !otherKill) && heBlastXZ && nBlasts > 0) {
+      let bestD2 = 6.8 * 6.8;
+      for (let k = 0; k < nBlasts; k++) {
+        const ex = heBlastXZ[k * 2];
+        const ez = heBlastXZ[k * 2 + 1];
+        if (!Number.isFinite(ex) || !Number.isFinite(ez)) continue;
+        const d2 = (ax - ex) * (ax - ex) + (ay - ez) * (ay - ez);
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          isBlast = true;
+          bx = ex;
+          bz = ez;
+          bDist = Math.sqrt(d2);
+        }
+      }
+    }
+    if (!isBlast && heKill) {
+      isBlast = true;
+      bx = ax - Math.cos(aim) * 1.4;
+      bz = ay - Math.sin(aim) * 1.4;
+      bDist = 1.4;
+    }
+    if (isBlast) dMask = fallbackDismemberMask(seed, bDist, false);
+  }
+
+  // 4. Resolve fall angle, shot distance, backstab/headshot flags
+  let fallAng = aim + Math.PI;
+  if (haveInfo && Number.isFinite(cInfo.fallAng)) {
+    fallAng = cInfo.fallAng;
+  } else if (isBlast) {
+    const dx = ax - bx;
+    const dz = ay - bz;
+    if (Math.hypot(dx, dz) > 0.08) fallAng = Math.atan2(dz, dx);
+  } else if (Number.isFinite(trAng)) {
+    fallAng = trAng;
+  }
+
+  const shotDist = (haveInfo && Number.isFinite(cInfo.hitDist))
+    ? cInfo.hitDist
+    : (Number.isFinite(trDist) ? trDist : evDist);
+
+  const isBackstab = Boolean(
+    (haveInfo && cInfo.isBackstab) ||
+    evBackstab ||
+    trHitKind === 10
+  );
+  const helmetStrippedOnKill = Boolean(
+    (prevHelmetFlag === 1 || prevHelmetFlag === true) &&
+    !(ag && ag.has_helmet)
+  );
+  const isHeadshot = Boolean(
+    (haveInfo && (cInfo.isHeadshot || cInfo.deathClass === 'headshot')) ||
+    evHeadshot ||
+    trHitKind === 6 ||
+    helmetStrippedOnKill
+  );
+
+  // 5. Precedence: 'he' > 'melee' > 'shotgun_close' > 'dmr_headshot' > 'rifle'
+  let killClass = 'rifle';
+  if (isBlast && dMask > 0) {
+    killClass = 'he';
+  } else if (
+    (haveInfo && (cInfo.deathClass === 'melee' || cInfo.killWeapon === 4)) ||
+    evMelee ||
+    trWeapon === 4 ||
+    trHitKind === 9 ||
+    trHitKind === 10
+  ) {
+    killClass = 'melee';
+  } else if (
+    (haveInfo && (cInfo.deathClass === 'sg' || cInfo.killWeapon === 0)) ||
+    evSg ||
+    trWeapon === 0
+  ) {
+    killClass = 'shotgun_close';
+  } else if (
+    (haveInfo && (cInfo.deathClass === 'dmr' || cInfo.deathClass === 'headshot' || cInfo.killWeapon === 2 || cInfo.isHeadshot)) ||
+    evDmr ||
+    evHeadshot ||
+    trWeapon === 2 ||
+    trHitKind === 6 ||
+    helmetStrippedOnKill
+  ) {
+    killClass = 'dmr_headshot';
+  }
+
+  const sgPower = Number.isFinite(shotDist) ? clamp(1.28 - shotDist / 12.0, 0.55, 1.25) : 1.12;
+
+  const heldWeapon = (haveInfo && validWeaponId(cInfo.victimWeapon) >= 0)
+    ? cInfo.victimWeapon
+    : (validWeaponId(ag && ag.weapon) >= 0 ? ag.weapon : validWeaponId(prevWeaponVal));
+
+  const hadHelmet = Boolean(
+    prevHelmetFlag === 1 ||
+    prevHelmetFlag === true ||
+    (ag && ag.has_helmet)
+  );
+
+  const popHelmet = (haveInfo && typeof cInfo.helmetPop === 'boolean')
+    ? Boolean(cInfo.helmetPop && (dMask & 1) === 0)
+    : Boolean(
+        hadHelmet &&
+        (dMask & 1) === 0 &&
+        (
+          isHeadshot ||
+          killClass === 'dmr_headshot' ||
+          (killClass === 'shotgun_close' && (!Number.isFinite(shotDist) || shotDist <= 5.5)) ||
+          killClass === 'he'
+        )
+      );
+
+  return {
+    killClass,
+    fallAng,
+    shotDist,
+    sgPower,
+    isBackstab,
+    isHeadshot,
+    isBlast,
+    bx,
+    bz,
+    bDist,
+    dMask,
+    heldWeapon,
+    hadHelmet,
+    popHelmet,
+    seed,
+  };
+}
+
+/**
+ * Pure deterministic classifier for ballistic torso/flank hits (0 Math.random calls).
+ * Returns:
+ *   'legacy'      when vicAg is absent (preserves legacy weapon/VFX buffer identity byte-for-byte)
+ *   'flank_flesh' when hitKind === 4
+ *   'other'       when hitKind !== 3
+ *   'armor'       when victim still has armor > 0.5 (Kevlar/SAPI plate soak)
+ *   'armor_break' when prevArmorVal > 0.5 and current armor <= 0.5 (plate shattered on this hit)
+ *   'flesh'       when victim is unarmored exposed flesh
+ */
+export function classifyBallisticHit(hitKind, vicAg, prevArmorVal) {
+  if (!vicAg) return 'legacy';
+  if (hitKind === 4) return 'flank_flesh';
+  if (hitKind !== 3) return 'other';
+  const curArmor = Number.isFinite(vicAg.armor) ? vicAg.armor : 0;
+  const hadArmor = Number.isFinite(prevArmorVal) && prevArmorVal > 0.5;
+  if (curArmor > 0.5) return 'armor';
+  if (hadArmor && curArmor <= 0.5) return 'armor_break';
+  return 'flesh';
+}
+
+/**
+ * Pure deterministic ray-march behind a hit victim to locate a nearby solid wall for
+ * ballistic wall blood back-spatter (0 Math.random calls, zero-alloc when `out` is supplied).
+ * Marches d = 0.35..1.35 m in 0.12 m steps along (ux, uz).
+ */
+export function findBackSpatterWall(isSolidTile, x1, y1, ux, uz, out = null) {
+  if (
+    typeof isSolidTile !== 'function' ||
+    !Number.isFinite(x1) ||
+    !Number.isFinite(y1) ||
+    !Number.isFinite(ux) ||
+    !Number.isFinite(uz) ||
+    (ux * ux + uz * uz) < 1e-9
+  ) {
+    return null;
+  }
+  for (let stepIdx = 0; ; stepIdx++) {
+    const d = Math.min(1.35, 0.35 + stepIdx * 0.12);
+    if (isSolidTile(x1 + ux * d, y1 + uz * d)) {
+      const back = Math.max(0.18, d - 0.10);
+      const res = out || { hit: true, wx: 0, wz: 0, dist: 0 };
+      res.hit = true;
+      res.wx = x1 + ux * back;
+      res.wz = y1 + uz * back;
+      res.dist = d;
+      return res;
+    }
+    if (d >= 1.35 - 1e-6) break;
+  }
+  return null;
+}
+
+// ---------- Utility Canister Flight Trails, Smoke Vent Jet & Blind Daze Helpers (V3D-6) ----------
+/**
+ * Pure deterministic per-tick VFX plan for an active thrown utility canister
+ * (0 Math.random calls, zero-alloc when `out` is supplied).
+ */
+export function computeUtilityVfxPlan(kind, elapsed, fuse, ttl, landed, bounced, tick, id, out = null) {
+  const k = kind === 'smoke' || kind === 'he' ? kind : 'flash';
+  const validInputs = Number.isFinite(elapsed) && elapsed >= 0 && Number.isFinite(ttl) && ttl > 0;
+  const f = (Number.isFinite(fuse) && fuse > 0) ? fuse : (CANISTER_FUSE_TICKS[k] || 14);
+  const e = Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0;
+  const tLeft = Number.isFinite(ttl) ? Math.max(0, ttl) : 0;
+  const tk = Number.isFinite(tick) ? (tick | 0) : 0;
+  const cid = Number.isFinite(id) ? (id | 0) : 0;
+  const landTick = canisterLandTick(k, f);
+  const heGroundRoll = k === 'he' && validInputs && e >= landTick;
+  const heUrgency = heGroundRoll
+    ? clamp(1 - Math.max(0, tLeft - 1) / Math.max(1, f - landTick), 0, 1)
+    : 0;
+  const hePulsePeriod = heUrgency > 0.65 ? 2 : 4;
+  const sum = tk + cid;
+  const hePulse = heGroundRoll && (((sum % hePulsePeriod) + hePulsePeriod) % hePulsePeriod === 0);
+  const emitTrail = validInputs;
+  const emitSecondary = emitTrail && ((sum & 1) === 0);
+  const res = out || {
+    kind: 'flash',
+    emitTrail: false,
+    emitSecondary: false,
+    heGroundRoll: false,
+    heUrgency: 0,
+    hePulse: false,
+    bounceFx: false,
+    landFx: false,
+  };
+  res.kind = k;
+  res.emitTrail = emitTrail;
+  res.emitSecondary = emitSecondary;
+  res.heGroundRoll = heGroundRoll;
+  res.heUrgency = heUrgency;
+  res.hePulse = hePulse;
+  res.bounceFx = Boolean(bounced);
+  res.landFx = Boolean(landed);
+  return res;
+}
+
+/**
+ * Pure deterministic nozzle position, vent direction and throttled emission schedule for a
+ * grounded M18 smoke canister (0 Math.random calls, zero-alloc when `out` is supplied).
+ */
+export function computeSmokeVentJet(smX, smY, ttl, tick, seed, out = null) {
+  const res = out || {
+    active: false,
+    env: 0,
+    nozzleX: 0,
+    nozzleY: 0,
+    nozzleZ: 0,
+    dirX: -1,
+    dirZ: 0,
+    emitPuff: false,
+    emitIgnition: false,
+    emitEmber: false,
+  };
+  if (!Number.isFinite(smX) || !Number.isFinite(smY) || !Number.isFinite(ttl)) {
+    res.active = false;
+    res.env = 0;
+    res.nozzleX = 0;
+    res.nozzleY = 0;
+    res.nozzleZ = 0;
+    res.dirX = -1;
+    res.dirZ = 0;
+    res.emitPuff = false;
+    res.emitIgnition = false;
+    res.emitEmber = false;
+    return res;
+  }
+  const sd = Number.isFinite(seed) ? seed : hash01(smX * 3.1 + smY * 7.7);
+  const tk = Number.isFinite(tick) ? (tick | 0) : 0;
+  const sc = clamp(ttl / 10, 0, 1);
+  const ageSec = Math.max(0, (SMOKE_TTL_TICKS - ttl) / TICKS_PER_SEC);
+  const baseYaw = sd * Math.PI * 2 + Math.exp(-ageSec * 2.4) * 1.8 * (sd > 0.5 ? 1 : -1);
+  const offX = (sd - 0.5) * 0.65;
+  const offZ = 0.52;
+  const canScale = sc * 1.25;
+  const dirX = -Math.cos(baseYaw);
+  const dirZ = Math.sin(baseYaw);
+  const nozzleX = smX + offX + dirX * 0.21 * canScale;
+  const nozzleY = 0.125 * canScale;
+  const nozzleZ = smY + offZ + dirZ * 0.21 * canScale;
+  const env = clamp((ttl - 8) / 28, 0, 1);
+  const active = env > 0.05 && sc > 0.001;
+  const ageTicks = Math.max(0, SMOKE_TTL_TICKS - ttl);
+  res.active = active;
+  res.env = env;
+  res.nozzleX = nozzleX;
+  res.nozzleY = nozzleY;
+  res.nozzleZ = nozzleZ;
+  res.dirX = dirX;
+  res.dirZ = dirZ;
+  res.emitPuff = active && (((tk + Math.floor(sd * 17)) & 1) === 0);
+  res.emitIgnition = active && ageTicks <= 8;
+  res.emitEmber = active && ttl > 20 && (((tk + Math.floor(sd * 13)) & 3) === 0);
+  return res;
+}
+
+/**
+ * Pure deterministic blind/daze onset and orbiting stun-star schedule for a flashed operator
+ * (0 Math.random calls, zero-alloc when `out` is supplied).
+ */
+export function computeBlindDazeState(prevBlind, blind, tick, id, out = null) {
+  const b = (Number.isFinite(blind) && blind > 0) ? blind : 0;
+  const pb = (Number.isFinite(prevBlind) && prevBlind > 0) ? prevBlind : 0;
+  const tk = Number.isFinite(tick) ? (tick | 0) : 0;
+  const cid = Number.isFinite(id) ? (id | 0) : 0;
+  const onset = pb === 0 && b > 0;
+  const sum = tk + cid;
+  const ongoing = b > 0 && (((sum % 3) + 3) % 3 === 0);
+  const intensity = b > 0 ? clamp(b / 40, 0.35, 1) : 0;
+  const twoPi = Math.PI * 2;
+  const rawAng = (tk * 0.95) + cid * 1.7;
+  const orbitAngle = ((rawAng % twoPi) + twoPi) % twoPi;
+  const res = out || { onset: false, ongoing: false, intensity: 0, orbitAngle: 0 };
+  res.onset = onset;
+  res.ongoing = ongoing;
+  res.intensity = intensity;
+  res.orbitAngle = orbitAngle;
+  return res;
+}
+
 // ---- Particle kinds (per-instance float, branched on in the shader).
 const K_GLOW = 0; // camera-facing soft disc
 const K_SPARK = 1; // velocity-aligned streak, gravity + drag
@@ -1077,29 +1582,71 @@ function mergePropParts(parts, withColorGlow) {
   return out;
 }
 
-// Consolidated M84 flashbang / M18 smoke / M67 HE tactical canister (212 tris <= 220, 1 draw call).
+// Differentiated M84 flashbang / M18 smoke / M67 HE tactical canisters (<= 220 tris each, 1 draw call).
 function buildCanisterGeometry(kind) {
   const mode = kind === true ? 'smoke' : (kind === false ? 'flash' : kind);
-  const bodyHex = mode === 'he' ? 0x4d7c0f : (mode === 'smoke' ? 0x5a646e : 0x9aa4b2);
-  const bandHex = mode === 'he' ? 0xef4444 : (mode === 'smoke' ? 0x10b981 : 0x38bdf8);
+  if (mode === 'he') {
+    // M67 frag grenade: faceted spherical olive body + glowing red collar + fuze neck/lever + large spark crown (196 tris).
+    return mergePropParts([
+      // Faceted spherical M67 steel body
+      { g: new THREE.IcosahedronGeometry(0.125, 1), hex: 0x4d7c0f, glow: 0 },
+      // Glowing crimson identification collar band (glow <= 0.45 so vertex shader never distorts)
+      { g: new THREE.CylinderGeometry(0.114, 0.126, 0.044, 8, 1, true), hex: 0xef4444, glow: 0.45, py: 0.048 },
+      // Top metallic fuze neck
+      { g: new THREE.CylinderGeometry(0.050, 0.066, 0.066, 6), hex: 0x3a414c, glow: 0, py: 0.148 },
+      // Safety spoon hinge cap & curved side striker lever
+      { g: new THREE.BoxGeometry(0.090, 0.022, 0.044), hex: 0x323842, glow: 0, px: 0.042, py: 0.178 },
+      { g: new THREE.BoxGeometry(0.022, 0.19, 0.044), hex: 0x323842, glow: 0, px: 0.130, py: 0.070, rz: -0.22 },
+      // Pull-ring pin loop
+      { g: new THREE.TorusGeometry(0.042, 0.010, 3, 6), hex: 0x9aa4b2, glow: 0, px: -0.074, py: 0.166, ry: 0.28 },
+      // Larger glowing fuze ignition spark crown (y = 0.20, glow = 1.0, r = 0.075)
+      { g: new THREE.OctahedronGeometry(0.075, 0), hex: 0xffffff, glow: 1.0, py: 0.20 },
+      { g: new THREE.OctahedronGeometry(0.062, 0), hex: 0xffffff, glow: 1.0, py: 0.20, rx: 0.785, ry: 0.785 },
+    ], true);
+  }
+  if (mode === 'smoke') {
+    // M18 smoke canister: taller vented cylinder (0.34) + emerald ID band + tapered nozzle vent cap + spark crown (212 tris).
+    return mergePropParts([
+      // Taller cylindrical M18 canister body
+      { g: new THREE.CylinderGeometry(0.104, 0.104, 0.34, 8), hex: 0x5a646e, glow: 0 },
+      // Upper & lower rolled rim crimp rings
+      { g: new THREE.CylinderGeometry(0.112, 0.112, 0.028, 8), hex: 0x3a414c, glow: 0, py: 0.152 },
+      { g: new THREE.CylinderGeometry(0.112, 0.112, 0.028, 8), hex: 0x3a414c, glow: 0, py: -0.152 },
+      // Emerald tactical identification band (glow = 0.35)
+      { g: new THREE.CylinderGeometry(0.110, 0.110, 0.105, 8, 1, true), hex: 0x10b981, glow: 0.35 },
+      // Tapered nozzle vent cap
+      { g: new THREE.CylinderGeometry(0.062, 0.082, 0.046, 6), hex: 0x2d343e, glow: 0, py: 0.186 },
+      // Safety spoon hinge cap & side striker lever
+      { g: new THREE.BoxGeometry(0.092, 0.022, 0.044), hex: 0x323842, glow: 0, px: 0.042, py: 0.204 },
+      { g: new THREE.BoxGeometry(0.022, 0.25, 0.044), hex: 0x323842, glow: 0, px: 0.120, py: 0.068, rz: -0.12 },
+      // Pull-ring pin loop
+      { g: new THREE.TorusGeometry(0.042, 0.010, 3, 6), hex: 0x9aa4b2, glow: 0, px: -0.074, py: 0.194, ry: 0.28 },
+      // Top glowing ignition spark crown (y = 0.20, glow = 1.0)
+      { g: new THREE.OctahedronGeometry(0.062, 0), hex: 0xffffff, glow: 1.0, py: 0.20 },
+      { g: new THREE.OctahedronGeometry(0.050, 0), hex: 0xffffff, glow: 1.0, py: 0.20, rx: 0.785, ry: 0.785 },
+    ], true);
+  }
+  // M84 stun flashbang: ribbed tactical cylinder + hexagonal end-caps + bright cyan ID/vent bands + white-gold spark crown (212 tris).
   return mergePropParts([
-    // Octagonal ribbed metallic canister body
-    { g: new THREE.CylinderGeometry(0.105, 0.105, 0.32, 8), hex: bodyHex, glow: 0 },
-    // Upper & lower reinforcement crimp rings
-    { g: new THREE.CylinderGeometry(0.114, 0.114, 0.032, 8), hex: 0x3a414c, glow: 0, py: 0.136 },
-    { g: new THREE.CylinderGeometry(0.114, 0.114, 0.032, 8), hex: 0x3a414c, glow: 0, py: -0.136 },
-    // Tactical identification band
-    { g: new THREE.CylinderGeometry(0.112, 0.112, 0.095, 8, 1, true), hex: bandHex, glow: 0 },
+    // Ribbed metallic canister body
+    { g: new THREE.CylinderGeometry(0.098, 0.098, 0.30, 8), hex: 0x9aa4b2, glow: 0 },
+    // Upper & lower hexagonal M84 reinforcement end-caps
+    { g: new THREE.CylinderGeometry(0.114, 0.114, 0.036, 6), hex: 0x3a414c, glow: 0, py: 0.130 },
+    { g: new THREE.CylinderGeometry(0.114, 0.114, 0.036, 6), hex: 0x3a414c, glow: 0, py: -0.130 },
+    // Bright cyan central tactical ID band (glow = 0.45)
+    { g: new THREE.CylinderGeometry(0.108, 0.108, 0.088, 8, 1, true), hex: 0x38bdf8, glow: 0.45 },
+    // Upper cyan vent-port ring (glow = 0.45)
+    { g: new THREE.CylinderGeometry(0.104, 0.104, 0.024, 8, 1, true), hex: 0x7dd3fc, glow: 0.45, py: 0.082 },
     // Top metallic fuze collar
-    { g: new THREE.CylinderGeometry(0.054, 0.068, 0.056, 6), hex: 0x3a414c, glow: 0, py: 0.182 },
+    { g: new THREE.CylinderGeometry(0.052, 0.066, 0.052, 6), hex: 0x3a414c, glow: 0, py: 0.172 },
     // Safety spoon hinge cap & angled side striker lever
-    { g: new THREE.BoxGeometry(0.092, 0.022, 0.044), hex: 0x323842, glow: 0, px: 0.042, py: 0.198 },
-    { g: new THREE.BoxGeometry(0.022, 0.24, 0.044), hex: 0x323842, glow: 0, px: 0.122, py: 0.062, rz: -0.14 },
+    { g: new THREE.BoxGeometry(0.088, 0.020, 0.042), hex: 0x323842, glow: 0, px: 0.040, py: 0.190 },
+    { g: new THREE.BoxGeometry(0.020, 0.22, 0.042), hex: 0x323842, glow: 0, px: 0.118, py: 0.062, rz: -0.14 },
     // Compact pull-ring pin loop
-    { g: new THREE.TorusGeometry(0.042, 0.01, 3, 6), hex: 0x9aa4b2, glow: 0, px: -0.074, py: 0.186, ry: 0.28 },
-    // Top glowing fuze ignition spark crown (y = 0.20, glow = 1.0)
-    { g: new THREE.OctahedronGeometry(0.066, 0), hex: 0xffffff, glow: 1.0, py: 0.20 },
-    { g: new THREE.OctahedronGeometry(0.054, 0), hex: 0xffffff, glow: 1.0, py: 0.20, rx: 0.785, ry: 0.785 },
+    { g: new THREE.TorusGeometry(0.040, 0.010, 3, 6), hex: 0x9aa4b2, glow: 0, px: -0.072, py: 0.178, ry: 0.28 },
+    // Top bright white-gold fuze ignition spark crown (y = 0.20, glow = 1.0)
+    { g: new THREE.OctahedronGeometry(0.068, 0), hex: 0xffffff, glow: 1.0, py: 0.20 },
+    { g: new THREE.OctahedronGeometry(0.056, 0), hex: 0xffffff, glow: 1.0, py: 0.20, rx: 0.785, ry: 0.785 },
   ], true);
 }
 
@@ -1124,6 +1671,18 @@ function buildShotgunHullGeometry() {
     { g: new THREE.CylinderGeometry(0.024, 0.024, 0.105, 6, 1, true), hex: 0xb5482f, glow: 0 },
     // Flanged brass head
     { g: new THREE.CylinderGeometry(0.026, 0.026, 0.036, 6), hex: 0xd4a437, glow: 0, py: -0.056 },
+  ], true);
+}
+
+// Spent bottlenecked brass casing (5.56 / 7.62 / 9mm, 40 tris, glow = 0, +Y axis so restRz = PI/2 lays flat).
+function buildBrassCasingGeometry() {
+  return mergePropParts([
+    // Flanged rim & extractor base
+    { g: new THREE.CylinderGeometry(0.024, 0.024, 0.018, 5, 1, false), hex: 0xdfa836, glow: 0, py: -0.056 },
+    // Tapered brass body
+    { g: new THREE.CylinderGeometry(0.021, 0.023, 0.078, 5, 1, true), hex: 0xf5ce58, glow: 0, py: -0.008 },
+    // Bottleneck shoulder & case mouth
+    { g: new THREE.CylinderGeometry(0.014, 0.021, 0.036, 5, 1, true), hex: 0xc68e28, glow: 0, py: 0.048 },
   ], true);
 }
 
@@ -1557,13 +2116,6 @@ export function createVfx(deps) {
     decalDirty = true;
   }
   // Deterministic blood decal stamper (never consumes Math.random, supports oriented splatters/smears & runtime gib trails).
-  function bloodHash01(a, b, c) {
-    let h = (Math.imul(Math.round(a * 37) | 0, 0x9e3779b1) ^ Math.imul(Math.round(b * 37) | 0, 0x85ebca6b) ^ Math.imul((c | 0) + 17, 0xc2b2ae35)) >>> 0;
-    h ^= h >>> 16;
-    h = Math.imul(h, 0x7feb352d) >>> 0;
-    h ^= h >>> 15;
-    return (h >>> 0) / 4294967296;
-  }
   function addBloodDecal(kind, x, y, z, radius, angle, seed, alpha, darkMix = 0, allowInTick = false) {
     if (!decalsAllowed && !allowInTick) return;
     const o = decalCursor * 4;
@@ -1576,6 +2128,18 @@ export function createVfx(deps) {
     decalData.c[o + 1] = cA[1] + (cB[1] - cA[1]) * dm;
     decalData.c[o + 2] = cA[2] + (cB[2] - cA[2]) * dm;
     decalData.c[o + 3] = alpha;
+    decalCursor = (decalCursor + 1) % MAX_DECALS;
+    decalDirty = true;
+  }
+  // Deterministic non-blood decal stamper (never consumes Math.random).
+  function addDetDecal(kind, x, y, z, radius, c, gain, alpha, seed) {
+    if (!decalsAllowed) return;
+    const o = decalCursor * 4;
+    const h0 = bloodHash01(x, z, (seed | 0) + 17);
+    const h1 = bloodHash01(z, x, (seed | 0) + 31);
+    decalData.p[o] = x; decalData.p[o + 1] = y; decalData.p[o + 2] = z; decalData.p[o + 3] = radius;
+    decalData.q[o] = h0 * 6.2832; decalData.q[o + 1] = kind; decalData.q[o + 2] = curKey; decalData.q[o + 3] = h1;
+    decalData.c[o] = c[0] * gain; decalData.c[o + 1] = c[1] * gain; decalData.c[o + 2] = c[2] * gain; decalData.c[o + 3] = alpha;
     decalCursor = (decalCursor + 1) % MAX_DECALS;
     decalDirty = true;
   }
@@ -1783,29 +2347,83 @@ export function createVfx(deps) {
   let recentMuzzleCursor = 0;
   for (let i = 0; i < 8; i++) recentMuzzles[i * 3 + 2] = -1;
 
+  const _ejectPort = { x: 0, y: 0, z: 0, back: 0, right: 0 };
+
   // (mx, my, mz) is the muzzle itself, so the flash follows the shooter's posture.
   function muzzleFlash(mx, my, mz, ux, uz, weapon) {
-    const isPistol = weapon === 3;
-    const big = weapon === 0 ? 1.35 : weapon === 2 ? 1.15 : isPistol ? 0.58 : 1.0;
-    const life = weapon === 0 ? 0.09 : isPistol ? 0.05 : 0.07;
-    emit(layerAdd, K_STAR, mx, my, mz, 0, 0, 0, life, C.fireCore, HDR.fire, 1, 0.3 * big, 0.85 * big, 0, 0, Math.random(), 0, weapon === 0 ? 6 : 4, 0);
-    emit(layerAdd, K_CONE, mx - ux * 0.1, my, mz - uz * 0.1, ux, 0, uz, life * 0.9, C.fireEdge, HDR.fire * 0.8, 1, 1.5 * big, 0.6 * big, 0, 0, Math.random(), 0, 0, 0);
-    emit(layerAdd, K_GLOW, mx, my, mz, 0, 0, 0, life * 0.8, C.fireCore, HDR.fire, 1, 0.3 * big, 0.45 * big, 0, 0, 0, 0, 0, 0);
-    // fake light spilled on the floor (replaces the muzzle PointLights; omitted for pistol)
-    if (!isPistol) {
-      emit(layerAdd, K_POOL, mx, 0.045, mz, 0, 0, 0, 0.12, C.fireEdge, 0.5, 1, 2.6 * big, 3.0 * big, 0, 0, 0, 0, 0, 0);
-    }
-    // powder wisp
-    emit(layerAlpha, K_PUFF, mx, my, mz, ux * 1.2, 0.5, uz * 1.2, isPistol ? 0.38 : 0.55, C.powder, 0.8, isPistol ? 0.15 : 0.22, isPistol ? 0.08 : 0.12, isPistol ? 0.3 : 0.5, 0, 2.5, Math.random(), rnd(-1, 1), 0, 0.02);
-    // ejected casing: 3D tumbling crimson/brass hull for shotgun, 2D brass chip for AR/DMR/pistol
+    if (!Number.isFinite(ux) || !Number.isFinite(uz)) return;
+    const rx = -uz;
+    const rz = ux;
+    const px = mx - ux * 0.14;
+    const pz = mz - uz * 0.14;
+    const c68 = 0.375;
+    const s68 = 0.927;
+    const ep = computeEjectionPort(mx, my, mz, ux, uz, weapon, _ejectPort);
+
     if (weapon === 0) {
-      spawnShotgunHull(mx, my, mz, ux, uz);
+      // W0 Shotgun (12-ga breacher): roaring wide flash, billowing powder cloud, unburnt embers, 3D hull.
+      emit(layerAdd, K_STAR, mx, my, mz, 0, 0, 0, 0.095, C.fireCore, HDR.fire, 1, 0.42, 1.22, 0, 0, Math.random(), 0, 6, 0);
+      emit(layerAdd, K_CONE, mx - ux * 0.1, my, mz - uz * 0.1, ux, 0, uz, 0.085, C.fireEdge, HDR.fire * 0.85, 1, 2.05, 0.92, 0, 0, Math.random(), 0, 0, 0);
+      emit(layerAdd, K_GLOW, mx, my, mz, 0, 0, 0, 0.08, C.fireCore, HDR.fire, 1, 0.44, 0.68, 0, 0, 0, 0, 0, 0);
+      emit(layerAdd, K_POOL, mx, 0.045, mz, 0, 0, 0, 0.14, C.fireEdge, 0.58, 1, 3.6, 4.3, 0, 0, 0, 0, 0, 0);
+      const nCloud = n(3);
+      for (let k = 0; k < nCloud; k++) {
+        const sp = rnd(-0.22, 0.22);
+        emit(layerAlpha, K_PUFF, mx + ux * (0.08 + k * 0.06), my, mz + uz * (0.08 + k * 0.06),
+          ux * rnd(1.4, 2.6) + rx * sp, rnd(0.35, 0.75), uz * rnd(1.4, 2.6) + rz * sp,
+          rnd(0.75, 1.05), C.powder, 0.78, 0.34, 0.14, rnd(0.68, 0.95), -0.25, 2.4, Math.random(), rnd(-1.2, 1.2), 0, k * 0.035);
+      }
+      const baseAng = Math.atan2(uz, ux);
+      const nEmbers = n(5);
+      for (let k = 0; k < nEmbers; k++) {
+        const ang = baseAng + rnd(-0.42, 0.42);
+        const spd = rnd(3.5, 7.5);
+        emit(layerAdd, K_SPARK, mx, my, mz,
+          Math.cos(ang) * spd, rnd(0.2, 1.6), Math.sin(ang) * spd,
+          rnd(0.18, 0.32), (k & 1) ? C.objective : C.fireEdge, HDR.spark * 0.75, 1,
+          0.024, 0.01, 9, 4.5, Math.random(), 0, 0.028, 0.01);
+      }
+      spawnShotgunHull(ep, ux, uz);
+    } else if (weapon === 2) {
+      // W2 DMR (wrapped suppressor): NO K_STAR, NO K_POOL; muted dark-amber signature + baffled gas jet.
+      emit(layerAdd, K_CONE, mx - ux * 0.04, my, mz - uz * 0.04, ux, 0, uz, 0.045, C.objective, 0.90, 0.85, 0.44, 0.16, 0, 0, Math.random(), 0, 0, 0);
+      emit(layerAdd, K_GLOW, mx, my, mz, 0, 0, 0, 0.045, C.fireEdge, 1.15, 0.70, 0.10, 0.16, 0, 0, 0, 0, 0, 0);
+      const nJet = n(2);
+      for (let k = 0; k < nJet; k++) {
+        const spd = 5.4 - 1.5 * k;
+        emit(layerAlpha, K_PUFF, mx + ux * 0.06, my, mz + uz * 0.06,
+          ux * spd, 0.12 + 0.08 * k, uz * spd,
+          0.36 + 0.16 * k, C.powder, 0.72, 0.30 - 0.04 * k, 0.065, 0.22 + 0.11 * k, 0, 5.0 - 0.7 * k,
+          Math.random(), rnd(-0.8, 0.8), 0, k * 0.022);
+      }
+      emit(layerAlpha, K_PUFF, mx + ux * 0.28, my, mz + uz * 0.28, ux * 1.15, 0.36, uz * 1.15, 0.96, C.powder, 0.70, 0.26, 0.11, 0.50, -0.15, 2.0, Math.random(), rnd(-0.6, 0.6), 0, 0.05);
+      if (!low) {
+        emit(layerAlpha, K_PUFF, ep.x, ep.y, ep.z, rx * 0.75, 0.40, rz * 0.75, 0.42, C.powder, 0.68, 0.13, 0.055, 0.22, 0, 3.0, Math.random(), rnd(-0.8, 0.8), 0, 0.03);
+      }
+      spawnBrassCasing(ep, ux, uz, 2);
+    } else if (weapon === 3) {
+      // W3 Pistol (sidearm): crisp snap flash (no K_POOL), light wisp, 9mm casing.
+      emit(layerAdd, K_STAR, mx, my, mz, 0, 0, 0, 0.045, C.fireCore, HDR.fire * 0.75, 1, 0.16, 0.44, 0, 0, Math.random(), 0, 4, 0);
+      emit(layerAdd, K_CONE, mx - ux * 0.06, my, mz - uz * 0.06, ux, 0, uz, 0.042, C.fireEdge, HDR.fire * 0.65, 1, 0.68, 0.26, 0, 0, Math.random(), 0, 0, 0);
+      emit(layerAdd, K_GLOW, mx, my, mz, 0, 0, 0, 0.04, C.fireCore, HDR.fire * 0.7, 1, 0.15, 0.24, 0, 0, 0, 0, 0, 0);
+      emit(layerAlpha, K_PUFF, mx, my, mz, ux * 1.1, 0.42, uz * 1.1, 0.30, C.powder, 0.78, 0.15, 0.06, 0.24, 0, 3.2, Math.random(), rnd(-1, 1), 0, 0.015);
+      spawnBrassCasing(ep, ux, uz, 3);
     } else {
-      const side = rnd(1.5, 2.6);
-      const back = isPistol ? 0.22 : 0.6;
-      const chipSize = isPistol ? 0.028 : 0.04;
-      emit(layerAlpha, K_CHIP, mx - ux * back, my, mz - uz * back, -uz * side + ux * rnd(-0.4, 0.4), rnd(2.2, 3.4), ux * side + uz * rnd(-0.4, 0.4),
-        isPistol ? 1.8 : 2.4, C.brass, 0.85, 1, chipSize, chipSize, 15, 0, Math.random(), rnd(18, 34), 2.2, 0);
+      // W1 AR (slotted compensator): forward flash + twin lateral compensator jets & wisps + breech puff.
+      emit(layerAdd, K_STAR, mx, my, mz, 0, 0, 0, 0.065, C.fireCore, HDR.fire * 0.95, 1, 0.26, 0.72, 0, 0, Math.random(), 0, 4, 0);
+      emit(layerAdd, K_CONE, mx - ux * 0.1, my, mz - uz * 0.1, ux, 0, uz, 0.058, C.fireEdge, HDR.fire * 0.75, 1, 1.25, 0.46, 0, 0, Math.random(), 0, 0, 0);
+      emit(layerAdd, K_GLOW, mx, my, mz, 0, 0, 0, 0.055, C.fireCore, HDR.fire * 0.9, 1, 0.25, 0.38, 0, 0, 0, 0, 0, 0);
+      emit(layerAdd, K_POOL, mx, 0.045, mz, 0, 0, 0, 0.10, C.fireEdge, 0.42, 1, 2.2, 2.6, 0, 0, 0, 0, 0, 0);
+      for (let s = -1; s <= 1; s += 2) {
+        const dx = ux * c68 + rx * s * s68;
+        const dz = uz * c68 + rz * s * s68;
+        emit(layerAdd, K_CONE, px, my, pz, dx, 0.04, dz, 0.052, C.fireEdge, HDR.fire * 0.68, 1, 0.68, 0.25, 0, 0, Math.random(), 0, 0, 0);
+        emit(layerAlpha, K_PUFF, px, my, pz, dx * 2.0, 0.25, dz * 2.0, 0.36, C.powder, 0.78, 0.18, 0.07, 0.28, 0, 3.6, Math.random(), rnd(-1, 1), 0, 0.015);
+      }
+      if (!low) {
+        emit(layerAlpha, K_PUFF, ep.x, ep.y, ep.z, rx * 0.85, 0.45, rz * 0.85, 0.38, C.powder, 0.72, 0.14, 0.06, 0.24, 0, 3.0, Math.random(), rnd(-0.8, 0.8), 0, 0.03);
+      }
+      spawnBrassCasing(ep, ux, uz, 1);
     }
   }
 
@@ -1838,7 +2456,7 @@ export function createVfx(deps) {
     emit(layerAdd, K_RING, x, y, z, 0, 0, 0, life, c, gain, alpha, r0, r1, 0, 0, 0, 0, thickness, delay || 0);
   }
 
-  function impact(hitKind, x1, y1, ux, uz, weapon, delay, hitY) {
+  function impact(hitKind, x1, y1, ux, uz, weapon, delay, hitY, vicAg = null, prevArmorVal = -1, vicId = -1) {
     const nx = -ux;
     const nz = -uz;
     const ix = x1 + nx * 0.08;
@@ -1859,25 +2477,93 @@ export function createVfx(deps) {
       addDecal(0, ix, TRACER_Y + rnd(-0.25, 0.25), iz, rnd(0.09, 0.13), C.woodLight, 0.6, 0.95);
       addDecal(2, ix + nx * 0.3, 0.03, iz + nz * 0.3, rnd(0.28, 0.4), C.woodLight, 0.36, 0.6);
     } else if (hitKind === 3 || hitKind === 4) {
-      // Flesh: white hit flash, dark crimson mist, arterial droplets, and directional floor blood splatter behind the victim.
-      const fy = Number.isFinite(hitY) ? hitY : 1.05;
-      const dropY = Math.max(0.12, fy - 0.05);
-      emit(layerAdd, K_GLOW, x1, fy, y1, 0, 0, 0, 0.08, C.white, 2.2, 1, 0.14, 0.3, 0, 0, 0, 0, 0, delay);
-      emit(layerAlpha, K_PUFF, x1, fy, y1, ux * 1.4, 0.3, uz * 1.4, 0.36, C.bloodMist, 0.5, 0.5, 0.1, 0.36, 0, 3.0, Math.random(), 0, 0, delay);
-      chips(x1, dropY, y1, ux, uz, n(hitKind === 4 ? 4 : 2), C.blood, 0.6, 0.02, 0.032, 1.0, 2.6, 1.1, delay);
-      const hitAng = Math.atan2(uz, ux);
-      const h0 = bloodHash01(x1, y1, hitKind * 17 + weapon * 7 + curTick);
-      const h1 = bloodHash01(y1, x1, hitKind * 31 + curTick * 3);
-      const sprayDist = hitKind === 4 ? (0.48 + h0 * 0.42) : (0.34 + h0 * 0.32);
-      const sprayR = (hitKind === 4 ? (0.58 + h1 * 0.32) : (0.36 + h1 * 0.22)) * (weapon === 0 ? 1.25 : heavy);
-      addBloodDecal(4, x1 + ux * sprayDist, 0.034, y1 + uz * sprayDist, sprayR, hitAng + (h0 - 0.5) * 0.35, h1, hitKind === 4 ? 0.88 : 0.72, 0.15);
-      if (hitKind === 4) {
-        ring(x1, 0.08, y1, C.crimson, 1.6, 0.9, 0.25, 1.25, 0.32, 0.1, delay);
-        sparks(x1, fy, y1, ux, uz, n(4), C.crimson, C.fireEdge, HDR.spark * 0.7, 4, delay);
-        // Heavy lethal exit spatter: secondary far mist + trailing directional blood fan & arterial smear
-        chips(x1, Math.max(0.12, fy - 0.03), y1, ux, uz, n(5), C.bloodWet, 0.85, 0.024, 0.044, 1.15, 4.2, 1.6, delay);
-        addBloodDecal(4, x1 + ux * (1.05 + h1 * 0.55), 0.035, y1 + uz * (1.05 + h1 * 0.55), 0.44 + h0 * 0.28, hitAng + (h1 - 0.5) * 0.48, h0, 0.82, 0.25);
-        addBloodDecal(6, x1 + ux * 0.35, 0.036, y1 + uz * 0.35, 0.48 + h0 * 0.22, hitAng, bloodHash01(x1, y1, curTick + 99), 0.78, 0.35);
+      const hitMode = classifyBallisticHit(hitKind, vicAg, prevArmorVal);
+      if (hitMode === 'legacy') {
+        // Legacy agents: [] path — exact unchanged emission and RNG sequence.
+        const fy = Number.isFinite(hitY) ? hitY : 1.05;
+        const dropY = Math.max(0.12, fy - 0.05);
+        emit(layerAdd, K_GLOW, x1, fy, y1, 0, 0, 0, 0.08, C.white, 2.2, 1, 0.14, 0.3, 0, 0, 0, 0, 0, delay);
+        emit(layerAlpha, K_PUFF, x1, fy, y1, ux * 1.4, 0.3, uz * 1.4, 0.36, C.bloodMist, 0.5, 0.5, 0.1, 0.36, 0, 3.0, Math.random(), 0, 0, delay);
+        chips(x1, dropY, y1, ux, uz, n(hitKind === 4 ? 4 : 2), C.blood, 0.6, 0.02, 0.032, 1.0, 2.6, 1.1, delay);
+        const hitAng = Math.atan2(uz, ux);
+        const h0 = bloodHash01(x1, y1, hitKind * 17 + weapon * 7 + curTick);
+        const h1 = bloodHash01(y1, x1, hitKind * 31 + curTick * 3);
+        const sprayDist = hitKind === 4 ? (0.48 + h0 * 0.42) : (0.34 + h0 * 0.32);
+        const sprayR = (hitKind === 4 ? (0.58 + h1 * 0.32) : (0.36 + h1 * 0.22)) * (weapon === 0 ? 1.25 : heavy);
+        addBloodDecal(4, x1 + ux * sprayDist, 0.034, y1 + uz * sprayDist, sprayR, hitAng + (h0 - 0.5) * 0.35, h1, hitKind === 4 ? 0.88 : 0.72, 0.15);
+        if (hitKind === 4) {
+          ring(x1, 0.08, y1, C.crimson, 1.6, 0.9, 0.25, 1.25, 0.32, 0.1, delay);
+          sparks(x1, fy, y1, ux, uz, n(4), C.crimson, C.fireEdge, HDR.spark * 0.7, 4, delay);
+          // Heavy lethal exit spatter: secondary far mist + trailing directional blood fan & arterial smear
+          chips(x1, Math.max(0.12, fy - 0.03), y1, ux, uz, n(5), C.bloodWet, 0.85, 0.024, 0.044, 1.15, 4.2, 1.6, delay);
+          addBloodDecal(4, x1 + ux * (1.05 + h1 * 0.55), 0.035, y1 + uz * (1.05 + h1 * 0.55), 0.44 + h0 * 0.28, hitAng + (h1 - 0.5) * 0.48, h0, 0.82, 0.25);
+          addBloodDecal(6, x1 + ux * 0.35, 0.036, y1 + uz * 0.35, 0.48 + h0 * 0.22, hitAng, bloodHash01(x1, y1, curTick + 99), 0.78, 0.35);
+        }
+      } else {
+        // Deterministic V3D-5 ballistic impact differentiation (0 Math.random calls, 0 K_GLOW).
+        const fy = Number.isFinite(hitY) ? hitY : 1.05;
+        const dropY = Math.max(0.12, fy - 0.05);
+        const hitSeed = (
+          Math.imul(Math.round(x1 * 16) | 0, 0x9e3779b1) ^
+          Math.imul(Math.round(y1 * 16) | 0, 0x85ebca6b) ^
+          Math.imul((curTick | 0) * 13 + (weapon | 0) * 7 + (hitKind | 0) * 3, 0xc2b2ae35)
+        ) >>> 0;
+        if (hitMode === 'armor') {
+          // Kevlar / SAPI plate soak: cool silver-cyan ping, sparks, dark ceramic weave flakes, light dust; NO blood decals.
+          emit(layerAdd, K_STAR, ix, fy, iz, 0, 0, 0, 0.075, C.shield, HDR.spark * 0.9, 1, 0.10, 0.34, 0, 0, bloodHash01(ix, iz, hitSeed + 3), 0, 4, delay);
+          detSparks(ix, fy, iz, nx, nz, n(4), C.silver, C.fireCore, HDR.spark * 0.85, 5.2 * heavy, delay, hitSeed + 11);
+          detChips(ix, fy, iz, nx, nz, n(3), C.soot, 0.85, 0.022, 0.044, 1.4, 3.6 * heavy, 1.8, delay, hitSeed + 23);
+          detDust(ix, fy, iz, nx, nz, 1, C.concreteDust, 0.55, 0.45, 0.10, 0.40 * heavy, 0.48, delay, hitSeed + 37);
+        } else if (hitMode === 'armor_break') {
+          // Plate shattered on this hit: deduplicated shatter burst + compact penetrating arterial mist & small blood fan.
+          if (vicId < 0 || !armorBrokenThisTick[vicId]) {
+            if (vicId >= 0 && vicId < 32) armorBrokenThisTick[vicId] = 1;
+            spawnArmorShatter(x1, fy, y1, nx, nz, weapon, delay, hitSeed);
+          }
+          const hitAng = Math.atan2(uz, ux);
+          const h0 = bloodHash01(x1, y1, hitKind * 17 + weapon * 7 + curTick);
+          const h1 = bloodHash01(y1, x1, hitKind * 31 + curTick * 3);
+          emit(layerAdd, K_STAR, x1, fy, y1, 0, 0, 0, 0.07, C.crimson, HDR.spark * 0.75, 1, 0.10, 0.28, 0, 0, h0, 0, 4, delay);
+          emit(layerAlpha, K_PUFF, x1, fy, y1, ux * 1.2, 0.25, uz * 1.2, 0.30, C.bloodMist, 0.5, 0.48, 0.09, 0.30, 0, 3.0, h1, 0, 0, delay);
+          detChips(x1, dropY, y1, ux, uz, n(2), C.blood, 0.65, 0.02, 0.032, 1.0, 2.4, 1.0, delay, hitSeed + 109);
+          addBloodDecal(4, x1 + ux * (0.30 + h0 * 0.24), 0.034, y1 + uz * (0.30 + h0 * 0.24), (0.28 + h1 * 0.16) * (weapon === 0 ? 1.2 : heavy), hitAng + (h0 - 0.5) * 0.30, h1, 0.66, 0.18);
+        } else {
+          // Exposed flesh or flank hit: arterial flash, crimson mist, droplets, floor blood fan, and wall back-spatter.
+          const isFlank = hitMode === 'flank_flesh';
+          const hitAng = Math.atan2(uz, ux);
+          const h0 = bloodHash01(x1, y1, hitKind * 17 + weapon * 7 + curTick);
+          const h1 = bloodHash01(y1, x1, hitKind * 31 + curTick * 3);
+          const h2 = bloodHash01(x1 + y1, curTick, hitSeed + 7);
+          emit(layerAdd, K_STAR, x1, fy, y1, 0, 0, 0, 0.08, isFlank ? C.crimson : C.white, isFlank ? HDR.spark * 0.95 : 1.9, 1, 0.12, isFlank ? 0.38 : 0.30, 0, 0, h2, 0, 4, delay);
+          emit(layerAlpha, K_PUFF, x1, fy, y1, ux * 1.4, 0.3, uz * 1.4, 0.36, C.bloodMist, 0.5, 0.5, 0.1, 0.36, 0, 3.0, h0, 0, 0, delay);
+          detChips(x1, dropY, y1, ux, uz, n(isFlank ? 4 : 2), C.blood, 0.6, 0.02, 0.032, 1.0, 2.6, 1.1, delay, hitSeed + 19);
+          const sprayDist = isFlank ? (0.48 + h0 * 0.42) : (0.34 + h0 * 0.32);
+          const sprayR = (isFlank ? (0.58 + h1 * 0.32) : (0.36 + h1 * 0.22)) * (weapon === 0 ? 1.25 : heavy);
+          addBloodDecal(4, x1 + ux * sprayDist, 0.034, y1 + uz * sprayDist, sprayR, hitAng + (h0 - 0.5) * 0.35, h1, isFlank ? 0.88 : 0.72, 0.15);
+          if (isFlank) {
+            ring(x1, 0.08, y1, C.crimson, 1.6, 0.9, 0.25, 1.25, 0.32, 0.1, delay);
+            detSparks(x1, fy, y1, ux, uz, n(4), C.crimson, C.fireEdge, HDR.spark * 0.7, 4, delay, hitSeed + 43);
+            detChips(x1, Math.max(0.12, fy - 0.03), y1, ux, uz, n(5), C.bloodWet, 0.85, 0.024, 0.044, 1.15, 4.2, 1.6, delay, hitSeed + 61);
+            addBloodDecal(4, x1 + ux * (1.05 + h1 * 0.55), 0.035, y1 + uz * (1.05 + h1 * 0.55), 0.44 + h0 * 0.28, hitAng + (h1 - 0.5) * 0.48, h0, 0.82, 0.25);
+            addBloodDecal(6, x1 + ux * 0.35, 0.036, y1 + uz * 0.35, 0.48 + h0 * 0.22, hitAng, bloodHash01(x1, y1, curTick + 99), 0.78, 0.35);
+          }
+          if (decalsAllowed) {
+            const wallHit = findBackSpatterWall(isSolidTile, x1, y1, ux, uz, _backWall);
+            if (wallHit) {
+              addBloodDecal(
+                7,
+                wallHit.wx,
+                clamp(fy + 0.05, 0.28, 1.32),
+                wallHit.wz,
+                (isFlank ? 0.46 : 0.34) * (weapon === 0 ? 1.2 : heavy),
+                hitAng,
+                h1,
+                isFlank ? 0.90 : 0.78,
+                0.16,
+              );
+            }
+          }
+        }
       }
     } else if (hitKind === 6) {
       // Helmet dink: silver sparks and a white ping.
@@ -1946,6 +2632,7 @@ export function createVfx(deps) {
     const hitsBody = hitKind === 3 || hitKind === 4 || hitKind === 6 || hitKind === 7;
     let shooterAg = null;
     let vicAg = null;
+    let vicId = -1;
     if (agents && nAgents > 0) {
       const hasOwner = Number.isInteger(owner) && owner >= 0 && owner < 32;
       let bestAttD2 = 1.25 * 1.25;
@@ -1967,7 +2654,7 @@ export function createVfx(deps) {
           const dxv = ag.x - x1;
           const dyv = ag.y - y1;
           const d2 = dxv * dxv + dyv * dyv;
-          if (d2 <= bestVicD2) { bestVicD2 = d2; vicAg = ag; }
+          if (d2 <= bestVicD2) { bestVicD2 = d2; vicAg = ag; vicId = (id >= 0 && id < 32) ? id : -1; }
         }
       }
     }
@@ -2038,7 +2725,10 @@ export function createVfx(deps) {
     }
     if (vicVisible) {
       if (stop) coverImpact(stop, ey, weapon, travel);
-      else impact(hitKind, x1, y1, ux, uz, weapon, travel, bodyHitY);
+      else {
+        const prevArmorVal = (vicId >= 0 && vicId < 32) ? prevArmor[vicId] : -1;
+        impact(hitKind, x1, y1, ux, uz, weapon, travel, bodyHitY, vicAg, prevArmorVal, vicId);
+      }
     }
   }
 
@@ -2210,16 +2900,25 @@ export function createVfx(deps) {
     }
   }
 
-  function flashBurst(x, z) {
-    // Over-exposure: a white-hot core that blooms, a wide halo and a wash of light on the
-    // floor, all gone in about a third of a second. No dome, no hard rim.
-    emit(layerAdd, K_GLOW, x, 1.1, z, 0, 0, 0, 0.28, C.fireCore, HDR.fire * 0.8, 1, 2.2, 8.5, 0, 0, 0, 0, 0, 0);
-    emit(layerAdd, K_GLOW, x, 1.1, z, 0, 0, 0, 0.4, C.white, HDR.fire * 1.5, 1, 0.5, 1.5, 0, 0, 0, 0, 0, 0);
-    emit(layerAdd, K_STAR, x, 1.1, z, 0, 0, 0, 0.16, C.white, HDR.fire, 1, 1.2, 4.2, 0, 0, Math.random(), 0.8, 8, 0);
-    emit(layerAdd, K_POOL, x, 0.045, z, 0, 0, 0, 0.5, C.fireCore, 0.9, 1, 7.5, 11, 0, 0, 0, 0, 0, 0);
-    sparks(x, 1.0, z, 0, 0, n(14), C.white, C.fireCore, HDR.spark, 9, 0);
-    dust(x, 0.7, z, 0, 0, n(3), C.powder, 0.75, 0.4, 0.4, 1.5, 1.5, 0.05);
-    addDecal(1, x, 0.03, z, 0.8, C.soot, 1, 0.5);
+  function flashBurst(x, z, seed = 0) {
+    // Crisp high-contrast stun flash: tight white-hot core, cool cyan optical fringe,
+    // dual counter-rotating anisotropic stars, floor concussion ring, restrained pool (0 Math.random()).
+    const s = (
+      (seed >>> 0) ^
+      Math.imul(Math.round(x * 16) | 0, 0x9e3779b1) ^
+      Math.imul(Math.round(z * 16) | 0, 0x85ebca6b)
+    ) >>> 0;
+    const h0 = bloodHash01(x, z, s + 3);
+    const h1 = bloodHash01(z, x, s + 7);
+    emit(layerAdd, K_GLOW, x, 1.1, z, 0, 0, 0, 0.15, C.white, HDR.fire * 1.4, 1, 0.35, 1.85, 0, 0, 0, 0, 0, 0);
+    emit(layerAdd, K_GLOW, x, 1.1, z, 0, 0, 0, 0.22, C.shield, HDR.fire * 0.45, 0.92, 0.60, 3.1, 0, 0, 0, 0, 0, 0);
+    emit(layerAdd, K_STAR, x, 1.1, z, 0, 0, 0, 0.15, C.white, HDR.fire, 1, 0.9, 3.8, 0, 0, h0, 1.2, 6, 0);
+    emit(layerAdd, K_STAR, x, 1.1, z, 0, 0, 0, 0.22, C.shield, HDR.fire * 0.72, 0.95, 0.5, 2.7, 0, 0, h1, -1.6, 4, 0);
+    ring(x, 0.09, z, C.white, 1.5, 0.88, 0.35, 4.6, 0.26, 0.04, 0);
+    emit(layerAdd, K_POOL, x, 0.045, z, 0, 0, 0, 0.28, C.silver, 0.55, 1, 2.0, 4.8, 0, 0, 0, 0, 0, 0);
+    detSparks(x, 1.0, z, 0, 0, n(16), C.white, C.shield, HDR.spark, 9, 0, s + 11);
+    detDust(x, 0.7, z, 0, 0, n(3), C.powder, 0.75, 0.4, 0.4, 1.4, 1.4, 0.05, s + 29);
+    addDetDecal(1, x, 0.03, z, 0.75, C.soot, 1, 0.45, s + 41);
   }
 
   function heExplosionBurst(x, z) {
@@ -2305,14 +3004,15 @@ export function createVfx(deps) {
   const flashCanGeom = tg(buildCanisterGeometry('flash'));
   const smokeCanGeom = tg(buildCanisterGeometry('smoke'));
   const heCanGeom = tg(buildCanisterGeometry('he'));
-  const uSparkPulse = { value: 1.0 };
   function makeCanisterMaterial(sparkCol) {
     const uSparkCol = { value: sparkCol };
+    const uSparkPulse = { value: 1.0 };
     const mat = tm(new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.42,
       metalness: 0.35,
     }));
+    mat.userData.uSparkPulse = uSparkPulse;
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uSparkCol = uSparkCol;
       sh.uniforms.uSparkPulse = uSparkPulse;
@@ -2324,7 +3024,7 @@ export function createVfx(deps) {
         );
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', '#include <common>\nuniform vec3 uSparkCol;\nuniform float uSparkPulse;\nvarying float vGlow;')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uSparkCol * vGlow * uSparkPulse;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uSparkCol * vGlow * (vGlow > 0.5 ? uSparkPulse : 0.65);')
         .replace(
           '#include <lights_fragment_maps>',
           [
@@ -2345,6 +3045,7 @@ export function createVfx(deps) {
   const smokeCanMat = makeCanisterMaterial(new THREE.Color(0x10b981).multiplyScalar(HDR.teamGlow));
   const heCanMat = makeCanisterMaterial(new THREE.Color(0xef4444).multiplyScalar(HDR.spark));
   const flashCanInst = new THREE.InstancedMesh(flashCanGeom, flashCanMat, MAX_FLASH_CANISTERS);
+  flashCanInst.name = 'flashCanInst';
   flashCanInst.count = 0;
   flashCanInst.visible = false;
   flashCanInst.frustumCulled = false;
@@ -2352,6 +3053,7 @@ export function createVfx(deps) {
   flashCanInst.receiveShadow = !low;
   scene.add(flashCanInst);
   const smokeCanInst = new THREE.InstancedMesh(smokeCanGeom, smokeCanMat, MAX_SMOKES + MAX_FLASH_CANISTERS);
+  smokeCanInst.name = 'smokeCanInst';
   smokeCanInst.count = 0;
   smokeCanInst.visible = false;
   smokeCanInst.frustumCulled = false;
@@ -2359,6 +3061,7 @@ export function createVfx(deps) {
   smokeCanInst.receiveShadow = !low;
   scene.add(smokeCanInst);
   const heCanInst = new THREE.InstancedMesh(heCanGeom, heCanMat, MAX_FLASH_CANISTERS);
+  heCanInst.name = 'heCanInst';
   heCanInst.count = 0;
   heCanInst.visible = false;
   heCanInst.frustumCulled = false;
@@ -2366,7 +3069,7 @@ export function createVfx(deps) {
   heCanInst.receiveShadow = !low;
   scene.add(heCanInst);
 
-  // ---------- Spent STANAG magazines, 12-ga shotgun hulls & door-breach planks (0 DC idle, shared canisterPropV1) ----------
+  // ---------- Spent STANAG magazines, 12-ga shotgun hulls, brass casings & door-breach planks (0 DC idle, shared canisterPropV1) ----------
   function makeDebrisState(maxCount, defaultMaxAge) {
     const arr = [];
     for (let i = 0; i < maxCount; i++) {
@@ -2376,6 +3079,7 @@ export function createVfx(deps) {
         vx: 0, vy: 0, vz: 0,
         rx: 0, ry: 0, rz: 0,
         vrx: 0, vry: 0, vrz: 0,
+        sx: 1, sy: 1, sz: 1,
         age: 0, maxAge: defaultMaxAge,
       });
     }
@@ -2391,7 +3095,7 @@ export function createVfx(deps) {
         m.active = false;
         continue;
       }
-      if (m.y > floorY || m.vy > 0) {
+      if (dt > 0 && (m.y > floorY || m.vy > 0)) {
         m.vy -= grav * dt;
         m.x += m.vx * dt;
         m.y += m.vy * dt;
@@ -2425,7 +3129,7 @@ export function createVfx(deps) {
       const sc = rem < fadeSec ? clamp(rem / fadeSec, 0, 1) : 1.0;
       _magDummy.position.set(m.x, m.y, m.z);
       _magDummy.rotation.set(m.rx, m.ry, m.rz);
-      _magDummy.scale.setScalar(sc);
+      _magDummy.scale.set(m.sx * sc, m.sy * sc, m.sz * sc);
       _magDummy.updateMatrix();
       inst.setMatrixAt(activeCount++, _magDummy.matrix);
     }
@@ -2436,6 +3140,7 @@ export function createVfx(deps) {
 
   const spentMagGeom = tg(buildSpentMagGeometry());
   const spentMagInst = new THREE.InstancedMesh(spentMagGeom, flashCanMat, MAX_MAGS);
+  spentMagInst.name = 'spentMagInst';
   spentMagInst.count = 0;
   spentMagInst.visible = false;
   spentMagInst.frustumCulled = false;
@@ -2445,22 +3150,26 @@ export function createVfx(deps) {
   const magState = makeDebrisState(MAX_MAGS, 7.0);
   let magCursor = 0;
 
-  function spawnSpentMag(x, z, aim) {
+  function spawnSpentMag(x, z, aim, weapon = 1, crouched = false, prone = false) {
     const m = magState[magCursor];
     magCursor = (magCursor + 1) % MAX_MAGS;
     const fx = Math.cos(aim);
     const fz = Math.sin(aim);
     const lx = fz;
     const lz = -fx;
-    const fwdSpd = rnd(0.55, 1.15);
-    const leftSpd = rnd(0.65, 1.35);
+    const isPistol = weapon === 3;
+    const isDmr = weapon === 2;
+    const fwdOff = isPistol ? 0.20 : 0.32;
+    const leftOff = isPistol ? 0.06 : 0.12;
+    const fwdSpd = isPistol ? rnd(0.35, 0.7) : rnd(0.55, 1.15);
+    const leftSpd = isPistol ? rnd(0.30, 0.65) : rnd(0.65, 1.35);
     m.active = true;
     m.bounced = false;
-    m.x = x + fx * 0.28 + lx * 0.14;
-    m.y = 0.95;
-    m.z = z + fz * 0.28 + lz * 0.14;
+    m.x = x + fx * fwdOff + lx * leftOff;
+    m.y = prone ? 0.24 : crouched ? 0.62 : 0.96;
+    m.z = z + fz * fwdOff + lz * leftOff;
     m.vx = fx * fwdSpd + lx * leftSpd;
-    m.vy = rnd(0.6, 1.3);
+    m.vy = isPistol ? rnd(0.1, 0.5) : rnd(0.6, 1.3);
     m.vz = fz * fwdSpd + lz * leftSpd;
     m.rx = rnd(-0.6, 0.6);
     m.ry = -aim + rnd(-0.4, 0.4);
@@ -2468,6 +3177,9 @@ export function createVfx(deps) {
     m.vrx = rnd(-10, 10);
     m.vry = rnd(-6, 6);
     m.vrz = rnd(-10, 10);
+    m.sx = isPistol ? 0.55 : isDmr ? 1.08 : 1.0;
+    m.sy = isPistol ? 0.64 : 1.0;
+    m.sz = isPistol ? 0.70 : isDmr ? 0.88 : 1.0;
     m.age = 0;
     m.maxAge = 7.0;
   }
@@ -2481,6 +3193,7 @@ export function createVfx(deps) {
 
   const shotgunHullGeom = tg(buildShotgunHullGeometry());
   const shotgunHullInst = new THREE.InstancedMesh(shotgunHullGeom, flashCanMat, MAX_HULLS);
+  shotgunHullInst.name = 'shotgunHullInst';
   shotgunHullInst.count = 0;
   shotgunHullInst.visible = false;
   shotgunHullInst.frustumCulled = false;
@@ -2490,15 +3203,15 @@ export function createVfx(deps) {
   const hullState = makeDebrisState(MAX_HULLS, 5.5);
   let hullCursor = 0;
 
-  function spawnShotgunHull(mx, my, mz, ux, uz) {
+  function spawnShotgunHull(ep, ux, uz) {
     const h = hullState[hullCursor];
     hullCursor = (hullCursor + 1) % MAX_HULLS;
     const side = rnd(1.6, 2.8);
     h.active = true;
     h.bounced = false;
-    h.x = mx - ux * 0.55;
-    h.y = Math.max(my, 0.35);
-    h.z = mz - uz * 0.55;
+    h.x = ep.x;
+    h.y = ep.y;
+    h.z = ep.z;
     h.vx = -uz * side + ux * rnd(-0.45, 0.35);
     h.vy = rnd(2.0, 3.2);
     h.vz = ux * side + uz * rnd(-0.45, 0.35);
@@ -2517,6 +3230,65 @@ export function createVfx(deps) {
     hullCursor = 0;
     shotgunHullInst.count = 0;
     shotgunHullInst.visible = false;
+  }
+
+  const maxCasings = low ? 48 : 80;
+  const brassCasingGeom = tg(buildBrassCasingGeometry());
+  const brassCasingInst = new THREE.InstancedMesh(brassCasingGeom, flashCanMat, maxCasings);
+  brassCasingInst.name = 'brassCasingInst';
+  brassCasingInst.count = 0;
+  brassCasingInst.visible = false;
+  brassCasingInst.frustumCulled = false;
+  brassCasingInst.castShadow = false;
+  brassCasingInst.receiveShadow = !low;
+  scene.add(brassCasingInst);
+  const brassCasingState = makeDebrisState(maxCasings, 3.6);
+  let brassCasingCursor = 0;
+
+  function spawnBrassCasing(ep, ux, uz, weapon) {
+    const c = brassCasingState[brassCasingCursor];
+    brassCasingCursor = (brassCasingCursor + 1) % maxCasings;
+    const rx = -uz;
+    const rz = ux;
+    let vSide;
+    let vFwd;
+    let vy;
+    let vrMax;
+    if (weapon === 2) {
+      c.sx = 1.24; c.sy = 1.28; c.sz = 1.24;
+      vSide = rnd(2.2, 3.3); vFwd = rnd(-0.6, 0.2); vy = rnd(2.0, 2.8);
+      vrMax = 20; c.maxAge = 4.2;
+    } else if (weapon === 3) {
+      c.sx = 1.05; c.sy = 0.58; c.sz = 1.05;
+      vSide = rnd(1.9, 3.0); vFwd = rnd(-0.8, -0.1); vy = rnd(2.3, 3.3);
+      vrMax = 30; c.maxAge = 3.2;
+    } else {
+      c.sx = 1.04; c.sy = 1.04; c.sz = 1.04;
+      vSide = rnd(2.6, 4.0); vFwd = rnd(-0.9, -0.2); vy = rnd(2.2, 3.2);
+      vrMax = 26; c.maxAge = 3.6;
+    }
+    c.active = true;
+    c.bounced = false;
+    c.x = ep.x;
+    c.y = ep.y;
+    c.z = ep.z;
+    c.vx = rx * vSide + ux * vFwd;
+    c.vy = vy;
+    c.vz = rz * vSide + uz * vFwd;
+    c.rx = rnd(0, 6.2832);
+    c.ry = rnd(0, 6.2832);
+    c.rz = rnd(0, 6.2832);
+    c.vrx = rnd(-vrMax, vrMax);
+    c.vry = rnd(-vrMax, vrMax);
+    c.vrz = rnd(-vrMax, vrMax);
+    c.age = 0;
+  }
+
+  function clearBrassCasings() {
+    for (let i = 0; i < maxCasings; i++) brassCasingState[i].active = false;
+    brassCasingCursor = 0;
+    brassCasingInst.count = 0;
+    brassCasingInst.visible = false;
   }
 
   const doorPlankGeom = tg(buildDoorPlankGeometry());
@@ -2643,6 +3415,7 @@ export function createVfx(deps) {
 
   function clearAllGibs() {
     gibBudget = 0;
+    gibRate = 1;
     gibTickWall = -1;
     for (let p = 0; p < allGibPools.length; p++) {
       const pool = allGibPools[p];
@@ -2805,26 +3578,6 @@ export function createVfx(deps) {
     if (activeCount > 0) pool.inst.instanceMatrix.needsUpdate = true;
   }
 
-  // Deterministic explosion dismemberment fallback (matches operators.js bitmask layout)
-  function fallbackDismemberMask(seed, dist, isBomb) {
-    const s = seed >>> 0;
-    if ((isBomb && dist < 4.5) || dist < 1.35) return 0x3f;
-    if ((isBomb && dist < 9.5) || dist < 2.8) {
-      let mask = 0;
-      if ((s & 3) !== 0) mask |= 1;
-      mask |= (s & 4) ? 2 : 4;
-      if (s & 8) mask |= 6;
-      mask |= (s & 16) ? 8 : 16;
-      if (s & 32) mask |= 24;
-      return mask;
-    }
-    let mask = ((s & 1) ? 2 : 4) | ((s & 2) ? 8 : 16);
-    if ((s & 12) === 0) mask |= 1;
-    else if (s & 4) mask |= ((mask & 6) ^ 6);
-    else if (s & 8) mask |= ((mask & 24) ^ 24);
-    return mask;
-  }
-
   // Spawn 3D severed body parts & explosive bloodbath radiating away from a blast center
   function spawnDismemberment(vx, vz, team, bx, bz, dist, isBomb, dismemberMask, seed) {
     const t = team === 1 ? 1 : 0;
@@ -2957,6 +3710,260 @@ export function createVfx(deps) {
     }
   }
 
+  // Deterministic zero-Math.random() particle helpers for death choreography & clatter/helmet physics.
+  function detDust(x, y, z, nx, nz, count, c, gain, alpha, s0, s1, life, delay, seed) {
+    for (let k = 0; k < count; k++) {
+      const h0 = bloodHash01(x, z, seed + k * 19 + 1);
+      const h1 = bloodHash01(z, x, seed + k * 23 + 3);
+      const h2 = bloodHash01(x + z, y, seed + k * 29 + 7);
+      const h3 = bloodHash01(x - z, k, seed + k * 31 + 11);
+      const sp = 0.4 + h1 * 1.2;
+      emit(layerAlpha, K_PUFF,
+        x + (h0 - 0.5) * 0.20, y + (h2 - 0.25) * 0.14, z + (h3 - 0.5) * 0.20,
+        nx * sp + (h0 - 0.5) * 0.8, 0.25 + h2 * 0.55, nz * sp + (h3 - 0.5) * 0.8,
+        life * (0.75 + h1 * 0.35), c, gain, alpha, s0, s1 * (0.8 + h2 * 0.4),
+        0, 2.2, h0, (h3 - 0.5) * 1.6, 0, delay || 0);
+    }
+  }
+
+  function detSparks(x, y, z, nx, nz, count, cA, cB, gain, speed, delay, seed) {
+    for (let k = 0; k < count; k++) {
+      const h0 = bloodHash01(x, z, seed + k * 17 + 5);
+      const h1 = bloodHash01(z, x, seed + k * 23 + 9);
+      const h2 = bloodHash01(x + z, y, seed + k * 31 + 13);
+      const ang = h0 * 6.2832;
+      const spd = speed * (0.35 + h1 * 0.65);
+      emit(layerAdd, K_SPARK, x, y, z,
+        nx * spd * 0.7 + Math.cos(ang) * spd * 0.75, 0.6 + h2 * 3.0, nz * spd * 0.7 + Math.sin(ang) * spd * 0.75,
+        0.16 + h1 * 0.20, (k & 1) === 0 ? cA : cB, gain, 1, 0.028, 0.011, 13, 3.2, h0, 0, 0.034, delay || 0);
+    }
+  }
+
+  function detChips(x, y, z, nx, nz, count, c, gain, sizeLo, sizeHi, aspect, speed, life, delay, seed) {
+    for (let k = 0; k < count; k++) {
+      const h0 = bloodHash01(x, z, seed + k * 19 + 3);
+      const h1 = bloodHash01(z, x, seed + k * 23 + 7);
+      const h2 = bloodHash01(x + z, y, seed + k * 29 + 11);
+      const h3 = bloodHash01(x - z, k, seed + k * 31 + 13);
+      const ang = h0 * 6.2832;
+      const spd = speed * (0.3 + h1 * 0.7);
+      const sz0 = sizeLo + h2 * (sizeHi - sizeLo);
+      const sz1 = sizeLo + h3 * (sizeHi - sizeLo);
+      emit(layerAlpha, K_CHIP, x, y, z,
+        nx * spd * 0.8 + Math.cos(ang) * spd * 0.6, 0.8 + h2 * 2.8, nz * spd * 0.8 + Math.sin(ang) * spd * 0.6,
+        life * (0.7 + h1 * 0.3), c, gain * (0.75 + h3 * 0.35), 1, sz0, sz1,
+        16, 0, h0, (h3 - 0.5) * 44, aspect, delay || 0);
+    }
+  }
+
+  // Deterministic Kevlar / SAPI plate shatter burst (0 Math.random calls, 0 K_GLOW).
+  function spawnArmorShatter(x, y, z, nx, nz, weapon, delay, seed) {
+    const heavy = weapon === 2 ? 1.25 : weapon === 3 ? 0.8 : 1.0;
+    const dly = delay || 0;
+    const hStar = bloodHash01(x, z, seed + 41);
+    emit(layerAdd, K_STAR, x, y, z, 0, 0, 0, 0.11, C.shield, HDR.spark, 1, 0.16, 0.56, 0, 0, hStar, 0, 6, dly);
+    ring(x, 0.09, z, C.shield, 1.45, 0.88, 0.22, 1.45, 0.30, 0.09, dly);
+    detChips(x, y, z, nx, nz, n(7), C.soot, 0.92, 0.028, 0.058, 1.6, 5.2 * heavy, 3.2, dly, seed + 53);
+    detSparks(x, y, z, nx, nz, n(6), C.shield, C.fireCore, HDR.spark, 6.8 * heavy, dly, seed + 67);
+    detDust(x, y, z, nx, nz, 1, C.concreteDust, 0.60, 0.52, 0.14, 0.58 * heavy, 0.65, dly, seed + 79);
+    addDetDecal(2, x + nx * 0.22, 0.031, z + nz * 0.22, 0.42, C.concreteDust, 0.48, 0.65, seed + 97);
+  }
+
+  // Bounce VFX for clattering weapons (ZERO K_GLOW, ZERO Math.random, FOW-gated).
+  function emitClatterBounceVfx(x, y, z, fiery, seed) {
+    if (!isVisibleInView(x, z, -1)) return;
+    const nSp = n(3);
+    for (let k = 0; k < nSp; k++) {
+      const h0 = bloodHash01(x, z, seed + k * 19 + 3);
+      const h1 = bloodHash01(z, x, seed + k * 23 + 7);
+      const h2 = bloodHash01(x + z, y, seed + k * 29 + 11);
+      const ang = h0 * 6.2832;
+      const spd = (fiery ? 2.6 : 1.8) + h1 * (fiery ? 2.8 : 2.0);
+      const vy = (fiery ? 1.3 : 0.85) + h2 * 1.5;
+      const col = fiery ? ((k & 1) ? C.fireEdge : C.fireCore) : ((k & 1) ? C.objective : C.silver);
+      emit(layerAdd, K_SPARK, x, y, z,
+        Math.cos(ang) * spd, vy, Math.sin(ang) * spd,
+        0.14 + h1 * 0.09, col, HDR.spark * (fiery ? 0.88 : 0.72), 1,
+        0.026, 0.01, 13, 3.2, h0, 0, 0.032, 0);
+    }
+    const hp = bloodHash01(x, z, seed + 89);
+    const hp2 = bloodHash01(z, x, seed + 97);
+    emit(layerAlpha, K_PUFF, x, y + 0.02, z,
+      (hp - 0.5) * 0.5, 0.34 + hp * 0.24, (hp2 - 0.5) * 0.5,
+      0.54, C.concreteDust, 0.42, 0.38, 0.14, 0.52, 0, 2.4, hp, (hp2 - 0.5) * 1.2, 0, 0);
+  }
+
+  // Bounce VFX for popped tactical helmets (ZERO K_GLOW, ZERO Math.random, FOW-gated).
+  function emitHelmetBounceVfx(x, y, z, seed) {
+    if (!isVisibleInView(x, z, -1)) return;
+    detSparks(x, y, z, 0, 0, n(3), C.silver, C.objective, HDR.spark * 0.74, 3.0, 0, seed + 13);
+    const hp = bloodHash01(x, z, seed + 53);
+    const hp2 = bloodHash01(z, x, seed + 59);
+    emit(layerAlpha, K_PUFF, x, y + 0.02, z,
+      (hp - 0.5) * 0.45, 0.30 + hp * 0.22, (hp2 - 0.5) * 0.45,
+      0.46, C.concreteDust, 0.40, 0.36, 0.12, 0.44, 0, 2.4, hp, (hp2 - 0.5) * 1.1, 0, 0);
+  }
+
+  // Weapon-class-differentiated death impact & blood choreography (ZERO K_GLOW, ZERO Math.random).
+  function spawnDeathImpactVfx(ag, cls, cInfo) {
+    const vx = ag.x;
+    const vz = ag.y;
+    const team = ag.team === 1 ? 1 : 0;
+    const teamCol = team === 1 ? C.blue : C.red;
+    const fallAng = cls.fallAng;
+    const ux = Math.cos(fallAng);
+    const uz = Math.sin(fallAng);
+    const seed = cls.seed;
+    const haveInfo = Boolean(cInfo && cInfo.active);
+    const isProne = Boolean(ag.prone || (haveInfo && (cInfo.laidDown || cInfo.deathClass === 'prone')));
+    const headY = (haveInfo && Number.isFinite(cInfo.headY))
+      ? cInfo.headY
+      : (ag.prone ? 0.34 : ag.crouched ? 1.08 : 1.56);
+    const h0 = bloodHash01(vx, vz, seed + 3);
+    const h1 = bloodHash01(vz, vx, seed + 11);
+    const h2 = bloodHash01(vx + vz, fallAng, seed + 19);
+
+    if (cls.killClass === 'he') {
+      ring(vx, 0.1, vz, teamCol, 1.5, 0.9, 0.35, 2.3, 0.45, 0.07, 0);
+      detDust(vx, 0.3, vz, 0, 0, 2, C.concreteDust, 0.42, 0.4, 0.25, 0.9, 0.9, 0.05, seed + 461);
+      spawnDismemberment(vx, vz, team, cls.bx, cls.bz, cls.bDist, false, cls.dMask, seed);
+      return;
+    }
+
+    if (cls.killClass === 'shotgun_close') {
+      const pwr = cls.sgPower;
+      ring(vx, 0.1, vz, teamCol, 1.55, 0.9, 0.35, 2.45, 0.45, 0.075, 0);
+      if (!isProne) {
+        ring(vx + ux * 0.65, 0.08, vz + uz * 0.65, C.concreteDust, 0.72, 0.45, 0.25, 1.45, 0.36, 0.06, 0.36);
+      }
+      const nMist = n(3);
+      for (let k = 0; k < nMist; k++) {
+        const frac = nMist > 1 ? ((k / (nMist - 1)) - 0.5) : 0;
+        const a = fallAng + frac * 0.90;
+        const hm = bloodHash01(vx, vz, seed + k * 37 + 17);
+        const spd = (2.2 + hm * 1.6) * pwr;
+        emit(layerAlpha, K_PUFF, vx + Math.cos(a) * 0.16, 0.88 + hm * 0.24, vz + Math.sin(a) * 0.16,
+          Math.cos(a) * spd, 0.38 + hm * 0.35, Math.sin(a) * spd,
+          0.46 + hm * 0.18, C.bloodMist, 0.58, 0.60, 0.18, 0.58 * pwr + hm * 0.16, 0.45, 2.6, hm, (hm - 0.5) * 1.2, 0, 0);
+      }
+      const nDrops = n(11);
+      for (let k = 0; k < nDrops; k++) {
+        const hk = bloodHash01(vx, vz, seed + k * 29 + 7);
+        const hk2 = bloodHash01(vz, vx, seed + k * 31 + 13);
+        const a = fallAng + (hk - 0.5) * 1.36;
+        const spd = (2.4 + hk2 * 4.4) * pwr;
+        emit(layerAlpha, K_CHIP, vx + ux * 0.14, 0.76 + hk * 0.42, vz + uz * 0.14,
+          Math.cos(a) * spd, 1.0 + hk2 * 2.6 * pwr, Math.sin(a) * spd,
+          1.2 + hk * 0.85, (k & 1) ? C.bloodWet : C.bloodDark, 0.92, 1,
+          0.025 + hk * 0.014, 0.038 + hk2 * 0.016, 16.5, 0, hk, (hk2 - 0.5) * 22, 1.25, 0);
+      }
+      addBloodDecal(6, vx + ux * 0.38, 0.034, vz + uz * 0.38, (0.76 + h0 * 0.28) * pwr, fallAng, h0, 0.88, 0.34);
+      addBloodDecal(5, vx + ux * 0.78, 0.033, vz + uz * 0.78, (0.74 + h1 * 0.32) * pwr, h1 * 6.2832, h1, 0.90, 0.32);
+      for (let s = -1; s <= 1; s += 2) {
+        const hs = bloodHash01(vx, vz, seed + (s > 0 ? 73 : 67));
+        const fanAng = fallAng + s * 0.26 + (hs - 0.5) * 0.12;
+        const dist = (1.06 + hs * 0.46) * pwr;
+        const fx = vx + Math.cos(fanAng) * dist;
+        const fz = vz + Math.sin(fanAng) * dist;
+        if (!isSolidTile(fx, fz)) {
+          addBloodDecal(4, fx, 0.034, fz, 0.68 + hs * 0.34, fanAng, hs, 0.88, 0.18);
+        } else {
+          addBloodDecal(7, vx + Math.cos(fanAng) * 0.65, 0.78 + hs * 0.42, vz + Math.sin(fanAng) * 0.65, 0.52 + hs * 0.26, fanAng, hs, 0.88, 0.16);
+        }
+      }
+      detDust(vx + ux * 0.65, 0.22, vz + uz * 0.65, 0, 0, n(5), C.concreteDust, 0.48, 0.48, 0.28, 1.15, 0.95, isProne ? 0.08 : 0.36, seed + 401);
+      if (cls.popHelmet) {
+        emit(layerAdd, K_STAR, vx, headY, vz, 0, 0, 0, 0.09, C.silver, HDR.spark, 1, 0.12, 0.42, 0, 0, h0, 0, 4, 0);
+        detSparks(vx, headY, vz, ux, uz, n(4), C.silver, C.objective, HDR.spark * 0.9, 5.6, 0, seed + 409);
+      }
+      return;
+    }
+
+    if (cls.killClass === 'dmr_headshot') {
+      ring(vx, 0.1, vz, teamCol, 1.45, 0.9, 0.30, 2.05, 0.38, 0.065, 0);
+      const nMist = n(2);
+      for (let k = 0; k < nMist; k++) {
+        const hm = bloodHash01(vx, vz, seed + k * 41 + 21);
+        const a = fallAng + (hm - 0.5) * 0.28;
+        const spd = 3.2 + hm * 1.4;
+        emit(layerAlpha, K_PUFF, vx + ux * (0.10 + k * 0.14), headY, vz + uz * (0.10 + k * 0.14),
+          Math.cos(a) * spd, 0.15 + hm * 0.22, Math.sin(a) * spd,
+          0.34 + hm * 0.10, C.bloodMist, 0.56, 0.55, 0.10, 0.42, 0.3, 3.2, hm, (hm - 0.5) * 0.8, 0, 0);
+      }
+      const nDrops = n(7);
+      for (let k = 0; k < nDrops; k++) {
+        const hk = bloodHash01(vx, vz, seed + k * 29 + 23);
+        const hk2 = bloodHash01(vz, vx, seed + k * 37 + 27);
+        const a = fallAng + (hk - 0.5) * 0.52;
+        const spd = 3.8 + hk2 * 3.4;
+        emit(layerAlpha, K_CHIP, vx + ux * 0.10, headY, vz + uz * 0.10,
+          Math.cos(a) * spd, 0.6 + hk2 * 1.6, Math.sin(a) * spd,
+          1.15 + hk * 0.65, C.bloodWet, 0.90, 1, 0.020, 0.032, 16, 0, hk, (hk2 - 0.5) * 20, 1.55, 0);
+      }
+      const nMicro = n(4);
+      for (let k = 0; k < nMicro; k++) {
+        const hs = bloodHash01(vx, vz, seed + k * 43 + 31);
+        const hs2 = bloodHash01(vz, vx, seed + k * 47 + 33);
+        const a = fallAng + (hs - 0.5) * 0.44;
+        const spd = 4.6 + hs2 * 3.0;
+        emit(layerAdd, K_SPARK, vx, headY, vz,
+          Math.cos(a) * spd, 0.3 + hs2 * 1.4, Math.sin(a) * spd,
+          0.16 + hs * 0.08, (k & 1) === 0 ? C.crimson : C.silver, HDR.spark * 0.85, 1,
+          0.024, 0.01, 11, 3.5, hs, 0, 0.034, 0);
+      }
+      addBloodDecal(6, vx + ux * 0.32, 0.034, vz + uz * 0.32, 0.52 + h0 * 0.20, fallAng, h0, 0.82, 0.30);
+      addBloodDecal(5, vx + ux * 0.62, 0.033, vz + uz * 0.62, 0.58 + h1 * 0.24, h1 * 6.2832, h1, 0.86, 0.28);
+      const farD = 1.35 + h2 * 0.50;
+      const fx = vx + ux * farD;
+      const fz = vz + uz * farD;
+      if (!isSolidTile(fx, fz)) {
+        addBloodDecal(4, fx, 0.034, fz, 0.62 + h2 * 0.30, fallAng + (h0 - 0.5) * 0.18, h2, 0.88, 0.16);
+      } else {
+        addBloodDecal(7, vx + ux * 0.72, 1.25, vz + uz * 0.72, 0.50 + h2 * 0.22, fallAng, h2, 0.88, 0.16);
+      }
+      detDust(vx + ux * 0.25, 0.18, vz + uz * 0.25, 0, 0, n(2), C.concreteDust, 0.40, 0.38, 0.20, 0.75, 0.80, isProne ? 0.06 : 0.24, seed + 421);
+      if (cls.popHelmet) {
+        emit(layerAdd, K_STAR, vx, headY, vz, 0, 0, 0, 0.09, C.silver, HDR.spark, 1, 0.12, 0.44, 0, 0, h1, 0, 4, 0);
+        detSparks(vx, headY, vz, ux, uz, n(5), C.silver, C.objective, HDR.spark, 6.2, 0, seed + 429);
+      }
+      return;
+    }
+
+    if (cls.killClass === 'melee') {
+      ring(vx, 0.1, vz, cls.isBackstab ? C.crimson : teamCol, 0.95, 0.65, 0.22, 1.35, 0.34, 0.06, 0);
+      const nMist = n(2);
+      for (let k = 0; k < nMist; k++) {
+        const hm = bloodHash01(vx, vz, seed + k * 37 + 41);
+        const a = fallAng + (hm - 0.5) * 0.75;
+        const spd = 1.2 + hm * 0.9;
+        emit(layerAlpha, K_PUFF, vx + Math.cos(a) * 0.10, 0.88, vz + Math.sin(a) * 0.10,
+          Math.cos(a) * spd, 0.22 + hm * 0.22, Math.sin(a) * spd,
+          0.42 + hm * 0.12, C.bloodDark, 0.65, 0.58, 0.12, 0.44, 0.45, 2.8, hm, (hm - 0.5) * 1.0, 0, 0);
+      }
+      const nDrops = n(cls.isBackstab ? 10 : 8);
+      for (let k = 0; k < nDrops; k++) {
+        const hk = bloodHash01(vx, vz, seed + k * 29 + 43);
+        const hk2 = bloodHash01(vz, vx, seed + k * 31 + 47);
+        const a = fallAng + (hk - 0.5) * 1.25;
+        const spd = 1.5 + hk2 * 1.9;
+        emit(layerAlpha, K_CHIP, vx + ux * 0.08, 0.78 + hk * 0.28, vz + uz * 0.08,
+          Math.cos(a) * spd, 0.55 + hk2 * 1.2, Math.sin(a) * spd,
+          1.0 + hk * 0.65, (k & 1) ? C.bloodDark : C.bloodWet, 0.90, 1, 0.022, 0.034, 16, 0, hk, (hk2 - 0.5) * 18, 1.15, 0);
+      }
+      addBloodDecal(5, vx + ux * 0.35, 0.033, vz + uz * 0.35, 0.66 + h1 * 0.28, h1 * 6.2832, h1, 0.90, 0.44);
+      const slashAng = fallAng + (cls.isBackstab ? 0.32 : 0.45);
+      addBloodDecal(4, vx + Math.cos(slashAng) * 0.68, 0.034, vz + Math.sin(slashAng) * 0.68, 0.56 + h2 * 0.24, slashAng, h2, 0.86, 0.36);
+      addBloodDecal(6, vx + ux * 0.28, 0.034, vz + uz * 0.28, 0.54 + h0 * 0.22, fallAng, h0, 0.84, 0.42);
+      detDust(vx + ux * 0.35, 0.16, vz + uz * 0.35, 0, 0, n(3), C.concreteDust, 0.38, 0.36, 0.20, 0.78, 0.82, isProne ? 0.06 : 0.32, seed + 441);
+      return;
+    }
+
+    // Default 'rifle' death choreography
+    ring(vx, 0.1, vz, teamCol, 1.35, 0.9, 0.35, 2.1, 0.42, 0.07, 0);
+    spawnDeathBloodSpill(vx, vz, fallAng, seed);
+    detDust(vx + ux * 0.45, 0.20, vz + uz * 0.45, 0, 0, n(2), C.concreteDust, 0.40, 0.38, 0.22, 0.85, 0.85, isProne ? 0.06 : 0.30, seed + 481);
+  }
+
   // ---------- Heal tethers ----------
   const tetherGeom = tg(new THREE.CylinderGeometry(0.055, 0.055, 1.0, 8, 1, true));
   tetherGeom.rotateZ(-Math.PI / 2);
@@ -2987,7 +3994,31 @@ export function createVfx(deps) {
     healPool.push({ beam, mat, uColor, ring: hring, ringMat, acc: 0 });
   }
 
-  // ---------- Weapon drops ----------
+  // ---------- Weapon drops, zero-duplicate clatter weapons & popped helmets (V3D-4) ----------
+  function stampFallbackPbr(geom, hex, roughness, metalness) {
+    const nVerts = geom.attributes.position.count;
+    const col = new Float32Array(nVerts * 3);
+    const pbr = new Float32Array(nVerts * 3);
+    _bakeCol.setHex(hex);
+    const r = Math.min(_bakeCol.r, 0.72);
+    const g = Math.min(_bakeCol.g, 0.72);
+    const b = Math.min(_bakeCol.b, 0.72);
+    for (let i = 0; i < nVerts; i++) {
+      const o = i * 3;
+      col[o] = r; col[o + 1] = g; col[o + 2] = b;
+      pbr[o] = 0; pbr[o + 1] = roughness; pbr[o + 2] = metalness;
+    }
+    geom.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geom.setAttribute('pbr', new THREE.BufferAttribute(pbr, 3));
+    return geom;
+  }
+  function buildFallbackHelmetGeometry(team) {
+    const g = new THREE.SphereGeometry(0.185, 8, 4, 0, Math.PI * 2, 0, Math.PI * 0.56);
+    g.scale(1.06, 1.0, 1.0);
+    g.translate(0, 0.035, 0);
+    return stampFallbackPbr(g, team === 1 ? 0x2c7fa8 : 0x993244, 0.42, 0.25);
+  }
+
   const DROP_CLASS_HEX = [0xf59e0b, 0x38bdf8, 0x34d399];
   const dropTagTex = [tt(createWeaponTagTexture('SG')), tt(createWeaponTagTexture('AR')), tt(createWeaponTagTexture('DMR'))];
   const dropCradleGeom = tg(buildDropCradleGeometry());
@@ -3002,15 +4033,15 @@ export function createVfx(deps) {
   for (let i = 0; i < MAX_DROPS; i++) dropCradleInst.setColorAt(i, _col);
   dropCradleInst.instanceColor.needsUpdate = true;
   scene.add(dropCradleInst);
-  const useDetailedDrops = Array.isArray(deps.dropWeaponGeoms) && deps.dropWeaponGeoms.length === 3 && deps.dropWeaponMat;
+  const useDetailedDrops = Array.isArray(deps.dropWeaponGeoms) && deps.dropWeaponGeoms.length === 3 && Boolean(deps.dropWeaponMat);
   const dropGeoms = useDetailedDrops
     ? deps.dropWeaponGeoms
     : [
-      tg(new THREE.BoxGeometry(0.62, 0.13, 0.13)),
-      tg(new THREE.BoxGeometry(0.84, 0.11, 0.1)),
-      tg(new THREE.BoxGeometry(1.12, 0.09, 0.08)),
+      tg(stampFallbackPbr(new THREE.BoxGeometry(0.62, 0.13, 0.13), 0x4b5563, 0.42, 0.55)),
+      tg(stampFallbackPbr(new THREE.BoxGeometry(0.84, 0.11, 0.1), 0x475569, 0.40, 0.58)),
+      tg(stampFallbackPbr(new THREE.BoxGeometry(1.12, 0.09, 0.08), 0x3f4752, 0.38, 0.62)),
     ];
-  const dropGunMat = useDetailedDrops
+  const dropGunMat = deps.dropWeaponMat
     ? deps.dropWeaponMat
     : tm(new THREE.MeshStandardMaterial({ color: 0xaab2bd, roughness: 0.38, metalness: 0.6 }));
   const dropCenterX = useDetailedDrops ? [-0.18, -0.22, -0.34] : [0, 0, 0];
@@ -3038,6 +4069,547 @@ export function createVfx(deps) {
     root.add(tag);
     scene.add(root);
     dropPool.push({ root, wHolder, meshes, tag, tagMat });
+  }
+
+  // Pickable primary drop clatter-in arrival table (fixed MAX_DROPS slots, 0 allocs).
+  const dropArrivals = [];
+  for (let i = 0; i < MAX_DROPS; i++) {
+    dropArrivals.push({
+      active: false, dropId: -1, qx: 0, qy: 0, weapon: 1,
+      age: 0, landT: 0.42, settleT: 0.64, bounced: false,
+      startX: 0, startY: 1.05, startZ: 0, endX: 0, endZ: 0,
+      fallAng: 0, spinSign: 1, restSign: 1, fiery: false, seed: 0,
+    });
+  }
+  let dropArrivalCursor = 0;
+  const prevDropId = new Int32Array(MAX_DROPS);
+  const prevDropQx = new Int32Array(MAX_DROPS);
+  const prevDropQy = new Int32Array(MAX_DROPS);
+  const prevDropW = new Int8Array(MAX_DROPS);
+  let prevDropCount = 0;
+  const curDropId = new Int32Array(MAX_DROPS);
+  const curDropQx = new Int32Array(MAX_DROPS);
+  const curDropQy = new Int32Array(MAX_DROPS);
+  const curDropW = new Int8Array(MAX_DROPS);
+  let curDropCount = 0;
+  const claimedDrops = new Uint8Array(MAX_DROPS);
+  function normDropId(dr) {
+    return Number.isFinite(dr.id) ? (dr.id | 0) : -1;
+  }
+  function normDropQx(dr) {
+    return Math.round((Number(dr.x) || 0) * 10);
+  }
+  function normDropQy(dr) {
+    return Math.round((Number(dr.y) || 0) * 10);
+  }
+  function normDropW(dr) {
+    return (dr.weapon === 0 || dr.weapon === 2) ? dr.weapon : (Number.isInteger(dr.weapon) ? dr.weapon : 1);
+  }
+  function hasPrevDrop(id, qx, qy, w) {
+    for (let i = 0; i < prevDropCount; i++) {
+      if (prevDropId[i] === id && prevDropQx[i] === qx && prevDropQy[i] === qy && prevDropW[i] === w) return true;
+    }
+    return false;
+  }
+  function hasCurDrop(id, qx, qy, w) {
+    for (let i = 0; i < curDropCount; i++) {
+      if (curDropId[i] === id && curDropQx[i] === qx && curDropQy[i] === qy && curDropW[i] === w) return true;
+    }
+    return false;
+  }
+  function findDropArrival(id, qx, qy, w) {
+    for (let i = 0; i < MAX_DROPS; i++) {
+      const a = dropArrivals[i];
+      if (a.active && a.dropId === id && a.qx === qx && a.qy === qy && a.weapon === w) return a;
+    }
+    return null;
+  }
+  function registerDropArrival(dr, ag, cls, cInfo) {
+    const id = normDropId(dr);
+    const qx = normDropQx(dr);
+    const qy = normDropQy(dr);
+    const w = normDropW(dr);
+    let slot = findDropArrival(id, qx, qy, w);
+    if (!slot) {
+      for (let i = 0; i < MAX_DROPS; i++) {
+        if (!dropArrivals[i].active) { slot = dropArrivals[i]; break; }
+      }
+      if (!slot) {
+        slot = dropArrivals[dropArrivalCursor];
+        dropArrivalCursor = (dropArrivalCursor + 1) % MAX_DROPS;
+      }
+    }
+    const haveInfo = Boolean(cInfo && cInfo.active);
+    const aim = (ag && Number.isFinite(ag.aim)) ? ag.aim : 0;
+    const sx = (haveInfo && Number.isFinite(cInfo.handX)) ? cInfo.handX : (ag.x + Math.cos(aim) * 0.22);
+    const sy = (haveInfo && Number.isFinite(cInfo.handY)) ? cInfo.handY : (ag.prone ? 0.24 : ag.crouched ? 0.68 : 1.05);
+    const sz = (haveInfo && Number.isFinite(cInfo.handZ)) ? cInfo.handZ : (ag.y + Math.sin(aim) * 0.22);
+    slot.active = true;
+    slot.dropId = id;
+    slot.qx = qx;
+    slot.qy = qy;
+    slot.weapon = w;
+    slot.age = 0;
+    slot.landT = 0.42;
+    slot.settleT = 0.64;
+    slot.bounced = false;
+    slot.startX = sx;
+    slot.startY = Math.max(0.16, sy);
+    slot.startZ = sz;
+    slot.endX = dr.x;
+    slot.endZ = dr.y;
+    slot.fallAng = cls.fallAng;
+    slot.spinSign = (haveInfo && Number.isFinite(cInfo.spinSign) && cInfo.spinSign !== 0)
+      ? Math.sign(cInfo.spinSign)
+      : ((cls.seed & 2) ? 1 : -1);
+    slot.restSign = (cls.seed & 1) ? 1 : -1;
+    slot.fiery = cls.killClass === 'he';
+    slot.seed = cls.seed;
+  }
+
+  // Non-drop clatter weapon pool: pooled REGULAR THREE.Mesh (NOT InstancedMesh -> 0 countActiveGibs interference, 0 DC idle).
+  const CLATTER_CENTER_X = [-0.18, -0.22, -0.34, -0.10, -0.10];
+  const CLATTER_SCALE = [1.12, 1.12, 1.12, 1.22, 1.25];
+  const CLATTER_FLOOR_Y = [0.080, 0.085, 0.105, 0.050, 0.040];
+  const CLATTER_WALL_PAD = [0.36, 0.36, 0.44, 0.18, 0.18];
+  const useDetailedClatter = Array.isArray(deps.clatterWeaponGeoms) && deps.clatterWeaponGeoms.length === 5;
+  const clatterGeoms = useDetailedClatter
+    ? deps.clatterWeaponGeoms
+    : [
+      dropGeoms[0],
+      dropGeoms[1],
+      dropGeoms[2],
+      tg(stampFallbackPbr(new THREE.BoxGeometry(0.28, 0.14, 0.055), 0x4b5563, 0.42, 0.55)),
+      tg(stampFallbackPbr(new THREE.BoxGeometry(0.26, 0.032, 0.048), 0x94a3b8, 0.26, 0.82)),
+    ];
+  const MAX_CLATTER_WEAPONS = low ? 6 : 8;
+  const clatterWeaponPool = [];
+  for (let i = 0; i < MAX_CLATTER_WEAPONS; i++) {
+    const root = new THREE.Group();
+    root.name = `clatterWeapon_${i}`;
+    root.visible = false;
+    const mesh = new THREE.Mesh(clatterGeoms[1], dropGunMat);
+    mesh.name = `clatterWeaponMesh_${i}`;
+    mesh.castShadow = !low;
+    mesh.receiveShadow = !low;
+    root.add(mesh);
+    scene.add(root);
+    clatterWeaponPool.push({
+      root, mesh,
+      active: false, settled: false, weapon: 1, bounces: 0,
+      x: 0, y: 0, z: 0,
+      vx: 0, vy: 0, vz: 0,
+      rx: 0, ry: 0, rz: 0,
+      vrx: 0, vry: 0, vrz: 0,
+      restRx: Math.PI * 0.5, floorY: 0.085, wallPad: 0.36,
+      fiery: false, emberAcc: 0, seed: 0,
+    });
+  }
+  let clatterWeaponCursor = 0;
+
+  // Popped 3D tactical helmet pool: pooled REGULAR THREE.Mesh (NOT InstancedMesh -> 0 countActiveGibs interference, 0 DC idle).
+  const useDetailedHelmets = Array.isArray(deps.helmetPropGeoms) && deps.helmetPropGeoms.length === 2;
+  const helmetGeoms = useDetailedHelmets
+    ? deps.helmetPropGeoms
+    : [tg(buildFallbackHelmetGeometry(0)), tg(buildFallbackHelmetGeometry(1))];
+  const MAX_POPPED_HELMETS = low ? 4 : 6;
+  const poppedHelmetPool = [];
+  for (let i = 0; i < MAX_POPPED_HELMETS; i++) {
+    const root = new THREE.Group();
+    root.name = `poppedHelmet_${i}`;
+    root.visible = false;
+    const mesh = new THREE.Mesh(helmetGeoms[0], dropGunMat);
+    mesh.name = `poppedHelmetMesh_${i}`;
+    mesh.castShadow = !low;
+    mesh.receiveShadow = !low;
+    root.add(mesh);
+    scene.add(root);
+    poppedHelmetPool.push({
+      root, mesh,
+      active: false, settled: false, bounces: 0,
+      x: 0, y: 0, z: 0,
+      vx: 0, vy: 0, vz: 0,
+      rx: 0, ry: 0, rz: 0,
+      vrx: 0, vry: 0, vrz: 0,
+      restRx: 0, floorY: 0.045, wallPad: 0.20,
+      seed: 0,
+    });
+  }
+  let poppedHelmetCursor = 0;
+
+  const _clampXZ = [0, 0];
+  function clampSpawnOutOfSolid(x, z, fallbackX, fallbackZ, pad) {
+    const blocked = (px, pz) => (
+      isSolidTile(px, pz) ||
+      isSolidTile(px + pad, pz) || isSolidTile(px - pad, pz) ||
+      isSolidTile(px, pz + pad) || isSolidTile(px, pz - pad)
+    );
+    if (!blocked(x, z)) {
+      _clampXZ[0] = x;
+      _clampXZ[1] = z;
+      return _clampXZ;
+    }
+    for (let s = 1; s <= 4; s++) {
+      const f = 1 - s * 0.25;
+      const tx = fallbackX + (x - fallbackX) * f;
+      const tz = fallbackZ + (z - fallbackZ) * f;
+      if (!blocked(tx, tz)) {
+        _clampXZ[0] = tx;
+        _clampXZ[1] = tz;
+        return _clampXZ;
+      }
+    }
+    _clampXZ[0] = fallbackX;
+    _clampXZ[1] = fallbackZ;
+    return _clampXZ;
+  }
+
+  function spawnClatterWeapon(ag, cls, cInfo) {
+    const w = cls.heldWeapon;
+    if (w < 0 || w > 4) return;
+    const slot = clatterWeaponPool[clatterWeaponCursor];
+    clatterWeaponCursor = (clatterWeaponCursor + 1) % MAX_CLATTER_WEAPONS;
+    const haveInfo = Boolean(cInfo && cInfo.active);
+    const seed = cls.seed;
+    const h0 = bloodHash01(ag.x, ag.y, seed + 601);
+    const h1 = bloodHash01(ag.y, ag.x, seed + 607);
+    const h2 = bloodHash01(ag.x + ag.y, w, seed + 613);
+    const aim = Number.isFinite(ag.aim) ? ag.aim : 0;
+    const rawX = (haveInfo && Number.isFinite(cInfo.handX)) ? cInfo.handX : (ag.x + Math.cos(aim) * 0.24);
+    const rawY = (haveInfo && Number.isFinite(cInfo.handY)) ? cInfo.handY : (ag.prone ? 0.24 : ag.crouched ? 0.68 : 1.05);
+    const rawZ = (haveInfo && Number.isFinite(cInfo.handZ)) ? cInfo.handZ : (ag.y + Math.sin(aim) * 0.24);
+    const pad = CLATTER_WALL_PAD[w];
+    const safe = clampSpawnOutOfSolid(rawX, rawZ, ag.x, ag.y, pad);
+
+    let vx; let vy; let vz;
+    if (haveInfo && Number.isFinite(cInfo.velX) && Number.isFinite(cInfo.velY) && Number.isFinite(cInfo.velZ)) {
+      vx = cInfo.velX;
+      vy = cInfo.velY;
+      vz = cInfo.velZ;
+      if (Math.hypot(vx, vz) < 0.25 && vy < 0.25) {
+        const a = cls.fallAng + (h0 - 0.5) * 0.9;
+        vx += Math.cos(a) * (1.2 + h1 * 1.0);
+        vy += 1.0 + h2 * 0.8;
+        vz += Math.sin(a) * (1.2 + h1 * 1.0);
+      }
+    } else {
+      const ang = cls.fallAng + (h0 - 0.5) * (cls.killClass === 'he' ? 1.5 : 1.1);
+      let spd;
+      if (cls.killClass === 'he') {
+        spd = 4.6 + h1 * 4.2;
+        vy = 3.2 + h2 * 2.8;
+      } else if (cls.killClass === 'shotgun_close') {
+        spd = (2.8 + h1 * 2.2) * cls.sgPower;
+        vy = 1.8 + h2 * 1.5;
+      } else if (cls.killClass === 'dmr_headshot') {
+        spd = 1.7 + h1 * 1.6;
+        vy = 1.4 + h2 * 1.1;
+      } else if (cls.killClass === 'melee') {
+        spd = 1.1 + h1 * 1.2;
+        vy = 0.9 + h2 * 0.9;
+      } else {
+        spd = 1.5 + h1 * 1.7;
+        vy = 1.2 + h2 * 1.1;
+      }
+      vx = Math.cos(ang) * spd;
+      vz = Math.sin(ang) * spd;
+    }
+
+    const spinSign = (haveInfo && Number.isFinite(cInfo.spinSign) && cInfo.spinSign !== 0)
+      ? Math.sign(cInfo.spinSign)
+      : ((seed & 2) ? 1 : -1);
+    const detailedW = useDetailedClatter || (useDetailedDrops && w < 3);
+    slot.mesh.geometry = clatterGeoms[w];
+    slot.mesh.position.set(detailedW ? CLATTER_CENTER_X[w] : 0, 0, 0);
+    slot.mesh.scale.setScalar(CLATTER_SCALE[w]);
+
+    slot.active = true;
+    slot.settled = false;
+    slot.weapon = w;
+    slot.bounces = 0;
+    slot.floorY = CLATTER_FLOOR_Y[w];
+    slot.wallPad = pad;
+    slot.x = safe[0];
+    slot.y = Math.max(slot.floorY + 0.06, rawY);
+    slot.z = safe[1];
+    slot.vx = vx;
+    slot.vy = vy;
+    slot.vz = vz;
+    slot.rx = (h0 - 0.5) * 0.9;
+    slot.ry = -aim + (h1 - 0.5) * 0.5;
+    slot.rz = (h2 - 0.5) * 0.8;
+    const spinBoost = cls.killClass === 'he' ? 1.65 : 1.0;
+    slot.vrx = spinSign * (6.5 + h0 * 6.5) * spinBoost;
+    slot.vry = spinSign * (4.5 + h1 * 5.5) * spinBoost;
+    slot.vrz = (h2 - 0.5) * 9.0 * spinBoost;
+    slot.restRx = ((seed & 1) ? 1 : -1) * Math.PI * 0.5;
+    slot.fiery = cls.killClass === 'he';
+    slot.emberAcc = 0;
+    slot.seed = seed;
+
+    slot.root.position.set(slot.x, slot.y, slot.z);
+    slot.root.rotation.set(slot.rx, slot.ry, slot.rz);
+    slot.root.visible = isVisibleInView(slot.x, slot.z, -1);
+  }
+
+  function stepClatterWeapons(dt) {
+    for (let i = 0; i < MAX_CLATTER_WEAPONS; i++) {
+      const p = clatterWeaponPool[i];
+      if (!p.active) continue;
+      if (!p.settled && dt > 0) {
+        const spd = Math.hypot(p.vx, p.vy, p.vz);
+        const nSub = Math.min(8, Math.max(1, Math.ceil((spd * dt) / 0.25)));
+        const sdt = dt / nSub;
+        for (let sub = 0; sub < nSub && !p.settled; sub++) {
+          const fY = p.floorY;
+          const airborne = p.y > fY + 0.004 || p.vy > 0.05;
+          if (airborne) {
+            const drag = Math.exp(-0.35 * sdt);
+            p.vx *= drag;
+            p.vz *= drag;
+            p.vy -= GIB_GRAVITY * sdt;
+            if (p.fiery && isVisibleInView(p.x, p.z, -1)) {
+              p.emberAcc += sdt * 18;
+              if (p.emberAcc >= 1) {
+                p.emberAcc -= 1;
+                const he = bloodHash01(p.x, p.z, p.seed + curTick * 13 + sub * 7);
+                emit(layerAdd, K_SPARK, p.x, p.y, p.z,
+                  -p.vx * 0.18 + (he - 0.5) * 1.4, 0.5 + he * 1.2, -p.vz * 0.18 + (0.5 - he) * 1.4,
+                  0.16, (sub & 1) ? C.fireCore : C.fireEdge, HDR.spark * 0.85, 1,
+                  0.024, 0.01, 10, 3.0, he, 0, 0.03, 0);
+              }
+            }
+          }
+          const nx = p.x + p.vx * sdt;
+          const nz = p.z + p.vz * sdt;
+          const pad = p.wallPad;
+          const sx = p.vx > 0 ? pad : (p.vx < 0 ? -pad : 0);
+          const sz = p.vz > 0 ? pad : (p.vz < 0 ? -pad : 0);
+          const hitX = isSolidTile(nx + sx, p.z) || isSolidTile(nx, p.z);
+          const hitZ = isSolidTile(p.x, nz + sz) || isSolidTile(p.x, nz);
+          if (hitX || hitZ) {
+            const wallSpd = Math.hypot(p.vx, p.vz);
+            if (wallSpd > 1.2 && isVisibleInView(p.x, p.z, -1)) {
+              detSparks(p.x, Math.max(fY + 0.06, p.y), p.z, -Math.sign(p.vx), -Math.sign(p.vz),
+                n(2), p.fiery ? C.fireCore : C.silver, p.fiery ? C.fireEdge : C.objective,
+                HDR.spark * 0.72, Math.min(4.2, wallSpd * 0.85), 0, p.seed + 733 + p.bounces * 17);
+            }
+            if (hitX) { p.vx = -p.vx * 0.36; p.vz *= 0.66; } else { p.x = nx; }
+            if (hitZ) { p.vz = -p.vz * 0.36; p.vx *= 0.66; } else { p.z = nz; }
+            p.vrx *= -0.5;
+            p.vry *= 0.6;
+            p.vrz *= -0.5;
+          } else {
+            p.x = nx;
+            p.z = nz;
+          }
+          p.y += p.vy * sdt;
+          p.rx += p.vrx * sdt;
+          p.ry += p.vry * sdt;
+          p.rz += p.vrz * sdt;
+
+          if (p.y <= fY) {
+            p.y = fY;
+            const impactVy = Math.abs(p.vy);
+            if (impactVy > 0.55 && p.bounces < 3) {
+              p.bounces++;
+              if (p.bounces === 1) {
+                emitClatterBounceVfx(p.x, fY + 0.04, p.z, p.fiery, p.seed + 701);
+              }
+              p.vy = impactVy * 0.32;
+              p.vx *= 0.58;
+              p.vz *= 0.58;
+              p.vrx *= 0.45;
+              p.vry *= 0.55;
+              p.vrz *= 0.45;
+            } else {
+              p.vy = 0;
+              const hSpd = Math.hypot(p.vx, p.vz);
+              if (hSpd > 0.12) {
+                const nextSpd = Math.max(0, hSpd - 9.5 * sdt);
+                const ratio = nextSpd / hSpd;
+                p.vx *= ratio;
+                p.vz *= ratio;
+                p.rx += (p.restRx - p.rx) * Math.min(1, sdt * 10);
+                p.rz += (0 - p.rz) * Math.min(1, sdt * 10);
+                p.vrx *= Math.exp(-9 * sdt);
+                p.vry *= Math.exp(-6 * sdt);
+                p.vrz *= Math.exp(-9 * sdt);
+              } else {
+                p.vx = 0; p.vy = 0; p.vz = 0;
+                p.vrx = 0; p.vry = 0; p.vrz = 0;
+                p.rx = p.restRx;
+                p.rz = 0;
+                p.settled = true;
+              }
+            }
+          }
+        }
+      }
+      p.root.position.set(p.x, p.y, p.z);
+      p.root.rotation.set(p.rx, p.ry, p.rz);
+      p.root.visible = isVisibleInView(p.x, p.z, -1);
+    }
+  }
+
+  function spawnPoppedHelmet(hx, hy, hz, fallbackX, fallbackZ, team, hitAng, mode, seed) {
+    const slot = poppedHelmetPool[poppedHelmetCursor];
+    poppedHelmetCursor = (poppedHelmetCursor + 1) % MAX_POPPED_HELMETS;
+    const tIdx = team === 1 ? 1 : 0;
+    const h0 = bloodHash01(hx, hz, seed + 809);
+    const h1 = bloodHash01(hz, hx, seed + 811);
+    const h2 = bloodHash01(hx + hz, hy, seed + 821);
+    const safe = clampSpawnOutOfSolid(hx, hz, fallbackX, fallbackZ, 0.20);
+    const overturned = (seed & 4) !== 0;
+    const floorY = overturned ? 0.165 : 0.045;
+    const restRx = overturned ? 2.58 : 0.0;
+    const ang = hitAng + (h0 - 0.5) * 0.85;
+    let spd; let vy;
+    if (mode === 'he') {
+      spd = 4.2 + h1 * 3.6;
+      vy = 3.8 + h2 * 2.6;
+    } else if (mode === 'shotgun_close') {
+      spd = 3.0 + h1 * 2.2;
+      vy = 3.0 + h2 * 1.8;
+    } else if (mode === 'dink') {
+      spd = 2.4 + h1 * 2.0;
+      vy = 3.2 + h2 * 1.9;
+    } else {
+      spd = 2.6 + h1 * 2.1;
+      vy = 3.3 + h2 * 1.8;
+    }
+    const spinSign = (seed & 2) ? 1 : -1;
+    slot.mesh.geometry = helmetGeoms[tIdx];
+    slot.active = true;
+    slot.settled = false;
+    slot.bounces = 0;
+    slot.floorY = floorY;
+    slot.restRx = restRx;
+    slot.wallPad = 0.20;
+    slot.x = safe[0];
+    slot.y = Math.max(floorY + 0.08, hy);
+    slot.z = safe[1];
+    slot.vx = Math.cos(ang) * spd;
+    slot.vy = vy;
+    slot.vz = Math.sin(ang) * spd;
+    slot.rx = (h0 - 0.5) * 1.2;
+    slot.ry = -hitAng + (h1 - 0.5) * 1.0;
+    slot.rz = (h2 - 0.5) * 1.0;
+    slot.vrx = spinSign * (8.5 + h0 * 7.5);
+    slot.vry = spinSign * (5.5 + h1 * 6.5);
+    slot.vrz = (h2 - 0.5) * 10.0;
+    slot.seed = seed;
+
+    slot.root.position.set(slot.x, slot.y, slot.z);
+    slot.root.rotation.set(slot.rx, slot.ry, slot.rz);
+    slot.root.visible = isVisibleInView(slot.x, slot.z, -1);
+  }
+
+  function stepPoppedHelmets(dt) {
+    for (let i = 0; i < MAX_POPPED_HELMETS; i++) {
+      const p = poppedHelmetPool[i];
+      if (!p.active) continue;
+      if (!p.settled && dt > 0) {
+        const spd = Math.hypot(p.vx, p.vy, p.vz);
+        const nSub = Math.min(8, Math.max(1, Math.ceil((spd * dt) / 0.25)));
+        const sdt = dt / nSub;
+        for (let sub = 0; sub < nSub && !p.settled; sub++) {
+          const fY = p.floorY;
+          const airborne = p.y > fY + 0.004 || p.vy > 0.05;
+          if (airborne) {
+            const drag = Math.exp(-0.28 * sdt);
+            p.vx *= drag;
+            p.vz *= drag;
+            p.vy -= GIB_GRAVITY * sdt;
+          }
+          const nx = p.x + p.vx * sdt;
+          const nz = p.z + p.vz * sdt;
+          const pad = p.wallPad;
+          const sx = p.vx > 0 ? pad : (p.vx < 0 ? -pad : 0);
+          const sz = p.vz > 0 ? pad : (p.vz < 0 ? -pad : 0);
+          const hitX = isSolidTile(nx + sx, p.z) || isSolidTile(nx, p.z);
+          const hitZ = isSolidTile(p.x, nz + sz) || isSolidTile(p.x, nz);
+          if (hitX || hitZ) {
+            const wallSpd = Math.hypot(p.vx, p.vz);
+            if (wallSpd > 1.1 && isVisibleInView(p.x, p.z, -1)) {
+              detSparks(p.x, Math.max(fY + 0.06, p.y), p.z, -Math.sign(p.vx), -Math.sign(p.vz),
+                n(2), C.silver, C.objective, HDR.spark * 0.72, Math.min(3.8, wallSpd * 0.8), 0, p.seed + 853 + p.bounces * 19);
+            }
+            if (hitX) { p.vx = -p.vx * 0.42; p.vz *= 0.72; } else { p.x = nx; }
+            if (hitZ) { p.vz = -p.vz * 0.42; p.vx *= 0.72; } else { p.z = nz; }
+            p.vrx *= -0.55;
+            p.vry *= 0.65;
+            p.vrz *= -0.55;
+          } else {
+            p.x = nx;
+            p.z = nz;
+          }
+          p.y += p.vy * sdt;
+          p.rx += p.vrx * sdt;
+          p.ry += p.vry * sdt;
+          p.rz += p.vrz * sdt;
+
+          if (p.y <= fY) {
+            p.y = fY;
+            const impactVy = Math.abs(p.vy);
+            if (impactVy > 0.50 && p.bounces < 4) {
+              p.bounces++;
+              if (p.bounces === 1) {
+                emitHelmetBounceVfx(p.x, fY + 0.04, p.z, p.seed + 877);
+              }
+              p.vy = impactVy * 0.44;
+              p.vx *= 0.66;
+              p.vz *= 0.66;
+              p.vrx *= 0.52;
+              p.vry *= 0.62;
+              p.vrz *= 0.52;
+            } else {
+              p.vy = 0;
+              const hSpd = Math.hypot(p.vx, p.vz);
+              if (hSpd > 0.10) {
+                const nextSpd = Math.max(0, hSpd - 5.4 * sdt);
+                const ratio = nextSpd / hSpd;
+                p.vx *= ratio;
+                p.vz *= ratio;
+                p.rx += (p.restRx - p.rx) * Math.min(1, sdt * 8);
+                p.rz += (0 - p.rz) * Math.min(1, sdt * 8);
+                p.vrx *= Math.exp(-7 * sdt);
+                p.vry *= Math.exp(-4.5 * sdt);
+                p.vrz *= Math.exp(-7 * sdt);
+              } else {
+                p.vx = 0; p.vy = 0; p.vz = 0;
+                p.vrx = 0; p.vry = 0; p.vrz = 0;
+                p.rx = p.restRx;
+                p.rz = 0;
+                p.settled = true;
+              }
+            }
+          }
+        }
+      }
+      p.root.position.set(p.x, p.y, p.z);
+      p.root.rotation.set(p.rx, p.ry, p.rz);
+      p.root.visible = isVisibleInView(p.x, p.z, -1);
+    }
+  }
+
+  function clearAllClatter() {
+    for (let i = 0; i < MAX_CLATTER_WEAPONS; i++) {
+      clatterWeaponPool[i].active = false;
+      clatterWeaponPool[i].root.visible = false;
+    }
+    clatterWeaponCursor = 0;
+    for (let i = 0; i < MAX_POPPED_HELMETS; i++) {
+      poppedHelmetPool[i].active = false;
+      poppedHelmetPool[i].root.visible = false;
+    }
+    poppedHelmetCursor = 0;
+    for (let i = 0; i < MAX_DROPS; i++) {
+      dropArrivals[i].active = false;
+    }
+    dropArrivalCursor = 0;
+    prevDropCount = 0;
+    curDropCount = 0;
   }
 
   // ---------- Belief ghosts (sculpted 3D hologram, 1 wireframe + 1 core DC per ghost) ----------
@@ -3253,6 +4825,35 @@ export function createVfx(deps) {
   const _xAxis = new THREE.Vector3(1, 0, 0);
   const prevAlive = new Int8Array(32).fill(-1);
   const prevHp = new Float32Array(32).fill(-1);
+  const prevArmor = new Float32Array(32).fill(-1);
+  const prevShieldHp = new Float32Array(32).fill(-1);
+  const armorBrokenThisTick = new Uint8Array(32);
+  const _backWall = { hit: false, wx: 0, wz: 0, dist: 0 };
+  const _utilPlan = {
+    kind: 'flash',
+    emitTrail: false,
+    emitSecondary: false,
+    heGroundRoll: false,
+    heUrgency: 0,
+    hePulse: false,
+    bounceFx: false,
+    landFx: false,
+  };
+  const _smokeJet = {
+    active: false,
+    env: 0,
+    nozzleX: 0,
+    nozzleY: 0,
+    nozzleZ: 0,
+    dirX: -1,
+    dirZ: 0,
+    emitPuff: false,
+    emitIgnition: false,
+    emitEmber: false,
+  };
+  const _blindDaze = { onset: false, ongoing: false, intensity: 0, orbitAngle: 0 };
+  const prevHelmet = new Int8Array(32).fill(-1);
+  const prevWeapon = new Int8Array(32).fill(-1);
   const bleedAcc = new Float32Array(32);
   // Where each operator was last shown, on the previous sim update (NaN: dead, hidden by fog of
   // war, or unknown), and the sim time since: together they give the velocity a knife trail
@@ -3267,6 +4868,8 @@ export function createVfx(deps) {
   let tickHeBlastCount = 0;
   const prevBlind = new Int16Array(32);
   const prevReload = new Uint8Array(32);
+  const magDropped = new Uint8Array(32);
+  const prevReloadProg = new Float32Array(32);
   // RFC #188 context evade: last evade_ticks / kind seen, and the ticks the maneuver started with
   const prevEvT = new Uint8Array(32);
   const prevEvK = new Uint8Array(32);
@@ -3384,13 +4987,23 @@ export function createVfx(deps) {
       clearTransient();
       clearSpentMags();
       clearShotgunHulls();
+      clearBrassCasings();
       clearDoorPlanks();
       clearAllGibs();
+      clearAllClatter();
       // canTracker keeps its flights: it tells a scrub from a slow frame by the fuse itself.
       prevReload.fill(0);
+      magDropped.fill(0);
+      prevReloadProg.fill(0);
       prevEvT.fill(0);
       prevEvK.fill(0);
       prevHp.fill(-1);
+      prevArmor.fill(-1);
+      prevShieldHp.fill(-1);
+      armorBrokenThisTick.fill(0);
+      prevHelmet.fill(-1);
+      prevWeapon.fill(-1);
+      prevBlind.fill(-1);
       prevX.fill(NaN);
       prevY.fill(NaN);
       bleedAcc.fill(0);
@@ -3407,8 +5020,18 @@ export function createVfx(deps) {
       clearDecals();
       clearSpentMags();
       clearShotgunHulls();
+      clearBrassCasings();
       clearDoorPlanks();
       clearAllGibs();
+      clearAllClatter();
+      magDropped.fill(0);
+      prevReloadProg.fill(0);
+      prevArmor.fill(-1);
+      prevShieldHp.fill(-1);
+      armorBrokenThisTick.fill(0);
+      prevHelmet.fill(-1);
+      prevWeapon.fill(-1);
+      prevBlind.fill(newRound ? 0 : -1);
       prevX.fill(NaN);
       prevY.fill(NaN);
       bleedAcc.fill(0);
@@ -3429,6 +5052,7 @@ export function createVfx(deps) {
 
     // ---- Tracers: once per sim tick, fog-filtered ----
     if (ctx.newTick) {
+      armorBrokenThisTick.fill(0);
       tickSpan = 0.05 * clamp(step, 1, 3);
       const fTracers = frame.tracers || [];
       for (let i = 0; i < fTracers.length; i++) {
@@ -3498,11 +5122,13 @@ export function createVfx(deps) {
     }
 
     // ---- Flashbang, M18 smoke & M67 HE canisters (airborne + grounded active smoke canisters, instanced) ----
-    uSparkPulse.value = 0.75 + 0.55 * Math.sin(ctx.nowSec * 45);
+    flashCanMat.userData.uSparkPulse.value = 0.75 + 0.55 * Math.sin(ctx.nowSec * 45);
+    smokeCanMat.userData.uSparkPulse.value = 0.72 + 0.32 * Math.sin(ctx.nowSec * 14);
     const flashes = frame.flashes || [];
     let flUsed = 0;
     let smCanUsed = 0;
     let heUsed = 0;
+    let maxHeUrgency = 0;
     const maxSmokeCans = MAX_SMOKES + MAX_FLASH_CANISTERS;
     if (ctx.newTick) {
       // Track every canister still in flight (fogged ones too, so they glide in when revealed).
@@ -3510,10 +5136,107 @@ export function createVfx(deps) {
         const fl = flashes[i];
         if (fl.popped) continue;
         const kind = fl.kind === 'smoke' || fl.kind === 'he' ? fl.kind : 'flash';
-        const ev = canTracker.observe(fl.id ?? i, kind, fl.x, fl.y, fl.ttl ?? 0, tick);
+        const cid = fl.id ?? i;
+        const ttl = fl.ttl ?? 0;
+        const ev = canTracker.observe(cid, kind, fl.x, fl.y, ttl, tick);
+        if (!smallStep || step <= 0) continue;
         if (!isVisibleInView(fl.x, fl.y, fl.team, FLASH_BURST_Z)) continue;
-        if (ev.landed) dust(fl.x, CANISTER_REST_Y, fl.y, 0, 0, n(3), C.concreteDust, 0.4, 0.3, 0.16, 0.6, 0.6, 0.03);
-        else if (ev.bounced) dust(ev.bx, ev.by, ev.bz, 0, 0, n(2), C.concreteDust, 0.35, 0.25, 0.12, 0.45, 0.5, 0.02);
+        const pose = canTracker.pose(cid, 1);
+        if (!pose) continue;
+        const fuse = pose.elapsed + ttl;
+        const plan = computeUtilityVfxPlan(kind, pose.elapsed, fuse, ttl, ev.landed, ev.bounced, tick, cid, _utilPlan);
+        const canSeed = (
+          Math.imul((cid + 1) | 0, 0x9e3779b1) ^
+          Math.imul((tick + 3) | 0, 0x85ebca6b) ^
+          Math.imul(Math.round(pose.x * 8) | 0, 0xc2b2ae35)
+        ) >>> 0;
+        const h0 = bloodHash01(pose.x, pose.z, canSeed + 1);
+        const h1 = bloodHash01(pose.z, pose.x, canSeed + 5);
+        const h2 = bloodHash01(pose.x + pose.z, pose.y, canSeed + 11);
+
+        if (plan.emitTrail) {
+          if (kind === 'smoke') {
+            emit(
+              layerAlpha, K_PUFF,
+              pose.x, pose.y, pose.z,
+              -pose.dirX * 0.5, 0.28, -pose.dirZ * 0.5,
+              0.40, C.powder, 0.62, 0.36, 0.10, 0.42, 0, 2.2, h0, (h1 - 0.5) * 1.4, 0, 0,
+            );
+            if (plan.emitSecondary) {
+              emit(
+                layerAdd, K_SPARK,
+                pose.x, pose.y, pose.z,
+                -pose.dirX * (1.0 + h1 * 1.2) + (h0 - 0.5) * 0.9, 0.7 + h2 * 1.1, -pose.dirZ * (1.0 + h1 * 1.2) + (0.5 - h0) * 0.9,
+                0.14, C.heal, HDR.spark * 0.55, 1, 0.024, 0.01, 11, 3.2, h2, 0, 0.028, 0,
+              );
+            }
+          } else if (kind === 'flash') {
+            emit(
+              layerAdd, K_SPARK,
+              pose.x, pose.y, pose.z,
+              -pose.dirX * (1.2 + h1 * 1.4) + (h0 - 0.5) * 1.1, 0.8 + h2 * 1.2, -pose.dirZ * (1.2 + h1 * 1.4) + (0.5 - h0) * 1.1,
+              0.16, C.white, HDR.spark * 0.85, 1, 0.026, 0.01, 11, 3.2, h0, 0, 0.032, 0,
+            );
+            emit(
+              layerAdd, K_GLOW,
+              pose.x, pose.y, pose.z,
+              0, 0, 0,
+              0.13, C.shield, 0.55, 0.85, 0.07, 0.18, 0, 0, h1, 0, 0, 0,
+            );
+            if (plan.emitSecondary) {
+              emit(
+                layerAlpha, K_PUFF,
+                pose.x, pose.y, pose.z,
+                -pose.dirX * 0.4, 0.22, -pose.dirZ * 0.4,
+                0.22, C.powder, 0.58, 0.22, 0.07, 0.22, 0, 2.4, h2, (h0 - 0.5) * 1.2, 0, 0,
+              );
+            }
+          } else {
+            emit(
+              layerAdd, K_SPARK,
+              pose.x, pose.y, pose.z,
+              -pose.dirX * (1.4 + h1 * 1.6) + (h0 - 0.5) * 1.2, 0.9 + h2 * 1.4, -pose.dirZ * (1.4 + h1 * 1.6) + (0.5 - h0) * 1.2,
+              0.18, C.fireCore, HDR.spark * 0.95, 1, 0.028, 0.011, 12, 3.2, h0, 0, 0.034, 0,
+            );
+            if (!low) {
+              emit(
+                layerAdd, K_SPARK,
+                pose.x, pose.y, pose.z,
+                -pose.dirX * (1.0 + h2 * 1.5) + (h1 - 0.5) * 1.4, 1.1 + h0 * 1.3, -pose.dirZ * (1.0 + h2 * 1.5) + (0.5 - h1) * 1.4,
+                0.17, C.fireEdge, HDR.spark * 0.85, 1, 0.025, 0.01, 12, 3.2, h1, 0, 0.030, 0.015,
+              );
+            }
+            emit(
+              layerAlpha, K_PUFF,
+              pose.x, pose.y, pose.z,
+              -pose.dirX * 0.45, 0.30, -pose.dirZ * 0.45,
+              0.30, C.soot, 0.65, 0.34, 0.08, 0.24, 0, 2.4, h2, (h1 - 0.5) * 1.4, 0, 0,
+            );
+          }
+        }
+
+        if (plan.bounceFx) {
+          detDust(ev.bx, ev.by, ev.bz, 0, 0, n(2), C.concreteDust, 0.42, 0.34, 0.12, 0.48, 0.5, 0.02, canSeed + 19);
+          detSparks(ev.bx, ev.by, ev.bz, 0, 0, n(4), C.silver, C.fireCore, HDR.spark * 0.85, 4.2, 0.01, canSeed + 29);
+          emit(layerAdd, K_STAR, ev.bx, ev.by, ev.bz, 0, 0, 0, 0.09, C.silver, HDR.spark * 0.85, 1, 0.08, 0.26, 0, 0, h1, 0, 4, 0.01);
+        }
+        if (plan.landFx) {
+          const landCol = kind === 'he' ? C.objectiveHot : kind === 'smoke' ? C.heal : C.shield;
+          detDust(fl.x, CANISTER_REST_Y, fl.y, 0, 0, n(3), C.concreteDust, 0.44, 0.36, 0.16, 0.62, 0.6, 0.03, canSeed + 37);
+          ring(fl.x, 0.07, fl.y, landCol, 1.1, 0.65, 0.12, 0.68, 0.22, 0.07, 0);
+          if (kind === 'he') {
+            detSparks(fl.x, CANISTER_REST_Y + 0.05, fl.y, 0, 0, n(5), C.fireCore, C.fireEdge, HDR.spark * 0.9, 4.8, 0, canSeed + 53);
+          }
+        }
+        if (plan.heGroundRoll) {
+          const u = plan.heUrgency;
+          const nHeSp = low ? (1 + (u > 0.5 ? 1 : 0)) : (1 + Math.floor(u * 2));
+          detSparks(fl.x, CANISTER_REST_Y + 0.06, fl.y, 0, 0, nHeSp, C.fireCore, C.fireEdge, HDR.spark * (0.8 + 0.55 * u), 3.2 + 2.2 * u, 0, canSeed + 71);
+          if (plan.hePulse) {
+            ring(fl.x, 0.08, fl.y, u > 0.6 ? C.crimson : C.objectiveHot, 1.3 + 0.5 * u, 0.72, 0.16, 0.85 + 0.95 * u, 0.24 - 0.08 * u, 0.06, 0);
+            emit(layerAdd, K_GLOW, fl.x, CANISTER_REST_Y + 0.07, fl.y, 0, 0, 0, 0.14, C.fireCore, HDR.fire * (0.55 + 0.45 * u), 0.9, 0.14, 0.36 + 0.28 * u, 0, 0, h0, 0, 0, 0);
+          }
+        }
       }
       canTracker.prune(tick);
     }
@@ -3525,12 +5248,24 @@ export function createVfx(deps) {
       const isSmokeCan = fl.kind === 'smoke';
       const isHeCan = fl.kind === 'he';
       if (fl.popped) {
-        if (ctx.newTick && !isSmokeCan && !isHeCan) flashBurst(fl.x, fl.y);
+        if (ctx.newTick && (prevTick < 0 || (smallStep && step > 0)) && !isSmokeCan && !isHeCan) {
+          const flSeed = (Math.imul(((fl.id ?? i) + 1) | 0, 0x9e3779b1) ^ Math.imul((curTick + 5) | 0, 0x85ebca6b)) >>> 0;
+          flashBurst(fl.x, fl.y, flSeed);
+        }
         continue;
       }
       const pose = canTracker.pose(fl.id ?? i, tickFrac);
       if (!pose) continue;
       if (isSmokeCan ? smCanUsed >= MAX_FLASH_CANISTERS : isHeCan ? heUsed >= MAX_FLASH_CANISTERS : flUsed >= MAX_FLASH_CANISTERS) continue;
+      if (isHeCan) {
+        const heTtl = fl.ttl ?? 0;
+        const heFuse = Math.max(CANISTER_FUSE_TICKS.he, pose.elapsed + heTtl);
+        const heLand = canisterLandTick('he', heFuse);
+        if (pose.elapsed >= heLand) {
+          const u = clamp(1 - Math.max(0, heTtl - 1) / Math.max(1, heFuse - heLand), 0, 1);
+          if (u > maxHeUrgency) maxHeUrgency = u;
+        }
+      }
       // Long axis level and square to the travel direction, spun about itself: it spins in
       // the air and rolls on the floor.
       _canAxis.set(pose.dirZ, 0, -pose.dirX);
@@ -3544,6 +5279,9 @@ export function createVfx(deps) {
       else if (isHeCan) heCanInst.setMatrixAt(heUsed++, _magDummy.matrix);
       else flashCanInst.setMatrixAt(flUsed++, _magDummy.matrix);
     }
+    heCanMat.userData.uSparkPulse.value = heUsed > 0
+      ? 0.75 + (0.55 + 0.65 * maxHeUrgency) * Math.sin(ctx.nowSec * (32 + 36 * maxHeUrgency))
+      : 0.85;
     const activeSmokes = frame.smokes || [];
     const nSmCan = Math.min(activeSmokes.length, MAX_SMOKES);
     for (let i = 0; i < nSmCan && smCanUsed < maxSmokeCans; i++) {
@@ -3564,6 +5302,55 @@ export function createVfx(deps) {
       _magDummy.scale.setScalar(canScale);
       _magDummy.updateMatrix();
       smokeCanInst.setMatrixAt(smCanUsed++, _magDummy.matrix);
+
+      if (ctx.newTick && smallStep && step > 0) {
+        const jet = computeSmokeVentJet(sm.x, sm.y, ttl, curTick, seed, _smokeJet);
+        if (jet.active) {
+          const jetSeed = (
+            Math.imul(Math.round(sm.x * 16) | 0, 0x9e3779b1) ^
+            Math.imul(Math.round(sm.y * 16) | 0, 0x85ebca6b) ^
+            Math.imul((curTick + i + 7) | 0, 0xc2b2ae35)
+          ) >>> 0;
+          if (jet.emitPuff) {
+            const h0 = bloodHash01(jet.nozzleX, jet.nozzleZ, jetSeed + 3);
+            const h1 = bloodHash01(jet.nozzleZ, jet.nozzleX, jetSeed + 7);
+            const spd = 2.5 + h0 * 1.4;
+            emit(
+              layerAlpha, K_PUFF,
+              jet.nozzleX, jet.nozzleY, jet.nozzleZ,
+              jet.dirX * spd, 0.45 + h1 * 0.5, jet.dirZ * spd,
+              0.46, C.powder, 0.72, 0.46 * jet.env,
+              0.10, 0.56 * (0.6 + 0.4 * jet.env),
+              0, 2.8, h0, (h1 - 0.5) * 1.6, 0, 0,
+            );
+          }
+          if (jet.emitIgnition) {
+            detSparks(
+              jet.nozzleX, jet.nozzleY, jet.nozzleZ,
+              jet.dirX, jet.dirZ,
+              n(2), C.fireCore, C.heal, HDR.spark * 0.75, 3.6, 0, jetSeed + 19,
+            );
+            emit(
+              layerAdd, K_GLOW,
+              jet.nozzleX, jet.nozzleY, jet.nozzleZ,
+              0, 0, 0, 0.10, C.heal, HDR.teamGlow * 0.9, 0.85,
+              0.08, 0.20, 0, 0, bloodHash01(jet.nozzleX, jet.nozzleZ, jetSeed + 23), 0, 0, 0,
+            );
+          }
+          if (jet.emitEmber) {
+            const h0 = bloodHash01(jet.nozzleX, jet.nozzleZ, jetSeed + 31);
+            const h1 = bloodHash01(jet.nozzleZ, jet.nozzleX, jetSeed + 37);
+            const spd = 2.2 + h0 * 1.8;
+            emit(
+              layerAdd, K_SPARK,
+              jet.nozzleX, jet.nozzleY, jet.nozzleZ,
+              jet.dirX * spd + (h1 - 0.5) * 0.8, 0.8 + h0 * 1.1, jet.dirZ * spd + (0.5 - h1) * 0.8,
+              0.16, C.fireEdge, HDR.spark * 0.65, 1,
+              0.024, 0.01, 12, 3.2, h0, 0, 0.028, 0,
+            );
+          }
+        }
+      }
     }
     flashCanInst.count = flUsed;
     flashCanInst.visible = flUsed > 0;
@@ -3590,13 +5377,18 @@ export function createVfx(deps) {
     // ---- Per-agent transitions (frame data, so scrub playback gets them too) ----
     const fEventsPerAg = frame.events || [];
     const fTracersPerAg = frame.tracers || [];
+    const fDropsPerAg = frame.drops || [];
+    claimedDrops.fill(0);
     for (let i = 0; i < nAgents; i++) {
       const ag = agents[i];
       const id = ag.id ?? i;
       if (id < 0 || id >= 32) continue;
       const alive = ag.alive && !ag.downed ? 1 : 0;
       const blind = ag.blind_ticks || 0;
-      const reloading = (Boolean(ag.reloading) || (ag.reload_frac ?? ag.reload_prog ?? 0) > 0.01) ? 1 : 0;
+      const rawProg = ag.reload_frac ?? ag.reload_prog;
+      const hasProg = Number.isFinite(rawProg);
+      const reloadProg = hasProg ? clamp(rawProg, 0, 1) : 0;
+      const reloading = (Boolean(ag.reloading) || reloadProg > 0.01) ? 1 : 0;
       const visAg = isVisibleInView(ag.x, ag.y, ag.team, ag);
       if (ctx.newTick && smallStep && step > 0) {
         // Wounded operator bleeding trail: badly injured operators (< 45% HP) drip blood as they move
@@ -3620,105 +5412,212 @@ export function createVfx(deps) {
             bleedAcc[id] = 0;
           }
         }
+        // Surviving helmet-dink strip: helmet pops off alive operator with silver rim sparks & star glint (no K_GLOW).
+        if (prevHelmet[id] === 1 && !ag.has_helmet && alive === 1 && visAg) {
+          let hitAng = (ag.aim || 0) + Math.PI;
+          let bestD2 = 1.6 * 1.6;
+          for (let k = 0; k < fTracersPerAg.length; k++) {
+            const tr = fTracersPerAg[k];
+            if (!tr || !Number.isFinite(tr.x1) || !Number.isFinite(tr.y1)) continue;
+            const d2 = (tr.x1 - ag.x) * (tr.x1 - ag.x) + (tr.y1 - ag.y) * (tr.y1 - ag.y);
+            if (d2 < bestD2) {
+              bestD2 = d2;
+              if (Number.isFinite(tr.x0) && Number.isFinite(tr.y0) && Math.hypot(tr.x1 - tr.x0, tr.y1 - tr.y0) > 1e-4) {
+                hitAng = Math.atan2(tr.y1 - tr.y0, tr.x1 - tr.x0);
+              }
+            }
+          }
+          const dinkY = ag.prone ? 0.34 : ag.crouched ? 1.08 : 1.56;
+          const dinkSeed = (Math.imul(id + 1, 0x9e3779b1) ^ Math.imul(curTick + 7, 0x85ebca6b) ^ Math.imul(Math.round(ag.x * 4) | 0, 0xc2b2ae35)) >>> 0;
+          emit(layerAdd, K_STAR, ag.x, dinkY, ag.y, 0, 0, 0, 0.09, C.silver, HDR.spark, 1, 0.12, 0.42, 0, 0, bloodHash01(ag.x, ag.y, dinkSeed), 0, 4, 0);
+          detSparks(ag.x, dinkY, ag.y, Math.cos(hitAng), Math.sin(hitAng), n(5), C.silver, C.objective, HDR.spark, 6.0, 0, dinkSeed + 17);
+          spawnPoppedHelmet(ag.x, dinkY, ag.y, ag.x, ag.y, ag.team || 0, hitAng, 'dink', dinkSeed);
+        }
+        // Armor shatter fallback (HE / melee / non-tracer armor break): deduplicated via armorBrokenThisTick.
+        const curArmor = Number.isFinite(ag.armor) ? ag.armor : 0;
+        if (alive && visAg && prevArmor[id] > 0.5 && curArmor <= 0.5 && !armorBrokenThisTick[id]) {
+          armorBrokenThisTick[id] = 1;
+          const aim = ag.aim || 0;
+          const shY = ag.prone ? 0.28 : ag.crouched ? 0.72 : 1.08;
+          const shSeed = (Math.imul(id + 1, 0x9e3779b1) ^ Math.imul(curTick + 19, 0x85ebca6b) ^ Math.imul(Math.round(ag.x * 4) | 0, 0xc2b2ae35)) >>> 0;
+          spawnArmorShatter(ag.x, shY, ag.y, -Math.cos(aim), -Math.sin(aim), 1, 0, shSeed);
+        }
+        // Ballistic shield shatter (polycarbonate guard-break burst at shield front).
+        const curShieldHp = Number.isFinite(ag.shield_hp) ? ag.shield_hp : 0;
+        if (alive && visAg && prevShieldHp[id] > 0.5 && curShieldHp <= 0.5) {
+          const aim = ag.aim || 0;
+          const ca = Math.cos(aim);
+          const sa = Math.sin(aim);
+          const sx = ag.x + ca * 0.45;
+          const sy = ag.prone ? 0.32 : ag.crouched ? 0.74 : 1.05;
+          const sz = ag.y + sa * 0.45;
+          const shSeed = (Math.imul(id + 3, 0x9e3779b1) ^ Math.imul(curTick + 31, 0x85ebca6b) ^ Math.imul(Math.round(ag.x * 4) | 0, 0xc2b2ae35)) >>> 0;
+          emit(layerAdd, K_STAR, sx, sy, sz, 0, 0, 0, 0.13, C.shield, HDR.spark * 1.1, 1, 0.20, 0.72, 0, 0, bloodHash01(sx, sz, shSeed + 91), 0, 6, 0);
+          ring(sx, 0.09, sz, C.shield, 1.6, 0.92, 0.25, 1.9, 0.34, 0.085, 0);
+          detChips(sx, sy, sz, ca, sa, n(8), C.shield, 0.95, 0.032, 0.068, 1.8, 6.4, 3.8, 0, shSeed + 101);
+          detChips(sx, sy, sz, ca, sa, n(4), C.soot, 0.85, 0.028, 0.055, 1.5, 5.0, 3.5, 0, shSeed + 113);
+          detSparks(sx, sy, sz, ca, sa, n(8), C.shield, C.fireCore, HDR.spark, 8.0, 0, shSeed + 127);
+          detDust(sx, sy, sz, ca, sa, n(2), C.concreteDust, 0.55, 0.45, 0.16, 0.65, 0.72, 0, shSeed + 139);
+          addDetDecal(2, sx, 0.031, sz, 0.62, C.shield, 0.55, 0.72, shSeed + 149);
+        }
         if (prevAlive[id] === 1 && alive === 0 && visAg) {
-          ring(ag.x, 0.1, ag.y, ag.team === 1 ? C.blue : C.red, 1.5, 0.9, 0.35, 2.3, 0.45, 0.07, 0);
-          dust(ag.x, 0.3, ag.y, 0, 0, 2, C.concreteDust, 0.42, 0.4, 0.25, 0.9, 0.9, 0.05);
           // operators.js already decided how this corpse died (and only for a death seen live):
-          // trust it. The local detection below only runs without the operators slice.
+          // trust it. classifyDeathKill falls back cleanly when running standalone.
           const cInfo = getCorpseInfo ? getCorpseInfo(id) : null;
-          const haveInfo = Boolean(cInfo && cInfo.active);
-          const seed = haveInfo ? cInfo.seed : (Math.imul(id + 1, 0x9e3779b1) ^ Math.imul(Math.round(ag.x * 4) | 0, 0x85ebca6b) ^ Math.imul(Math.round(ag.y * 4) | 0, 0xc2b2ae35)) >>> 0;
-          let isBlast = haveInfo && cInfo.variant === 3 && cInfo.dismemberMask > 0;
-          let bx = isBlast ? cInfo.blastX : ag.x;
-          let bz = isBlast ? cInfo.blastZ : ag.y;
-          let bDist = isBlast ? cInfo.blastDist : 99;
-          let dMask = isBlast ? cInfo.dismemberMask : 0;
-          if (!haveInfo) {
-            let heKill = false;
-            let otherKill = false;
-            for (let k = 0; k < fEventsPerAg.length; k++) {
-              const ev = fEventsPerAg[k];
-              if (!ev || (ev.kind !== 'kill' && ev.kind !== 'team_kill') || (ev.victim !== id && ev.id !== id)) continue;
-              if (ev.weapon === 'HE') heKill = true;
-              else if (ev.weapon) otherKill = true;
+          const cls = classifyDeathKill(
+            ag, cInfo, fEventsPerAg, fTracersPerAg,
+            heBlastXZ, tickHeBlastCount, prevHelmet[id], prevWeapon[id],
+          );
+          spawnDeathImpactVfx(ag, cls, cInfo);
+
+          // Zero-duplicate weapon-clatter detach: if a newly spawned pickable primary drop matches
+          // this victim on this tile, animate dropPool clatter-in instead of spawning a second mesh.
+          if (cls.heldWeapon >= 0 && cls.heldWeapon <= 4) {
+            let matchIdx = -1;
+            let bestDist = 0.55;
+            const nDr = Math.min(fDropsPerAg.length, MAX_DROPS);
+            for (let d = 0; d < nDr; d++) {
+              if (claimedDrops[d]) continue;
+              const dr = fDropsPerAg[d];
+              if (!dr || !Number.isFinite(dr.x) || !Number.isFinite(dr.y)) continue;
+              if (hasPrevDrop(normDropId(dr), normDropQx(dr), normDropQy(dr), normDropW(dr))) continue;
+              const dist = Math.hypot(dr.x - ag.x, dr.y - ag.y);
+              if (dist > bestDist) continue;
+              if (dr.weapon === cls.heldWeapon) {
+                bestDist = dist;
+                matchIdx = d;
+              }
             }
-            if (heKill || !otherKill) {
-              let bestD2 = 6.8 * 6.8;
-              for (let k = 0; k < tickHeBlastCount; k++) {
-                const ex = heBlastXZ[k * 2];
-                const ez = heBlastXZ[k * 2 + 1];
-                const d2 = (ag.x - ex) * (ag.x - ex) + (ag.y - ez) * (ag.y - ez);
-                if (d2 < bestD2) {
-                  bestD2 = d2;
-                  isBlast = true;
-                  bx = ex;
-                  bz = ez;
-                  bDist = Math.sqrt(d2);
+            if (matchIdx < 0 && cls.heldWeapon <= 2) {
+              bestDist = 0.55;
+              for (let d = 0; d < nDr; d++) {
+                if (claimedDrops[d]) continue;
+                const dr = fDropsPerAg[d];
+                if (!dr || !Number.isFinite(dr.x) || !Number.isFinite(dr.y)) continue;
+                if (hasPrevDrop(normDropId(dr), normDropQx(dr), normDropQy(dr), normDropW(dr))) continue;
+                if (dr.weapon !== 0 && dr.weapon !== 1 && dr.weapon !== 2) continue;
+                const dist = Math.hypot(dr.x - ag.x, dr.y - ag.y);
+                if (dist <= bestDist) {
+                  bestDist = dist;
+                  matchIdx = d;
                 }
               }
             }
-            if (!isBlast && heKill) {
-              isBlast = true;
-              bx = ag.x - Math.cos(ag.aim || 0) * 1.4;
-              bz = ag.y - Math.sin(ag.aim || 0) * 1.4;
-              bDist = 1.4;
+            if (matchIdx >= 0) {
+              claimedDrops[matchIdx] = 1;
+              registerDropArrival(fDropsPerAg[matchIdx], ag, cls, cInfo);
+            } else {
+              spawnClatterWeapon(ag, cls, cInfo);
             }
-            if (isBlast) dMask = fallbackDismemberMask(seed, bDist, false);
           }
-          if (isBlast && dMask > 0) {
-            spawnDismemberment(ag.x, ag.y, ag.team || 0, bx, bz, bDist, false, dMask, seed);
-          } else {
-            let fallAng = (cInfo && cInfo.active) ? cInfo.fallAng : ((ag.aim || 0) + Math.PI);
-            if (!cInfo || !cInfo.active) {
-              let bestT2 = 1.6 * 1.6;
-              for (let k = 0; k < fTracersPerAg.length; k++) {
-                const tr = fTracersPerAg[k];
-                const d2 = (tr.x1 - ag.x) * (tr.x1 - ag.x) + (tr.y1 - ag.y) * (tr.y1 - ag.y);
-                if (d2 < bestT2) {
-                  bestT2 = d2;
-                  fallAng = Math.atan2(tr.y1 - tr.y0, tr.x1 - tr.x0);
-                }
-              }
-            }
-            spawnDeathBloodSpill(ag.x, ag.y, fallAng, seed);
+
+          // Lethal helmet pop (suppressed automatically on HE decapitation where dMask & 1 !== 0).
+          if (cls.popHelmet) {
+            const haveInfo = Boolean(cInfo && cInfo.active);
+            const hx = (haveInfo && Number.isFinite(cInfo.headX)) ? cInfo.headX : ag.x;
+            const hy = (haveInfo && Number.isFinite(cInfo.headY)) ? cInfo.headY : (ag.prone ? 0.34 : ag.crouched ? 1.08 : 1.56);
+            const hz = (haveInfo && Number.isFinite(cInfo.headZ)) ? cInfo.headZ : ag.y;
+            spawnPoppedHelmet(hx, hy, hz, ag.x, ag.y, ag.team || 0, cls.fallAng, cls.killClass, cls.seed);
           }
         }
-        if (prevBlind[id] === 0 && blind > 0 && alive && visAg) {
-          emit(layerAdd, K_STAR, ag.x, 1.5, ag.y, 0, 0, 0, 0.3, C.white, HDR.spark, 1, 0.15, 0.6, 0, 0, Math.random(), 2.0, 4, 0);
+        if (alive && visAg) {
+          const effPrevBlind = prevBlind[id] < 0 ? blind : prevBlind[id];
+          const daze = computeBlindDazeState(effPrevBlind, blind, curTick, id, _blindDaze);
+          if (daze.onset || daze.ongoing) {
+            const headY = ag.prone ? 0.36 : ag.crouched ? 1.12 : 1.58;
+            if (daze.onset) {
+              const blindSeed = (
+                Math.imul((id + 5) | 0, 0x9e3779b1) ^
+                Math.imul((curTick + 11) | 0, 0x85ebca6b) ^
+                Math.imul(Math.round(ag.x * 8) | 0, 0xc2b2ae35)
+              ) >>> 0;
+              emit(
+                layerAdd, K_STAR,
+                ag.x, headY, ag.y,
+                0, 0, 0,
+                0.26, C.white, HDR.spark, 1, 0.16, 0.68, 0, 0,
+                bloodHash01(ag.x, ag.y, blindSeed + 3), 2.0, 6, 0,
+              );
+              ring(ag.x, 0.09, ag.y, C.shield, 1.35, 0.82, 0.18, 1.05, 0.24, 0.075, 0);
+              detSparks(ag.x, headY, ag.y, 0, 0, n(4), C.white, C.shield, HDR.spark * 0.85, 4.2, 0, blindSeed + 7);
+            } else {
+              const ox = ag.x + Math.cos(daze.orbitAngle) * 0.24;
+              const oz = ag.y + Math.sin(daze.orbitAngle) * 0.24;
+              emit(
+                layerAdd, K_STAR,
+                ox, headY + 0.14, oz,
+                0, 0, 0,
+                0.22, (curTick & 1) ? C.white : C.shield, HDR.spark * 0.75 * daze.intensity, 1,
+                0.08, 0.21, 0, 0,
+                bloodHash01(ox, oz, (curTick | 0) * 13 + id * 7), 1.6, 4, 0,
+              );
+            }
+          }
         }
-        if ((ag.weapon === 1 || ag.weapon === 2) && reloading === 1 && prevReload[id] === 0 && alive && visAg) {
-          spawnSpentMag(ag.x, ag.y, ag.aim || 0);
+        const magRes = shouldDropSpentMag(
+          ag.weapon,
+          alive === 1,
+          visAg,
+          reloading === 1,
+          hasProg,
+          reloadProg,
+          prevReload[id],
+          prevReloadProg[id],
+          magDropped[id] === 1,
+        );
+        if (magRes.resetDropped) magDropped[id] = 0;
+        if (magRes.drop) {
+          spawnSpentMag(ag.x, ag.y, ag.aim || 0, ag.weapon, Boolean(ag.crouched), Boolean(ag.prone));
+          magDropped[id] = 1;
         }
         if (alive && visAg) evadeFx(ag, id);
       }
       prevAlive[id] = alive;
       prevHp[id] = (ag.hp || 0) + (ag.armor || 0);
+      prevArmor[id] = alive ? (visAg ? (Number.isFinite(ag.armor) ? ag.armor : 0) : -1) : 0;
+      prevShieldHp[id] = alive ? (visAg ? (Number.isFinite(ag.shield_hp) ? ag.shield_hp : 0) : -1) : 0;
+      prevHelmet[id] = alive ? (ag.has_helmet ? 1 : 0) : 0;
+      prevWeapon[id] = (alive && validWeaponId(ag.weapon) >= 0) ? ag.weapon : -1;
       const shown = alive && !ag.downed && visAg;
       prevX[id] = shown ? ag.x : NaN;
       prevY[id] = shown ? ag.y : NaN;
-      prevBlind[id] = blind;
+      prevBlind[id] = alive ? (visAg ? blind : -1) : 0;
       prevReload[id] = reloading;
+      prevReloadProg[id] = reloading ? reloadProg : 0;
       prevEvT[id] = alive ? (ag.evade_ticks | 0) : 0;
       prevEvK[id] = alive ? (ag.evade_kind | 0) : 0;
     }
 
-    // ---- Spent magazine, shotgun hull, door-breach plank & dismembered body-part physics ----
-    stepDebrisPool(magState, MAX_MAGS, spentMagInst, dt, 0.04, 14, 0.32, 0, 0.8);
-    stepDebrisPool(hullState, MAX_HULLS, shotgunHullInst, dt, 0.032, 15, 0.38, Math.PI * 0.5, 0.7);
-    stepDebrisPool(plankState, MAX_PLANKS, doorPlankInst, dt, 0.032, 16, 0.34, 0, 0.9);
-    // Body parts run on simulator time: each sim tick adds its span to a budget that is spent at the
-    // measured playback rate, so slow motion stays smooth and a paused match freezes them.
+    // ---- Spent magazine, shotgun hull, brass casing, door-breach plank, gib & clatter/helmet physics ----
+    // Debris and body parts run on simulator time: each sim tick adds its span to a budget spent at
+    // the measured playback rate, so slow motion stays smooth and a paused match freezes them cleanly.
     if (ctx.newTick && smallStep && step > 0) {
-      if (gibTickWall >= 0 && now - gibTickWall > 1e-3) gibRate = clamp(tickSpan / (now - gibTickWall), 0.05, 4);
+      if (gibTickWall < 0) {
+        gibRate = 1;
+      } else {
+        const wallGap = now - gibTickWall;
+        if (wallGap > 1e-3 && wallGap < 1.5) gibRate = clamp(tickSpan / wallGap, 0.05, 4);
+      }
       gibTickWall = now;
       gibBudget = Math.min(0.25, gibBudget + tickSpan);
     }
-    const gibStep = Math.min(gibBudget, gibDt * gibRate);
-    gibBudget -= gibStep;
-    const allowGibTrails = gibStep > 0 && curKey >= decalHighKey;
+    const simPhysStep = Math.min(gibBudget, gibDt * gibRate);
+    gibBudget -= simPhysStep;
+    stepDebrisPool(magState, MAX_MAGS, spentMagInst, simPhysStep, 0.04, 14, 0.32, 0, 0.8);
+    stepDebrisPool(hullState, MAX_HULLS, shotgunHullInst, simPhysStep, 0.032, 15, 0.38, Math.PI * 0.5, 0.7);
+    stepDebrisPool(brassCasingState, maxCasings, brassCasingInst, simPhysStep, 0.022, 16, 0.42, Math.PI * 0.5, 0.65);
+    stepDebrisPool(plankState, MAX_PLANKS, doorPlankInst, simPhysStep, 0.032, 16, 0.34, 0, 0.9);
+    const allowGibTrails = simPhysStep > 0 && curKey >= decalHighKey;
     for (let p = 0; p < allGibPools.length; p++) {
-      stepGibPool(allGibPools[p], gibStep, allowGibTrails);
+      stepGibPool(allGibPools[p], simPhysStep, allowGibTrails);
     }
+    if (simPhysStep > 0) {
+      for (let i = 0; i < MAX_DROPS; i++) {
+        if (dropArrivals[i].active) dropArrivals[i].age += simPhysStep;
+      }
+    }
+    stepClatterWeapons(simPhysStep);
+    stepPoppedHelmets(simPhysStep);
 
     // ---- Bomb drama ----
     if (armed && !done && bombKnown) {
@@ -3812,11 +5711,22 @@ export function createVfx(deps) {
       healPool[i].ring.visible = false;
     }
 
-    // ---- Weapon drops ----
+    // ---- Weapon drops (with zero-duplicate clatter-in arrival handoff) ----
     const drops = frame.drops || [];
     let dropUsed = 0;
     const dropTagH = clamp(16 * uPx.value, 0.62, 1.25);
     const dropTagW = dropTagH * 2.0;
+    curDropCount = 0;
+    for (let i = 0; i < drops.length && curDropCount < MAX_DROPS; i++) {
+      const dr = drops[i];
+      if (dr && Number.isFinite(dr.x) && Number.isFinite(dr.y)) {
+        curDropId[curDropCount] = normDropId(dr);
+        curDropQx[curDropCount] = normDropQx(dr);
+        curDropQy[curDropCount] = normDropQy(dr);
+        curDropW[curDropCount] = normDropW(dr);
+        curDropCount++;
+      }
+    }
     for (let i = 0; i < drops.length && dropUsed < MAX_DROPS; i++) {
       const dr = drops[i];
       // team -1 never matches the honest team, so honest views only show drops in sight
@@ -3827,7 +5737,61 @@ export function createVfx(deps) {
       const pulse = 0.55 + 0.45 * Math.sin(ctx.nowSec * 5.0 + (dr.id ?? i) * 1.3);
       slot.root.visible = true;
       slot.root.position.set(dr.x, 0, dr.y);
-      const cScale = 0.96 + 0.07 * pulse;
+      const hoverY = 0.24 + 0.04 * Math.sin(ctx.nowSec * 3.2 + i);
+      const hoverRy = ctx.nowSec * 0.85 + i;
+      const hoverRx = 0.09 * Math.sin(ctx.nowSec * 2.1 + i);
+      const hoverRz = useDetailedDrops ? 0.20 : 0;
+
+      const arr = findDropArrival(normDropId(dr), normDropQx(dr), normDropQy(dr), normDropW(dr));
+      let cScale = 0.96 + 0.07 * pulse;
+      if (arr && arr.age < arr.settleT) {
+        const restY = CLATTER_FLOOR_Y[wIdx];
+        const t0 = clamp(arr.age / arr.landT, 0, 1);
+        if (arr.age <= arr.landT) {
+          const hx = smooth01(t0);
+          const wx = arr.startX + (arr.endX - arr.startX) * hx;
+          const wz = arr.startZ + (arr.endZ - arr.startZ) * hx;
+          slot.wHolder.position.x = wx - dr.x;
+          slot.wHolder.position.z = wz - dr.y;
+          if (t0 < 0.62) {
+            const u = t0 / 0.62;
+            const arcY = arr.startY + (restY - arr.startY) * (u * u) + 0.36 * u * (1 - u);
+            slot.wHolder.position.y = Math.max(restY, arcY);
+            slot.wHolder.rotation.x = arr.restSign * (Math.PI * 0.5) * u + arr.spinSign * Math.sin(u * Math.PI) * 1.15;
+            slot.wHolder.rotation.y = arr.fallAng + arr.spinSign * u * 3.2;
+            slot.wHolder.rotation.z = arr.spinSign * Math.sin(u * Math.PI) * 0.65;
+          } else {
+            if (!arr.bounced && simPhysStep > 0) {
+              arr.bounced = true;
+              emitClatterBounceVfx(wx, restY + 0.04, wz, arr.fiery, arr.seed + 701);
+            }
+            const u = clamp((t0 - 0.62) / 0.38, 0, 1);
+            slot.wHolder.position.y = restY + 0.14 * Math.sin(Math.PI * u);
+            slot.wHolder.rotation.x = arr.restSign * Math.PI * 0.5 + (1 - u) * 0.22 * arr.spinSign;
+            slot.wHolder.rotation.y = arr.fallAng + arr.spinSign * (3.2 + 0.55 * u);
+            slot.wHolder.rotation.z = 0;
+          }
+        } else {
+          if (!arr.bounced && simPhysStep > 0) {
+            arr.bounced = true;
+            emitClatterBounceVfx(arr.endX, restY + 0.04, arr.endZ, arr.fiery, arr.seed + 701);
+          }
+          const blend = smooth01((arr.age - arr.landT) / Math.max(1e-4, arr.settleT - arr.landT));
+          const restYaw = arr.fallAng + arr.spinSign * 3.75;
+          slot.wHolder.position.set(0, restY + (hoverY - restY) * blend, 0);
+          slot.wHolder.rotation.x = arr.restSign * Math.PI * 0.5 * (1 - blend) + hoverRx * blend;
+          slot.wHolder.rotation.y = restYaw + (hoverRy - restYaw) * blend;
+          slot.wHolder.rotation.z = hoverRz * blend;
+        }
+        cScale *= smooth01((arr.age - 0.28) / 0.24);
+        slot.tagMat.opacity = smooth01((arr.age - 0.32) / 0.24);
+      } else {
+        if (arr) arr.active = false;
+        slot.wHolder.position.set(0, hoverY, 0);
+        slot.wHolder.rotation.set(hoverRx, hoverRy, hoverRz);
+        slot.tagMat.opacity = 1;
+      }
+
       _magDummy.position.set(dr.x, 0.055, dr.y);
       _magDummy.rotation.set(0, -ctx.nowSec * 0.35 + i * 0.7, 0);
       _magDummy.scale.set(cScale, 1, cScale);
@@ -3835,9 +5799,6 @@ export function createVfx(deps) {
       dropCradleInst.setMatrixAt(dIdx, _magDummy.matrix);
       _col.setHex(DROP_CLASS_HEX[wIdx]).multiplyScalar(0.76 + 0.32 * pulse);
       dropCradleInst.setColorAt(dIdx, _col);
-      slot.wHolder.position.y = 0.24 + 0.04 * Math.sin(ctx.nowSec * 3.2 + i);
-      slot.wHolder.rotation.y = ctx.nowSec * 0.85 + i;
-      slot.wHolder.rotation.x = 0.09 * Math.sin(ctx.nowSec * 2.1 + i);
       slot.meshes[0].visible = wIdx === 0;
       slot.meshes[1].visible = wIdx === 1;
       slot.meshes[2].visible = wIdx === 2;
@@ -3850,6 +5811,21 @@ export function createVfx(deps) {
     if (dropUsed > 0) {
       dropCradleInst.instanceMatrix.needsUpdate = true;
       dropCradleInst.instanceColor.needsUpdate = true;
+    }
+    // Prune expired or scavenged drop arrivals and snapshot drop keys on new sim ticks.
+    for (let i = 0; i < MAX_DROPS; i++) {
+      const a = dropArrivals[i];
+      if (!a.active) continue;
+      if (a.age >= a.settleT || (ctx.newTick && !hasCurDrop(a.dropId, a.qx, a.qy, a.weapon))) a.active = false;
+    }
+    if (ctx.newTick) {
+      prevDropCount = curDropCount;
+      for (let i = 0; i < curDropCount; i++) {
+        prevDropId[i] = curDropId[i];
+        prevDropQx[i] = curDropQx[i];
+        prevDropQy[i] = curDropQy[i];
+        prevDropW[i] = curDropW[i];
+      }
     }
 
     // ---- Belief ghosts (with overlap suppression) ----
@@ -4172,6 +6148,7 @@ export function createVfx(deps) {
   function dispose() {
     spentMagInst.dispose();
     shotgunHullInst.dispose();
+    brassCasingInst.dispose();
     doorPlankInst.dispose();
     for (let p = 0; p < allGibPools.length; p++) allGibPools[p].inst.dispose();
     flashCanInst.dispose();

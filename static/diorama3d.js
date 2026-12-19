@@ -14,9 +14,10 @@ import * as THREE from './vendor/three.module.min.js';
 import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/common.js?v=25';
 import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=25';
 import { createVfx } from './diorama/vfx.js?v=27';
-import { createEnvironment } from './diorama/environment.js?v=27';
+import { createEnvironment } from './diorama/environment.js?v=28';
 import { createOperators } from './diorama/operators.js?v=25';
 import { agentBoreZ, isPointVisibleToSquad, lowCoverOccludesZ, SIGHT_Z_STAND } from './diorama/vlos.js?v=27';
+import { AUTOCAM_CONFIG, createAutoCamDirector, springTowardCapped } from './diorama/autocam.js?v=1';
 
 // ================= TILE & RULE CONSTANTS =================
 const MAP_DEFAULT_W = 64;
@@ -483,22 +484,32 @@ export function createDiorama3D(canvas, opts = {}) {
   let camVelZoom = 0;
   const CAM_SMOOTH_FREE = 0.085; // seconds: pan / zoom
   const CAM_SMOOTH_FOLLOW = 0.24; // seconds: following an operator
-  const CAM_SMOOTH_AUTOCAM = 0.52; // seconds: cinematic broadcast auto-camera pan
-  const CAM_SMOOTH_AUTOCAM_ZOOM = 0.68; // seconds: cinematic broadcast auto-camera zoom
+  const CAM_SMOOTH_AUTOCAM = AUTOCAM_CONFIG.smoothPos; // seconds: cinematic broadcast auto-camera pan
+  const CAM_SMOOTH_AUTOCAM_ZOOM = AUTOCAM_CONFIG.smoothZoom; // seconds: cinematic broadcast auto-camera zoom
   let autoCamActive = false;
-  const autoCamHotUntil = new Float64Array(32);
-  const autoCamPrevHp = new Float32Array(32).fill(-1);
-  let autoCamFocusX = 32;
-  let autoCamFocusZ = 32;
-  let autoCamFocusPriority = 0; // 0=overview, 1=approach, 2=firefight, 3=site
-  let autoCamLastSwitchSec = -10;
+  let autoCamMode = 'overview';
+  const autoCamDirector = createAutoCamDirector();
+  const _autoCamVel = new Float64Array(3);
+  const _autoCamCtx = {
+    frame: null,
+    agents: null,
+    nAgents: 0,
+    agentByIdSlot: null,
+    tick: 0,
+    newTick: false,
+    nowSec: 0,
+    dt: 0.016,
+    paused: false,
+    mapW: MAP_DEFAULT_W,
+    mapH: MAP_DEFAULT_H,
+    halfWBase: BASE_HALF_EXTENT,
+    halfZBase: BASE_HALF_EXTENT / SIN_PITCH,
+    curHonestTeam: -1,
+    isVisibleInView: null,
+  };
   function resetAutoCamState() {
-    autoCamHotUntil.fill(0);
-    autoCamPrevHp.fill(-1);
-    autoCamFocusX = curMapW * 0.5;
-    autoCamFocusZ = curMapH * 0.5;
-    autoCamFocusPriority = 0;
-    autoCamLastSwitchSec = -10;
+    autoCamDirector.reset(curMapW, curMapH);
+    autoCamMode = 'overview';
   }
   // Last pointer position over the canvas (NDC), for zoom-to-cursor.
   let pointerNdcX = 0;
@@ -530,16 +541,28 @@ export function createDiorama3D(canvas, opts = {}) {
   }
   function stepCamera(dt) {
     const following = followAgentId !== null;
-    const smoothPos = following
-      ? CAM_SMOOTH_FOLLOW
-      : (autoCamActive ? CAM_SMOOTH_AUTOCAM : CAM_SMOOTH_FREE);
-    const smoothZoom = (!following && autoCamActive) ? CAM_SMOOTH_AUTOCAM_ZOOM : CAM_SMOOTH_FREE;
-    camTargetX = springToward(camTargetX, goalTargetX, camVelX, smoothPos, dt);
-    camVelX = _springV;
-    camTargetZ = springToward(camTargetZ, goalTargetZ, camVelZ, smoothPos, dt);
-    camVelZ = _springV;
-    camZoom = springToward(camZoom, goalZoom, camVelZoom, smoothZoom, dt);
-    camVelZoom = _springV;
+    if (!following && autoCamActive) {
+      camTargetX = springTowardCapped(
+        camTargetX, goalTargetX, camVelX, CAM_SMOOTH_AUTOCAM, AUTOCAM_CONFIG.maxPanSpeed, dt, _autoCamVel, 0,
+      );
+      camVelX = _autoCamVel[0];
+      camTargetZ = springTowardCapped(
+        camTargetZ, goalTargetZ, camVelZ, CAM_SMOOTH_AUTOCAM, AUTOCAM_CONFIG.maxPanSpeed, dt, _autoCamVel, 1,
+      );
+      camVelZ = _autoCamVel[1];
+      camZoom = springTowardCapped(
+        camZoom, goalZoom, camVelZoom, CAM_SMOOTH_AUTOCAM_ZOOM, AUTOCAM_CONFIG.maxZoomSpeed, dt, _autoCamVel, 2,
+      );
+      camVelZoom = _autoCamVel[2];
+    } else {
+      const smoothPos = following ? CAM_SMOOTH_FOLLOW : CAM_SMOOTH_FREE;
+      camTargetX = springToward(camTargetX, goalTargetX, camVelX, smoothPos, dt);
+      camVelX = _springV;
+      camTargetZ = springToward(camTargetZ, goalTargetZ, camVelZ, smoothPos, dt);
+      camVelZ = _springV;
+      camZoom = springToward(camZoom, goalZoom, camVelZoom, CAM_SMOOTH_FREE, dt);
+      camVelZoom = _springV;
+    }
     // Snap when settled so sub-pixel creep never re-renders a "moving" camera.
     if (Math.abs(camTargetX - goalTargetX) < 1e-4 && Math.abs(camVelX) < 1e-3) { camTargetX = goalTargetX; camVelX = 0; }
     if (Math.abs(camTargetZ - goalTargetZ) < 1e-4 && Math.abs(camVelZ) < 1e-3) { camTargetZ = goalTargetZ; camVelZ = 0; }
@@ -774,6 +797,8 @@ export function createDiorama3D(canvas, opts = {}) {
     clipPlanes: arenaClipPlanes,
     dropWeaponGeoms: ops.dropWeaponGeoms,
     dropWeaponMat: ops.dropWeaponMat,
+    clatterWeaponGeoms: ops.clatterWeaponGeoms,
+    helmetPropGeoms: ops.helmetPropGeoms,
     getViewHeight: () => viewHeight,
     getMapSize: () => {
       vfxMapSize[0] = curMapW;
@@ -997,6 +1022,9 @@ export function createDiorama3D(canvas, opts = {}) {
     if (!wantAutoCam && autoCamActive) {
       autoCamActive = false;
     } else if (wantAutoCam) {
+      if (!autoCamActive) {
+        autoCamDirector.syncFromCamera(camTargetX, camTargetZ, camZoom);
+      }
       autoCamActive = true;
     }
 
@@ -1011,179 +1039,30 @@ export function createDiorama3D(canvas, opts = {}) {
         goalTargetZ = desiredZ;
       }
     } else if (autoCamActive) {
-      // Broadcast Auto-Camera Director: smoothly frames active firefights, bomb
-      // plants/defuses, or imminent duels while strictly respecting honest-view FoW.
-      const tracers = frame.tracers || [];
-      for (let i = 0; i < tracers.length; i++) {
-        const tr = tracers[i];
-        const owner = tr && typeof tr.owner === 'number' ? tr.owner : 255;
-        if (owner >= 0 && owner < 32) {
-          const ag = agentByIdSlot[owner];
-          if (ag && ag.alive && isVisibleInView(ag.x, ag.y, ag.team, ag)) {
-            autoCamHotUntil[owner] = nowSec + 2.0;
-          }
-        }
-      }
-      for (let i = 0; i < nAgents; i++) {
-        const ag = agents[i];
-        const aid = ag.id ?? i;
-        if (aid < 0 || aid >= 32) continue;
-        const hp = Number(ag.hp) || 0;
-        const prevHp = autoCamPrevHp[aid];
-        if (prevHp >= 0 && hp < prevHp - 1 && isVisibleInView(ag.x, ag.y, ag.team, ag)) {
-          autoCamHotUntil[aid] = nowSec + 2.2;
-        }
-        autoCamPrevHp[aid] = ag.alive ? hp : 0;
-      }
-
-      const mapMidX = curMapW * 0.5;
-      const mapMidZ = curMapH * 0.5;
-      let targetX = mapMidX;
-      let targetZ = mapMidZ;
-      let desiredZoom = 1.0;
-
-      if (!frame.done && tick >= 20) {
-        const sa = frame.site_a;
-        const sb = frame.site_b;
-        const siteAArmed = Boolean(frame.site_a_armed) || frame.armed_site === 1;
-        const siteBArmed = Boolean(frame.site_b_armed) || frame.armed_site === 2;
-        const siteAVis = curHonestTeam < 0 || Boolean(sa && sa.length >= 2 && isVisibleInView(sa[0], sa[1], -1));
-        const siteBVis = curHonestTeam < 0 || Boolean(sb && sb.length >= 2 && isVisibleInView(sb[0], sb[1], -1));
-        const siteAProg = (curHonestTeam === 1 && !siteAVis) ? 0 : (frame.site_a_prog || 0);
-        const siteBProg = (curHonestTeam === 1 && !siteBVis) ? 0 : (frame.site_b_prog || 0);
-        const rawDefuse = frame.defuse_prog || 0;
-        const defuseActive = (siteAArmed && (curHonestTeam !== 0 || siteAVis) && rawDefuse > 0.04)
-          || (siteBArmed && (curHonestTeam !== 0 || siteBVis) && rawDefuse > 0.04);
-        const lateFuse = (siteAArmed || siteBArmed) && (frame.fuse_remaining || 0) > 0 && (frame.fuse_remaining || 0) <= 140;
-
-        let priority = 0;
-        let anchorX = mapMidX;
-        let anchorZ = mapMidZ;
-        let clusterRadius = 15;
-
-        // 1. Active plant, defuse, or late-fuse clutch on a bomb site
-        if ((siteAProg > 0.04 && sa && sa.length >= 2) || (siteAArmed && (defuseActive || lateFuse) && sa && sa.length >= 2)) {
-          priority = 3;
-          anchorX = sa[0];
-          anchorZ = sa[1];
-          clusterRadius = 16;
-        } else if ((siteBProg > 0.04 && sb && sb.length >= 2) || (siteBArmed && (defuseActive || lateFuse) && sb && sb.length >= 2)) {
-          priority = 3;
-          anchorX = sb[0];
-          anchorZ = sb[1];
-          clusterRadius = 16;
-        }
-
-        // 2. Active firefight cluster (operators firing / taking hits recently)
-        if (priority === 0) {
-          let hotSumX = 0;
-          let hotSumZ = 0;
-          let hotCount = 0;
-          for (let i = 0; i < nAgents; i++) {
-            const ag = agents[i];
-            const aid = ag.id ?? i;
-            if (!ag.alive || ag.downed || aid < 0 || aid >= 32) continue;
-            if (autoCamHotUntil[aid] >= nowSec && isVisibleInView(ag.x, ag.y, ag.team, ag)) {
-              hotSumX += ag.x;
-              hotSumZ += ag.y;
-              hotCount++;
-            }
-          }
-          if (hotCount > 0) {
-            priority = 2;
-            anchorX = hotSumX / hotCount;
-            anchorZ = hotSumZ / hotCount;
-            clusterRadius = 15;
-          }
-        }
-
-        // 3. Closest visible opposing engagement pair (imminent duel / skirmish)
-        if (priority === 0) {
-          let bestDistSq = Infinity;
-          let bestX = mapMidX;
-          let bestZ = mapMidZ;
-          for (let i = 0; i < nAgents; i++) {
-            const a = agents[i];
-            if (!a.alive || a.downed || a.team !== 1 || !isVisibleInView(a.x, a.y, a.team, a)) continue;
-            for (let j = 0; j < nAgents; j++) {
-              const b = agents[j];
-              if (!b.alive || b.downed || b.team !== 0 || !isVisibleInView(b.x, b.y, b.team, b)) continue;
-              const dx = a.x - b.x;
-              const dz = a.y - b.y;
-              const d2 = dx * dx + dz * dz;
-              if (d2 < bestDistSq) {
-                bestDistSq = d2;
-                bestX = (a.x + b.x) * 0.5;
-                bestZ = (a.y + b.y) * 0.5;
-              }
-            }
-          }
-          if (bestDistSq <= 24 * 24) {
-            priority = 1;
-            anchorX = bestX;
-            anchorZ = bestZ;
-            clusterRadius = 14;
-          }
-        }
-
-        if (priority > 0) {
-          // Dwell guard: hold current focus cluster briefly unless priority increases
-          // or the new focal point is nearby, preventing camera ping-ponging.
-          const jumpDist = Math.hypot(anchorX - autoCamFocusX, anchorZ - autoCamFocusZ);
-          const canSwitch = priority > autoCamFocusPriority
-            || autoCamFocusPriority === 0
-            || jumpDist < 10
-            || (nowSec - autoCamLastSwitchSec) >= 1.2;
-          if (canSwitch) {
-            if (jumpDist >= 10) autoCamLastSwitchSec = nowSec;
-            autoCamFocusX = anchorX;
-            autoCamFocusZ = anchorZ;
-            autoCamFocusPriority = priority;
-          } else {
-            anchorX = autoCamFocusX;
-            anchorZ = autoCamFocusZ;
-          }
-
-          // Compute bounding box around anchor including all nearby visible alive agents
-          let minX = anchorX;
-          let maxX = anchorX;
-          let minZ = anchorZ;
-          let maxZ = anchorZ;
-          const r2 = clusterRadius * clusterRadius;
-          for (let i = 0; i < nAgents; i++) {
-            const ag = agents[i];
-            if (!ag.alive || ag.downed || !isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
-            const dx = ag.x - anchorX;
-            const dz = ag.y - anchorZ;
-            if (dx * dx + dz * dz <= r2) {
-              if (ag.x < minX) minX = ag.x;
-              if (ag.x > maxX) maxX = ag.x;
-              if (ag.y < minZ) minZ = ag.y;
-              if (ag.y > maxZ) maxZ = ag.y;
-            }
-          }
-          const aspect = viewWidth / Math.max(1, viewHeight);
-          const base = computeBaseHalfExtents(aspect);
-          const padWorld = 9.5;
-          const reqHalfW = Math.max(11.5, (maxX - minX) * 0.5 + padWorld);
-          const reqHalfZ = Math.max(11.5, (maxZ - minZ) * 0.5 + padWorld);
-          const fitZoom = Math.min(base.halfW / reqHalfW, (base.halfH / SIN_PITCH) / reqHalfZ);
-          desiredZoom = clamp(fitZoom, 1.0, 1.75);
-          targetX = (minX + maxX) * 0.5;
-          targetZ = (minZ + maxZ) * 0.5;
-        } else {
-          autoCamFocusPriority = 0;
-        }
-      } else {
-        autoCamFocusPriority = 0;
-      }
-
-      const range = clamp((desiredZoom - 1.0) / 0.35, 0, 1);
-      const maxOffX = range * (curMapW * 0.5 - 10);
-      const maxOffZ = range * (curMapH * 0.5 - 10);
-      goalTargetX = clamp(targetX, mapMidX - maxOffX, mapMidX + maxOffX);
-      goalTargetZ = clamp(targetZ, mapMidZ - maxOffZ, mapMidZ + maxOffZ);
-      goalZoom = desiredZoom;
+      // Smart Broadcast Auto-Camera Director (viewer/diorama/autocam.js):
+      // continuous heat + kill-ghosts, multi-front widening, soft framing, deadzone & dwell.
+      const aspect = viewWidth / Math.max(1, viewHeight);
+      const base = computeBaseHalfExtents(aspect);
+      _autoCamCtx.frame = frame;
+      _autoCamCtx.agents = agents;
+      _autoCamCtx.nAgents = nAgents;
+      _autoCamCtx.agentByIdSlot = agentByIdSlot;
+      _autoCamCtx.tick = tick;
+      _autoCamCtx.newTick = tick !== lastProcessedTick;
+      _autoCamCtx.nowSec = nowSec;
+      _autoCamCtx.dt = dt;
+      _autoCamCtx.paused = st.paused !== undefined ? Boolean(st.paused) : Boolean(frame.paused);
+      _autoCamCtx.mapW = curMapW;
+      _autoCamCtx.mapH = curMapH;
+      _autoCamCtx.halfWBase = base.halfW;
+      _autoCamCtx.halfZBase = base.halfH / SIN_PITCH;
+      _autoCamCtx.curHonestTeam = curHonestTeam;
+      _autoCamCtx.isVisibleInView = isVisibleInView;
+      const directed = autoCamDirector.update(_autoCamCtx);
+      goalTargetX = directed.goalX;
+      goalTargetZ = directed.goalZ;
+      goalZoom = directed.goalZoom;
+      autoCamMode = directed.mode;
     }
     stepCamera(dt);
     updateCameraTransform(st.shakeX || 0, st.shakeY || 0);
@@ -1509,6 +1388,7 @@ export function createDiorama3D(canvas, opts = {}) {
       goalZoom,
       followAgentId,
       autoCamActive,
+      autoCamMode,
     };
   }
 

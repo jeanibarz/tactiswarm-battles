@@ -4016,5 +4016,71 @@
   "workers": 4,
   "snapshots": 124,
   "wall_time_s": 861.074
- }
+ },
+ "top_plays": [
+  {
+   "battle": 18,
+   "t": 36.6,
+   "title": "BUZZER DEFUSE",
+   "tier": 2,
+   "match": "m29",
+   "round": 1
+  },
+  {
+   "battle": 8,
+   "t": 31.45,
+   "title": "QUAD",
+   "tier": 2,
+   "match": "m13",
+   "round": 2
+  },
+  {
+   "battle": 10,
+   "t": 22.2,
+   "title": "QUAD",
+   "tier": 2,
+   "match": "m17",
+   "round": 1
+  },
+  {
+   "battle": 12,
+   "t": 15.0,
+   "title": "UNTOUCHABLE",
+   "tier": 2,
+   "match": "m17",
+   "round": 3
+  },
+  {
+   "battle": 17,
+   "t": 13.65,
+   "title": "UNTOUCHABLE",
+   "tier": 2,
+   "match": "m25",
+   "round": 3
+  },
+  {
+   "battle": 25,
+   "t": 33.0,
+   "title": "COMEBACK",
+   "tier": 2,
+   "match": "m32",
+   "round": 2
+  },
+  {
+   "battle": 1,
+   "t": 7.6,
+   "title": "TRIPLE",
+   "tier": 2,
+   "match": "m01",
+   "round": 2
+  },
+  {
+   "battle": 3,
+   "t": 21.75,
+   "title": "TRIPLE",
+   "tier": 2,
+   "match": "m05",
+   "round": 2
+  }
+ ]
 }
