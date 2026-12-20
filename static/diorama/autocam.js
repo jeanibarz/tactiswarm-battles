@@ -8,9 +8,10 @@
  *      on opposite flanks, smoothly widens to hold BOTH fronts instead of ping-ponging.
  *   3. Smoothstep radial weighting (no hard inclusion radius cutoff) and weighted centroids
  *      instead of outlier-sensitive bounding-box midpoints.
- *   4. Asymmetric zoom hysteresis (widens promptly to avoid clipping; zooms in calmly),
- *      framing deadzone (zero micro-drift when action is already comfortably framed),
- *      and major-switch dwell guard (minimum 3.0s hold).
+ *   4. Asymmetric zoom hysteresis with a widen hold guard (widens promptly to avoid
+ *      clipping; pauses before zooming back in; zero steady-state shortfall),
+ *      tight pan Schmitt deadzone (zero micro-drift once centered), and
+ *      major-switch dwell guard (minimum 3.0s hold).
  *   5. Velocity-capped critically damped spring so whip-pans are physically impossible.
  *   6. Strictly respects honest-view Fog of War via the caller's `isVisibleInView` predicate.
  */
@@ -21,23 +22,24 @@ const MAX_POINTS = 48;
 const MAX_CLUSTERS = 16;
 
 export const AUTOCAM_CONFIG = Object.freeze({
-  smoothPos: 0.95,        // seconds: cinematic critically damped pan smooth time
-  smoothZoom: 1.15,       // seconds: cinematic critically damped zoom smooth time
-  maxPanSpeed: 10.0,      // world units / sec hard velocity cap
-  maxZoomSpeed: 0.28,     // zoom units / sec hard velocity cap
+  smoothPos: 0.44,        // seconds: responsive critically damped pan smooth time
+  smoothZoom: 0.48,       // seconds: responsive critically damped zoom smooth time
+  maxPanSpeed: 19.0,      // world units / sec hard velocity cap
+  maxZoomSpeed: 0.85,     // zoom units / sec hard velocity cap
   minZoom: 1.0,
-  maxZoomDefault: 1.42,   // active multi-operator combat framing cap
-  maxZoomClutch: 1.52,    // bomb site clutch / <= 5 alive framing cap
-  maxZoomMulti: 1.25,     // multi-front wide tactical cap
-  maxZoomApproach: 1.24,  // quiet opening/rotation cap
-  heatTau: 3.0,           // seconds: operator combat heat decay time constant
-  ghostTau: 2.4,          // seconds: kill-location ghost anchor decay
-  clusterRadius: 20.0,    // world units: spatial cluster merge distance
-  multiFrontSep: 20.0,    // world units: cluster separation for multi-front framing
-  multiFrontRatio: 0.28,  // secondary/primary weight threshold for multi-front
+  maxZoomDefault: 2.02,   // active multi-operator combat framing cap (safe-fit per aspect)
+  maxZoomClutch: 2.22,    // bomb site clutch / <= 5 alive framing cap
+  maxZoomMulti: 1.65,     // multi-front wide tactical cap
+  maxZoomApproach: 1.55,  // quiet opening/rotation cap
+  heatTau: 2.2,           // seconds: operator combat heat decay time constant
+  ghostTau: 1.6,          // seconds: kill-location ghost anchor decay
+  clusterRadius: 19.0,    // world units: spatial cluster merge distance
+  multiFrontSep: 21.0,    // world units: cluster separation for multi-front framing
+  multiFrontRatio: 0.32,  // secondary/primary weight threshold for multi-front
   majorSwitchDist: 13.0,  // world units: distance considered a major scene change
   majorSwitchDwell: 3.0,  // seconds: minimum hold between major focus shifts
   openingTicks: 24,       // hold calm establishing overview for first ~1.2s
+  zoomInHold: 1.6,        // seconds: pause before zooming back in after widening
 });
 
 function clamp(v, lo, hi) {
@@ -113,6 +115,9 @@ export function createAutoCamDirector() {
   let focusAnchorZ = 32;
   let hasFocusAnchor = false;
   let lastMajorSwitchSec = -10;
+  let lastWidenSec = -10;
+  let zoomTracking = 0; // -1 widening, 0 idle, +1 zooming in
+  let panTracking = false;
   let lastMode = 'overview';
 
   const out = {
@@ -161,6 +166,9 @@ export function createAutoCamDirector() {
     focusAnchorZ = midZ;
     hasFocusAnchor = false;
     lastMajorSwitchSec = -10;
+    lastWidenSec = -10;
+    zoomTracking = 0;
+    panTracking = false;
     lastMode = 'overview';
     out.goalX = midX;
     out.goalZ = midZ;
@@ -185,6 +193,9 @@ export function createAutoCamDirector() {
     focusAnchorZ = z;
     hasFocusAnchor = false;
     lastMajorSwitchSec = -10;
+    lastWidenSec = -10;
+    zoomTracking = 0;
+    panTracking = false;
     out.goalX = shotX;
     out.goalZ = shotZ;
     out.goalZoom = shotZoom;
@@ -338,7 +349,7 @@ export function createAutoCamDirector() {
           const d = Math.hypot(dx, dz);
           if (d < 22) {
             const u = 1 - d / 22;
-            const p = 0.4 * u * u;
+            const p = 0.35 * u * u;
             if (p > visProx[i]) visProx[i] = p;
             if (p > visProx[j]) visProx[j] = p;
           }
@@ -481,9 +492,9 @@ export function createAutoCamDirector() {
           }
           desiredX = 0.5 * (mnX + mxX);
           desiredZ = 0.5 * (mnZ + mxZ);
-          const pad = 10.5;
-          const reqW = Math.max(16.0, (mxX - mnX) * 0.5 + pad);
-          const reqZ = Math.max(16.0, (mxZ - mnZ) * 0.5 + pad);
+          const pad = 11.0;
+          const reqW = Math.max(14.0, (mxX - mnX) * 0.5 + pad);
+          const reqZ = Math.max(14.0, (mxZ - mnZ) * 0.5 + pad);
           desiredZoom = clamp(
             Math.min(halfWBase / reqW, halfZBase / reqZ),
             AUTOCAM_CONFIG.minZoom,
@@ -497,7 +508,7 @@ export function createAutoCamDirector() {
           let wzSum = topZ * wSum;
           for (let i = 0; i < visCount; i++) {
             const d = Math.hypot(visX[i] - topX, visZ[i] - topZ);
-            const sw = 0.45 * (1 - smoothstep(14.0, 28.0, d));
+            const sw = 0.22 * (1 - smoothstep(10.0, 20.0, d));
             if (sw > 0.01) {
               wSum += sw;
               wxSum += visX[i] * sw;
@@ -512,7 +523,7 @@ export function createAutoCamDirector() {
           let spanZ = 0;
           for (let i = 0; i < ptCount; i++) {
             const d = Math.hypot(ptX[i] - cx, ptZ[i] - cz);
-            const inc = smoothstep(0.10, 0.35, ptW[i]) * (1 - smoothstep(24.0, 36.0, d));
+            const inc = smoothstep(0.10, 0.35, ptW[i]) * (1 - smoothstep(21.0, 31.0, d));
             const sx = Math.abs(ptX[i] - cx) * inc;
             const sz = Math.abs(ptZ[i] - cz) * inc;
             if (sx > spanX) spanX = sx;
@@ -520,19 +531,20 @@ export function createAutoCamDirector() {
           }
           for (let i = 0; i < visCount; i++) {
             const d = Math.hypot(visX[i] - cx, visZ[i] - cz);
-            const inc = 1 - smoothstep(14.0, 26.0, d);
+            const inc = 1 - smoothstep(9.5, 19.0, d);
             const sx = Math.abs(visX[i] - cx) * inc;
             const sz = Math.abs(visZ[i] - cz) * inc;
             if (sx > spanX) spanX = sx;
             if (sz > spanZ) spanZ = sz;
           }
 
-          const pad = 10.5;
+          const padX = 8.5;
+          const padZ = 9.2; // extra vertical margin for HUD bars & 48 deg camera pitch
           const maxZ = (objWeight >= 2.0 || visCount <= 5)
             ? AUTOCAM_CONFIG.maxZoomClutch
             : AUTOCAM_CONFIG.maxZoomDefault;
-          const reqW = Math.max(12.5, spanX + pad);
-          const reqZ = Math.max(12.5, spanZ + pad);
+          const reqW = Math.max(10.0, spanX + padX);
+          const reqZ = Math.max(10.0, spanZ + padZ);
           desiredZoom = clamp(
             Math.min(halfWBase / reqW, halfZBase / reqZ),
             AUTOCAM_CONFIG.minZoom,
@@ -560,8 +572,8 @@ export function createAutoCamDirector() {
           if (dx > spanX) spanX = dx;
           if (dz > spanZ) spanZ = dz;
         }
-        const reqW = Math.max(18.0, spanX + 10.0);
-        const reqZ = Math.max(18.0, spanZ + 10.0);
+        const reqW = Math.max(14.0, spanX + 8.5);
+        const reqZ = Math.max(14.0, spanZ + 9.2);
         desiredZoom = clamp(
           Math.min(halfWBase / reqW, halfZBase / reqZ),
           AUTOCAM_CONFIG.minZoom,
@@ -613,22 +625,40 @@ export function createAutoCamDirector() {
       hasFocusAnchor = false;
     }
 
-    // 4. Low-pass filter committed desired framing before shot hysteresis
-    const alphaPos = 1 - Math.exp(-dt / 0.45);
-    const alphaZoom = 1 - Math.exp(-dt / 0.55);
+    // 4. Low-pass filter committed desired framing (widen faster than zooming in)
+    const alphaPos = 1 - Math.exp(-dt / 0.18);
+    const zoomFiltTau = desiredZoom < filtZoom ? 0.16 : 0.24;
+    const alphaZoom = 1 - Math.exp(-dt / zoomFiltTau);
     filtX += (desiredX - filtX) * alphaPos;
     filtZ += (desiredZ - filtZ) * alphaPos;
     filtZoom += (desiredZoom - filtZoom) * alphaZoom;
 
-    // 5. Asymmetric zoom hysteresis: widen readily (never clip), zoom in deliberately
+    // 5. Asymmetric zoom Schmitt hysteresis: widen promptly (never clip), hold before zooming
+    //    back in (no breathing), and settle all the way to filtZoom (zero deadband shortfall).
     const dzoom = filtZoom - shotZoom;
-    if (dzoom < -0.04) {
-      shotZoom += (dzoom + 0.04) * (1 - Math.exp(-dt / 0.55));
-    } else if (dzoom > 0.07) {
-      shotZoom += (dzoom - 0.07) * (1 - Math.exp(-dt / 0.90));
-    }
     if (isDone) {
-      shotZoom += (1.0 - shotZoom) * (1 - Math.exp(-dt / 0.85));
+      zoomTracking = 0;
+      shotZoom += (1.0 - shotZoom) * (1 - Math.exp(-dt / 0.55));
+    } else {
+      if (dzoom < -0.03) {
+        zoomTracking = -1;
+        lastWidenSec = nowSec;
+      } else if (zoomTracking === -1 && dzoom >= -0.01) {
+        zoomTracking = 0;
+      } else if (zoomTracking !== -1) {
+        const sinceWiden = nowSec >= lastWidenSec ? (nowSec - lastWidenSec) : AUTOCAM_CONFIG.zoomInHold;
+        const canZoomIn = sinceWiden >= AUTOCAM_CONFIG.zoomInHold;
+        if (zoomTracking === 0 && canZoomIn && dzoom > 0.055) {
+          zoomTracking = 1;
+        } else if (zoomTracking === 1 && (dzoom <= 0.01 || !canZoomIn)) {
+          zoomTracking = 0;
+        }
+      }
+      if (zoomTracking === -1) {
+        shotZoom += dzoom * (1 - Math.exp(-dt / 0.22));
+      } else if (zoomTracking === 1) {
+        shotZoom += dzoom * (1 - Math.exp(-dt / 0.50));
+      }
     }
     shotZoom = clamp(shotZoom, AUTOCAM_CONFIG.minZoom, AUTOCAM_CONFIG.maxZoomClutch);
 
@@ -638,18 +668,21 @@ export function createAutoCamDirector() {
     const clampedFiltX = clamp(filtX, midX - maxOffXs, midX + maxOffXs);
     const clampedFiltZ = clamp(filtZ, midZ - maxOffZs, midZ + maxOffZs);
 
-    // 6. Spatial deadzone around committed shot center (zero micro-drift inside safe box)
+    // 6. Tight spatial Schmitt deadzone around shot center (zero micro-drift & centers action)
     const minHalf = halfWBase < halfZBase ? halfWBase : halfZBase;
-    const deadzone = isDone ? 0 : clamp((minHalf / shotZoom) * 0.16, 4.0, 6.5);
+    const deadzone = isDone ? 0 : clamp((minHalf / shotZoom) * 0.09, 1.8, 3.0);
     const dxShot = clampedFiltX - shotX;
     const dzShot = clampedFiltZ - shotZ;
     const distShot = Math.hypot(dxShot, dzShot);
-    if (distShot > deadzone) {
-      const excess = distShot - deadzone;
-      const rate = 1 - Math.exp(-dt / 0.70);
-      const invD = 1 / distShot;
-      shotX += dxShot * invD * excess * rate;
-      shotZ += dzShot * invD * excess * rate;
+    if (!panTracking && distShot > deadzone) {
+      panTracking = true;
+    } else if (panTracking && distShot < 0.4) {
+      panTracking = false;
+    }
+    if (panTracking && distShot > 1e-6) {
+      const rate = 1 - Math.exp(-dt / 0.24);
+      shotX += dxShot * rate;
+      shotZ += dzShot * rate;
     }
 
     shotX = clamp(shotX, midX - maxOffXs, midX + maxOffXs);

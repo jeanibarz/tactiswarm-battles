@@ -18,7 +18,7 @@ import { createEnvironment } from './diorama/environment.js?v=28';
 import { createOperators } from './diorama/operators.js?v=28';
 import { createPbrTextures } from './diorama/pbr_textures.js?v=1';
 import { agentBoreZ, isPointVisibleToSquad, lowCoverOccludesZ, SIGHT_Z_STAND } from './diorama/vlos.js?v=27';
-import { AUTOCAM_CONFIG, createAutoCamDirector, springTowardCapped } from './diorama/autocam.js?v=1';
+import { AUTOCAM_CONFIG, createAutoCamDirector, springTowardCapped } from './diorama/autocam.js?v=2';
 
 // ================= TILE & RULE CONSTANTS =================
 const MAP_DEFAULT_W = 64;

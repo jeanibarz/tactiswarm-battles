@@ -2520,7 +2520,7 @@ import { createDropinInput } from "./static/app/dropin_input.js";
     if (dioramaLoading) return dioramaLoading;
     dioramaLoading = (async () => {
       try {
-        const mod = await import("./static/diorama3d.js?v=29");
+        const mod = await import("./static/diorama3d.js?v=30");
         if (!mod || typeof mod.createDiorama3D !== "function") {
           throw new Error("createDiorama3D export missing");
         }
