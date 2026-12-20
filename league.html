@@ -22,6 +22,8 @@ header.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-
 nav.top{display:flex;flex-wrap:wrap;gap:8px}
 .btn{display:inline-flex;align-items:center;gap:8px;text-decoration:none;font-weight:700;font-size:14px;padding:11px 16px;border-radius:10px;border:1px solid var(--line2);color:var(--text);background:transparent;cursor:pointer}
 .btn.primary{background:var(--accent);color:#06111c;border-color:var(--accent)}
+.btn.nav-cta{border-color:var(--accent);color:var(--accent)}
+.btn.nav-cta:hover{background:#0d2a3d;color:#7dd3fc}
 .btn.big{font-size:16px;font-weight:800;padding:14px 22px;border-radius:12px}
 main{max-width:1360px;margin:0 auto;padding:28px 32px 64px;display:flex;flex-direction:column;gap:32px}
 h1{margin:0;font-size:30px;line-height:1.2;font-weight:800}
@@ -105,8 +107,40 @@ table.xt{width:100%;min-width:480px;border-collapse:separate;border-spacing:0;ba
 .verdict{font:800 12px var(--mono);border-radius:6px;padding:4px 8px;background:var(--panel2);color:var(--soft)}
 .verdict.fav{background:#0f2e24;color:var(--win)}.verdict.upset{background:#3b2a0b;color:var(--focus)}.verdict.miss{background:#3a1520;color:var(--loss)}
 label.toggle{display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer}
+.train{background:var(--panel);border:1px solid var(--line2);border-radius:16px;padding:24px;display:flex;flex-direction:column;gap:18px;scroll-margin-top:20px;transition:border-color .15s,box-shadow .15s}
+.train:target{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.train-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px}
+.train-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.train-step{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.train-step .txt{font-size:14px;color:var(--soft)}
+.promptbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;background:#0b111c;border:1px solid var(--line2);border-radius:12px;padding:12px 14px;transition:border-color .15s,box-shadow .15s,background-color .15s}
+.promptbar.copied{border-color:var(--win);background:#0f2e24;box-shadow:0 0 0 1px var(--win)}
+.prompt-code{flex:1 1 320px;min-width:0;font:600 13px/1.45 var(--mono);color:var(--text);overflow-wrap:anywhere;user-select:all}
+#trainCopy{min-height:44px;white-space:nowrap}
+.train-status{min-height:1.4em;margin-top:-8px}
+.train-status.copied{color:var(--win);font-weight:600}
+.train-meta{display:flex;flex-wrap:wrap;gap:8px}
+.train-links{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+#exhibitionSec{display:flex;flex-direction:column;gap:12px;scroll-margin-top:20px}
+#exhibitionSec[hidden]{display:none}
+.exh-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.exh-card{background:var(--panel);border:1px dashed var(--line2);border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:8px;min-width:0;color:var(--text);text-decoration:none;transition:border-color .15s,background-color .15s}
+.exh-card:hover{border-color:var(--accent);border-style:solid;background:#0e1726}
+.exh-badges{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.exh-tag{font:800 10.5px/1.2 var(--mono);letter-spacing:.08em;color:#06111c;background:var(--focus);border-radius:6px;padding:4px 7px}
+.exh-twist{font:800 10.5px/1.2 var(--mono);letter-spacing:.06em;color:var(--accent);background:#0d2a3d;border:1px solid rgba(56,189,248,.4);border-radius:6px;padding:3px 7px}
+.exh-title{font-size:18px;font-weight:800;line-height:1.2}
+.exh-desc{font-size:13.5px;color:var(--soft);line-height:1.4}
+.exh-meta{font:600 12px var(--mono);color:var(--muted);overflow-wrap:anywhere}
+.exh-cta{margin-top:auto;padding-top:6px;font-size:13px;font-weight:700;color:#7dd3fc;min-height:28px;display:inline-flex;align-items:center}
+@media (prefers-reduced-motion:reduce){.train,.promptbar,.exh-card{transition:none}}
 #error{display:none;padding:24px;border:1px solid #fb7185;border-radius:12px}
-@media (max-width:760px){header.top{padding:14px 16px}main{padding:20px 16px 48px}.hero,.side{padding:18px}
+@media (max-width:760px){header.top{padding:12px 16px;gap:10px}
+  nav.top{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  nav.top .btn{min-height:44px;justify-content:center;text-align:center;padding:8px 10px;font-size:13px;line-height:1.15}
+  main{padding:20px 16px 48px}.hero,.side{padding:18px}.train{padding:18px}
+  .exh-grid{grid-template-columns:minmax(0,1fr)}
+  .train-steps{grid-template-columns:minmax(0,1fr)}.promptbar .btn{width:100%;justify-content:center}
   .vs{grid-template-columns:minmax(0,1fr);gap:8px;text-align:center}.vs .col,.vs .r{align-items:center;text-align:center}
   .vs .name{font-size:22px}.vs .score{font-size:30px}.rounds{grid-template-columns:minmax(0,1fr)}h1{font-size:24px}}
 </style>
@@ -136,8 +170,9 @@ label.toggle{display:flex;align-items:center;gap:10px;font-size:14px;cursor:poin
   </div>
   <nav class="top" aria-label="Site">
     <a class="btn primary" id="watchTop" href="./">Watch the season</a>
-    <a class="btn" href="#how">How it works</a>
-    <a class="btn" href="./mechanics.html">Full game guide</a>
+    <a class="btn nav-cta" href="#train">Train an AI</a>
+    <a class="btn" href="./mechanics.html">Game guide</a>
+    <a class="btn" href="https://github.com/jeanibarz/tactiswarm-jepa" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
   </nav>
 </header>
 <main id="app" aria-busy="true">
@@ -155,9 +190,50 @@ label.toggle{display:flex;align-items:center;gap:10px;font-size:14px;cursor:poin
   </section>
   <div id="error" role="alert">The season could not be loaded. <a href="./">Watch the recorded battles</a> instead.</div>
   <section class="row" id="heroRow"></section>
+  <section id="exhibitionSec" aria-labelledby="exhibitionTitle" hidden></section>
   <section id="seasonSec" style="display:flex;flex-direction:column;gap:16px"></section>
   <section id="treeSec" aria-labelledby="treeTitle" style="display:flex;flex-direction:column;gap:14px"></section>
   <section class="row" id="tableRow" style="align-items:flex-start"></section>
+  <section class="train" id="train" aria-labelledby="trainTitle">
+    <div class="train-head">
+      <span class="kicker">BUILD &amp; COMPETE</span>
+      <span class="pill">Local · zero backend · agent-ready</span>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <h2 id="trainTitle">Train your own AI team</h2>
+      <p class="lead">Open code, local self-play, no account required. Hand one line to your coding agent — or run the commands yourself — to train a 5v5 squad on your machine.</p>
+    </div>
+    <div class="train-steps">
+      <div class="train-step">
+        <span class="kicker">1 · Check your setup</span>
+        <span class="txt">Clone the repo and run a quick CPU check. Linux installs a ~5.3 GB CUDA .venv; sim builds cleanly with gcc and make.</span>
+      </div>
+      <div class="train-step">
+        <span class="kicker">2 · Train a squad</span>
+        <span class="txt">Hand join.txt to your coding agent or run the CLI directly. Teams learn by playing thousands of 5v5 rounds against themselves and the 3 scripted bots.</span>
+      </div>
+      <div class="train-step">
+        <span class="kicker">3 · Watch it fight</span>
+        <span class="txt">Score it on Seed-23 maps, inspect replays in 2D or 2.5D, or drop into Red #1 yourself. Community ladder uploads are upcoming.</span>
+      </div>
+    </div>
+    <div class="promptbar" id="trainPromptBar">
+      <code class="prompt-code" id="trainPrompt">Read https://www.jean-ibarz.com/tactiswarm/join.txt and follow it.</code>
+      <button type="button" class="btn primary" id="trainCopy">Copy agent prompt</button>
+    </div>
+    <div class="small muted train-status" id="trainStatus" role="status" aria-live="polite">Works with Claude Code, Codex, Gemini CLI, Cursor — or run the commands yourself.</div>
+    <div class="train-meta">
+      <span class="chip">CPU: tests &amp; replays</span>
+      <span class="chip">RTX 3090: ~10–20 min / 5M steps</span>
+      <span class="chip">Today: local · Ladder upcoming</span>
+    </div>
+    <div class="train-links">
+      <a class="btn" href="./join.txt">Read join.txt ↗</a>
+      <a class="btn" href="https://github.com/jeanibarz/tactiswarm-jepa" target="_blank" rel="noopener noreferrer">Source on GitHub ↗</a>
+      <a class="small" href="./mechanics.html#controls-ai">See what the AI can observe →</a>
+    </div>
+    <p class="small muted">Nothing uploads automatically. Never load untrusted .pt checkpoints (pickle deserialization).</p>
+  </section>
 </main>
 <script src="./static/league/league_common.js"></script>
 <script src="./static/league/league_hub.js"></script>

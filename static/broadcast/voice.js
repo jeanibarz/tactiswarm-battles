@@ -27,12 +27,66 @@ export const DEFAULT_MAX_SPEED_FOR_VOICE = 2.5;
 // Raised +4.0 dB from 1.05 (~1.585x -> 1.66) so battle commentators cut clearly through firefights.
 export const VOICE_CLIP_VOLUME = 1.66;
 export const DEFAULT_VOICE_VOLUME = 1.0;
+export const VOICE_TARGET_ACTIVE_RMS_DB = -20.5;
+export const VOICE_LEVEL_MAX_DB = 4.0;
+export const VOICE_LEVEL_GATE_DB = -45.0;
 
 const SAFE_AUDIO_FILE_RE = /^[A-Za-z0-9._-]+\.(?:mp3|ogg)$/;
 const MAX_HISTORY_ENTRIES = 120;
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+/**
+ * Compute a safe per-clip loudness-leveling gain using gated active RMS on channel 0.
+ *
+ * Returns `1.0` for mock/empty/silent/non-finite buffers so stubs without PCM data
+ * remain unaffected.
+ *
+ * @param {AudioBuffer | null | undefined} buffer
+ * @returns {number}
+ */
+export function computeVoiceClipGain(buffer) {
+  if (!buffer || typeof buffer.getChannelData !== "function" || !(Number(buffer.numberOfChannels) > 0)) {
+    return 1.0;
+  }
+  let ch;
+  try {
+    ch = buffer.getChannelData(0);
+  } catch (_) {
+    return 1.0;
+  }
+  const len = ch && Number(ch.length);
+  if (!(len > 0)) return 1.0;
+
+  const stride = len < 4 ? 1 : 4;
+  const gateAmp = Math.pow(10, VOICE_LEVEL_GATE_DB / 20);
+  let peak = 0;
+  let activeSumSq = 0;
+  let activeCount = 0;
+  for (let i = 0; i < len; i += stride) {
+    const s = ch[i];
+    if (!Number.isFinite(s)) return 1.0;
+    const a = s < 0 ? -s : s;
+    if (a > peak) peak = a;
+    if (a >= gateAmp) {
+      activeSumSq += s * s;
+      activeCount += 1;
+    }
+  }
+  if (activeCount === 0 || !(peak >= 1e-5) || !Number.isFinite(peak)) return 1.0;
+  const activeRms = Math.sqrt(activeSumSq / activeCount);
+  if (!(activeRms > 0) || !Number.isFinite(activeRms)) return 1.0;
+
+  const targetAmp = Math.pow(10, VOICE_TARGET_ACTIVE_RMS_DB / 20);
+  const maxGain = Math.pow(10, VOICE_LEVEL_MAX_DB / 20);
+  const minGain = Math.pow(10, -VOICE_LEVEL_MAX_DB / 20);
+  const rawGain = targetAmp / activeRms;
+  if (!Number.isFinite(rawGain) || rawGain <= 0) return 1.0;
+
+  const gain = Math.min(clamp(rawGain, minGain, maxGain), 0.98 / peak);
+  return Number.isFinite(gain) && gain > 0 ? gain : 1.0;
 }
 
 function defaultStorage() {
@@ -338,9 +392,12 @@ export function createVoiceScheduler({
   let ducked = false;
   let voiceBus = null;
   let voiceBusAc = null;
+  let lastClipGain = 1.0;
 
   /** @type {Map<string, AudioBuffer>} */
   const buffers = new Map();
+  /** @type {Map<string, number>} */
+  const clipGains = new Map();
   /** @type {Map<string, Promise<AudioBuffer | null>>} */
   const pendingFetches = new Map();
   /** @type {Map<string, string>} */
@@ -511,6 +568,7 @@ export function createVoiceScheduler({
       .then((decoded) => {
         if (myGen !== battleGen || !decoded) return null;
         buffers.set(cue.url, decoded);
+        clipGains.set(cue.url, computeVoiceClipGain(decoded));
         return decoded;
       })
       .catch((err) => {
@@ -564,7 +622,9 @@ export function createVoiceScheduler({
     }
 
     const clipGain = ac.createGain();
-    clipGain.gain.value = 1.0;
+    const resolvedClipGain = clipGains.has(cue.url) ? clipGains.get(cue.url) : 1.0;
+    clipGain.gain.value = resolvedClipGain;
+    lastClipGain = resolvedClipGain;
     source.connect(clipGain);
     clipGain.connect(bus);
 
@@ -635,6 +695,7 @@ export function createVoiceScheduler({
     stopActiveSource({ fadeOutS: 0 });
     pausedClip = null;
     buffers.clear();
+    clipGains.clear();
     pendingFetches.clear();
     handled.clear();
     deferredBehindActive.clear();
@@ -642,6 +703,7 @@ export function createVoiceScheduler({
     lastSimTimeS = null;
     highestStartedIdx = -1;
     rewindAccumS = 0;
+    lastClipGain = 1.0;
     cues = normalizeVoiceCues(voiceDoc, commentaryTimeline);
     onStateChange(getDebugState());
     return cues.length;
@@ -962,6 +1024,7 @@ export function createVoiceScheduler({
       muted,
       volume,
       busGain: voiceBus && voiceBus.gain ? voiceBus.gain.value : effectiveBusGain(),
+      lastClipGain,
       ducked,
       unlocked: Boolean(isAudioUnlocked()),
       masterEnabled: Boolean(isMasterEnabled()),

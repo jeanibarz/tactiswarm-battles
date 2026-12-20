@@ -430,6 +430,73 @@
     return "";
   }
 
+  // Copy the agent prompt without invoking navigator.share or window.prompt. Never rejects.
+  async function copyPromptText(text, promptEl) {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(text);
+        return { copied: true, message: "Copied — paste into Claude Code, Codex, or any coding agent." };
+      }
+    } catch (_err) { /* no clipboard access: fall back to selection */ }
+    try {
+      if (promptEl && typeof document !== "undefined") {
+        const range = document.createRange();
+        range.selectNodeContents(promptEl);
+        const sel = window.getSelection && window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      }
+    } catch (_err) { /* selection unavailable */ }
+    try {
+      if (typeof document !== "undefined" && typeof document.execCommand === "function" && document.execCommand("copy")) {
+        return { copied: true, message: "Copied — paste into your coding agent." };
+      }
+    } catch (_err) { /* execCommand unavailable or blocked */ }
+    return { copied: false, message: "Selected — press Ctrl+C / Cmd+C to copy." };
+  }
+
+  let trainCopyTimer = null;
+  let trainStatusTimer = null;
+
+  function wireTrainCopy() {
+    const btn = document.getElementById("trainCopy");
+    const promptEl = document.getElementById("trainPrompt");
+    const status = document.getElementById("trainStatus");
+    const bar = document.querySelector(".promptbar");
+    if (!btn || !promptEl || btn.dataset.wired) return;
+    btn.dataset.wired = "1";
+    btn.addEventListener("click", () => {
+      copyPromptText(promptEl.textContent.trim(), promptEl).then((res) => {
+        if (status) {
+          if (trainStatusTimer != null) clearTimeout(trainStatusTimer);
+          status.textContent = "";
+          status.classList.toggle("copied", res.copied);
+          trainStatusTimer = setTimeout(() => {
+            status.textContent = res.message;
+            trainStatusTimer = null;
+          }, 0);
+        }
+        if (bar) {
+          if (trainCopyTimer != null) clearTimeout(trainCopyTimer);
+          if (res.copied) {
+            bar.classList.add("copied");
+            trainCopyTimer = setTimeout(() => {
+              bar.classList.remove("copied");
+              if (status) status.classList.remove("copied");
+              trainCopyTimer = null;
+            }, 2000);
+          } else {
+            bar.classList.remove("copied");
+            if (status) status.classList.remove("copied");
+            trainCopyTimer = null;
+          }
+        }
+      });
+    });
+  }
+
   // Seconds of lead-in before a top play, so its link opens just before the play.
   const PLAY_LEAD_S = 3;
 
@@ -502,6 +569,85 @@
     box.hidden = false;
   }
 
+  const EXHIBITION_COPY = {
+    swarm_8v8: {
+      title: "Swarm 8v8",
+      pill: "16 LIVE AI",
+      twist: "8v8 · 16 operators",
+      cta: "Watch 8v8 →",
+      desc: "Eight operators a side. Zero-shot chaos across both bomb sites.",
+    },
+    ricochet_arena: {
+      title: "Ricochet Arena",
+      pill: "WALL BOUNCE",
+      twist: "1-bounce bullets",
+      cta: "Watch Ricochet →",
+      desc: "Bullets ricochet once off solid walls — bank shots clear corners.",
+    },
+    total_blackout: {
+      title: "Total Blackout",
+      pill: "60° CONES",
+      twist: "1.6× footsteps",
+      cta: "Watch Blackout →",
+      desc: "Tight flashlight vision and louder footsteps. Pure acoustic stalking.",
+    },
+  };
+
+  function exhibitionEntries(manifest) {
+    const battles = manifest && Array.isArray(manifest.battles) ? manifest.battles : [];
+    const out = [];
+    for (let i = 0; i < battles.length; i++) {
+      if (L.isExhibition(battles[i])) out.push({ battle: i, meta: battles[i] });
+    }
+    return out;
+  }
+
+  function exhibitionStrip(manifest) {
+    const sec = document.getElementById("exhibitionSec");
+    if (!sec) return;
+    const entries = exhibitionEntries(manifest);
+    if (!entries.length) {
+      sec.hidden = true;
+      sec.replaceChildren();
+      return;
+    }
+    const cards = entries.map(({ battle, meta }) => {
+      const presetKey = typeof meta.preset_key === "string" ? meta.preset_key : "";
+      const copy = EXHIBITION_COPY[presetKey] || null;
+      const title = (typeof meta.preset_name === "string" && meta.preset_name.trim())
+        || (copy && copy.title)
+        || "Chaos Exhibition";
+      const pill = copy ? copy.pill : "EXHIBITION";
+      const twist = copy ? copy.twist : (presetKey ? presetKey.replace(/_/g, " ") : "Rule twist");
+      const desc = (typeof meta.preset_desc === "string" && meta.preset_desc.trim())
+        || (copy && copy.desc)
+        || "Bonus rule-twist round outside Season 1 standings.";
+      const cta = copy ? copy.cta : `Watch ${title} →`;
+      const matchup = `${meta.blue_label || "Blue"} vs ${meta.red_label || "Red"}${meta.map_name ? ` · on ${meta.map_name}` : ""}`;
+      return h("a", {
+        class: "exh-card",
+        href: watchHref(battle),
+        "data-battle": String(battle),
+        "data-exhibition": presetKey || (meta.preset_id != null ? String(meta.preset_id) : ""),
+      },
+      h("div", { class: "exh-badges" },
+        h("span", { class: "exh-tag" }, pill),
+        h("span", { class: "exh-twist" }, twist)),
+      h("div", { class: "exh-title" }, title),
+      h("div", { class: "exh-desc" }, desc),
+      h("div", { class: "exh-meta" }, matchup),
+      h("span", { class: "exh-cta" }, cta));
+    });
+    sec.replaceChildren(
+      h("div", { style: "display:flex;flex-direction:column;gap:6px" },
+        h("span", { class: "kicker" }, "CHAOS EXHIBITION · NON-LEAGUE"),
+        h("h2", { id: "exhibitionTitle" }, "Chaos Exhibition"),
+        h("p", { class: "muted", style: "max-width:820px" },
+          "Bonus rule-twist rounds. Separate from Season 1 standings — watching one won't mark league matches watched.")),
+      h("div", { class: "exh-grid" }, cards));
+    sec.hidden = false;
+  }
+
   let rerender = () => {};
 
   function render(manifest) {
@@ -516,7 +662,8 @@
     // Results already shown (also when ticked before Pick'Em existed): no new picks.
     if (progress.reveal) L.sealPicks(league);
     const rev = L.revealed(idx, progress);
-    const total = manifest.battles.length;
+    const total = L.leagueBattleCount(manifest);
+    const exhCount = exhibitionEntries(manifest).length;
     const focus = league.focus_team;
     const team = (id) => idx.teams.get(id) || { id, name: id };
     const name = (id) => team(id).name;
@@ -617,11 +764,18 @@
         h("a", { class: "btn primary big", style: "align-self:flex-start", href: watchHref(nextBattle) }, started ? "Continue the match" : "Watch the match")));
     } else {
       const fin = league.matches.find((m) => m.stage === "final");
+      const heroActions = [];
+      if (fin && L.filmedBattles(fin).length) {
+        heroActions.push(h("a", { class: "btn primary big", href: watchHref(L.filmedBattles(fin)[0]) }, "Watch the final again"));
+      }
+      if (exhCount > 0) {
+        heroActions.push(h("a", { class: "btn big", href: "#exhibitionSec" }, "Play Chaos Exhibition →"));
+      }
       heroRow.append(h("div", { class: "hero" },
         h("span", { class: "kicker" }, "Season complete"),
         h("div", { class: "name", style: "font-size:30px;font-weight:800" }, league.champion ? `Champion: ${name(league.champion)}` : "No champion"),
         fin ? h("div", { class: "muted" }, `Final on ${fin.map_name}: ${name(fin.home)} ${fin.score[fin.home]}–${fin.score[fin.away]} ${name(fin.away)}`) : null,
-        fin && L.filmedBattles(fin).length ? h("a", { class: "btn primary big", style: "align-self:flex-start", href: watchHref(L.filmedBattles(fin)[0]) }, "Watch the final again") : null));
+        heroActions.length ? h("div", { style: "display:flex;flex-wrap:wrap;gap:10px;align-items:center" }, heroActions) : null));
     }
 
     // --- Followed team card.
@@ -657,6 +811,9 @@
         "Ratings work like chess Elo ratings. ",
         Number.isFinite(winRate) ? `${ft.name} starts from its test results: it won ${Math.round(winRate)}% of its test rounds against the scripted teams. ` : "",
         "Scripted teams start at 1400, and every match moves both teams' ratings.")));
+
+    // --- Chaos exhibition strip (non-league bonus battles).
+    exhibitionStrip(manifest);
 
     // --- The followed team's season, match by match.
     const seasonSec = document.getElementById("seasonSec");
@@ -818,12 +975,14 @@
         h("div", { class: "box" },
           h("div", { class: "kicker" }, "Season build"),
           h("div", { class: "small", style: "color:var(--soft)" },
-            `Recorded ${league.recorded_on || "—"} · ${roundsPlayed} rounds · ${learned.length} trained AI teams and ${scripted.length} scripted teams · ${total} rounds filmed`),
+            `Recorded ${league.recorded_on || "—"} · ${roundsPlayed} rounds · ${learned.length} trained AI teams and ${scripted.length} scripted teams · ${total} rounds filmed${exhCount > 0 ? ` · ${exhCount} exhibition${exhCount === 1 ? "" : "s"}` : ""}`),
+          h("div", { class: "small" }, "Want to beat ", ft.name, "? ", h("a", { href: "#train" }, "Train your own AI →")),
           h("label", { class: "toggle" }, reveal, "Show every result (spoilers)"),
           h("div", { class: "small muted" }, "Results you have not watched yet stay hidden. Your progress is kept in this browser only."))));
   }
 
   async function main() {
+    wireTrainCopy();
     const app = document.getElementById("app");
     try {
       const res = await fetch("battles/manifest.json", { cache: "no-cache" });
@@ -839,6 +998,6 @@
       app.setAttribute("aria-busy", "false");
     }
   }
-  window.TactiSwarmLeagueHub = { roundEndings, resultsGrid, favouritesRecord, teamProfiles, topPlayCards };
+  window.TactiSwarmLeagueHub = { roundEndings, resultsGrid, favouritesRecord, teamProfiles, topPlayCards, copyPromptText, exhibitionEntries };
   if (typeof document !== "undefined") main();
 })();

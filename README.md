@@ -11,6 +11,8 @@ order and shows each match result before moving on.
 Everything here is generated: `battles/*.json.gz` are recorded rounds and the
 viewer replays them in the browser. No server, no model inference at view time.
 
+To train your own AI squad locally, see `join.txt` and https://github.com/jeanibarz/tactiswarm-jepa.
+
 Sound effects are recordings from freesound.org, listed in `static/sfx/CREDITS.md`.
 All are CC0 except "Dropping a smoke bomb on the ground" by pfranzen and "Blast.wav"
 by Benboncan, both used under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/),

@@ -34,6 +34,19 @@ export const FLASH_BURST_Z = 1.00;
 export const LEAN_OFFSET = 0.35;
 export const PRONE_CONCEAL_RANGE_MULT = 0.45;
 export const BLIND_VISION_RANGE = 3.0;
+export const BLIND_RECOVER_TICKS = 12;
+
+/**
+ * Vision range (m) while flash-blinded, mirroring `ts_blind_vision_range` in
+ * `sim/tactiswarm_core.c`: clamped at 3.0 m under `legacyFlash` or `blindTicks >= 12`,
+ * quadratic recovery back toward `baseVr` during the final 12 ticks.
+ */
+export function blindVisionRange(blindTicks, baseVr, legacyFlash = false) {
+  if (!(blindTicks > 0) || baseVr <= BLIND_VISION_RANGE) return baseVr;
+  if (legacyFlash || blindTicks >= BLIND_RECOVER_TICKS) return BLIND_VISION_RANGE;
+  const t = (BLIND_RECOVER_TICKS - blindTicks) / BLIND_RECOVER_TICKS;
+  return BLIND_VISION_RANGE + (baseVr - BLIND_VISION_RANGE) * (t * t);
+}
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -128,10 +141,11 @@ export function canShowConcealTag(viewMode, team, humanActive = false) {
  * `ts_target_spot_range` in `sim/tactiswarm_core.c` (`0.45x` against a stationary,
  * non-firing enemy prone silhouette).
  */
-export function targetSpotRange(observer, target, visRange) {
+export function targetSpotRange(observer, target, visRange, legacyFlash = false) {
   let effVr = visRange;
-  if (observer && observer.blind_ticks > 0 && effVr > BLIND_VISION_RANGE) {
-    effVr = BLIND_VISION_RANGE;
+  if (observer && observer.blind_ticks > 0) {
+    const bVr = blindVisionRange(observer.blind_ticks, visRange, legacyFlash);
+    if (bVr < effVr) effVr = bVr;
   }
   return isProneConcealedTarget(observer, target) ? effVr * PRONE_CONCEAL_RANGE_MULT : effVr;
 }
@@ -407,6 +421,7 @@ export function isPointVisibleToSquad(
   mapW = 64,
   mapH = 64,
   targetOrZ = null,
+  legacyFlash = false,
 ) {
   let hasTargetZ = false;
   let targetZ = SIGHT_Z_STAND;
@@ -446,7 +461,7 @@ export function isPointVisibleToSquad(
     const dist = Math.hypot(dx, dy);
     const targetObj = targetOrZ && typeof targetOrZ === 'object' ? targetOrZ : null;
     const concealedEnemy = isProneConcealedTarget(ag, targetObj);
-    const spotRange = concealedEnemy ? targetSpotRange(ag, targetObj, visRange) : visRange;
+    const spotRange = concealedEnemy ? targetSpotRange(ag, targetObj, visRange, legacyFlash) : visRange;
     if (dist < 0.85) {
       if (concealedEnemy && dist > spotRange) continue;
       if (!hasTargetZ || !lowCoverOccludesZ(tiles, mapW, mapH, ox, oy, agentSightZ(ag), tx, ty, targetZ)) {

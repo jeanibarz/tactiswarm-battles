@@ -15,7 +15,7 @@ import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/c
 import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=25';
 import { createVfx } from './diorama/vfx.js?v=27';
 import { createEnvironment } from './diorama/environment.js?v=28';
-import { createOperators } from './diorama/operators.js?v=27';
+import { createOperators } from './diorama/operators.js?v=28';
 import { createPbrTextures } from './diorama/pbr_textures.js?v=1';
 import { agentBoreZ, isPointVisibleToSquad, lowCoverOccludesZ, SIGHT_Z_STAND } from './diorama/vlos.js?v=27';
 import { AUTOCAM_CONFIG, createAutoCamDirector, springTowardCapped } from './diorama/autocam.js?v=1';
@@ -36,6 +36,7 @@ const TILE_LOW_COVER = 7;
 const TILE_DOOR = 8;
 
 const RULE_PAPER_WALLS = 1 << 0;
+const RULE_LEGACY_FLASH = 1 << 30;
 const LEGACY_FUSE_TICKS = 240;
 
 const WEAPON_SHORT = ['SG', 'AR', 'DMR'];
@@ -478,6 +479,7 @@ export function createDiorama3D(canvas, opts = {}) {
   let camZoom = 1.0;
   let goalZoom = 1.0;
   let followAgentId = null;
+  let replayLockActive = false;
   // Critically damped spring state (no overshoot, no idle drift: once the goal is
   // reached the camera is exactly still, which also keeps test captures stable).
   let camVelX = 0;
@@ -485,6 +487,7 @@ export function createDiorama3D(canvas, opts = {}) {
   let camVelZoom = 0;
   const CAM_SMOOTH_FREE = 0.085; // seconds: pan / zoom
   const CAM_SMOOTH_FOLLOW = 0.24; // seconds: following an operator
+  const CAM_SMOOTH_REPLAY = 0.22; // seconds: broadcast instant-replay lock
   const CAM_SMOOTH_AUTOCAM = AUTOCAM_CONFIG.smoothPos; // seconds: cinematic broadcast auto-camera pan
   const CAM_SMOOTH_AUTOCAM_ZOOM = AUTOCAM_CONFIG.smoothZoom; // seconds: cinematic broadcast auto-camera zoom
   let autoCamActive = false;
@@ -542,7 +545,20 @@ export function createDiorama3D(canvas, opts = {}) {
   }
   function stepCamera(dt) {
     const following = followAgentId !== null;
-    if (!following && autoCamActive) {
+    if (!following && replayLockActive) {
+      camTargetX = springTowardCapped(
+        camTargetX, goalTargetX, camVelX, CAM_SMOOTH_REPLAY, 18.0, dt, _autoCamVel, 0,
+      );
+      camVelX = _autoCamVel[0];
+      camTargetZ = springTowardCapped(
+        camTargetZ, goalTargetZ, camVelZ, CAM_SMOOTH_REPLAY, 18.0, dt, _autoCamVel, 1,
+      );
+      camVelZ = _autoCamVel[1];
+      camZoom = springTowardCapped(
+        camZoom, goalZoom, camVelZoom, CAM_SMOOTH_REPLAY, 1.1, dt, _autoCamVel, 2,
+      );
+      camVelZoom = _autoCamVel[2];
+    } else if (!following && autoCamActive) {
       camTargetX = springTowardCapped(
         camTargetX, goalTargetX, camVelX, CAM_SMOOTH_AUTOCAM, AUTOCAM_CONFIG.maxPanSpeed, dt, _autoCamVel, 0,
       );
@@ -675,9 +691,6 @@ export function createDiorama3D(canvas, opts = {}) {
   function clearDownedPool() {
     ops.clearDowned();
   }
-  function recordDowned(agentId, x, y, aim, team) {
-    ops.recordDowned(agentId, x, y, aim, team);
-  }
 
   // 7-11, 13, 15. Tracers, muzzle flashes, smoke, flashbangs, heal tethers, drops, belief
   // ghosts, radio bubbles, particles and rings are created by createVfx() (diorama/vfx.js).
@@ -778,11 +791,13 @@ export function createDiorama3D(canvas, opts = {}) {
   let curObsCount = 0;
   let curFovDeg = 100;
   let curVisRange = 26;
+  let curRuleFlags = 0;
   function isVisibleInView(x, y, team, targetOrZ = null) {
     if (curHonestTeam < 0) return true;
     if (team === curHonestTeam) return true;
     return isPointVisibleToSquad(
       x, y, honestObsBuf, curObsCount, curFovDeg, curVisRange, prevTiles, curMapW, curMapH, targetOrZ,
+      Boolean((curRuleFlags & RULE_LEGACY_FLASH) !== 0),
     );
   }
   let lastClockSec = performance.now() * 0.001;
@@ -797,6 +812,7 @@ export function createDiorama3D(canvas, opts = {}) {
     scene,
     camera,
     quality,
+    maxDynLights: quality === 'low' ? 0 : MAX_MUZZLE_LIGHTS,
     isVisibleInView,
     isSolidTile,
     tileAt,
@@ -804,8 +820,10 @@ export function createDiorama3D(canvas, opts = {}) {
     getCorpseInfo: ops.getCorpseInfo,
     clipPlanes: arenaClipPlanes,
     dropWeaponGeoms: ops.dropWeaponGeoms,
+    dropWeaponGeomsByTeam: ops.dropWeaponGeomsByTeam,
     dropWeaponMat: ops.dropWeaponMat,
     clatterWeaponGeoms: ops.clatterWeaponGeoms,
+    clatterWeaponGeomsByTeam: ops.clatterWeaponGeomsByTeam,
     helmetPropGeoms: ops.helmetPropGeoms,
     getViewHeight: () => viewHeight,
     getMapSize: () => {
@@ -817,6 +835,7 @@ export function createDiorama3D(canvas, opts = {}) {
       const rig = rigByIdSlot[agentId];
       return (rig && rig.hud) ? rig.hud.position.y : 1.88;
     },
+    muzzleOfOwner: (agentId, out) => ops.muzzleOf(agentId, out),
     // World muzzle of the displayed operator standing at a tracer origin (same team, within
     // about a tile), so flashes and tracers leave the barrel whatever the shooter's posture.
     muzzleNear: (x, y, team, out) => {
@@ -839,7 +858,7 @@ export function createDiorama3D(canvas, opts = {}) {
     },
   });
   const vfxCtx = {
-    tick: 0, newTick: false, nowSec: 0, dt: 0, camZoom: 1, viewMode: 'xray', isReplay: false, humanActive: false, humanIdx: -1,
+    tick: 0, newTick: false, nowSec: 0, dt: 0, camZoom: 1, viewMode: 'xray', isReplay: false, paused: false, humanActive: false, humanIdx: -1,
     humanSeat: -1, humanAgentId: -1,
     showNameplates: true, showGhosts: true, showRadio: true, showSoundRings: true,
     callsignRegistry: null, killEntries: null, pulsedAgents: null, deadMarkers: null,
@@ -933,10 +952,10 @@ export function createDiorama3D(canvas, opts = {}) {
     // Shots, tracers, flash pops, kill rings and bomb beats are driven from frame data
     // inside vfx.update() (scrub replay never delivers events); only what the frame
     // cannot tell is taken from events here.
-    if (type === 'kill') {
-      if (ev.id !== undefined) {
-        recordDowned(ev.id, Number(ev.x) || 0, Number(ev.y) || 0, ev.aim || 0, ev.team || 0);
-      }
+    if (type === 'kill' || type === 'team_kill' || type === 'he_detonate' || type === 'helmet_break') {
+      // Buffer death metadata instead of spawning a premature upright corpse before render():
+      // ops.beginFrame() creates the corpse synchronously with tick continuity and paused/done state.
+      ops.bufferKillEvent(ev);
     } else {
       vfx.onEvent(type, ev);
     }
@@ -963,6 +982,7 @@ export function createDiorama3D(canvas, opts = {}) {
     // Auto-recenter on entering Drop-In so the full tactical arena is framed with no stale follow/zoom.
     const nextHumanActive = Boolean(st.humanActive);
     if (!wasHumanActive && nextHumanActive) {
+      replayLockActive = false;
       resetCamera(testMode);
     }
     wasHumanActive = nextHumanActive;
@@ -1007,10 +1027,12 @@ export function createDiorama3D(canvas, opts = {}) {
     const nextHonestTeam = viewMode === 'blue' ? 1 : viewMode === 'red' ? 0 : -1;
     if (nextHonestTeam !== curHonestTeam) {
       curHonestTeam = nextHonestTeam;
+      replayLockActive = false;
       resetAutoCamState();
     }
     curFovDeg = fovDeg;
     curVisRange = visRange;
+    curRuleFlags = ruleFlags;
 
     for (let i = 0; i < nAgents; i++) {
       const ag = agents[i];
@@ -1021,12 +1043,14 @@ export function createDiorama3D(canvas, opts = {}) {
       }
     }
 
+    const isPaused = st.paused !== undefined ? Boolean(st.paused) : Boolean(frame.paused);
+
     // Corpses (round-persistent, reconciled on replay/rewind), shot/hit detection per tick
-    ops.beginFrame(frame, agents, nAgents, tick, agentByIdSlot, isReplay || tickRewound, nowSec);
+    ops.beginFrame(frame, agents, nAgents, tick, agentByIdSlot, isReplay || tickRewound, nowSec, isReplay, isPaused);
     wasReplay = isReplay;
 
     // Camera follow steering & smooth pan/zoom interpolation (strictly respects honest-view FoW)
-    const wantAutoCam = Boolean(st.autoCam) && followAgentId === null && !humanActive;
+    const wantAutoCam = Boolean(st.autoCam) && followAgentId === null && !humanActive && !replayLockActive;
     if (!wantAutoCam && autoCamActive) {
       autoCamActive = false;
     } else if (wantAutoCam) {
@@ -1121,6 +1145,7 @@ export function createDiorama3D(canvas, opts = {}) {
       followAgentId,
       isVisibleInView,
       rigByIdSlot,
+      paused: isPaused,
     });
 
     // 4-9b, 11-14. All transient / atmospheric effects (diorama/vfx.js): tracers (once
@@ -1134,6 +1159,7 @@ export function createDiorama3D(canvas, opts = {}) {
     vfxCtx.camZoom = camZoom;
     vfxCtx.viewMode = viewMode;
     vfxCtx.isReplay = isReplay;
+    vfxCtx.paused = isPaused;
     vfxCtx.humanActive = humanActive;
     vfxCtx.humanIdx = humanAgent ? (humanAgent.id ?? humanIdx) : humanIdx;
     vfxCtx.humanSeat = typeof st.humanSeat === 'number' ? st.humanSeat : (frame.human_seat ?? -1);
@@ -1322,6 +1348,7 @@ export function createDiorama3D(canvas, opts = {}) {
   }
 
   function handleWheel(deltaY) {
+    replayLockActive = false;
     const clamped = clamp(Number(deltaY) || 0, -240, 240);
     const factor = Math.exp(-clamped * 0.0014);
     const prevZoom = goalZoom;
@@ -1347,6 +1374,7 @@ export function createDiorama3D(canvas, opts = {}) {
   }
 
   function panByScreenDelta(dx, dy) {
+    replayLockActive = false;
     followAgentId = null;
     const worldW = camera.right - camera.left;
     const worldH = camera.top - camera.bottom;
@@ -1357,6 +1385,7 @@ export function createDiorama3D(canvas, opts = {}) {
   }
 
   function resetCamera(instant = testMode) {
+    replayLockActive = false;
     followAgentId = null;
     goalZoom = 1.0;
     goalTargetX = curMapW * 0.5;
@@ -1372,7 +1401,39 @@ export function createDiorama3D(canvas, opts = {}) {
     }
   }
 
+  function setCameraTarget(x, z, zoom, instant = false) {
+    if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(zoom)) return false;
+    const padX = Math.min(4, curMapW * 0.5);
+    const padZ = Math.min(4, curMapH * 0.5);
+    followAgentId = null;
+    autoCamActive = false;
+    replayLockActive = true;
+    goalTargetX = clamp(x, padX, curMapW - padX);
+    goalTargetZ = clamp(z, padZ, curMapH - padZ);
+    goalZoom = clamp(zoom, 0.85, 3.5);
+    if (instant) {
+      camTargetX = goalTargetX;
+      camTargetZ = goalTargetZ;
+      camZoom = goalZoom;
+      camVelX = 0;
+      camVelZ = 0;
+      camVelZoom = 0;
+      updateCameraTransform(0, 0);
+    }
+    return true;
+  }
+
+  function clearCameraTarget() {
+    replayLockActive = false;
+  }
+
+  function isPointVisible(x, y, team, agent) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+    return Boolean(isVisibleInView(x, y, team, agent));
+  }
+
   function setFollowAgent(agentId, zoomOpt) {
+    replayLockActive = false;
     if (agentId === null || agentId === undefined) {
       followAgentId = null;
       return;
@@ -1388,16 +1449,26 @@ export function createDiorama3D(canvas, opts = {}) {
     }
   }
 
+  const camStateOut = {
+    targetX: 0,
+    targetZ: 0,
+    zoom: 1,
+    goalZoom: 1,
+    followAgentId: null,
+    replayLockActive: false,
+    autoCamActive: false,
+    autoCamMode: 'overview',
+  };
   function getCameraState() {
-    return {
-      targetX: camTargetX,
-      targetZ: camTargetZ,
-      zoom: camZoom,
-      goalZoom,
-      followAgentId,
-      autoCamActive,
-      autoCamMode,
-    };
+    camStateOut.targetX = camTargetX;
+    camStateOut.targetZ = camTargetZ;
+    camStateOut.zoom = camZoom;
+    camStateOut.goalZoom = goalZoom;
+    camStateOut.followAgentId = followAgentId;
+    camStateOut.replayLockActive = replayLockActive;
+    camStateOut.autoCamActive = autoCamActive;
+    camStateOut.autoCamMode = autoCamMode;
+    return camStateOut;
   }
 
   const camBoundsOut = { minX: 0, maxX: 0, minZ: 0, maxZ: 0, zoom: 1, followAgentId: null };
@@ -1470,6 +1541,9 @@ export function createDiorama3D(canvas, opts = {}) {
     handleWheel,
     panByScreenDelta,
     resetCamera,
+    setCameraTarget,
+    clearCameraTarget,
+    isPointVisible,
     setFollowAgent,
     getCameraState,
     getCameraBounds,

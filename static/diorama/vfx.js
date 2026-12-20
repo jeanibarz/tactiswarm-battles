@@ -20,7 +20,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { PALETTE, SUN_DIR, HDR, setOverlay } from './common.js?v=25';
 import { buildVisibleNameplates, resolveNameplateLayout, resolveLabelTier, planQuietLabel } from '../broadcast/nameplates.js';
-import { TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR } from './env_bake.js?v=25';
+import { TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR } from './env_bake.js?v=26';
 import {
   agentBoreZ,
   computeBodyHitY,
@@ -248,11 +248,101 @@ function coverFace(tileAt, tx, ty, x1, y1, ux, uz, dEntry) {
   return { surface, x, z, nx: -ux, nz: -uz };
 }
 
+/**
+ * First contiguous wooden DOOR (TILE_DOOR) span crossed by tracer segment (x0, y0) -> (x1, y1),
+ * or null when the segment crosses no door tile. Used to spawn entry/exit timber splinters on
+ * wallbang tracers without modifying TSRenderSnapshot (no door_hp on the wire).
+ *
+ * Returns { ex, ez, enx, enz, hasExit, ox, oz, onx, onz } where (ex, ez) / (enx, enz) is the
+ * entry face with outward normal back toward the shooter, and (ox, oz) / (onx, onz) is the
+ * exit face with outward normal into the room beyond the door.
+ */
+export function findDoorCrossing(tileAt, x0, y0, x1, y1) {
+  if (typeof tileAt !== 'function' || ![x0, y0, x1, y1].every(Number.isFinite)) return null;
+  const dx = x1 - x0;
+  const dz = y1 - y0;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 1e-4) return null;
+  const ux = dx / dist;
+  const uz = dz / dist;
+  let mx = Math.floor(x0);
+  let mz = Math.floor(y0);
+  const stepX = ux > 0 ? 1 : (ux < 0 ? -1 : 0);
+  const stepZ = uz > 0 ? 1 : (uz < 0 ? -1 : 0);
+  const deltaX = stepX !== 0 ? Math.abs(1 / ux) : 1e30;
+  const deltaZ = stepZ !== 0 ? Math.abs(1 / uz) : 1e30;
+  let sideX = stepX > 0 ? (mx + 1 - x0) * deltaX : (stepX < 0 ? (x0 - mx) * deltaX : 1e30);
+  let sideZ = stepZ > 0 ? (mz + 1 - y0) * deltaZ : (stepZ < 0 ? (y0 - mz) * deltaZ : 1e30);
+
+  let inDoor = false;
+  let entryT = 0;
+  let ex = 0, ez = 0, enx = -ux, enz = -uz;
+  let lastT = 0;
+  let lastNx = -ux, lastNz = -uz;
+
+  for (let iter = 0; iter < 128; iter++) {
+    const tTile = tileAt(mx, mz);
+    const isDoor = tTile === TILE_DOOR;
+    if (iter > 0 && isDoor && !inDoor) {
+      inDoor = true;
+      entryT = lastT;
+      ex = x0 + ux * lastT;
+      ez = y0 + uz * lastT;
+      enx = lastNx;
+      enz = lastNz;
+    } else if (inDoor && !isDoor) {
+      return {
+        entryT,
+        exitT: lastT,
+        ex,
+        ez,
+        enx,
+        enz,
+        hasExit: true,
+        ox: x0 + ux * lastT,
+        oz: y0 + uz * lastT,
+        onx: -lastNx,
+        onz: -lastNz,
+      };
+    }
+    const nextT = Math.min(sideX, sideZ);
+    if (nextT >= dist - 1e-4) break;
+    lastT = nextT;
+    if (sideX < sideZ) {
+      sideX += deltaX;
+      mx += stepX;
+      lastNx = -stepX;
+      lastNz = 0;
+    } else {
+      sideZ += deltaZ;
+      mz += stepZ;
+      lastNx = 0;
+      lastNz = -stepZ;
+    }
+  }
+  if (inDoor) {
+    return {
+      entryT,
+      exitT: dist,
+      ex,
+      ez,
+      enx,
+      enz,
+      hasExit: false,
+      ox: x1,
+      oz: y1,
+      onx: ux,
+      onz: uz,
+    };
+  }
+  return null;
+}
+
 // ---------- Weapon ejection ports & synchronized reload mag-drop ----------
 // Back offsets along -u from the drawn muzzle (derived from WEAPON_MUZZLE * 1.188) and slight
 // starboard (+right) offset so casings and breech gas originate at the weapon receiver.
 export const WEAPON_EJECT_SPEC = Object.freeze({
-  0: Object.freeze({ back: 0.68, right: 0.06 }), // SG
+  0: Object.freeze({ back: 0.76, right: 0.06 }), // SG (synced to WEAPON_MUZZLE[0] = 0.726)
   1: Object.freeze({ back: 0.83, right: 0.05 }), // AR
   2: Object.freeze({ back: 1.27, right: 0.05 }), // DMR
   3: Object.freeze({ back: 0.16, right: 0.03 }), // Pistol (Glock 19 / Makarov PM scaled muzzle 0.235)
@@ -978,7 +1068,7 @@ void main() {
     float sn = sin(ang);
     vec2 r = vec2(q.x * cs - q.y * sn, q.x * sn + q.y * cs);
     wp = c + (camR * r.x + camU * r.y) * size * 2.0;
-    depthAt = c + camF * size * 1.2;
+    depthAt = c + camF * min(size * 0.28, 0.35);
     flatDepth = 1.0;
   } else if (kind == ${K_SPARK}) {
     float k = iD.w;
@@ -1092,7 +1182,10 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
   // Camera-facing discs take one depth, a little in front of their centre, so a big glow
   // is not sliced along the line where its tilted quad would cut through the floor.
-  if (flatDepth > 0.5) gl_Position.z = (projectionMatrix * viewMatrix * vec4(depthAt, 1.0)).z;
+  if (flatDepth > 0.5) {
+    vec4 dp = projectionMatrix * viewMatrix * vec4(depthAt, 1.0);
+    gl_Position.z = (dp.z / max(dp.w, 1e-4)) * gl_Position.w;
+  }
 }
 `;
 
@@ -1199,6 +1292,9 @@ void main() {
       float specD = max(0.0, 1.0 - length(p - vec2(0.20, 0.16)) * 2.4);
       float spec = pow(max(specD, 1e-4), 3.0) * step(1e-4, specD);
       col = mix(col * 0.52, col * 1.30, rim) + vec3(0.55, 0.10, 0.10) * spec * mix(0.45, 1.0, air);
+      #if defined( TONE_MAPPING )
+      col = col * 1.65 + vec3(0.022, 0.002, 0.003);
+      #endif
       a *= mix(0.76, 0.96, air) * smoothstep(1.0, air > 0.5 ? 0.52 : 0.28, t);
     } else if (c.b > c.r * 1.8 && c.b > c.g * 1.1) {
       // Frosted polycarbonate shield shard: razor 4-cut polygon + bevel + diagonal specular glint.
@@ -1252,6 +1348,10 @@ void main() {
     float ndl = clamp(dot(nw, uSun) * 0.6 + 0.45, 0.0, 1.0);
     col *= uKeyCol * ndl * 0.95 + uSkyCol * 0.3;
     col *= 0.8 + 0.4 * n;
+    if (aux > 0.01) {
+      float under = smoothstep(0.35, -0.85, nv.y) * pow(max(1.0 - t, 1e-4), 1.35) * (0.65 + 0.55 * n);
+      col += vec3(1.55, 0.42, 0.06) * under * aux;
+    }
   } else if (kind == ${K_BEAM}) {
     // Aerodynamic supersonic tracer needle: feathered leading nose, razor white-hot core,
     // clean tapering trailing wake (zero blunt square ends).
@@ -1281,7 +1381,12 @@ void main() {
     }
   } else if (kind == ${K_POOL}) {
     if (vW.x < 0.0 || vW.z < 0.0 || vW.x > uArena.x || vW.z > uArena.y) discard;
-    a = max(exp(-r * r * 4.8) - 0.012, 0.0) * smoothstep(1.0, 0.45, r) * pow(max(1.0 - t, 1e-4), 2.0);
+    #if defined( TONE_MAPPING )
+    float poolGain = 0.78;
+    #else
+    float poolGain = 0.54;
+    #endif
+    a = max(exp(-r * r * 8.8) - 0.008, 0.0) * smoothstep(0.90, 0.34, r) * pow(max(1.0 - t, 1e-4), 2.0) * poolGain;
   } else if (kind == ${K_ARC}) {
     float th = vB.z;
     float aa = vB.w;
@@ -1329,7 +1434,17 @@ void main() {
   a *= vCol.a;
   if (a < 0.004) discard;
 #ifdef ADDITIVE
-  gl_FragColor = vec4(col * a, 1.0);
+  vec3 pCol = col * a;
+  #if defined( TONE_MAPPING )
+  float pMax = max(pCol.r, max(pCol.g, pCol.b));
+  if (pMax > 0.42) {
+    float comp = (0.42 + (pMax - 0.42) / (1.0 + (pMax - 0.42) * 1.80)) / max(pMax, 1e-4);
+    float pLuma = dot(pCol, vec3(0.2126, 0.7152, 0.0722));
+    pCol = max(mix(vec3(pLuma), pCol, 1.35) * comp, vec3(0.0));
+  }
+  pCol *= 0.62;
+  #endif
+  gl_FragColor = vec4(pCol, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 #else
@@ -1402,9 +1517,9 @@ void main() {
   float tt = uTime * 0.07;
   float a;
   vec3 col;
+  if (vMode.x > 0.5 && (vW.x < 0.0 || vW.z < 0.0 || vW.x > uArena.x || vW.z > uArena.y)) discard;
   if (vMode.x > 2.5) {
     // Ground-level tactical LOS occlusion perimeter ring: 24 crisp dashes + 4 cardinal micro-ticks.
-    if (vW.x < 0.0 || vW.z < 0.0 || vW.x > uArena.x || vW.z > uArena.y) discard;
     float worldR = max(vMode.w, 0.5);
     float px = clamp(uPx, 0.02, 0.22);
     float aa = clamp(px * 1.15, 0.03, 0.14) / worldR;
@@ -1415,7 +1530,7 @@ void main() {
     float tickLen = clamp(0.42 / worldR, 0.07, 0.14);
     float tickHalf = band * 0.52;
 
-    float ang = atan(uv.y, uv.x);
+    float ang = r > 1e-4 ? atan(uv.y, uv.x) : 0.0;
     float seg = fract((ang / 6.2831853 + 1.0) * 24.0);
     float segAa = clamp((px / worldR) * 3.82, 0.02, 0.10);
     float dash = smoothstep(0.18 - segAa, 0.18 + segAa, seg) * (1.0 - smoothstep(0.82 - segAa, 0.82 + segAa, seg));
@@ -1456,7 +1571,9 @@ void main() {
     float n = mix(n1, n2, 0.55);
     float dens = (1.0 - r * r * 0.92) + (n - 0.5) * 0.95 - erosion;
     // Softer outer feather + dome-dominant lighting merges overlapping puffs into one mass.
-    a = smoothstep(0.02, 0.58, dens) * smoothstep(1.0, 0.56, r);
+    float edgeFade = smoothstep(-0.6, 0.0, vW.x) * smoothstep(uArena.x + 0.6, uArena.x, vW.x)
+      * smoothstep(-0.6, 0.0, vW.z) * smoothstep(uArena.y + 0.6, uArena.y, vW.z);
+    a = smoothstep(0.02, 0.58, dens) * smoothstep(1.0, 0.56, r) * (vMode.x > 0.5 ? 1.0 : edgeFade);
     vec3 nw;
     float lit = 1.0;
     if (vMode.x < 0.5) {
@@ -1496,9 +1613,12 @@ uniform float uKeyMax;
 attribute vec4 dP; // xyz, w radius
 attribute vec4 dQ; // rotation, kind, tick key, seed
 attribute vec4 dC; // rgb, opacity
+attribute vec4 dN; // outward normal xyz, maxY (floor: 0,1,0,0)
 varying vec2 vUv;
 varying vec4 vQ;
 varying vec4 vCol;
+varying vec3 vW;
+varying vec4 vN;
 void main() {
   if (dQ.z < uKeyMin || dQ.z > uKeyMax) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -1510,41 +1630,73 @@ void main() {
   vec2 qs = q;
   if (kind == 4) qs = vec2(q.x * 1.48, q.y * 1.02);
   else if (kind == 6) qs = vec2(q.x * 1.92, q.y * 0.62);
-  float cs = cos(dQ.x);
-  float sn = sin(dQ.x);
-  vec2 r = vec2(qs.x * cs - qs.y * sn, qs.x * sn + qs.y * cs);
   vec3 wp;
   if (kind == 0 || kind == 7) {
     vec3 camR = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
     vec3 camU = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
-    wp = dP.xyz + (camR * r.x + camU * r.y) * dP.w * 2.0;
+    vec3 camF = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+    // Keep wall blood drips (kind 7) gravity-aligned (+Y up) regardless of horizontal shot angle.
+    float wallAng = (kind == 7) ? clamp((dQ.w - 0.5) * 0.20, -0.10, 0.10) : dQ.x;
+    float wc = cos(wallAng);
+    float ws = sin(wallAng);
+    vec2 wr = vec2(qs.x * wc - qs.y * ws, qs.x * ws + qs.y * wc);
+    float nLen = length(dN.xz);
+    vec3 n = nLen > 0.1 ? vec3(dN.x / nLen, 0.0, dN.z / nLen) : vec3(0.0, 0.0, 1.0);
+    float fLen = length(camF);
+    vec3 camFN = fLen > 1e-4 ? camF / fLen : vec3(0.0, 0.743, 0.669);
+    // Align flush only when the wall face projects well to camera (S/N faces).
+    // E/W faces are 0 px edge-on in north-up 0-yaw ortho: keep camera-facing so hits stay visible.
+    if (dN.y <= 0.5 && nLen > 0.1 && abs(dot(n, camFN)) > 0.35) {
+      vec3 up = vec3(0.0, 1.0, 0.0);
+      vec3 right = vec3(n.z, 0.0, -n.x);
+      wp = dP.xyz + (right * wr.x + up * wr.y) * dP.w * 2.0;
+    } else {
+      wp = dP.xyz + (camR * wr.x + camU * wr.y) * dP.w * 2.0;
+    }
   } else {
+    float cs = cos(dQ.x);
+    float sn = sin(dQ.x);
+    vec2 r = vec2(qs.x * cs - qs.y * sn, qs.x * sn + qs.y * cs);
     wp = dP.xyz + vec3(r.x, 0.0, r.y) * dP.w * 2.0;
   }
   vUv = q;
   vQ = dQ;
   vCol = dC;
+  vW = wp;
+  vN = dN;
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
 }
 `;
 
-// Decal kinds: 0 wall pock (camera-facing), 1 ground scorch, 2 ground debris specks, 3 ground pock,
+// Decal kinds: 0 wall pock (S/N flush, E/W camera-facing), 1 ground scorch, 2 ground debris specks, 3 ground pock,
 // 4 directional arterial blood splatter fan, 5 irregular organic blood pool,
-// 6 blood drag smear / skid trail, 7 wall blood splat (camera-facing).
+// 6 blood drag smear / skid trail, 7 wall blood splat (gravity-down drips).
 const DECAL_FRAG = /* glsl */ `
 uniform vec3 uSun;
+uniform vec2 uArena;
 varying vec2 vUv;
 varying vec4 vQ;
 varying vec4 vCol;
+varying vec3 vW;
+varying vec4 vN;
 ${GLSL_NOISE}
 void main() {
   vec2 uv = vUv;
   float r = length(uv) * 2.0;
   if (r > 1.0) discard;
+  if (vN.y > 0.5) {
+    if (vW.x < 0.0 || vW.z < 0.0 || vW.x > uArena.x || vW.z > uArena.y) discard;
+  } else if (length(vN.xz) > 0.1) {
+    if (vW.y < 0.02 || (vN.w > 0.0 && vW.y > vN.w)) discard;
+  }
   int kind = int(vQ.y + 0.5);
   float seed = vQ.w;
   vec3 col = vCol.rgb;
   float a;
+  float sunCs = cos(vQ.x);
+  float sunSn = sin(vQ.x);
+  float sLen = length(uSun.xz);
+  vec2 sunXZ = sLen > 1e-4 ? uSun.xz / sLen : vec2(-0.8, -0.6);
   if (kind == 1) {
     float n = fbm(uv * 4.5 + seed * 23.0);
     a = smoothstep(0.0, 0.65, (1.0 - r) + (n - 0.5) * 0.8);
@@ -1559,7 +1711,7 @@ void main() {
     vec2 p = uv * 2.0;
     vec2 q = p + vec2(0.42, 0.0);
     float dist = length(q);
-    float ang = atan(q.y, q.x);
+    float ang = dist > 1e-4 ? atan(q.y, q.x) : 0.0;
     float n1 = fbm(uv * 6.5 + seed * 29.0);
     float n2 = vnoise(vec2(ang * 8.0 + seed * 41.0, dist * 3.8 + seed * 17.0));
     float hub = 1.0 - smoothstep(0.16, 0.40, length(q * vec2(1.12, 1.48)) + (n1 - 0.5) * 0.42);
@@ -1572,7 +1724,10 @@ void main() {
     a = clamp(max(hub * 0.96, max(streaks * 0.90, drops * 0.94)), 0.0, 1.0);
     float core = clamp(hub * 0.85 + streaks * 0.35, 0.0, 1.0);
     col = mix(col * 1.12, col * 0.42, core * 0.78);
-    float sheen = pow(clamp(dot(normalize(uv + vec2(1e-4)), normalize(uSun.xz)), 0.0, 1.0), 4.0);
+    vec2 dirW = vec2(uv.x * sunCs - uv.y * sunSn, uv.x * sunSn + uv.y * sunCs);
+    float dLen = length(dirW);
+    float sd = clamp(dot(dLen > 1e-4 ? dirW / dLen : vec2(1.0, 0.0), sunXZ), 0.0, 1.0);
+    float sheen = pow(max(sd, 1e-4), 4.0) * step(1e-4, sd);
     col += vec3(0.14, 0.022, 0.024) * sheen * hub * 0.6;
   } else if (kind == 5) {
     // Organic multi-lobed wet blood pool with coagulated center and perimeter droplets
@@ -1590,7 +1745,10 @@ void main() {
     float drops = smoothstep(0.26, 0.06, sdist) * step(0.80, sh) * smoothstep(1.0, 0.45, r);
     a = clamp(max(pool, drops * 0.86), 0.0, 1.0);
     col = mix(col * 1.12, col * 0.42, core * 0.78 + meniscus * 0.22);
-    float sheen = pow(clamp(dot(normalize(wp + vec2(1e-4)), normalize(uSun.xz)), 0.0, 1.0), 5.0);
+    vec2 dirW = vec2(wp.x * sunCs - wp.y * sunSn, wp.x * sunSn + wp.y * sunCs);
+    float dLen = length(dirW);
+    float sdn = clamp(dot(dLen > 1e-4 ? dirW / dLen : vec2(1.0, 0.0), sunXZ), 0.0, 1.0);
+    float sheen = pow(max(sdn, 1e-4), 5.0) * step(1e-4, sdn);
     col += vec3(0.18, 0.028, 0.032) * sheen * meniscus * 0.7;
   } else if (kind == 6) {
     // Concrete blood drag smear / limb skid trail: parallel brushed streaks tapering along x
@@ -1618,6 +1776,10 @@ void main() {
     a = max(pit * 0.9, rim * 0.6);
     col = mix(col, vec3(0.012, 0.012, 0.014), pit);
   }
+  // Lift dark venous blood cores on ACES low/no-float-rt tier (keeps AgX med/high untouched).
+  #if defined( TONE_MAPPING )
+  if (kind >= 4 && kind <= 7) col = col * 1.75 + vec3(0.028, 0.002, 0.003);
+  #endif
   a *= vCol.a;
   if (a < 0.004) discard;
   gl_FragColor = vec4(col, min(a, 1.0));
@@ -1634,8 +1796,12 @@ varying float vLocalY;
 void main() {
   vLocalY = position.y;
   vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-  vViewNormal = normalize(normalMatrix * normal);
-  vViewDir = (projectionMatrix[3][3] > 0.5) ? vec3(0.0, 0.0, 1.0) : normalize(-mvPos.xyz);
+  vec3 rawN = normalMatrix * normal;
+  float nLen = length(rawN);
+  vViewNormal = nLen > 1e-4 ? rawN / nLen : vec3(0.0, 1.0, 0.0);
+  vec3 rawV = -mvPos.xyz;
+  float vLen = length(rawV);
+  vViewDir = (projectionMatrix[3][3] > 0.5) ? vec3(0.0, 0.0, 1.0) : (vLen > 1e-4 ? rawV / vLen : vec3(0.0, 0.0, 1.0));
   gl_Position = projectionMatrix * mvPos;
 }
 `;
@@ -1648,9 +1814,12 @@ varying vec3 vViewNormal;
 varying vec3 vViewDir;
 varying float vLocalY;
 void main() {
-  vec3 n = normalize(vViewNormal);
+  float nLen = length(vViewNormal);
+  vec3 n = nLen > 1e-4 ? vViewNormal / nLen : vec3(0.0, 1.0, 0.0);
   if (!gl_FrontFacing) n = -n;
-  float ndv = abs(dot(n, normalize(vViewDir)));
+  float vLen = length(vViewDir);
+  vec3 vd = vLen > 1e-4 ? vViewDir / vLen : vec3(0.0, 0.0, 1.0);
+  float ndv = abs(dot(n, vd));
   // Tight grazing Fresnel rim so ortho side faces stay clean while silhouettes glow.
   float rim = smoothstep(0.42, 0.96, 1.0 - ndv);
   float scan = 0.74 + 0.26 * sin(vLocalY * 44.0 - uTime * 5.5);
@@ -1673,8 +1842,12 @@ varying vec3 vViewDir;
 void main() {
   vUv = uv;
   vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-  vViewNormal = normalize(normalMatrix * normal);
-  vViewDir = (projectionMatrix[3][3] > 0.5) ? vec3(0.0, 0.0, 1.0) : normalize(-mvPos.xyz);
+  vec3 rawN = normalMatrix * normal;
+  float nLen = length(rawN);
+  vViewNormal = nLen > 1e-4 ? rawN / nLen : vec3(0.0, 1.0, 0.0);
+  vec3 rawV = -mvPos.xyz;
+  float vLen = length(rawV);
+  vViewDir = (projectionMatrix[3][3] > 0.5) ? vec3(0.0, 0.0, 1.0) : (vLen > 1e-4 ? rawV / vLen : vec3(0.0, 0.0, 1.0));
   gl_Position = projectionMatrix * mvPos;
 }
 `;
@@ -1687,15 +1860,19 @@ varying vec3 vViewNormal;
 varying vec3 vViewDir;
 void main() {
   float endFade = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.86, vUv.y);
-  float ndv = abs(dot(normalize(vViewNormal), normalize(vViewDir)));
+  float nLen = length(vViewNormal);
+  vec3 n = nLen > 1e-4 ? vViewNormal / nLen : vec3(0.0, 1.0, 0.0);
+  float vLen = length(vViewDir);
+  vec3 vd = vLen > 1e-4 ? vViewDir / vLen : vec3(0.0, 0.0, 1.0);
+  float ndv = abs(dot(n, vd));
   float theta = vUv.x * 6.2831853;
   float helix = (vUv.y * 5.0 - uTime * 2.2) * 6.2831853;
-  float strandA = pow(0.5 + 0.5 * cos(theta + helix), 5.0);
-  float strandB = pow(0.5 + 0.5 * cos(-theta + helix + 3.1415926), 5.0);
+  float strandA = pow(max(0.5 + 0.5 * cos(theta + helix), 1e-4), 5.0);
+  float strandB = pow(max(0.5 + 0.5 * cos(-theta + helix + 3.1415926), 1e-4), 5.0);
   float braid = clamp(strandA + strandB, 0.0, 1.0);
   float flow = fract(vUv.y * 3.5 - uTime * 2.1);
   float packet = smoothstep(0.0, 0.14, flow) * smoothstep(0.42, 0.16, flow);
-  float core = pow(ndv, 3.5) * 0.24;
+  float core = pow(max(ndv, 1e-4), 3.5) * 0.24;
   float a = clamp(endFade * (core + braid * (0.34 + 0.30 * packet)) * (0.55 + 0.45 * ndv), 0.0, 0.58);
   if (a < 0.004) discard;
   gl_FragColor = vec4(uColor * (0.65 + 0.35 * packet), a);
@@ -2294,22 +2471,32 @@ export function createVfx(deps) {
   }
 
   // ---------- Decals ----------
-  const decalData = { p: new Float32Array(MAX_DECALS * 4), q: new Float32Array(MAX_DECALS * 4), c: new Float32Array(MAX_DECALS * 4) };
-  for (let i = 0; i < MAX_DECALS; i++) decalData.q[i * 4 + 2] = -1;
+  const decalData = {
+    p: new Float32Array(MAX_DECALS * 4),
+    q: new Float32Array(MAX_DECALS * 4),
+    c: new Float32Array(MAX_DECALS * 4),
+    n: new Float32Array(MAX_DECALS * 4),
+  };
+  for (let i = 0; i < MAX_DECALS; i++) {
+    decalData.q[i * 4 + 2] = -1;
+    decalData.n[i * 4 + 1] = 1;
+  }
   const decalGeom = tg(new THREE.InstancedBufferGeometry());
   decalGeom.setIndex(quadIndex);
   decalGeom.setAttribute('position', quadPos);
   const decalAttrP = new THREE.InstancedBufferAttribute(decalData.p, 4).setUsage(THREE.DynamicDrawUsage);
   const decalAttrQ = new THREE.InstancedBufferAttribute(decalData.q, 4).setUsage(THREE.DynamicDrawUsage);
   const decalAttrC = new THREE.InstancedBufferAttribute(decalData.c, 4).setUsage(THREE.DynamicDrawUsage);
+  const decalAttrN = new THREE.InstancedBufferAttribute(decalData.n, 4).setUsage(THREE.DynamicDrawUsage);
   decalGeom.setAttribute('dP', decalAttrP);
   decalGeom.setAttribute('dQ', decalAttrQ);
   decalGeom.setAttribute('dC', decalAttrC);
+  decalGeom.setAttribute('dN', decalAttrN);
   decalGeom.instanceCount = MAX_DECALS;
   const uKeyMin = { value: 0 };
   const uKeyMax = { value: 0 };
   const decalMat = tm(new THREE.ShaderMaterial({
-    uniforms: { uKeyMin, uKeyMax, uSun },
+    uniforms: { uKeyMin, uKeyMax, uSun, uArena },
     defines: { OCTAVES: low ? 2 : 3 },
     vertexShader: DECAL_VERT,
     fragmentShader: DECAL_FRAG,
@@ -2336,17 +2523,84 @@ export function createVfx(deps) {
   let roundBase = 0;
   let decalsAllowed = false;
 
-  function addDecal(kind, x, y, z, radius, c, gain, alpha) {
+  const _snapWall = { wx: 0, wz: 0, nx: 0, nz: 1, maxY: 0 };
+  // Zero-alloc ray-AABB wall face snap (preserves public findBackSpatterWall for unit tests).
+  // Uses 0.085 m clearance on full walls to clear protruding pilasters (0.068 m) & visors (0.082 m).
+  function snapWallDecalToFace(ox, oz, ux, uz, maxReach, fbX, fbZ, out = _snapWall) {
+    const len = Math.hypot(ux, uz);
+    const dx = len > 1e-5 ? ux / len : 1;
+    const dz = len > 1e-5 ? uz / len : 0;
+    let foundTx = -1;
+    let foundTz = -1;
+    for (let d = 0.02; d <= maxReach; d += 0.02) {
+      const px = ox + dx * d;
+      const pz = oz + dz * d;
+      if (isSolidTile(px, pz)) {
+        foundTx = Math.floor(px);
+        foundTz = Math.floor(pz);
+        break;
+      }
+    }
+    if (foundTx < 0) {
+      out.wx = fbX; out.wz = fbZ; out.nx = -dx; out.nz = -dz; out.maxY = 0;
+      return out;
+    }
+    const t = tileAt(foundTx, foundTz);
+    if (t < 0) {
+      // Standalone test harness with only isSolidTile: keep fallback position & unbounded height.
+      out.wx = fbX; out.wz = fbZ; out.nx = -dx; out.nz = -dz; out.maxY = 0;
+      return out;
+    }
+    let minX = foundTx;
+    let maxX = foundTx + 1;
+    let minZ = foundTz;
+    let maxZ = foundTz + 1;
+    let clear = 0.085;
+    let maxY = 1.83; // WALL_H - 0.02
+    if (t === TILE_THIN_COVER) {
+      minX += 0.06; maxX -= 0.06; minZ += 0.06; maxZ -= 0.06;
+      clear = 0.04; maxY = 1.43; // THIN_H - 0.02
+    } else if (t === TILE_LOW_COVER) {
+      minX += 0.06; maxX -= 0.06; minZ += 0.06; maxZ -= 0.06;
+      clear = 0.04; maxY = 0.88; // LOW_H - 0.02
+    } else if (t === TILE_DOOR) {
+      clear = 0.04; maxY = 1.59;
+    }
+    const invDx = Math.abs(dx) > 1e-6 ? 1 / dx : (dx >= 0 ? 1e9 : -1e9);
+    const invDz = Math.abs(dz) > 1e-6 ? 1 / dz : (dz >= 0 ? 1e9 : -1e9);
+    const tx1 = (minX - ox) * invDx;
+    const tx2 = (maxX - ox) * invDx;
+    const tz1 = (minZ - oz) * invDz;
+    const tz2 = (maxZ - oz) * invDz;
+    const tMinX = Math.min(tx1, tx2);
+    const tMinZ = Math.min(tz1, tz2);
+    const tHit = Math.max(tMinX, tMinZ);
+    if (Number.isFinite(tHit) && tHit >= -0.25 && tHit <= maxReach + 0.5) {
+      const hitX = tMinX >= tMinZ;
+      const nx = hitX ? (dx > 0 ? -1 : 1) : 0;
+      const nz = hitX ? 0 : (dz > 0 ? -1 : 1);
+      const hitT = Math.max(0.0, tHit);
+      out.wx = ox + dx * hitT + nx * clear;
+      out.wz = oz + dz * hitT + nz * clear;
+      out.nx = nx; out.nz = nz; out.maxY = maxY;
+      return out;
+    }
+    out.wx = fbX; out.wz = fbZ; out.nx = -dx; out.nz = -dz; out.maxY = maxY;
+    return out;
+  }
+
+  function addDecal(kind, x, y, z, radius, c, gain, alpha, nx = 0, ny = 1, nz = 0, maxY = 0) {
     if (!decalsAllowed) return;
     const o = decalCursor * 4;
     decalData.p[o] = x; decalData.p[o + 1] = y; decalData.p[o + 2] = z; decalData.p[o + 3] = radius;
     decalData.q[o] = Math.random() * 6.2832; decalData.q[o + 1] = kind; decalData.q[o + 2] = curKey; decalData.q[o + 3] = Math.random();
     decalData.c[o] = c[0] * gain; decalData.c[o + 1] = c[1] * gain; decalData.c[o + 2] = c[2] * gain; decalData.c[o + 3] = alpha;
+    decalData.n[o] = nx; decalData.n[o + 1] = ny; decalData.n[o + 2] = nz; decalData.n[o + 3] = maxY;
     decalCursor = (decalCursor + 1) % MAX_DECALS;
     decalDirty = true;
   }
   // Deterministic blood decal stamper (never consumes Math.random, supports oriented splatters/smears & runtime gib trails).
-  function addBloodDecal(kind, x, y, z, radius, angle, seed, alpha, darkMix = 0, allowInTick = false) {
+  function addBloodDecal(kind, x, y, z, radius, angle, seed, alpha, darkMix = 0, allowInTick = false, nx = 0, ny = 1, nz = 0, maxY = 0) {
     if (!decalsAllowed && !allowInTick) return;
     const o = decalCursor * 4;
     const cA = C.bloodWet;
@@ -2358,11 +2612,12 @@ export function createVfx(deps) {
     decalData.c[o + 1] = cA[1] + (cB[1] - cA[1]) * dm;
     decalData.c[o + 2] = cA[2] + (cB[2] - cA[2]) * dm;
     decalData.c[o + 3] = alpha;
+    decalData.n[o] = nx; decalData.n[o + 1] = ny; decalData.n[o + 2] = nz; decalData.n[o + 3] = maxY;
     decalCursor = (decalCursor + 1) % MAX_DECALS;
     decalDirty = true;
   }
   // Deterministic non-blood decal stamper (never consumes Math.random).
-  function addDetDecal(kind, x, y, z, radius, c, gain, alpha, seed) {
+  function addDetDecal(kind, x, y, z, radius, c, gain, alpha, seed, nx = 0, ny = 1, nz = 0, maxY = 0) {
     if (!decalsAllowed) return;
     const o = decalCursor * 4;
     const h0 = bloodHash01(x, z, (seed | 0) + 17);
@@ -2370,11 +2625,15 @@ export function createVfx(deps) {
     decalData.p[o] = x; decalData.p[o + 1] = y; decalData.p[o + 2] = z; decalData.p[o + 3] = radius;
     decalData.q[o] = h0 * 6.2832; decalData.q[o + 1] = kind; decalData.q[o + 2] = curKey; decalData.q[o + 3] = h1;
     decalData.c[o] = c[0] * gain; decalData.c[o + 1] = c[1] * gain; decalData.c[o + 2] = c[2] * gain; decalData.c[o + 3] = alpha;
+    decalData.n[o] = nx; decalData.n[o + 1] = ny; decalData.n[o + 2] = nz; decalData.n[o + 3] = maxY;
     decalCursor = (decalCursor + 1) % MAX_DECALS;
     decalDirty = true;
   }
   function clearDecals() {
-    for (let i = 0; i < MAX_DECALS; i++) decalData.q[i * 4 + 2] = -1;
+    for (let i = 0; i < MAX_DECALS; i++) {
+      decalData.q[i * 4 + 2] = -1;
+      decalData.n[i * 4] = 0; decalData.n[i * 4 + 1] = 1; decalData.n[i * 4 + 2] = 0; decalData.n[i * 4 + 3] = 0;
+    }
     decalDirty = true;
     decalHighKey = -1;
   }
@@ -2413,7 +2672,7 @@ export function createVfx(deps) {
   const smokeMesh = new THREE.Mesh(smokeGeom, smokeMat);
   smokeMesh.frustumCulled = false;
   smokeMesh.visible = false;
-  smokeMesh.renderOrder = 8;
+  smokeMesh.renderOrder = 18;
   scene.add(smokeMesh);
   // Per-cloud smoothed state, keyed by position (frame smoke ids are list indices and get reused).
   const smokeSlots = [];
@@ -2572,10 +2831,79 @@ export function createVfx(deps) {
     smokeAttrR.needsUpdate = true;
   }
 
+  // ---------- Dynamic pooled PointLights (zero shader recompiles: always visible = true) ----------
+  const maxDynLights = Number.isFinite(deps.maxDynLights) ? Math.max(0, Math.min(4, deps.maxDynLights | 0)) : 0;
+  const dynLights = [];
+  for (let i = 0; i < maxDynLights; i++) {
+    const light = new THREE.PointLight(0xffffff, 0, 6, 2);
+    light.castShadow = false;
+    light.visible = true;
+    light.position.set(0, -100, 0);
+    scene.add(light);
+    dynLights.push({ light, t0: -1e9, life: 0, baseIntensity: 0, priority: 0, flicker: 0 });
+  }
+  function spawnDynLight(x, y, z, hex, intensity, distance, life, priority, delay = 0, flicker = 0) {
+    if (dynLights.length === 0) return;
+    let pick = -1;
+    let worstPri = Infinity;
+    let worstEnergy = Infinity;
+    for (let i = 0; i < dynLights.length; i++) {
+      const s = dynLights[i];
+      if (now >= s.t0 + s.life) {
+        pick = i;
+        break;
+      }
+      const age = Math.max(0, now - s.t0);
+      const u = s.life > 1e-4 ? clamp(age / s.life, 0, 1) : 1;
+      const energy = s.baseIntensity * Math.pow(1 - u, 1.9);
+      if (s.priority < worstPri || (s.priority === worstPri && energy < worstEnergy)) {
+        worstPri = s.priority;
+        worstEnergy = energy;
+        pick = i;
+      }
+    }
+    if (pick < 0) return;
+    const s = dynLights[pick];
+    if (now < s.t0 + s.life && priority < s.priority) return;
+    s.light.color.setHex(hex);
+    s.light.distance = distance;
+    s.light.position.set(x, Math.max(0.42, y), z);
+    s.t0 = now + Math.max(0, delay);
+    s.life = Math.max(0.02, life);
+    s.baseIntensity = intensity;
+    s.priority = priority;
+    s.flicker = flicker;
+  }
+  function stepDynLights() {
+    for (let i = 0; i < dynLights.length; i++) {
+      const s = dynLights[i];
+      const age = now - s.t0;
+      if (age < 0 || age >= s.life) {
+        s.light.intensity = 0;
+        continue;
+      }
+      const u = age / s.life;
+      const env = Math.pow(Math.max(0, 1 - u), 1.9);
+      const flk = s.flicker > 0 ? (1 + s.flicker * Math.sin(age * 52 + s.t0 * 17)) : 1;
+      s.light.intensity = Math.max(0, s.baseIntensity * env * flk);
+    }
+  }
+  function clearDynLights() {
+    for (let i = 0; i < dynLights.length; i++) {
+      const s = dynLights[i];
+      s.t0 = -1e9;
+      s.life = 0;
+      s.baseIntensity = 0;
+      s.priority = 0;
+      s.light.intensity = 0;
+      s.light.position.set(0, -100, 0);
+    }
+  }
+
   // ---------- Effect recipes ----------
-  const recentMuzzles = new Float32Array(8 * 3); // x, y, tick: one flash per shooter per tick (shotgun pellets)
+  const recentMuzzles = new Float32Array(8 * 4); // x, y, tick, ownerIdOrNeg1: one flash per shooter per tick
   let recentMuzzleCursor = 0;
-  for (let i = 0; i < 8; i++) recentMuzzles[i * 3 + 2] = -1;
+  for (let i = 0; i < 8; i++) { recentMuzzles[i * 4 + 2] = -1; recentMuzzles[i * 4 + 3] = -1; }
 
   const _ejectPort = { x: 0, y: 0, z: 0, back: 0, right: 0 };
 
@@ -2596,6 +2924,7 @@ export function createVfx(deps) {
       emit(layerAdd, K_CONE, mx - ux * 0.1, my, mz - uz * 0.1, ux, 0, uz, 0.085, C.fireEdge, HDR.fire * 0.85, 1, 2.05, 0.92, 0, 0, Math.random(), 0, 0, 0);
       emit(layerAdd, K_GLOW, mx, my, mz, 0, 0, 0, 0.08, C.fireCore, HDR.fire, 1, 0.44, 0.68, 0, 0, 0, 0, 0, 0);
       emit(layerAdd, K_POOL, mx, 0.045, mz, 0, 0, 0, 0.14, C.fireEdge, 0.58, 1, 3.6, 4.3, 0, 0, 0, 0, 0, 0);
+      spawnDynLight(mx, my + 0.12, mz, PALETTE.fireEdge, 18, 6.5, 0.095, 1);
       const nCloud = n(3);
       for (let k = 0; k < nCloud; k++) {
         const sp = rnd(-0.22, 0.22);
@@ -2644,6 +2973,7 @@ export function createVfx(deps) {
       emit(layerAdd, K_CONE, mx - ux * 0.1, my, mz - uz * 0.1, ux, 0, uz, 0.058, C.fireEdge, HDR.fire * 0.75, 1, 1.25, 0.46, 0, 0, Math.random(), 0, 0, 0);
       emit(layerAdd, K_GLOW, mx, my, mz, 0, 0, 0, 0.055, C.fireCore, HDR.fire * 0.9, 1, 0.25, 0.38, 0, 0, 0, 0, 0, 0);
       emit(layerAdd, K_POOL, mx, 0.045, mz, 0, 0, 0, 0.10, C.fireEdge, 0.42, 1, 2.2, 2.6, 0, 0, 0, 0, 0, 0);
+      spawnDynLight(mx, my + 0.12, mz, PALETTE.fireCore, 10, 5.2, 0.070, 1);
       for (let s = -1; s <= 1; s += 2) {
         const dx = ux * c68 + rx * s * s68;
         const dz = uz * c68 + rz * s * s68;
@@ -2692,20 +3022,25 @@ export function createVfx(deps) {
     const ix = x1 + nx * 0.08;
     const iz = y1 + nz * 0.08;
     const heavy = weapon === 2 ? 1.3 : weapon === 3 ? 0.7 : 1.0;
+    const iy = Number.isFinite(hitY) ? hitY : TRACER_Y;
     if (hitKind === 1 || hitKind === 5) {
       // Concrete: chips fly back, pale dust, a short spark; ricochets throw more sparks.
-      chips(ix, TRACER_Y, iz, nx, nz, n(hitKind === 5 ? 3 : 4), C.concrete, 0.55, 0.03, 0.06, 1.3, 3.4 * heavy, 2.6, delay);
-      dust(ix, TRACER_Y, iz, nx, nz, 1, C.concreteDust, 0.5, 0.5, 0.14, 0.62 * heavy, 0.75, delay);
-      sparks(ix, TRACER_Y, iz, nx, nz, n(hitKind === 5 ? 8 : 3), C.fireCore, C.fireEdge, HDR.spark, hitKind === 5 ? 7 : 4.5, delay);
-      emit(layerAdd, K_GLOW, ix, TRACER_Y, iz, 0, 0, 0, 0.07, C.fireCore, HDR.spark, 1, 0.16, 0.3, 0, 0, 0, 0, 0, delay);
-      addDecal(0, ix, TRACER_Y + rnd(-0.25, 0.3), iz, rnd(0.1, 0.15) * heavy, C.concreteDust, 0.5, 0.95);
-      addDecal(2, ix + nx * 0.3, 0.03, iz + nz * 0.3, rnd(0.3, 0.45), C.concreteDust, 0.3, 0.55);
+      const ws = snapWallDecalToFace(x1 + nx * 0.25, y1 + nz * 0.25, ux, uz, 0.75, ix, iz);
+      chips(ix, iy, iz, nx, nz, n(hitKind === 5 ? 3 : 4), C.concrete, 0.55, 0.03, 0.06, 1.3, 3.4 * heavy, 2.6, delay);
+      dust(ix, iy, iz, nx, nz, 1, C.concreteDust, 0.5, 0.5, 0.14, 0.62 * heavy, 0.75, delay);
+      sparks(ix, iy, iz, nx, nz, n(hitKind === 5 ? 8 : 3), C.fireCore, C.fireEdge, HDR.spark, hitKind === 5 ? 7 : 4.5, delay);
+      emit(layerAdd, K_GLOW, ix, iy, iz, 0, 0, 0, 0.07, C.fireCore, HDR.spark, 1, 0.16, 0.3, 0, 0, 0, 0, 0, delay);
+      const wy = clamp(iy + rnd(-0.25, 0.3), 0.25, ws.maxY > 0 ? ws.maxY - 0.10 : 1.72);
+      addDecal(0, ws.wx, wy, ws.wz, rnd(0.1, 0.15) * heavy, C.concreteDust, 0.5, 0.95, ws.nx, 0, ws.nz, ws.maxY);
+      addDecal(2, ix + nx * 0.3, 0.041, iz + nz * 0.3, rnd(0.3, 0.45), C.concreteDust, 0.3, 0.55);
     } else if (hitKind === 2) {
       // Thin cover: wood splinters and tan dust.
-      chips(ix, TRACER_Y, iz, nx, nz, n(5), C.woodLight, 0.6, 0.022, 0.04, 3.4, 3.6, 2.6, delay);
-      dust(ix, TRACER_Y, iz, nx, nz, 1, C.woodDust, 0.5, 0.45, 0.14, 0.6, 0.7, delay);
-      addDecal(0, ix, TRACER_Y + rnd(-0.25, 0.25), iz, rnd(0.09, 0.13), C.woodLight, 0.6, 0.95);
-      addDecal(2, ix + nx * 0.3, 0.03, iz + nz * 0.3, rnd(0.28, 0.4), C.woodLight, 0.36, 0.6);
+      const ws = snapWallDecalToFace(x1 + nx * 0.25, y1 + nz * 0.25, ux, uz, 0.75, ix, iz);
+      chips(ix, iy, iz, nx, nz, n(5), C.woodLight, 0.6, 0.022, 0.04, 3.4, 3.6, 2.6, delay);
+      dust(ix, iy, iz, nx, nz, 1, C.woodDust, 0.5, 0.45, 0.14, 0.6, 0.7, delay);
+      const wy = clamp(iy + rnd(-0.25, 0.25), 0.25, ws.maxY > 0 ? ws.maxY - 0.10 : 1.35);
+      addDecal(0, ws.wx, wy, ws.wz, rnd(0.09, 0.13), C.woodLight, 0.6, 0.95, ws.nx, 0, ws.nz, ws.maxY);
+      addDecal(2, ix + nx * 0.3, 0.041, iz + nz * 0.3, rnd(0.28, 0.4), C.woodLight, 0.36, 0.6);
     } else if (hitKind === 3 || hitKind === 4) {
       const hitMode = classifyBallisticHit(hitKind, vicAg, prevArmorVal);
       if (hitMode === 'legacy') {
@@ -2720,14 +3055,14 @@ export function createVfx(deps) {
         const h1 = bloodHash01(y1, x1, hitKind * 31 + curTick * 3);
         const sprayDist = hitKind === 4 ? (0.48 + h0 * 0.42) : (0.34 + h0 * 0.32);
         const sprayR = (hitKind === 4 ? (0.58 + h1 * 0.32) : (0.36 + h1 * 0.22)) * (weapon === 0 ? 1.25 : heavy);
-        addBloodDecal(4, x1 + ux * sprayDist, 0.034, y1 + uz * sprayDist, sprayR, hitAng + (h0 - 0.5) * 0.35, h1, hitKind === 4 ? 0.88 : 0.72, 0.15);
+        addBloodDecal(4, x1 + ux * sprayDist, 0.044, y1 + uz * sprayDist, sprayR, hitAng + (h0 - 0.5) * 0.35, h1, hitKind === 4 ? 0.88 : 0.72, 0.15);
         if (hitKind === 4) {
           ring(x1, 0.08, y1, C.crimson, 1.6, 0.9, 0.25, 1.25, 0.32, 0.1, delay);
           sparks(x1, fy, y1, ux, uz, n(4), C.crimson, C.fireEdge, HDR.spark * 0.7, 4, delay);
           // Heavy lethal exit spatter: secondary far mist + trailing directional blood fan & arterial smear
           chips(x1, Math.max(0.12, fy - 0.03), y1, ux, uz, n(5), C.bloodWet, 0.85, 0.024, 0.044, 1.15, 4.2, 1.6, delay);
-          addBloodDecal(4, x1 + ux * (1.05 + h1 * 0.55), 0.035, y1 + uz * (1.05 + h1 * 0.55), 0.44 + h0 * 0.28, hitAng + (h1 - 0.5) * 0.48, h0, 0.82, 0.25);
-          addBloodDecal(6, x1 + ux * 0.35, 0.036, y1 + uz * 0.35, 0.48 + h0 * 0.22, hitAng, bloodHash01(x1, y1, curTick + 99), 0.78, 0.35);
+          addBloodDecal(4, x1 + ux * (1.05 + h1 * 0.55), 0.044, y1 + uz * (1.05 + h1 * 0.55), 0.44 + h0 * 0.28, hitAng + (h1 - 0.5) * 0.48, h0, 0.82, 0.25);
+          addBloodDecal(6, x1 + ux * 0.35, 0.043, y1 + uz * 0.35, 0.48 + h0 * 0.22, hitAng, bloodHash01(x1, y1, curTick + 99), 0.78, 0.35);
         }
       } else {
         // Deterministic V3D-5 ballistic impact differentiation (0 Math.random calls, 0 K_GLOW).
@@ -2756,7 +3091,7 @@ export function createVfx(deps) {
           emit(layerAdd, K_STAR, x1, fy, y1, 0, 0, 0, 0.07, C.crimson, HDR.spark * 0.75, 1, 0.10, 0.28, 0, 0, h0, 0, 4, delay);
           emit(layerAlpha, K_PUFF, x1, fy, y1, ux * 1.2, 0.25, uz * 1.2, 0.30, C.bloodMist, 0.5, 0.48, 0.09, 0.30, 0, 3.0, h1, 0, 0, delay);
           detChips(x1, dropY, y1, ux, uz, n(2), C.blood, 0.65, 0.02, 0.032, 1.0, 2.4, 1.0, delay, hitSeed + 109);
-          addBloodDecal(4, x1 + ux * (0.30 + h0 * 0.24), 0.034, y1 + uz * (0.30 + h0 * 0.24), (0.28 + h1 * 0.16) * (weapon === 0 ? 1.2 : heavy), hitAng + (h0 - 0.5) * 0.30, h1, 0.66, 0.18);
+          addBloodDecal(4, x1 + ux * (0.30 + h0 * 0.24), 0.044, y1 + uz * (0.30 + h0 * 0.24), (0.28 + h1 * 0.16) * (weapon === 0 ? 1.2 : heavy), hitAng + (h0 - 0.5) * 0.30, h1, 0.66, 0.18);
         } else {
           // Exposed flesh or flank hit: arterial flash, crimson mist, droplets, floor blood fan, and wall back-spatter.
           const isFlank = hitMode === 'flank_flesh';
@@ -2769,27 +3104,52 @@ export function createVfx(deps) {
           detChips(x1, dropY, y1, ux, uz, n(isFlank ? 4 : 2), C.blood, 0.6, 0.02, 0.032, 1.0, 2.6, 1.1, delay, hitSeed + 19);
           const sprayDist = isFlank ? (0.48 + h0 * 0.42) : (0.34 + h0 * 0.32);
           const sprayR = (isFlank ? (0.58 + h1 * 0.32) : (0.36 + h1 * 0.22)) * (weapon === 0 ? 1.25 : heavy);
-          addBloodDecal(4, x1 + ux * sprayDist, 0.034, y1 + uz * sprayDist, sprayR, hitAng + (h0 - 0.5) * 0.35, h1, isFlank ? 0.88 : 0.72, 0.15);
+          const fx = x1 + ux * sprayDist;
+          const fz = y1 + uz * sprayDist;
+          if (!isSolidTile(fx, fz)) {
+            addBloodDecal(4, fx, 0.044, fz, sprayR, hitAng + (h0 - 0.5) * 0.35, h1, isFlank ? 0.88 : 0.72, 0.15);
+          } else {
+            const cws = snapWallDecalToFace(x1, y1, ux, uz, sprayDist + 0.4, x1, y1);
+            addBloodDecal(4, cws.wx + cws.nx * 0.16, 0.044, cws.wz + cws.nz * 0.16, sprayR * 0.78, hitAng + (h0 - 0.5) * 0.35, h1, isFlank ? 0.88 : 0.72, 0.15);
+          }
           if (isFlank) {
             ring(x1, 0.08, y1, C.crimson, 1.6, 0.9, 0.25, 1.25, 0.32, 0.1, delay);
             detSparks(x1, fy, y1, ux, uz, n(4), C.crimson, C.fireEdge, HDR.spark * 0.7, 4, delay, hitSeed + 43);
             detChips(x1, Math.max(0.12, fy - 0.03), y1, ux, uz, n(5), C.bloodWet, 0.85, 0.024, 0.044, 1.15, 4.2, 1.6, delay, hitSeed + 61);
-            addBloodDecal(4, x1 + ux * (1.05 + h1 * 0.55), 0.035, y1 + uz * (1.05 + h1 * 0.55), 0.44 + h0 * 0.28, hitAng + (h1 - 0.5) * 0.48, h0, 0.82, 0.25);
-            addBloodDecal(6, x1 + ux * 0.35, 0.036, y1 + uz * 0.35, 0.48 + h0 * 0.22, hitAng, bloodHash01(x1, y1, curTick + 99), 0.78, 0.35);
+            const dist2 = 1.05 + h1 * 0.55;
+            const fx2 = x1 + ux * dist2;
+            const fz2 = y1 + uz * dist2;
+            if (!isSolidTile(fx2, fz2)) {
+              addBloodDecal(4, fx2, 0.044, fz2, 0.44 + h0 * 0.28, hitAng + (h1 - 0.5) * 0.48, h0, 0.82, 0.25);
+            } else {
+              const cws2 = snapWallDecalToFace(x1, y1, ux, uz, dist2 + 0.4, x1, y1);
+              addBloodDecal(4, cws2.wx + cws2.nx * 0.18, 0.044, cws2.wz + cws2.nz * 0.18, (0.44 + h0 * 0.28) * 0.72, hitAng + (h1 - 0.5) * 0.48, h0, 0.82, 0.25);
+            }
+            const sx2 = x1 + ux * 0.35;
+            const sz2 = y1 + uz * 0.35;
+            if (!isSolidTile(sx2, sz2)) {
+              addBloodDecal(6, sx2, 0.043, sz2, 0.48 + h0 * 0.22, hitAng, bloodHash01(x1, y1, curTick + 99), 0.78, 0.35);
+            } else {
+              const sws = snapWallDecalToFace(x1, y1, ux, uz, 0.75, x1, y1);
+              addBloodDecal(6, sws.wx + sws.nx * 0.14, 0.043, sws.wz + sws.nz * 0.14, (0.48 + h0 * 0.22) * 0.65, hitAng, bloodHash01(x1, y1, curTick + 99), 0.78, 0.35);
+            }
           }
           if (decalsAllowed) {
             const wallHit = findBackSpatterWall(isSolidTile, x1, y1, ux, uz, _backWall);
             if (wallHit) {
+              const ws = snapWallDecalToFace(x1, y1, ux, uz, 2.2, wallHit.wx, wallHit.wz);
               addBloodDecal(
                 7,
-                wallHit.wx,
-                clamp(fy + 0.05, 0.28, 1.32),
-                wallHit.wz,
+                ws.wx,
+                clamp(fy + 0.05, 0.28, ws.maxY > 0 ? Math.min(1.32, ws.maxY - 0.12) : 1.32),
+                ws.wz,
                 (isFlank ? 0.46 : 0.34) * (weapon === 0 ? 1.2 : heavy),
                 hitAng,
                 h1,
                 isFlank ? 0.90 : 0.78,
                 0.16,
+                false,
+                ws.nx, 0, ws.nz, ws.maxY,
               );
             }
           }
@@ -2797,6 +3157,7 @@ export function createVfx(deps) {
       }
     } else if (hitKind === 6) {
       // Helmet dink: silver sparks and a white ping.
+      if (vicId >= 0 && vicId < 32) helmetDinkedThisTick[vicId] = 1;
       const hy = Number.isFinite(hitY) ? hitY : 1.4;
       sparks(x1, hy, y1, nx, nz, n(9), C.silver, C.fireCore, HDR.spark, 6.5, delay);
       emit(layerAdd, K_STAR, x1, hy, y1, 0, 0, 0, 0.09, C.silver, HDR.spark, 1, 0.12, 0.42, 0, 0, Math.random(), 0, 4, delay);
@@ -2807,6 +3168,7 @@ export function createVfx(deps) {
       sparks(ix, syHit, iz, nx, nz, n(11), C.shield, C.fireCore, HDR.spark, 7.5, delay);
       emit(layerAdd, K_STAR, ix, syHit, iz, 0, 0, 0, 0.1, C.shield, HDR.spark, 1, 0.16, 0.55, 0, 0, Math.random(), 0, 6, delay);
       emit(layerAdd, K_POOL, ix, 0.045, iz, 0, 0, 0, 0.14, C.shield, 0.6, 1, 1.6, 2.0, 0, 0, 0, 0, 0, delay);
+      spawnDynLight(ix, syHit, iz, PALETTE.teamBlue, 6, 3.2, 0.08, 0, delay);
       ring(ix, 0.08, iz, C.shield, 1.4, 0.85, 0.22, 1.5, 0.28, 0.08, delay);
     } else if (hitKind === 8) {
       // Allied-body bullet block (M6): muted visual stop with no wall chips, sparks, or decals.
@@ -2815,7 +3177,7 @@ export function createVfx(deps) {
       // Miss: the round runs out of range and kicks dust off the floor.
       dust(x1, 0.12, y1, nx * 0.4, nz * 0.4, 1, C.concreteDust, 0.42, 0.42, 0.1, 0.5, 0.6, delay);
       chips(x1, 0.08, y1, nx * 0.3, nz * 0.3, n(2), C.concrete, 0.5, 0.022, 0.04, 1.2, 2.2, 1.6, delay);
-      addDecal(3, x1, 0.03, y1, rnd(0.08, 0.12), C.concreteDust, 0.4, 0.85);
+      addDecal(3, x1, 0.041, y1, rnd(0.08, 0.12), C.concreteDust, 0.4, 0.85);
     }
   }
 
@@ -2834,14 +3196,14 @@ export function createVfx(deps) {
       dust(ix, y, iz, nx, nz, 1, C.concreteDust, 0.5, 0.5, 0.12, 0.55 * heavy, 0.75, delay);
       dust(ix, 0.92, iz, nx * 0.5, nz * 0.5, n(2), C.concreteDust, 0.7, 0.55, 0.14, 0.5 * heavy, 0.9, delay);
       sparks(ix, y, iz, nx, nz, n(2), C.fireCore, C.fireEdge, HDR.spark, 3.6, delay);
-      addDecal(0, ix, y, iz, rnd(0.08, 0.12) * heavy, C.soot, 0.9, 0.85);
-      addDecal(2, ix + nx * 0.32, 0.03, iz + nz * 0.32, rnd(0.25, 0.36), C.concreteDust, 0.3, 0.55);
+      addDecal(0, ix, y, iz, rnd(0.08, 0.12) * heavy, C.soot, 0.9, 0.85, nx, 0, nz, 0.88);
+      addDecal(2, ix + nx * 0.32, 0.041, iz + nz * 0.32, rnd(0.25, 0.36), C.concreteDust, 0.3, 0.55);
     } else {
       chips(ix, y, iz, nx, nz, n(4), C.polymer, 0.85, 0.018, 0.036, 2.2, 2.4 * heavy, 2.0, delay);
       dust(ix, y, iz, nx, nz, 1, C.powder, 0.45, 0.35, 0.1, 0.42 * heavy, 0.6, delay);
       dust(ix, 0.92, iz, nx * 0.5, nz * 0.5, 1, C.powder, 0.55, 0.45, 0.12, 0.4 * heavy, 0.8, delay);
-      addDecal(0, ix, y, iz, rnd(0.06, 0.09) * heavy, C.soot, 0.8, 0.9);
-      addDecal(2, ix + nx * 0.28, 0.03, iz + nz * 0.28, rnd(0.18, 0.26), C.polymer, 0.6, 0.5);
+      addDecal(0, ix, y, iz, rnd(0.06, 0.09) * heavy, C.soot, 0.8, 0.9, nx, 0, nz, 0.88);
+      addDecal(2, ix + nx * 0.28, 0.041, iz + nz * 0.28, rnd(0.18, 0.26), C.polymer, 0.6, 0.5);
     }
   }
 
@@ -2901,12 +3263,37 @@ export function createVfx(deps) {
     let sx = x0 + ux * start;
     let sy = shooterZ;
     let sz = y0 + uz * start;
-    if (shooterVisible && deps.muzzleNear && deps.muzzleNear(x0, y0, team, _muzzle)) {
+    let fx = sx;
+    let fy = sy;
+    let fz = sz;
+    const ownerValid = owner !== undefined && owner !== null && Number.isFinite(owner) && owner >= 0;
+    const shooterId = ownerValid ? (owner | 0) : (shooterAg && Number.isFinite(shooterAg.id) ? (shooterAg.id | 0) : -1);
+    let gotMuzzle = false;
+    if (shooterVisible) {
+      if (ownerValid && typeof deps.muzzleOfOwner === 'function') {
+        gotMuzzle = Boolean(deps.muzzleOfOwner(owner | 0, _muzzle));
+      } else if (shooterId >= 0 && typeof deps.muzzleOfOwner === 'function') {
+        gotMuzzle = Boolean(deps.muzzleOfOwner(shooterId, _muzzle));
+      } else if (deps.muzzleNear) {
+        gotMuzzle = Boolean(deps.muzzleNear(x0, y0, team, _muzzle));
+      }
+    }
+    if (gotMuzzle) {
       const along = (_muzzle[0] - x0) * ux + (_muzzle[2] - y0) * uz;
-      if (along > 0 && along < len * 0.6) {
-        sx = _muzzle[0];
-        sy = _muzzle[1];
-        sz = _muzzle[2];
+      if (along > 0 && along < 2.2) {
+        fx = _muzzle[0];
+        fy = _muzzle[1];
+        fz = _muzzle[2];
+        if (along < Math.max(0.05, len - 0.05)) {
+          sx = fx;
+          sy = fy;
+          sz = fz;
+        } else {
+          const clampAlong = Math.max(0.05, len - 0.05);
+          sx = x0 + ux * clampAlong;
+          sy = fy;
+          sz = y0 + uz * clampAlong;
+        }
       }
     }
     // A round stopped by waist-high cover ends on the barrier's face, below its top (0.9 m),
@@ -2920,8 +3307,14 @@ export function createVfx(deps) {
       const ms = deps.getMapSize ? deps.getMapSize() : [64, 64];
       bodyHitY = computeBodyHitY(getMapTiles(), ms[0], ms[1], x0, y0, shooterZ, x1, y1, vicAg, hitKind, TRACER_Y);
       ey = bodyHitY;
+    } else if (!hitsBody && (hitKind === 1 || hitKind === 2 || hitKind === 5) && shooterAg && shooterVisible) {
+      ey = clamp(shooterZ, 0.28, hitKind === 2 ? 1.25 : 1.48);
     } else {
       ey = TRACER_Y;
+    }
+    if (vicId >= 0 && vicId < 32 && hitsBody) {
+      const clampedTravel = Math.min(travel, 0.15);
+      victimImpactDelay[vicId] = victimImpactDelay[vicId] < 0 ? clampedTravel : Math.min(victimImpactDelay[vicId], clampedTravel);
     }
     const bx = (stop ? stop.x + stop.nx * 0.02 : x1) - sx;
     const by = ey - sy;
@@ -2941,23 +3334,52 @@ export function createVfx(deps) {
     if (shooterVisible) {
       let dup = false;
       for (let i = 0; i < 8; i++) {
-        if (recentMuzzles[i * 3 + 2] === curTick && Math.abs(recentMuzzles[i * 3] - x0) < 0.4 && Math.abs(recentMuzzles[i * 3 + 1] - y0) < 0.4) {
+        const ro = i * 4;
+        if (recentMuzzles[ro + 2] !== curTick) continue;
+        const prevOwner = recentMuzzles[ro + 3];
+        if (shooterId >= 0 && prevOwner >= 0) {
+          if (prevOwner === shooterId) { dup = true; break; }
+        } else if (Math.abs(recentMuzzles[ro] - x0) < 0.4 && Math.abs(recentMuzzles[ro + 1] - y0) < 0.4) {
           dup = true;
           break;
         }
       }
       if (!dup) {
-        const o = recentMuzzleCursor * 3;
-        recentMuzzles[o] = x0; recentMuzzles[o + 1] = y0; recentMuzzles[o + 2] = curTick;
+        const o = recentMuzzleCursor * 4;
+        recentMuzzles[o] = x0; recentMuzzles[o + 1] = y0; recentMuzzles[o + 2] = curTick; recentMuzzles[o + 3] = shooterId;
         recentMuzzleCursor = (recentMuzzleCursor + 1) % 8;
-        muzzleFlash(sx, sy, sz, ux, uz, weapon);
+        muzzleFlash(fx, fy, fz, ux, uz, weapon);
       }
     }
     if (vicVisible) {
       if (stop) coverImpact(stop, ey, weapon, travel);
       else {
         const prevArmorVal = (vicId >= 0 && vicId < 32) ? prevArmor[vicId] : -1;
-        impact(hitKind, x1, y1, ux, uz, weapon, travel, bodyHitY, vicAg, prevArmorVal, vicId);
+        const passHitY = hitsBody ? bodyHitY : (shooterAg && shooterVisible ? ey : NaN);
+        impact(hitKind, x1, y1, ux, uz, weapon, travel, passHitY, vicAg, prevArmorVal, vicId);
+      }
+    }
+    // Door wallbang VFX: spawn entry/exit wood splinters & sawdust on the first intact TILE_DOOR
+    // span crossed by this tracer. Each face is fog-tested independently (offset outward 6 cm)
+    // so defenders never learn an unseen shooter's entry side and shooters never peek past doors.
+    const doorCross = findDoorCrossing(tileAt, x0, y0, x1, y1);
+    if (doorCross) {
+      const nScale = Math.max(1, weapon === 0 ? 0.6 : 1);
+      const fracEn = clamp(doorCross.entryT / Math.max(0.05, len), 0, 1);
+      const yEn = clamp(sy + (ey - sy) * fracEn, 0.3, 1.5);
+      const delayEn = Math.min(travel, travel * fracEn);
+      if (isVisibleInView(doorCross.ex + doorCross.enx * 0.06, doorCross.ez + doorCross.enz * 0.06, team, SIGHT_Z_STAND)) {
+        chips(doorCross.ex + doorCross.enx * 0.03, yEn, doorCross.ez + doorCross.enz * 0.03, doorCross.enx, doorCross.enz, n(Math.round(3 * nScale)), C.woodLight, 0.6, 0.02, 0.038, 3.2, 3.0, 2.0, delayEn);
+        dust(doorCross.ex + doorCross.enx * 0.04, yEn, doorCross.ez + doorCross.enz * 0.04, doorCross.enx, doorCross.enz, 1, C.woodDust, 0.45, 0.32, 0.12, 0.5, 0.55, delayEn);
+      }
+      if (doorCross.hasExit) {
+        const fracEx = clamp(doorCross.exitT / Math.max(0.05, len), 0, 1);
+        const yEx = clamp(sy + (ey - sy) * fracEx, 0.3, 1.5);
+        const delayEx = Math.min(travel, travel * fracEx);
+        if (isVisibleInView(doorCross.ox + doorCross.onx * 0.06, doorCross.oz + doorCross.onz * 0.06, -1, SIGHT_Z_STAND)) {
+          chips(doorCross.ox + doorCross.onx * 0.03, yEx, doorCross.oz + doorCross.onz * 0.03, doorCross.onx, doorCross.onz, n(Math.round(5 * nScale)), C.woodLight, 0.65, 0.025, 0.046, 3.6, 4.2, 2.4, delayEx);
+          dust(doorCross.ox + doorCross.onx * 0.05, yEx, doorCross.oz + doorCross.onz * 0.05, doorCross.onx, doorCross.onz, 1, C.woodDust, 0.52, 0.42, 0.16, 0.65, 0.65, delayEx);
+        }
       }
     }
   }
@@ -3030,7 +3452,11 @@ export function createVfx(deps) {
     }
 
     if (visAtt && hasDir) {
-      const yArc = deps.muzzleNear && deps.muzzleNear(x0, y0, team, _muzzle) ? clamp(_muzzle[1] + 0.04, 0.30, 1.45) : 1.30;
+      const slashOwnerOk = owner !== undefined && owner !== null && Number.isFinite(owner) && owner >= 0;
+      const gotSlashMuz = (slashOwnerOk && typeof deps.muzzleOfOwner === 'function')
+        ? Boolean(deps.muzzleOfOwner(owner | 0, _muzzle))
+        : Boolean(deps.muzzleNear && deps.muzzleNear(x0, y0, team, _muzzle));
+      const yArc = gotSlashMuz ? clamp(_muzzle[1] + 0.04, 0.30, 1.45) : 1.30;
       // The rig's knife tip travels at 0.78 to 0.85 from the attacker whatever the tracer length,
       // and the hand leaves its wind-up about 0.09 s after the tracer tick.
       const ARC_R = 0.82;
@@ -3094,8 +3520,8 @@ export function createVfx(deps) {
         sparks(x1, 1.05, y1, ux, uz, n(4), C.crimson, C.fireEdge, HDR.spark * 0.7, 4, delay);
         const sAng = Math.atan2(uz, ux);
         const sh = bloodHash01(x1, y1, curTick * 7 + 10);
-        addBloodDecal(4, x1 + ux * 0.55, 0.034, y1 + uz * 0.55, 0.68, sAng + 0.18, sh, 0.88, 0.18);
-        addBloodDecal(6, x1 + ux * 0.25, 0.035, y1 + uz * 0.25, 0.52, sAng - 0.35, bloodHash01(y1, x1, curTick + 10), 0.76, 0.32);
+        addBloodDecal(4, x1 + ux * 0.55, 0.044, y1 + uz * 0.55, 0.68, sAng + 0.18, sh, 0.88, 0.18);
+        addBloodDecal(6, x1 + ux * 0.25, 0.043, y1 + uz * 0.25, 0.52, sAng - 0.35, bloodHash01(y1, x1, curTick + 10), 0.76, 0.32);
       } else if (weapon === 4 && hitKind === 7) {
         const ix = x1 - ux * 0.08;
         const iz = y1 - uz * 0.08;
@@ -3124,7 +3550,7 @@ export function createVfx(deps) {
           emit(layerAlpha, K_PUFF, x1, 1.05, y1, uz * 1.2, 0.25, -ux * 1.2, 0.30, C.bloodMist, 0.5, 0.45, 0.09, 0.30, 0, 3.0, Math.random(), 0, 0, delay);
           chips(x1, 1.0, y1, ux, uz, n(2), C.blood, 0.6, 0.02, 0.028, 1.0, 2.2, 0.9, delay);
           const slashAng = Math.atan2(-ux, uz);
-          addBloodDecal(4, x1 + uz * 0.38, 0.034, y1 - ux * 0.38, 0.44, slashAng, bloodHash01(x1, y1, curTick * 5 + 9), 0.76, 0.22);
+          addBloodDecal(4, x1 + uz * 0.38, 0.044, y1 - ux * 0.38, 0.44, slashAng, bloodHash01(x1, y1, curTick * 5 + 9), 0.76, 0.22);
         }
       }
     }
@@ -3145,35 +3571,42 @@ export function createVfx(deps) {
     emit(layerAdd, K_STAR, x, 1.1, z, 0, 0, 0, 0.15, C.white, HDR.fire, 1, 0.9, 3.8, 0, 0, h0, 1.2, 6, 0);
     emit(layerAdd, K_STAR, x, 1.1, z, 0, 0, 0, 0.22, C.shield, HDR.fire * 0.72, 0.95, 0.5, 2.7, 0, 0, h1, -1.6, 4, 0);
     ring(x, 0.09, z, C.white, 1.5, 0.88, 0.35, 4.6, 0.26, 0.04, 0);
-    emit(layerAdd, K_POOL, x, 0.045, z, 0, 0, 0, 0.28, C.silver, 0.55, 1, 2.0, 4.8, 0, 0, 0, 0, 0, 0);
+    emit(layerAdd, K_POOL, x, 0.045, z, 0, 0, 0, 0.28, C.silver, 0.36, 1, 1.2, 2.8, 0, 0, 0, 0, 0, 0);
+    spawnDynLight(x, 1.25, z, 0xdbf0ff, 70, 12.0, 0.24, 2);
     detSparks(x, 1.0, z, 0, 0, n(16), C.white, C.shield, HDR.spark, 9, 0, s + 11);
     detDust(x, 0.7, z, 0, 0, n(3), C.powder, 0.75, 0.4, 0.4, 1.4, 1.4, 0.05, s + 29);
-    addDetDecal(1, x, 0.03, z, 0.75, C.soot, 1, 0.45, s + 41);
+    addDetDecal(1, x, 0.041, z, 0.75, C.soot, 1, 0.45, s + 41);
   }
 
   function heExplosionBurst(x, z) {
-    // Fiery amber-orange frag blast sphere + shockwave + ember shower + floor scorch (distinct from white flashBurst).
-    emit(layerAdd, K_GLOW, x, 0.85, z, 0, 0, 0, 0.34, C.fireCore, HDR.fire * 0.9, 1, 1.1, 4.8, 0, 0, 0, 0, 0, 0);
-    emit(layerAdd, K_GLOW, x, 0.85, z, 0, 0, 0, 0.62, C.fireEdge, HDR.fire * 0.55, 1, 1.0, 3.8, 0, 0, 0, 0, 0, 0);
+    // Fiery amber-orange frag blast sphere + shockwave + ember shower + floor scorch + debris (distinct from white flashBurst).
+    const heSeed = (Math.imul(curTick + 3, 0x9e3779b1) ^ Math.imul(Math.round(x * 8) | 0, 0x85ebca6b) ^ Math.imul(Math.round(z * 8) | 0, 0xc2b2ae35)) >>> 0;
+    const hCore = bloodHash01(x, z, heSeed + 3);
+    const hEdge = bloodHash01(z, x, heSeed + 7);
+    emit(layerAdd, K_GLOW, x, 0.85, z, 0, 0, 0, 0.34, C.fireCore, HDR.fire * 0.9, 1, 1.1, 4.8, 0, 0, hCore, (hCore - 0.5) * 2.4, 0, 0);
+    emit(layerAdd, K_GLOW, x, 0.85, z, 0, 0, 0, 0.62, C.fireEdge, HDR.fire * 0.55, 1, 1.0, 3.8, 0, 0, hEdge, (hEdge - 0.5) * 2.0, 0, 0);
     emit(layerAdd, K_STAR, x, 0.85, z, 0, 0, 0, 0.20, C.fireEdge, HDR.fire * 0.85, 1, 1.0, 4.2, 0, 0, Math.random(), 0.7, 8, 0);
-    emit(layerAdd, K_POOL, x, 0.045, z, 0, 0, 0, 0.75, C.fireEdge, 0.75, 1, 5.5, 9.5, 0, 0, 0, 0, 0, 0);
+    emit(layerAdd, K_POOL, x, 0.045, z, 0, 0, 0, 0.75, C.fireEdge, 0.42, 1, 2.8, 4.8, 0, 0, 0, 0, 0, 0);
+    spawnDynLight(x, 1.15, z, 0xff8c2b, 65, 11.0, 0.58, 3, 0, 0.15);
     ring(x, 0.09, z, C.fireEdge, 1.4, 0.8, 0.55, 5.5, 0.48, 0.045, 0);
     for (let k = 0; k < n(12); k++) {
       const ang = Math.random() * 6.2832;
       const spd = rnd(1.4, 6.2);
+      const bk = bloodHash01(x, z, heSeed + 41 + k * 19);
       emit(layerAdd, K_GLOW, x, rnd(0.35, 1.0), z, Math.cos(ang) * spd, rnd(1.2, 5.0), Math.sin(ang) * spd,
-        rnd(0.30, 0.65), k % 3 === 0 ? C.fireCore : C.fireEdge, HDR.fire * rnd(0.28, 0.55), 1, rnd(0.35, 0.7), rnd(0.9, 1.7), -2, 2.4, 0, 0, 0, rnd(0, 0.05));
+        rnd(0.30, 0.65), k % 3 === 0 ? C.fireCore : C.fireEdge, HDR.fire * rnd(0.28, 0.55), 1, rnd(0.35, 0.7), rnd(0.9, 1.7), -2, 2.4, bk, (bk - 0.5) * 3.2, 0, rnd(0, 0.05));
     }
     for (let k = 0; k < n(8); k++) {
       const ang = Math.random() * 6.2832;
       const spd = rnd(0.6, 3.4);
       emit(layerAlpha, K_PUFF, x + Math.cos(ang) * rnd(0, 0.8), rnd(0.4, 1.2), z + Math.sin(ang) * rnd(0, 0.8),
         Math.cos(ang) * spd, rnd(0.8, 2.4), Math.sin(ang) * spd,
-        rnd(1.4, 2.6), C.soot, rnd(0.7, 1.3), 0.78, rnd(0.5, 0.9), rnd(1.4, 2.4), -0.4, 1.4, Math.random(), rnd(-0.4, 0.4), 0, rnd(0.04, 0.2));
+        rnd(1.4, 2.6), C.soot, rnd(0.7, 1.3), 0.78, rnd(0.5, 0.9), rnd(1.4, 2.4), -0.4, 1.4, Math.random(), rnd(-0.4, 0.4), 0.85, rnd(0.04, 0.2));
     }
     sparks(x, 0.85, z, 0, 0, n(28), C.fireCore, C.fireEdge, HDR.spark, 14, 0);
     chips(x, 0.75, z, 0, 0, n(14), C.concrete, 0.45, 0.028, 0.065, 1.4, 9.5, 6, 0.01);
-    addDecal(1, x, 0.03, z, 2.4, C.soot, 1, 0.72);
+    addDecal(1, x, 0.041, z, 2.4, C.soot, 1, 0.72);
+    addDetDecal(2, x, 0.040, z, 3.2, C.concreteDust, 0.42, 0.72, heSeed + 19);
   }
 
   function doorBreach(x, z) {
@@ -3191,15 +3624,15 @@ export function createVfx(deps) {
     sparks(x, 1.0, z, 0, 0, n(6), C.fireEdge, C.fireCore, HDR.spark * 0.7, 6, 0);
     emit(layerAdd, K_GLOW, x, 1.0, z, 0, 0, 0, 0.1, C.fireEdge, HDR.spark, 1, 0.4, 1.1, 0, 0, 0, 0, 0, 0);
     ring(x, 0.08, z, C.neutral, 1.0, 0.7, 0.35, 2.6, 0.34, 0.07, 0);
-    addDecal(2, x, 0.03, z, 1.25, C.woodLight, 0.5, 0.9);
-    addDecal(1, x, 0.03, z, 0.85, C.soot, 1, 0.4);
+    addDecal(2, x, 0.040, z, 1.25, C.woodLight, 0.5, 0.9);
+    addDecal(1, x, 0.041, z, 0.85, C.soot, 1, 0.4);
   }
 
   function bombBeep(x, z, urgency, critical = false, seed = 0) {
     // Lives shrink with the beep period so late, fast beeps do not pile up into a solid disc.
     const life = 0.09 + 0.17 * (1 - urgency);
     emit(layerAdd, K_GLOW, x, 0.39, z, 0, 0, 0, life, C.objectiveHot, HDR.objective * (0.65 + 0.45 * urgency), 1, 0.2, 0.42 + 0.2 * urgency, 0, 0, 0, 0, 0, 0);
-    emit(layerAdd, K_POOL, x, 0.045, z, 0, 0, 0, life * 1.2, C.objective, 0.16 + 0.12 * urgency, 1, 2.0, 2.8 + urgency, 0, 0, 0, 0, 0, 0);
+    emit(layerAdd, K_POOL, x, 0.045, z, 0, 0, 0, life * 1.2, C.objective, 0.16 + 0.12 * urgency, 1, 1.1, 1.6 + 0.6 * urgency, 0, 0, 0, 0, 0, 0);
     ring(x, 0.08, z, C.objective, 1.2, 0.7, 0.3, 2.4 + 1.6 * urgency, 0.14 + 0.36 * (1 - urgency), 0.045, 0);
     if (critical) {
       const crit = clamp((urgency - 0.72) / 0.28, 0, 1);
@@ -3210,30 +3643,35 @@ export function createVfx(deps) {
   }
 
   function detonation(x, z) {
-    emit(layerAdd, K_GLOW, x, 1.2, z, 0, 0, 0, 0.5, C.fireCore, HDR.fire, 1, 1.6, 9, 0, 0, 0, 0, 0, 0);
-    emit(layerAdd, K_GLOW, x, 1.2, z, 0, 0, 0, 0.95, C.fireEdge, HDR.fire * 0.55, 1, 1.5, 6.0, 0, 0, 0, 0, 0, 0);
+    const c4Seed = (Math.imul(curTick + 11, 0x9e3779b1) ^ Math.imul(Math.round(x * 8) | 0, 0x85ebca6b) ^ Math.imul(Math.round(z * 8) | 0, 0xc2b2ae35)) >>> 0;
+    const hCore = bloodHash01(x, z, c4Seed + 5);
+    const hEdge = bloodHash01(z, x, c4Seed + 13);
+    emit(layerAdd, K_GLOW, x, 1.2, z, 0, 0, 0, 0.5, C.fireCore, HDR.fire, 1, 1.6, 9, 0, 0, hCore, (hCore - 0.5) * 2.2, 0, 0);
+    emit(layerAdd, K_GLOW, x, 1.2, z, 0, 0, 0, 0.95, C.fireEdge, HDR.fire * 0.55, 1, 1.5, 6.0, 0, 0, hEdge, (hEdge - 0.5) * 1.8, 0, 0);
     emit(layerAdd, K_STAR, x, 1.2, z, 0, 0, 0, 0.24, C.fireCore, HDR.fire, 1, 1.6, 6.5, 0, 0, Math.random(), 0.6, 10, 0);
-    emit(layerAdd, K_POOL, x, 0.045, z, 0, 0, 0, 1.0, C.fireEdge, 0.85, 1, 9, 18, 0, 0, 0, 0, 0, 0);
+    emit(layerAdd, K_POOL, x, 0.045, z, 0, 0, 0, 1.0, C.fireEdge, 0.48, 1, 4.2, 8.0, 0, 0, 0, 0, 0, 0);
+    spawnDynLight(x, 1.65, z, 0xff9a38, 160, 18.0, 1.05, 4, 0, 0.18);
     ring(x, 0.1, z, C.fireCore, 1.6, 0.8, 1.0, 22, 0.75, 0.03, 0);
     ring(x, 0.1, z, C.fireEdge, 0.9, 0.6, 0.6, 12, 1.1, 0.08, 0.05);
     for (let k = 0; k < n(26); k++) {
       const ang = Math.random() * 6.2832;
       const spd = rnd(1.5, 9);
+      const bk = bloodHash01(x, z, c4Seed + 53 + k * 23);
       emit(layerAdd, K_GLOW, x, rnd(0.6, 1.6), z, Math.cos(ang) * spd, rnd(1.5, 7.5), Math.sin(ang) * spd,
-        rnd(0.45, 1.0), k % 3 === 0 ? C.fireCore : C.fireEdge, HDR.fire * rnd(0.3, 0.6), 1, rnd(0.5, 1.0), rnd(1.4, 2.6), -2, 2.4, 0, 0, 0, rnd(0, 0.08));
+        rnd(0.45, 1.0), k % 3 === 0 ? C.fireCore : C.fireEdge, HDR.fire * rnd(0.3, 0.6), 1, rnd(0.5, 1.0), rnd(1.4, 2.6), -2, 2.4, bk, (bk - 0.5) * 3.2, 0, rnd(0, 0.08));
     }
     for (let k = 0; k < n(18); k++) {
       const ang = Math.random() * 6.2832;
       const spd = rnd(0.8, 5.5);
       emit(layerAlpha, K_PUFF, x + Math.cos(ang) * rnd(0, 1.5), rnd(0.6, 2.0), z + Math.sin(ang) * rnd(0, 1.5),
         Math.cos(ang) * spd, rnd(1.2, 3.8), Math.sin(ang) * spd,
-        rnd(2.6, 4.6), C.soot, rnd(0.9, 1.7), 0.85, rnd(0.7, 1.2), rnd(2.2, 3.8), -0.5, 1.4, Math.random(), rnd(-0.4, 0.4), 0, rnd(0.08, 0.4));
+        rnd(2.6, 4.6), C.soot, rnd(0.9, 1.7), 0.85, rnd(0.7, 1.2), rnd(2.2, 3.8), -0.5, 1.4, Math.random(), rnd(-0.4, 0.4), 1.0, rnd(0.08, 0.4));
     }
     sparks(x, 1.2, z, 0, 0, n(60), C.fireCore, C.fireEdge, HDR.spark, 22, 0);
     chips(x, 1.0, z, 0, 0, n(34), C.concrete, 0.5, 0.035, 0.085, 1.5, 13, 7, 0.02);
-    addDecal(1, x, 0.03, z, 5.2, C.soot, 1, 0.82);
-    addDecal(1, x + rnd(-1, 1), 0.031, z + rnd(-1, 1), 3.0, C.soot, 0.6, 0.7);
-    addDecal(2, x, 0.032, z, 6.5, C.concreteDust, 0.4, 0.8);
+    addDecal(1, x, 0.041, z, 5.2, C.soot, 1, 0.82);
+    addDecal(1, x + rnd(-1, 1), 0.042, z + rnd(-1, 1), 3.0, C.soot, 0.6, 0.7);
+    addDecal(2, x, 0.040, z, 6.5, C.concreteDust, 0.4, 0.8);
   }
 
   // ---------- Flashbang, smoke & HE canisters (in flight, consolidated 1 DC per active type; 0 DC idle) ----------
@@ -3268,7 +3706,7 @@ export function createVfx(deps) {
             '#ifndef USE_ENVMAP',
             '  vec3 canRefl = reflect(-geometryViewDir, geometryNormal);',
             '  vec3 canSky = mix(vec3(0.08, 0.08, 0.10), vec3(0.38, 0.48, 0.64), smoothstep(-0.35, 0.85, canRefl.y));',
-            '  canSky += vec3(0.72, 0.62, 0.48) * pow(saturate(dot(canRefl, normalize(vec3(-0.55, 0.72, 0.42)))), 10.0);',
+            '  canSky += vec3(0.72, 0.62, 0.48) * pow(max(saturate(dot(canRefl, normalize(vec3(-0.55, 0.72, 0.42)))), 1e-4), 10.0);',
             '  radiance += canSky * (1.0 - 0.55 * roughnessFactor);',
             '#endif',
           ].join('\n')
@@ -3310,7 +3748,7 @@ export function createVfx(deps) {
     const arr = [];
     for (let i = 0; i < maxCount; i++) {
       arr.push({
-        active: false, bounced: false,
+        active: false, bounced: false, settled: false, floorY: 0,
         x: 0, y: 0, z: 0,
         vx: 0, vy: 0, vz: 0,
         rx: 0, ry: 0, rz: 0,
@@ -3331,7 +3769,8 @@ export function createVfx(deps) {
         m.active = false;
         continue;
       }
-      if (dt > 0 && (m.y > floorY || m.vy > 0)) {
+      const itemFloor = m.floorY > 0 ? m.floorY : floorY;
+      if (dt > 0 && !m.settled && (m.y > itemFloor || m.vy > 0)) {
         m.vy -= grav * dt;
         m.x += m.vx * dt;
         m.y += m.vy * dt;
@@ -3339,8 +3778,8 @@ export function createVfx(deps) {
         m.rx += m.vrx * dt;
         m.ry += m.vry * dt;
         m.rz += m.vrz * dt;
-        if (m.y <= floorY) {
-          m.y = floorY;
+        if (m.y <= itemFloor) {
+          m.y = itemFloor;
           if (!m.bounced) {
             m.bounced = true;
             m.vy = Math.abs(m.vy) * bounceRest;
@@ -3352,13 +3791,20 @@ export function createVfx(deps) {
             if (m.vy < 0.2) {
               m.vx = 0; m.vy = 0; m.vz = 0;
               m.vrx = 0; m.vry = 0; m.vrz = 0;
-              m.rx = 0; m.rz = restRz;
             }
           } else {
             m.vx = 0; m.vy = 0; m.vz = 0;
             m.vrx = 0; m.vry = 0; m.vrz = 0;
-            m.rx = 0; m.rz = restRz;
           }
+        }
+      } else if (dt > 0 && !m.settled && m.bounced) {
+        const dRx = Math.atan2(Math.sin(-m.rx), Math.cos(-m.rx));
+        const dRz = Math.atan2(Math.sin(restRz - m.rz), Math.cos(restRz - m.rz));
+        const aSet = Math.min(1, dt * 16);
+        m.rx += dRx * aSet;
+        m.rz += dRz * aSet;
+        if (Math.abs(dRx) < 0.02 && Math.abs(dRz) < 0.02) {
+          m.rx = 0; m.rz = restRz; m.settled = true;
         }
       }
       const rem = m.maxAge - m.age;
@@ -3401,6 +3847,8 @@ export function createVfx(deps) {
     const leftSpd = isPistol ? rnd(0.30, 0.65) : rnd(0.65, 1.35);
     m.active = true;
     m.bounced = false;
+    m.settled = false;
+    m.floorY = 0;
     m.x = x + fx * fwdOff + lx * leftOff;
     m.y = prone ? 0.24 : crouched ? 0.62 : 0.96;
     m.z = z + fz * fwdOff + lz * leftOff;
@@ -3421,7 +3869,7 @@ export function createVfx(deps) {
   }
 
   function clearSpentMags() {
-    for (let i = 0; i < MAX_MAGS; i++) magState[i].active = false;
+    for (let i = 0; i < MAX_MAGS; i++) { magState[i].active = false; magState[i].settled = false; magState[i].floorY = 0; }
     magCursor = 0;
     spentMagInst.count = 0;
     spentMagInst.visible = false;
@@ -3445,6 +3893,8 @@ export function createVfx(deps) {
     const side = rnd(1.6, 2.8);
     h.active = true;
     h.bounced = false;
+    h.settled = false;
+    h.floorY = 0;
     h.x = ep.x;
     h.y = ep.y;
     h.z = ep.z;
@@ -3462,7 +3912,7 @@ export function createVfx(deps) {
   }
 
   function clearShotgunHulls() {
-    for (let i = 0; i < MAX_HULLS; i++) hullState[i].active = false;
+    for (let i = 0; i < MAX_HULLS; i++) { hullState[i].active = false; hullState[i].settled = false; hullState[i].floorY = 0; }
     hullCursor = 0;
     shotgunHullInst.count = 0;
     shotgunHullInst.visible = false;
@@ -3491,20 +3941,21 @@ export function createVfx(deps) {
     let vy;
     let vrMax;
     if (weapon === 2) {
-      c.sx = 1.24; c.sy = 1.28; c.sz = 1.24;
+      c.sx = 1.24; c.sy = 1.28; c.sz = 1.24; c.floorY = 0.031;
       vSide = rnd(2.2, 3.3); vFwd = rnd(-0.6, 0.2); vy = rnd(2.0, 2.8);
       vrMax = 20; c.maxAge = 4.2;
     } else if (weapon === 3) {
-      c.sx = 1.05; c.sy = 0.58; c.sz = 1.05;
+      c.sx = 1.05; c.sy = 0.58; c.sz = 1.05; c.floorY = 0.026;
       vSide = rnd(1.9, 3.0); vFwd = rnd(-0.8, -0.1); vy = rnd(2.3, 3.3);
       vrMax = 30; c.maxAge = 3.2;
     } else {
-      c.sx = 1.04; c.sy = 1.04; c.sz = 1.04;
+      c.sx = 1.04; c.sy = 1.04; c.sz = 1.04; c.floorY = 0.026;
       vSide = rnd(2.6, 4.0); vFwd = rnd(-0.9, -0.2); vy = rnd(2.2, 3.2);
       vrMax = 26; c.maxAge = 3.6;
     }
     c.active = true;
     c.bounced = false;
+    c.settled = false;
     c.x = ep.x;
     c.y = ep.y;
     c.z = ep.z;
@@ -3546,6 +3997,8 @@ export function createVfx(deps) {
       const spd = rnd(2.2, 5.4);
       p.active = true;
       p.bounced = false;
+      p.settled = false;
+      p.floorY = 0;
       p.x = x + rnd(-0.32, 0.32);
       p.y = rnd(0.55, 1.55);
       p.z = z + rnd(-0.24, 0.24);
@@ -3564,7 +4017,7 @@ export function createVfx(deps) {
   }
 
   function clearDoorPlanks() {
-    for (let i = 0; i < MAX_PLANKS; i++) plankState[i].active = false;
+    for (let i = 0; i < MAX_PLANKS; i++) { plankState[i].active = false; plankState[i].settled = false; plankState[i].floorY = 0; }
     plankCursor = 0;
     doorPlankInst.count = 0;
     doorPlankInst.visible = false;
@@ -3684,8 +4137,11 @@ export function createVfx(deps) {
       if (allowTrails && wallSpd > 1.4 && g.bleedBudget > 0) {
         const ang = Math.atan2(g.vz, g.vx);
         const sh = bloodHash01(g.x, g.z, g.seed + g.bounces * 17 + 5);
-        addBloodDecal(7, g.x, clamp(g.y, 0.22, 1.35), g.z, 0.28 + Math.min(0.32, wallSpd * 0.035), ang, sh, 0.86, 0.18, true);
-        addBloodDecal(4, g.x, 0.034, g.z, 0.34 + sh * 0.24, ang + Math.PI, bloodHash01(g.z, g.x, g.seed + 3), 0.78, 0.25, true);
+        const gNx = hitX ? (g.vx > 0 ? -1 : 1) : 0;
+        const gNz = hitX ? 0 : (g.vz > 0 ? -1 : 1);
+        const ws = snapWallDecalToFace(g.x - g.vx * 0.05, g.z - g.vz * 0.05, -gNx, -gNz, 1.0, g.x, g.z);
+        addBloodDecal(7, ws.wx, clamp(g.y, 0.22, ws.maxY > 0 ? Math.min(1.35, ws.maxY - 0.12) : 1.35), ws.wz, 0.28 + Math.min(0.32, wallSpd * 0.035), ang, sh, 0.86, 0.18, true, ws.nx, 0, ws.nz, ws.maxY);
+        addBloodDecal(4, g.x, 0.042, g.z, 0.34 + sh * 0.24, ang + Math.PI, bloodHash01(g.z, g.x, g.seed + 3), 0.78, 0.25, true);
         emit(layerAlpha, K_PUFF, g.x, Math.max(0.2, g.y), g.z, -g.vx * 0.12, 0.2, -g.vz * 0.12, 0.28, C.bloodMist, 0.45, 0.45, 0.08, 0.28, 0, 3.0, sh, 0, 0, 0);
         g.bleedBudget = Math.max(0, g.bleedBudget - 1);
       }
@@ -3735,7 +4191,7 @@ export function createVfx(deps) {
           const bAng = hSpd > 0.15 ? Math.atan2(g.vz, g.vx) : (g.seed * 1.7);
           const sh = bloodHash01(g.x, g.z, g.seed + g.bounces * 23);
           const splatR = 0.28 + Math.min(0.42, impactVy * 0.048) * g.scale;
-          addBloodDecal(4, g.x, 0.034, g.z, splatR, bAng, sh, 0.86, 0.2, true);
+          addBloodDecal(4, g.x, 0.044, g.z, splatR, bAng, sh, 0.86, 0.2, true);
           if (g.bounces === 1) {
             emit(layerAlpha, K_CHIP, g.x, fY + 0.05, g.z, g.vx * 0.35 + (sh - 0.5) * 1.6, 1.4 + sh * 1.4, g.vz * 0.35 + (0.5 - sh) * 1.6,
               0.65, C.bloodWet, 0.85, 1, 0.024, 0.028, 16, 0, sh, -14, 1.1, 0);
@@ -3762,7 +4218,7 @@ export function createVfx(deps) {
             const sAng = Math.atan2(g.vz, g.vx);
             const sh = bloodHash01(g.x, g.z, g.seed + Math.round(g.bleedBudget * 11));
             const smearAlpha = clamp(0.42 + g.bleedBudget * 0.075, 0.35, 0.82);
-            addBloodDecal(6, g.x, 0.033, g.z, (0.26 + Math.min(0.28, hSpd * 0.05)) * g.scale, sAng, sh, smearAlpha, 0.32, true);
+            addBloodDecal(6, g.x, 0.042, g.z, (0.26 + Math.min(0.28, hSpd * 0.05)) * g.scale, sAng, sh, smearAlpha, 0.32, true);
             g.bleedBudget = Math.max(0, g.bleedBudget - 1);
           }
           g.vx *= ratio;
@@ -3784,7 +4240,7 @@ export function createVfx(deps) {
           g.settled = true;
           if (allowTrails && g.bleedBudget > 0) {
             const sh = bloodHash01(g.x, g.z, g.seed + 131);
-            addBloodDecal(5, g.x, 0.032, g.z, (0.24 + sh * 0.18) * g.scale, sh * 6.2832, sh, 0.78, 0.38, true);
+            addBloodDecal(5, g.x, 0.042, g.z, (0.24 + sh * 0.18) * g.scale, sh * 6.2832, sh, 0.78, 0.38, true);
             g.bleedBudget = 0;
           }
         }
@@ -3852,8 +4308,8 @@ export function createVfx(deps) {
 
     // 2. Floor explosive gore crater: dark pools + radial splatter fans + blast-drag smear trails
     const sh0 = bloodHash01(vx, vz, seed + 5);
-    addBloodDecal(5, vx, 0.033, vz, 0.95 + power * 0.45, sh0 * 6.2832, sh0, 0.92, 0.35);
-    addBloodDecal(5, vx + ux * 0.55, 0.034, vz + uz * 0.55, 0.72 + power * 0.35, baseAng, bloodHash01(vz, vx, seed + 9), 0.86, 0.22);
+    addBloodDecal(5, vx, 0.042, vz, 0.95 + power * 0.45, sh0 * 6.2832, sh0, 0.92, 0.35);
+    addBloodDecal(5, vx + ux * 0.55, 0.044, vz + uz * 0.55, 0.72 + power * 0.35, baseAng, bloodHash01(vz, vx, seed + 9), 0.86, 0.22);
     const nFans = isBomb ? 7 : 5;
     for (let k = 0; k < nFans; k++) {
       const fk = bloodHash01(vx, vz, seed + k * 41 + 13);
@@ -3862,13 +4318,14 @@ export function createVfx(deps) {
       const fx = vx + Math.cos(fanAng) * fanDist;
       const fz = vz + Math.sin(fanAng) * fanDist;
       if (!isSolidTile(fx, fz)) {
-        addBloodDecal(4, fx, 0.034, fz, 0.52 + fk * 0.48, fanAng, fk, 0.86, 0.18);
+        addBloodDecal(4, fx, 0.044, fz, 0.52 + fk * 0.48, fanAng, fk, 0.86, 0.18);
       } else {
         // Blast victim next to a wall: spray arterial blood onto the concrete wall!
-        addBloodDecal(7, vx + Math.cos(fanAng) * 0.55, 0.75 + fk * 0.55, vz + Math.sin(fanAng) * 0.55, 0.52 + fk * 0.28, fanAng, fk, 0.88, 0.15);
+        const ws = snapWallDecalToFace(vx, vz, Math.cos(fanAng), Math.sin(fanAng), fanDist + 0.5, vx + Math.cos(fanAng) * 0.55, vz + Math.sin(fanAng) * 0.55);
+        addBloodDecal(7, ws.wx, clamp(0.75 + fk * 0.55, 0.28, ws.maxY > 0 ? Math.min(1.32, ws.maxY - 0.12) : 1.32), ws.wz, 0.52 + fk * 0.28, fanAng, fk, 0.88, 0.15, false, ws.nx, 0, ws.nz, ws.maxY);
       }
     }
-    addBloodDecal(6, vx + ux * 0.85, 0.035, vz + uz * 0.85, 0.85 + power * 0.4, baseAng, bloodHash01(vx, vz, seed + 61), 0.82, 0.3);
+    addBloodDecal(6, vx + ux * 0.85, 0.043, vz + uz * 0.85, 0.85 + power * 0.4, baseAng, bloodHash01(vx, vz, seed + 61), 0.82, 0.3);
 
     // 3. Launch 3D physical severed body parts with realistic mass-scaled ballistic impulses
     const launchPart = (pool, startY, spreadRad, speedMin, speedMax, vyMin, vyMax, scale, bleed, partSalt) => {
@@ -3935,16 +4392,17 @@ export function createVfx(deps) {
         1.1 + hk * 0.8, C.bloodWet, 0.88, 1, 0.022, 0.036, 16, 0, hk, (hk - 0.5) * 18, 1.15, 0);
     }
     // 1. Trailing blood drag smear behind/along the corpse collapse path
-    addBloodDecal(6, vx + ux * 0.34, 0.034, vz + uz * 0.34, 0.62 + h0 * 0.28, fallAng, h0, 0.84, 0.32);
+    addBloodDecal(6, vx + ux * 0.34, 0.044, vz + uz * 0.34, 0.62 + h0 * 0.28, fallAng, h0, 0.84, 0.32);
     // 2. Organic blood puddle pooling around the fallen torso & shoulders
-    addBloodDecal(5, vx + ux * 0.72, 0.033, vz + uz * 0.72, 0.62 + h1 * 0.32, h1 * 6.2832, h1, 0.88, 0.28);
+    addBloodDecal(5, vx + ux * 0.72, 0.042, vz + uz * 0.72, 0.62 + h1 * 0.32, h1 * 6.2832, h1, 0.88, 0.28);
     // 3. Directional exit back-spatter fan behind/beyond the fallen head/body
     const fanX = vx + ux * (1.02 + h2 * 0.42);
     const fanZ = vz + uz * (1.02 + h2 * 0.42);
     if (!isSolidTile(fanX, fanZ)) {
-      addBloodDecal(4, fanX, 0.034, fanZ, 0.66 + h2 * 0.36, fallAng + (h0 - 0.5) * 0.3, h2, 0.88, 0.16);
+      addBloodDecal(4, fanX, 0.044, fanZ, 0.66 + h2 * 0.36, fallAng + (h0 - 0.5) * 0.3, h2, 0.88, 0.16);
     } else {
-      addBloodDecal(7, vx + ux * 0.65, 0.75 + h2 * 0.45, vz + uz * 0.65, 0.48 + h2 * 0.24, fallAng, h2, 0.86, 0.16);
+      const ws = snapWallDecalToFace(vx, vz, ux, uz, 1.8, vx + ux * 0.65, vz + uz * 0.65);
+      addBloodDecal(7, ws.wx, clamp(0.75 + h2 * 0.45, 0.28, ws.maxY > 0 ? Math.min(1.32, ws.maxY - 0.12) : 1.32), ws.wz, 0.48 + h2 * 0.24, fallAng, h2, 0.86, 0.16, false, ws.nx, 0, ws.nz, ws.maxY);
     }
   }
 
@@ -4004,7 +4462,7 @@ export function createVfx(deps) {
     detChips(x, y, z, nx, nz, n(7), C.soot, 0.92, 0.028, 0.058, 1.6, 5.2 * heavy, 3.2, dly, seed + 53);
     detSparks(x, y, z, nx, nz, n(6), C.shield, C.fireCore, HDR.spark, 6.8 * heavy, dly, seed + 67);
     detDust(x, y, z, nx, nz, 1, C.concreteDust, 0.60, 0.52, 0.14, 0.58 * heavy, 0.65, dly, seed + 79);
-    addDetDecal(2, x + nx * 0.22, 0.031, z + nz * 0.22, 0.42, C.concreteDust, 0.48, 0.65, seed + 97);
+    addDetDecal(2, x + nx * 0.22, 0.041, z + nz * 0.22, 0.42, C.concreteDust, 0.48, 0.65, seed + 97);
   }
 
   // Bounce VFX for clattering weapons (ZERO K_GLOW, ZERO Math.random, FOW-gated).
@@ -4043,7 +4501,7 @@ export function createVfx(deps) {
   }
 
   // Weapon-class-differentiated death impact & blood choreography (ZERO K_GLOW, ZERO Math.random).
-  function spawnDeathImpactVfx(ag, cls, cInfo) {
+  function spawnDeathImpactVfx(ag, cls, cInfo, impactDelay = 0) {
     const vx = ag.x;
     const vz = ag.y;
     const team = ag.team === 1 ? 1 : 0;
@@ -4052,6 +4510,7 @@ export function createVfx(deps) {
     const ux = Math.cos(fallAng);
     const uz = Math.sin(fallAng);
     const seed = cls.seed;
+    const dly = (cls.killClass === 'he' || cls.killClass === 'melee') ? 0 : Math.max(0, impactDelay);
     const haveInfo = Boolean(cInfo && cInfo.active);
     const isProne = Boolean(ag.prone || (haveInfo && (cInfo.laidDown || cInfo.deathClass === 'prone')));
     const headY = (haveInfo && Number.isFinite(cInfo.headY))
@@ -4070,9 +4529,9 @@ export function createVfx(deps) {
 
     if (cls.killClass === 'shotgun_close') {
       const pwr = cls.sgPower;
-      ring(vx, 0.1, vz, teamCol, 1.55, 0.9, 0.35, 2.45, 0.45, 0.075, 0);
+      ring(vx, 0.1, vz, teamCol, 1.55, 0.9, 0.35, 2.45, 0.45, 0.075, dly);
       if (!isProne) {
-        ring(vx + ux * 0.65, 0.08, vz + uz * 0.65, C.concreteDust, 0.72, 0.45, 0.25, 1.45, 0.36, 0.06, 0.36);
+        ring(vx + ux * 0.65, 0.08, vz + uz * 0.65, C.concreteDust, 0.72, 0.45, 0.25, 1.45, 0.36, 0.06, dly + 0.36);
       }
       const nMist = n(3);
       for (let k = 0; k < nMist; k++) {
@@ -4082,7 +4541,7 @@ export function createVfx(deps) {
         const spd = (2.2 + hm * 1.6) * pwr;
         emit(layerAlpha, K_PUFF, vx + Math.cos(a) * 0.16, 0.88 + hm * 0.24, vz + Math.sin(a) * 0.16,
           Math.cos(a) * spd, 0.38 + hm * 0.35, Math.sin(a) * spd,
-          0.46 + hm * 0.18, C.bloodMist, 0.58, 0.60, 0.18, 0.58 * pwr + hm * 0.16, 0.45, 2.6, hm, (hm - 0.5) * 1.2, 0, 0);
+          0.46 + hm * 0.18, C.bloodMist, 0.58, 0.60, 0.18, 0.58 * pwr + hm * 0.16, 0.45, 2.6, hm, (hm - 0.5) * 1.2, 0, dly);
       }
       const nDrops = n(11);
       for (let k = 0; k < nDrops; k++) {
@@ -4093,10 +4552,10 @@ export function createVfx(deps) {
         emit(layerAlpha, K_CHIP, vx + ux * 0.14, 0.76 + hk * 0.42, vz + uz * 0.14,
           Math.cos(a) * spd, 0.85 + hk2 * 2.1 * pwr, Math.sin(a) * spd,
           0.95 + hk * 0.55, (k & 1) ? C.bloodWet : C.bloodDark, 0.72, 0.88,
-          0.015 + hk * 0.008, 0.022 + hk2 * 0.010, 17.5, 0, hk, (hk2 - 0.5) * 16, 2.2, 0);
+          0.015 + hk * 0.008, 0.022 + hk2 * 0.010, 17.5, 0, hk, (hk2 - 0.5) * 16, 2.2, dly);
       }
-      addBloodDecal(6, vx + ux * 0.38, 0.034, vz + uz * 0.38, (0.76 + h0 * 0.28) * pwr, fallAng, h0, 0.88, 0.34);
-      addBloodDecal(5, vx + ux * 0.78, 0.033, vz + uz * 0.78, (0.74 + h1 * 0.32) * pwr, h1 * 6.2832, h1, 0.90, 0.32);
+      addBloodDecal(6, vx + ux * 0.38, 0.043, vz + uz * 0.38, (0.76 + h0 * 0.28) * pwr, fallAng, h0, 0.88, 0.34);
+      addBloodDecal(5, vx + ux * 0.78, 0.042, vz + uz * 0.78, (0.74 + h1 * 0.32) * pwr, h1 * 6.2832, h1, 0.90, 0.32);
       for (let s = -1; s <= 1; s += 2) {
         const hs = bloodHash01(vx, vz, seed + (s > 0 ? 73 : 67));
         const fanAng = fallAng + s * 0.26 + (hs - 0.5) * 0.12;
@@ -4104,21 +4563,22 @@ export function createVfx(deps) {
         const fx = vx + Math.cos(fanAng) * dist;
         const fz = vz + Math.sin(fanAng) * dist;
         if (!isSolidTile(fx, fz)) {
-          addBloodDecal(4, fx, 0.034, fz, 0.68 + hs * 0.34, fanAng, hs, 0.88, 0.18);
+          addBloodDecal(4, fx, 0.044, fz, 0.68 + hs * 0.34, fanAng, hs, 0.88, 0.18);
         } else {
-          addBloodDecal(7, vx + Math.cos(fanAng) * 0.65, 0.78 + hs * 0.42, vz + Math.sin(fanAng) * 0.65, 0.52 + hs * 0.26, fanAng, hs, 0.88, 0.16);
+          const ws = snapWallDecalToFace(vx, vz, Math.cos(fanAng), Math.sin(fanAng), dist + 0.5, vx + Math.cos(fanAng) * 0.65, vz + Math.sin(fanAng) * 0.65);
+          addBloodDecal(7, ws.wx, clamp(0.78 + hs * 0.42, 0.28, ws.maxY > 0 ? Math.min(1.32, ws.maxY - 0.12) : 1.32), ws.wz, 0.52 + hs * 0.26, fanAng, hs, 0.88, 0.16, false, ws.nx, 0, ws.nz, ws.maxY);
         }
       }
-      detDust(vx + ux * 0.65, 0.22, vz + uz * 0.65, 0, 0, n(5), C.concreteDust, 0.48, 0.48, 0.28, 1.15, 0.95, isProne ? 0.08 : 0.36, seed + 401);
+      detDust(vx + ux * 0.65, 0.22, vz + uz * 0.65, 0, 0, n(5), C.concreteDust, 0.48, 0.48, 0.28, 1.15, 0.95, dly + (isProne ? 0.08 : 0.36), seed + 401);
       if (cls.popHelmet) {
-        emit(layerAdd, K_STAR, vx, headY, vz, 0, 0, 0, 0.09, C.silver, HDR.spark, 1, 0.12, 0.42, 0, 0, h0, 0, 4, 0);
-        detSparks(vx, headY, vz, ux, uz, n(4), C.silver, C.objective, HDR.spark * 0.9, 5.6, 0, seed + 409);
+        emit(layerAdd, K_STAR, vx, headY, vz, 0, 0, 0, 0.09, C.silver, HDR.spark, 1, 0.12, 0.42, 0, 0, h0, 0, 4, dly);
+        detSparks(vx, headY, vz, ux, uz, n(4), C.silver, C.objective, HDR.spark * 0.9, 5.6, dly, seed + 409);
       }
       return;
     }
 
     if (cls.killClass === 'dmr_headshot') {
-      ring(vx, 0.1, vz, teamCol, 1.45, 0.9, 0.30, 2.05, 0.38, 0.065, 0);
+      ring(vx, 0.1, vz, teamCol, 1.45, 0.9, 0.30, 2.05, 0.38, 0.065, dly);
       const nMist = n(2);
       for (let k = 0; k < nMist; k++) {
         const hm = bloodHash01(vx, vz, seed + k * 41 + 21);
@@ -4126,7 +4586,7 @@ export function createVfx(deps) {
         const spd = 3.2 + hm * 1.4;
         emit(layerAlpha, K_PUFF, vx + ux * (0.10 + k * 0.14), headY, vz + uz * (0.10 + k * 0.14),
           Math.cos(a) * spd, 0.15 + hm * 0.22, Math.sin(a) * spd,
-          0.34 + hm * 0.10, C.bloodMist, 0.56, 0.55, 0.10, 0.42, 0.3, 3.2, hm, (hm - 0.5) * 0.8, 0, 0);
+          0.34 + hm * 0.10, C.bloodMist, 0.56, 0.55, 0.10, 0.42, 0.3, 3.2, hm, (hm - 0.5) * 0.8, 0, dly);
       }
       const nDrops = n(7);
       for (let k = 0; k < nDrops; k++) {
@@ -4136,7 +4596,7 @@ export function createVfx(deps) {
         const spd = 3.8 + hk2 * 3.4;
         emit(layerAlpha, K_CHIP, vx + ux * 0.10, headY, vz + uz * 0.10,
           Math.cos(a) * spd, 0.5 + hk2 * 1.4, Math.sin(a) * spd,
-          0.85 + hk * 0.45, C.bloodWet, 0.70, 0.86, 0.012, 0.019, 17.5, 0, hk, (hk2 - 0.5) * 14, 2.6, 0);
+          0.85 + hk * 0.45, C.bloodWet, 0.70, 0.86, 0.012, 0.019, 17.5, 0, hk, (hk2 - 0.5) * 14, 2.6, dly);
       }
       const nMicro = n(4);
       for (let k = 0; k < nMicro; k++) {
@@ -4147,22 +4607,23 @@ export function createVfx(deps) {
         emit(layerAdd, K_SPARK, vx, headY, vz,
           Math.cos(a) * spd, 0.3 + hs2 * 1.4, Math.sin(a) * spd,
           0.16 + hs * 0.08, (k & 1) === 0 ? C.crimson : C.silver, HDR.spark * 0.85, 1,
-          0.024, 0.01, 11, 3.5, hs, 0, 0.034, 0);
+          0.024, 0.01, 11, 3.5, hs, 0, 0.034, dly);
       }
-      addBloodDecal(6, vx + ux * 0.32, 0.034, vz + uz * 0.32, 0.52 + h0 * 0.20, fallAng, h0, 0.82, 0.30);
-      addBloodDecal(5, vx + ux * 0.62, 0.033, vz + uz * 0.62, 0.58 + h1 * 0.24, h1 * 6.2832, h1, 0.86, 0.28);
+      addBloodDecal(6, vx + ux * 0.32, 0.043, vz + uz * 0.32, 0.52 + h0 * 0.20, fallAng, h0, 0.82, 0.30);
+      addBloodDecal(5, vx + ux * 0.62, 0.042, vz + uz * 0.62, 0.58 + h1 * 0.24, h1 * 6.2832, h1, 0.86, 0.28);
       const farD = 1.35 + h2 * 0.50;
       const fx = vx + ux * farD;
       const fz = vz + uz * farD;
       if (!isSolidTile(fx, fz)) {
-        addBloodDecal(4, fx, 0.034, fz, 0.62 + h2 * 0.30, fallAng + (h0 - 0.5) * 0.18, h2, 0.88, 0.16);
+        addBloodDecal(4, fx, 0.044, fz, 0.62 + h2 * 0.30, fallAng + (h0 - 0.5) * 0.18, h2, 0.88, 0.16);
       } else {
-        addBloodDecal(7, vx + ux * 0.72, 1.25, vz + uz * 0.72, 0.50 + h2 * 0.22, fallAng, h2, 0.88, 0.16);
+        const ws = snapWallDecalToFace(vx, vz, ux, uz, farD + 0.5, vx + ux * 0.72, vz + uz * 0.72);
+        addBloodDecal(7, ws.wx, clamp(1.25, 0.28, ws.maxY > 0 ? Math.min(1.32, ws.maxY - 0.12) : 1.32), ws.wz, 0.50 + h2 * 0.22, fallAng, h2, 0.88, 0.16, false, ws.nx, 0, ws.nz, ws.maxY);
       }
-      detDust(vx + ux * 0.25, 0.18, vz + uz * 0.25, 0, 0, n(2), C.concreteDust, 0.40, 0.38, 0.20, 0.75, 0.80, isProne ? 0.06 : 0.24, seed + 421);
+      detDust(vx + ux * 0.25, 0.18, vz + uz * 0.25, 0, 0, n(2), C.concreteDust, 0.40, 0.38, 0.20, 0.75, 0.80, dly + (isProne ? 0.06 : 0.24), seed + 421);
       if (cls.popHelmet) {
-        emit(layerAdd, K_STAR, vx, headY, vz, 0, 0, 0, 0.09, C.silver, HDR.spark, 1, 0.12, 0.44, 0, 0, h1, 0, 4, 0);
-        detSparks(vx, headY, vz, ux, uz, n(5), C.silver, C.objective, HDR.spark, 6.2, 0, seed + 429);
+        emit(layerAdd, K_STAR, vx, headY, vz, 0, 0, 0, 0.09, C.silver, HDR.spark, 1, 0.12, 0.44, 0, 0, h1, 0, 4, dly);
+        detSparks(vx, headY, vz, ux, uz, n(5), C.silver, C.objective, HDR.spark, 6.2, dly, seed + 429);
       }
       return;
     }
@@ -4188,18 +4649,18 @@ export function createVfx(deps) {
           Math.cos(a) * spd, 0.55 + hk2 * 1.2, Math.sin(a) * spd,
           1.0 + hk * 0.65, (k & 1) ? C.bloodDark : C.bloodWet, 0.90, 1, 0.022, 0.034, 16, 0, hk, (hk2 - 0.5) * 18, 1.15, 0);
       }
-      addBloodDecal(5, vx + ux * 0.35, 0.033, vz + uz * 0.35, 0.66 + h1 * 0.28, h1 * 6.2832, h1, 0.90, 0.44);
+      addBloodDecal(5, vx + ux * 0.35, 0.042, vz + uz * 0.35, 0.66 + h1 * 0.28, h1 * 6.2832, h1, 0.90, 0.44);
       const slashAng = fallAng + (cls.isBackstab ? 0.32 : 0.45);
-      addBloodDecal(4, vx + Math.cos(slashAng) * 0.68, 0.034, vz + Math.sin(slashAng) * 0.68, 0.56 + h2 * 0.24, slashAng, h2, 0.86, 0.36);
-      addBloodDecal(6, vx + ux * 0.28, 0.034, vz + uz * 0.28, 0.54 + h0 * 0.22, fallAng, h0, 0.84, 0.42);
+      addBloodDecal(4, vx + Math.cos(slashAng) * 0.68, 0.044, vz + Math.sin(slashAng) * 0.68, 0.56 + h2 * 0.24, slashAng, h2, 0.86, 0.36);
+      addBloodDecal(6, vx + ux * 0.28, 0.044, vz + uz * 0.28, 0.54 + h0 * 0.22, fallAng, h0, 0.84, 0.42);
       detDust(vx + ux * 0.35, 0.16, vz + uz * 0.35, 0, 0, n(3), C.concreteDust, 0.38, 0.36, 0.20, 0.78, 0.82, isProne ? 0.06 : 0.32, seed + 441);
       return;
     }
 
     // Default 'rifle' death choreography
-    ring(vx, 0.1, vz, teamCol, 1.35, 0.9, 0.35, 2.1, 0.42, 0.07, 0);
+    ring(vx, 0.1, vz, teamCol, 1.35, 0.9, 0.35, 2.1, 0.42, 0.07, dly);
     spawnDeathBloodSpill(vx, vz, fallAng, seed);
-    detDust(vx + ux * 0.45, 0.20, vz + uz * 0.45, 0, 0, n(2), C.concreteDust, 0.40, 0.38, 0.22, 0.85, 0.85, isProne ? 0.06 : 0.30, seed + 481);
+    detDust(vx + ux * 0.45, 0.20, vz + uz * 0.45, 0, 0, n(2), C.concreteDust, 0.40, 0.38, 0.22, 0.85, 0.85, dly + (isProne ? 0.06 : 0.30), seed + 481);
   }
 
   // ---------- Heal tethers ----------
@@ -4271,6 +4732,11 @@ export function createVfx(deps) {
   dropCradleInst.instanceColor.needsUpdate = true;
   scene.add(dropCradleInst);
   const useDetailedDrops = Array.isArray(deps.dropWeaponGeoms) && deps.dropWeaponGeoms.length === 3 && Boolean(deps.dropWeaponMat);
+  const useTeamDrops = useDetailedDrops && Array.isArray(deps.dropWeaponGeomsByTeam) && deps.dropWeaponGeomsByTeam.length === 2;
+  const dropTeamByKey = new Map();
+  function dropKeyOf(id, qx, qy, w) {
+    return `${id}:${qx}:${qy}:${w}`;
+  }
   const dropGeoms = useDetailedDrops
     ? deps.dropWeaponGeoms
     : [
@@ -4366,6 +4832,9 @@ export function createVfx(deps) {
     const qx = normDropQx(dr);
     const qy = normDropQy(dr);
     const w = normDropW(dr);
+    if (ag && (ag.team === 0 || ag.team === 1)) {
+      dropTeamByKey.set(dropKeyOf(id, qx, qy, w), ag.team);
+    }
     let slot = findDropArrival(id, qx, qy, w);
     if (!slot) {
       for (let i = 0; i < MAX_DROPS; i++) {
@@ -4410,6 +4879,7 @@ export function createVfx(deps) {
   const CLATTER_FLOOR_Y = [0.080, 0.085, 0.105, 0.050, 0.040];
   const CLATTER_WALL_PAD = [0.36, 0.36, 0.44, 0.18, 0.18];
   const useDetailedClatter = Array.isArray(deps.clatterWeaponGeoms) && deps.clatterWeaponGeoms.length === 5;
+  const useTeamClatter = useDetailedClatter && Array.isArray(deps.clatterWeaponGeomsByTeam) && deps.clatterWeaponGeomsByTeam.length === 2;
   const clatterGeoms = useDetailedClatter
     ? deps.clatterWeaponGeoms
     : [
@@ -4558,7 +5028,8 @@ export function createVfx(deps) {
       ? Math.sign(cInfo.spinSign)
       : ((seed & 2) ? 1 : -1);
     const detailedW = useDetailedClatter || (useDetailedDrops && w < 3);
-    slot.mesh.geometry = clatterGeoms[w];
+    const tIdx = (ag && ag.team === 1) ? 1 : 0;
+    slot.mesh.geometry = useTeamClatter ? deps.clatterWeaponGeomsByTeam[tIdx][w] : clatterGeoms[w];
     slot.mesh.position.set(detailedW ? CLATTER_CENTER_X[w] : 0, 0, 0);
     slot.mesh.scale.setScalar(CLATTER_SCALE[w]);
 
@@ -4865,6 +5336,7 @@ export function createVfx(deps) {
       dropArrivals[i].active = false;
     }
     dropArrivalCursor = 0;
+    dropTeamByKey.clear();
     prevDropCount = 0;
     curDropCount = 0;
   }
@@ -5085,6 +5557,8 @@ export function createVfx(deps) {
   const prevArmor = new Float32Array(32).fill(-1);
   const prevShieldHp = new Float32Array(32).fill(-1);
   const armorBrokenThisTick = new Uint8Array(32);
+  const helmetDinkedThisTick = new Uint8Array(32);
+  const victimImpactDelay = new Float32Array(32).fill(-1);
   const _backWall = { hit: false, wx: 0, wz: 0, dist: 0 };
   const _utilPlan = {
     kind: 'flash',
@@ -5203,7 +5677,10 @@ export function createVfx(deps) {
       L.wrapped = true; // full upload on the next flush
     }
     recentMuzzleCursor = 0;
-    for (let i = 0; i < 8; i++) recentMuzzles[i * 3 + 2] = -1;
+    for (let i = 0; i < 8; i++) { recentMuzzles[i * 4 + 2] = -1; recentMuzzles[i * 4 + 3] = -1; }
+    clearDynLights();
+    helmetDinkedThisTick.fill(0);
+    victimImpactDelay.fill(-1);
     prevArmed = -1;
     prevHealTarget.fill(-1);
     prevRawHp.fill(-1);
@@ -5284,6 +5761,8 @@ export function createVfx(deps) {
       prevArmor.fill(-1);
       prevShieldHp.fill(-1);
       armorBrokenThisTick.fill(0);
+      helmetDinkedThisTick.fill(0);
+      victimImpactDelay.fill(-1);
       prevHelmet.fill(-1);
       prevWeapon.fill(-1);
       prevBlind.fill(-1);
@@ -5312,6 +5791,8 @@ export function createVfx(deps) {
       prevArmor.fill(-1);
       prevShieldHp.fill(-1);
       armorBrokenThisTick.fill(0);
+      helmetDinkedThisTick.fill(0);
+      victimImpactDelay.fill(-1);
       prevHelmet.fill(-1);
       prevWeapon.fill(-1);
       prevBlind.fill(newRound ? 0 : -1);
@@ -5339,6 +5820,8 @@ export function createVfx(deps) {
     // ---- Tracers: once per sim tick, fog-filtered ----
     if (ctx.newTick) {
       armorBrokenThisTick.fill(0);
+      helmetDinkedThisTick.fill(0);
+      victimImpactDelay.fill(-1);
       tickSpan = 0.05 * clamp(step, 1, 3);
       const fTracers = frame.tracers || [];
       for (let i = 0; i < fTracers.length; i++) {
@@ -5692,7 +6175,7 @@ export function createVfx(deps) {
                 const moveAng = Math.atan2(ag.y - prevY[id], ag.x - prevX[id]);
                 const sh = bloodHash01(ag.x, ag.y, id * 29 + curTick);
                 const severity = clamp((0.45 - hpFrac) / 0.35, 0.2, 1);
-                addBloodDecal(sh > 0.45 ? 5 : 6, ag.x - Math.cos(moveAng) * 0.16, 0.032, ag.y - Math.sin(moveAng) * 0.16,
+                addBloodDecal(sh > 0.45 ? 5 : 6, ag.x - Math.cos(moveAng) * 0.16, 0.042, ag.y - Math.sin(moveAng) * 0.16,
                   0.14 + severity * 0.14, moveAng, sh, 0.52 + severity * 0.26, 0.32);
               }
             }
@@ -5717,8 +6200,10 @@ export function createVfx(deps) {
           }
           const dinkY = ag.prone ? 0.34 : ag.crouched ? 1.08 : 1.56;
           const dinkSeed = (Math.imul(id + 1, 0x9e3779b1) ^ Math.imul(curTick + 7, 0x85ebca6b) ^ Math.imul(Math.round(ag.x * 4) | 0, 0xc2b2ae35)) >>> 0;
-          emit(layerAdd, K_STAR, ag.x, dinkY, ag.y, 0, 0, 0, 0.09, C.silver, HDR.spark, 1, 0.12, 0.42, 0, 0, bloodHash01(ag.x, ag.y, dinkSeed), 0, 4, 0);
-          detSparks(ag.x, dinkY, ag.y, Math.cos(hitAng), Math.sin(hitAng), n(5), C.silver, C.objective, HDR.spark, 6.0, 0, dinkSeed + 17);
+          if (!helmetDinkedThisTick[id]) {
+            emit(layerAdd, K_STAR, ag.x, dinkY, ag.y, 0, 0, 0, 0.09, C.silver, HDR.spark, 1, 0.12, 0.42, 0, 0, bloodHash01(ag.x, ag.y, dinkSeed), 0, 4, 0);
+            detSparks(ag.x, dinkY, ag.y, Math.cos(hitAng), Math.sin(hitAng), n(5), C.silver, C.objective, HDR.spark, 6.0, 0, dinkSeed + 17);
+          }
           spawnPoppedHelmet(ag.x, dinkY, ag.y, ag.x, ag.y, ag.team || 0, hitAng, 'dink', dinkSeed);
         }
         // Armor shatter fallback (HE / melee / non-tracer armor break): deduplicated via armorBrokenThisTick.
@@ -5746,7 +6231,7 @@ export function createVfx(deps) {
           detChips(sx, sy, sz, ca, sa, n(4), C.soot, 0.85, 0.028, 0.055, 1.5, 5.0, 3.5, 0, shSeed + 113);
           detSparks(sx, sy, sz, ca, sa, n(8), C.shield, C.fireCore, HDR.spark, 8.0, 0, shSeed + 127);
           detDust(sx, sy, sz, ca, sa, n(2), C.concreteDust, 0.55, 0.45, 0.16, 0.65, 0.72, 0, shSeed + 139);
-          addDetDecal(2, sx, 0.031, sz, 0.62, C.shield, 0.55, 0.72, shSeed + 149);
+          addDetDecal(2, sx, 0.041, sz, 0.62, C.shield, 0.55, 0.72, shSeed + 149);
         }
         if (prevAlive[id] === 1 && alive === 0 && visAg) {
           // operators.js already decided how this corpse died (and only for a death seen live):
@@ -5756,7 +6241,7 @@ export function createVfx(deps) {
             ag, cInfo, fEventsPerAg, fTracersPerAg,
             heBlastXZ, tickHeBlastCount, prevHelmet[id], prevWeapon[id],
           );
-          spawnDeathImpactVfx(ag, cls, cInfo);
+          spawnDeathImpactVfx(ag, cls, cInfo, victimImpactDelay[id] > 0 ? victimImpactDelay[id] : 0);
 
           // Zero-duplicate weapon-clatter detach: if a newly spawned pickable primary drop matches
           // this victim on this tile, animate dropPool clatter-in instead of spawning a second mesh.
@@ -5823,11 +6308,11 @@ export function createVfx(deps) {
                 layerAdd, K_STAR,
                 ag.x, headY, ag.y,
                 0, 0, 0,
-                0.26, C.white, HDR.spark, 1, 0.16, 0.68, 0, 0,
+                0.26, C.white, HDR.spark * daze.intensity, 1, 0.16, 0.68, 0, 0,
                 bloodHash01(ag.x, ag.y, blindSeed + 3), 2.0, 6, 0,
               );
-              ring(ag.x, 0.09, ag.y, C.shield, 1.35, 0.82, 0.18, 1.05, 0.24, 0.075, 0);
-              detSparks(ag.x, headY, ag.y, 0, 0, n(4), C.white, C.shield, HDR.spark * 0.85, 4.2, 0, blindSeed + 7);
+              ring(ag.x, 0.09, ag.y, C.shield, 1.35 * daze.intensity, 0.82 * daze.intensity, 0.18, 1.05, 0.24, 0.075, 0);
+              detSparks(ag.x, headY, ag.y, 0, 0, Math.max(1, Math.round(n(4) * daze.intensity)), C.white, C.shield, HDR.spark * 0.85 * daze.intensity, 4.2, 0, blindSeed + 7);
             } else {
               const ox = ag.x + Math.cos(daze.orbitAngle) * 0.24;
               const oz = ag.y + Math.sin(daze.orbitAngle) * 0.24;
@@ -5879,18 +6364,26 @@ export function createVfx(deps) {
     // ---- Spent magazine, shotgun hull, brass casing, door-breach plank, gib & clatter/helmet physics ----
     // Debris and body parts run on simulator time: each sim tick adds its span to a budget spent at
     // the measured playback rate, so slow motion stays smooth and a paused match freezes them cleanly.
+    // During an unpaused round-end hold (done && !paused), ticks stop arriving for 1.6-2.2 s: keep
+    // stepping in-flight death props/gibs so clatter weapons and popped helmets settle cleanly.
     if (ctx.newTick && smallStep && step > 0) {
       if (gibTickWall < 0) {
         gibRate = 1;
       } else {
         const wallGap = now - gibTickWall;
-        if (wallGap > 1e-3 && wallGap < 1.5) gibRate = clamp(tickSpan / wallGap, 0.05, 4);
+        if (wallGap > 1e-3 && wallGap < 0.65) gibRate = clamp(tickSpan / wallGap, 0.15, 4);
+        else gibRate = 1;
       }
       gibTickWall = now;
       gibBudget = Math.min(0.25, gibBudget + tickSpan);
     }
-    const simPhysStep = Math.min(gibBudget, gibDt * gibRate);
+    const vfxPaused = ctx.paused === true || Boolean(frame && frame.paused);
+    let simPhysStep = Math.min(gibBudget, gibDt * gibRate);
     gibBudget -= simPhysStep;
+    if (done && !vfxPaused) {
+      const settleStep = gibDt * clamp(gibRate, 0.35, 2.0);
+      if (simPhysStep < settleStep) simPhysStep = settleStep;
+    }
     stepDebrisPool(magState, MAX_MAGS, spentMagInst, simPhysStep, 0.04, 14, 0.32, 0, 0.8);
     stepDebrisPool(hullState, MAX_HULLS, shotgunHullInst, simPhysStep, 0.032, 15, 0.38, Math.PI * 0.5, 0.7);
     stepDebrisPool(brassCasingState, maxCasings, brassCasingInst, simPhysStep, 0.022, 16, 0.42, Math.PI * 0.5, 0.65);
@@ -6071,7 +6564,7 @@ export function createVfx(deps) {
       ) >>> 0;
       emit(layerAdd, K_STAR, bombSiteX, 0.48, bombSiteZ, 0, 0, 0, 0.26, C.white, HDR.spark * 1.15, 1, 0.24, 1.05, 0, 0, bloodHash01(bombSiteX, bombSiteZ, disSeed + 3), 1.2, 6, 0);
       emit(layerAdd, K_GLOW, bombSiteX, 0.48, bombSiteZ, 0, 0, 0, 0.36, C.heal, HDR.teamGlow * 1.1, 1, 0.22, 0.85, 0, 0, bloodHash01(bombSiteZ, bombSiteX, disSeed + 7), 0, 0, 0);
-      emit(layerAdd, K_POOL, bombSiteX, 0.045, bombSiteZ, 0, 0, 0, 0.42, C.shield, 0.30, 1, 1.2, 3.2, 0, 0, 0, 0, 0, 0);
+      emit(layerAdd, K_POOL, bombSiteX, 0.045, bombSiteZ, 0, 0, 0, 0.42, C.shield, 0.30, 1, 1.2, 2.0, 0, 0, 0, 0, 0, 0);
       ring(bombSiteX, 0.08, bombSiteZ, C.shield, 1.35, 0.85, 0.24, 2.8, 0.36, 0.055, 0);
       ring(bombSiteX, 0.08, bombSiteZ, C.heal, 1.15, 0.70, 0.38, 4.0, 0.50, 0.05, 0.05);
       detDust(bombSiteX, 0.46, bombSiteZ, 0, 0, n(5), C.powder, 0.72, 0.38, 0.16, 0.65, 0.62, 0.02, disSeed + 17);
@@ -6241,7 +6734,17 @@ export function createVfx(deps) {
       const hoverRx = 0.09 * Math.sin(ctx.nowSec * 2.1 + i);
       const hoverRz = useDetailedDrops ? 0.20 : 0;
 
-      const arr = findDropArrival(normDropId(dr), normDropQx(dr), normDropQy(dr), normDropW(dr));
+      const drId = normDropId(dr);
+      const drQx = normDropQx(dr);
+      const drQy = normDropQy(dr);
+      const drW = normDropW(dr);
+      const arr = findDropArrival(drId, drQx, drQy, drW);
+      if (useTeamDrops) {
+        const storedT = dropTeamByKey.get(dropKeyOf(drId, drQx, drQy, drW));
+        const tIdx = (storedT === 0 || storedT === 1) ? storedT : ((dr.team === 0 || dr.team === 1) ? dr.team : 1);
+        const wantG = deps.dropWeaponGeomsByTeam[tIdx][wIdx];
+        if (slot.meshes[wIdx].geometry !== wantG) slot.meshes[wIdx].geometry = wantG;
+      }
       let cScale = 0.96 + 0.07 * pulse;
       if (arr && arr.age < arr.settleT) {
         const restY = CLATTER_FLOOR_Y[wIdx];
@@ -6636,8 +7139,10 @@ export function createVfx(deps) {
       decalAttrP.needsUpdate = true;
       decalAttrQ.needsUpdate = true;
       decalAttrC.needsUpdate = true;
+      decalAttrN.needsUpdate = true;
       decalDirty = false;
     }
+    stepDynLights();
     flushLayer(layerAdd);
     flushLayer(layerAlpha);
     prevTick = tick;
@@ -6654,6 +7159,11 @@ export function createVfx(deps) {
     smokeCanInst.dispose();
     heCanInst.dispose();
     dropCradleInst.dispose();
+    for (let i = 0; i < dynLights.length; i++) {
+      scene.remove(dynLights[i].light);
+      if (typeof dynLights[i].light.dispose === 'function') dynLights[i].light.dispose();
+    }
+    dynLights.length = 0;
     for (let i = 0; i < geoms.length; i++) geoms[i].dispose();
     for (let i = 0; i < mats.length; i++) mats[i].dispose();
     for (let i = 0; i < texs.length; i++) texs[i].dispose();

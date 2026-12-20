@@ -39,21 +39,49 @@
     }
   }
 
-  // A page opened on a moment link (?t=: a Top Play on the hub, or a shared clip) can start
-  // ahead of the visitor's progress. Watching on from there must not count the season as
-  // watched up to that battle, or the hub would show every earlier result: on such a page,
-  // progress only moves to the next battle in order.
+  // A page opened on a moment link (?t=: a Top Play on the hub, or a shared clip) or on a
+  // match-round link (?match= without ?battle=) can start ahead of the visitor's progress.
+  // Watching on from there must not count the season as watched up to that battle, or the
+  // hub would show every earlier result: on such a page, progress only moves to the next
+  // battle in order.
   const openedAtMoment = (() => {
     try {
-      return new URLSearchParams(window.location.search).has("t");
+      const q = new URLSearchParams(window.location.search);
+      return q.has("t") || (q.has("match") && !q.has("battle"));
     } catch (_err) {
       return false; // no page address (tests): a normal page
     }
   })();
 
+  function isExhibition(meta) {
+    return Boolean(meta && meta.exhibition === true);
+  }
+
+  function leagueBattleCount(manifest) {
+    if (!manifest || !Array.isArray(manifest.battles)) return 0;
+    return manifest.battles.filter((b) => !isExhibition(b)).length;
+  }
+
   // Record that battle `pos` (index into manifest.battles) was watched to the end.
+  // Non-league positions (such as exhibition battles) are ignored when league matches
+  // list battle indices.
   function markWatched(league, pos) {
     const progress = loadProgress(league);
+    if (!Number.isInteger(pos) || pos < 0) return progress;
+    if (league && Array.isArray(league.matches)) {
+      let hasListedBattles = false;
+      let listed = false;
+      for (const m of league.matches) {
+        if (!m || !Array.isArray(m.rounds)) continue;
+        for (const r of m.rounds) {
+          if (r && Number.isInteger(r.battle)) {
+            hasListedBattles = true;
+            if (r.battle === pos) listed = true;
+          }
+        }
+      }
+      if (hasListedBattles && !listed) return progress;
+    }
     if (pos > progress.done && (!openedAtMoment || pos === progress.done + 1)) {
       progress.done = pos;
       saveProgress(league, progress);
@@ -61,11 +89,12 @@
     return progress;
   }
 
-  // Battle to start on when no ?battle=K is given: the first one not yet watched,
-  // or the start of the season once everything was seen.
+  // Battle to start on when no ?battle=K is given: the first league battle not yet
+  // watched, or the start of the season once every league battle was seen (skipping
+  // any appended exhibition battles).
   function resumePos(manifest) {
     const league = manifest && manifest.league;
-    const total = manifest && Array.isArray(manifest.battles) ? manifest.battles.length : 0;
+    const total = leagueBattleCount(manifest);
     if (!league || total === 0) return 0;
     const next = loadProgress(league).done + 1;
     return next >= total ? 0 : Math.max(0, next);
@@ -317,6 +346,7 @@
   }
 
   window.TactiSwarmLeague = {
+    isExhibition, leagueBattleCount,
     storageKey, loadProgress, saveProgress, markWatched, resumePos, expectedScore, index,
     filmedBattles, matchWatched, revealed, sidesHidden, sideName, standingsAt, stageLabel, ordinal, clock, reasonText,
     teamDescriptor, picksKey, loadPicks, savePicks, pickChance, pickPct, pickOpen, setPick, sealPicks, pickOutcome,

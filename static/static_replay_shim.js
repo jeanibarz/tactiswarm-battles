@@ -27,6 +27,8 @@
     idx: 0,
     paused: false,
     pauseAt: NaN,
+    keepMoment: false, // true when opened via a pinned ?t= link: preserve t=0 across battle switches
+    keepByRound: false, // true when opened in ?match= mode on a league manifest: never drop back to K/N
     seekMap: null, // last map update skipped over by a ?t= start (sent to each new stream)
     speed: 1,
     timer: null,
@@ -74,16 +76,75 @@
     return compact.length > 14 ? compact.slice(0, 13) + "…" : compact;
   }
 
+  function setStepNavLabels(byRound) {
+    const prevLabel = byRound ? "Previous round" : "Previous battle";
+    const nextLabel = byRound ? "Next round" : "Next battle";
+    document.querySelectorAll("[data-showcase-prev], #replayShimBanner [data-k=prev]").forEach((btn) => {
+      btn.title = prevLabel;
+      btn.setAttribute("aria-label", prevLabel);
+    });
+    document.querySelectorAll("[data-showcase-next], #replayShimBanner [data-k=next]").forEach((btn) => {
+      btn.title = nextLabel;
+      btn.setAttribute("aria-label", nextLabel);
+    });
+  }
+
+  function isExhibition(meta) {
+    return Boolean(meta && meta.exhibition === true);
+  }
+
+  function exhibitionIndices(manifest) {
+    const battles = manifest && Array.isArray(manifest.battles) ? manifest.battles : [];
+    const out = [];
+    for (let i = 0; i < battles.length; i++) {
+      if (isExhibition(battles[i])) out.push(i);
+    }
+    return out;
+  }
+
+  function shortPreset(meta) {
+    const key = meta && typeof meta.preset_key === "string" ? meta.preset_key : "";
+    if (key === "swarm_8v8") return "8v8";
+    if (key === "ricochet_arena") return "Ricochet";
+    if (key === "total_blackout") return "Blackout";
+    const name = meta && typeof meta.preset_name === "string" ? meta.preset_name.trim() : "";
+    return name || "Exhibition";
+  }
+
   function updateBanner() {
     if (!player.battle) return;
     const m = player.battle.meta;
-    const idxText = `${player.pos + 1}/${player.order.length}`;
+    const battle = player.order[player.pos];
+    const hasLeague = Boolean(player.manifest && player.manifest.league);
+    const byRound = hasLeague && (player.keepByRound || byRoundMode());
+    const exh = isExhibition(m);
+    const exhList = exh ? exhibitionIndices(player.manifest) : [];
+    const exhIdx = exh ? exhList.indexOf(battle) : -1;
+    const exhPos = exhIdx >= 0 ? exhIdx + 1 : 0;
+    const exhTotal = exhList.length;
+    const named = byRound ? roundOf(player.manifest, battle) : null;
+    const pillText = exh
+      ? (exhPos > 0 ? `EXH ${exhPos}/${exhTotal}` : "EXH")
+      : byRound
+        ? (named ? `R${named.round}` : "—")
+        : `${player.pos + 1}/${player.order.length}`;
+    const bannerIdxText = exh
+      ? (exhPos > 0 ? `· ${exhPos}/${exhTotal}` : "")
+      : byRound
+        ? (named ? `· Round ${named.round}` : "")
+        : pillText;
+    const pillTitle = exh
+      ? (exhPos > 0 ? `Exhibition ${exhPos} of ${exhTotal}` : "Exhibition battle")
+      : byRound
+        ? (named ? `Round ${named.round}` : "Exhibition battle")
+        : `Battle ${player.pos + 1} of ${player.order.length}`;
+    const pillAria = exh || byRound ? pillTitle : null;
     const el = document.getElementById("replayShimBanner");
     if (el) {
       const idxEl = el.querySelector("[data-k=idx]");
       const blueEl = el.querySelector("[data-k=blue]");
       const redEl = el.querySelector("[data-k=red]");
-      if (idxEl) idxEl.textContent = idxText;
+      if (idxEl) idxEl.textContent = bannerIdxText;
       if (blueEl) blueEl.textContent = m.blue_label;
       if (redEl) redEl.textContent = m.red_label;
       const blueMetaEl = el.querySelector("[data-k=blue-meta]");
@@ -91,18 +152,27 @@
       if (blueMetaEl) blueMetaEl.textContent = "";
       if (redMetaEl) redMetaEl.textContent = "";
     }
-    const topIdx = document.getElementById("showcaseIdx");
-    if (topIdx) topIdx.textContent = idxText;
-    const mobIdx = document.getElementById("mobileShowcaseIdx");
-    if (mobIdx) mobIdx.textContent = idxText;
+    for (const id of ["showcaseIdx", "mobileShowcaseIdx"]) {
+      const node = document.getElementById(id);
+      if (!node) continue;
+      node.textContent = pillText;
+      node.title = pillTitle;
+      if (pillAria) node.setAttribute("aria-label", pillAria);
+      else node.removeAttribute("aria-label");
+    }
+    setStepNavLabels(byRound);
     const matchupBtn = document.getElementById("showcaseMatchupBtn");
     if (matchupBtn) {
       const pairing = `${compactCheckpointName(m.blue_label)} vs ${compactCheckpointName(m.red_label)}`;
-      const shortMatch = m.map_name ? `${m.map_name} · ${pairing}` : pairing;
+      const shortMatch = exh
+        ? shortPreset(m)
+        : (m.map_name ? `${m.map_name} · ${pairing}` : pairing);
       const labelSpan = matchupBtn.querySelector("[data-k=matchup]");
       if (labelSpan) labelSpan.textContent = shortMatch;
       else matchupBtn.textContent = shortMatch;
-      matchupBtn.title = `${m.map_name ? m.map_name + ": " : ""}${m.blue_label} vs ${m.red_label} — Click for battle info`;
+      matchupBtn.title = exh
+        ? `${m.preset_name || "Chaos Exhibition"} — ${m.blue_label} vs ${m.red_label}${m.map_name ? ` on ${m.map_name}` : ""} — Click for battle info`
+        : `${m.map_name ? m.map_name + ": " : ""}${m.blue_label} vs ${m.red_label} — Click for battle info`;
     }
     window.dispatchEvent(
       new CustomEvent("tactiswarm:showcase-battle", {
@@ -186,6 +256,9 @@
   async function loadBattle(pos) {
     const target = ((pos % player.order.length) + player.order.length) % player.order.length;
     const meta = player.manifest.battles[player.order[target]];
+    if (!meta || !isSafeRelativePath(meta.file)) {
+      throw new Error(`Unsafe battle file path: ${meta ? meta.file : meta}`);
+    }
     const bundle = await loadJson(`battles/${meta.file}`);
     const voice = await loadBattleVoice(meta, bundle);
     // Move only once the battle has loaded: a failed load keeps the battle on screen, so a
@@ -199,8 +272,10 @@
     player.battle = { ...bundle, voice, schema_version: schemaVersion, meta };
     player.idx = 0;
     player.seekMap = null;
-    updateBanner();
+    // Sync the URL before painting the banner so an unknown ?match= fallback is already
+    // canonical when updateBanner() checks byRoundMode().
     syncBattleUrl(player.order[player.pos]);
+    updateBanner();
   }
 
   // ?t=<seconds>: start the battle at that moment instead of tick 0, so a link can
@@ -258,6 +333,16 @@
     return null;
   }
 
+  // True when the current address identifies battles by ?match=&round= rather than ?battle=.
+  function byRoundMode(params) {
+    try {
+      const q = params || new URLSearchParams(location.search);
+      return !q.has("battle") && q.has("match");
+    } catch (_) {
+      return false;
+    }
+  }
+
   // Keep ?battle= on the battle on screen, so a copied address bar shares this match.
   // It is the manifest index (not player.pos, which differs in a shuffled order).
   // replaceState, not pushState: Back still leaves the viewer. Other parameters stay.
@@ -265,24 +350,32 @@
   // ?battle=K there would show the index it hides, and dropping ?t= would make a reload
   // count the season as watched up to K (league_common.js `openedAtMoment`). The battles
   // played after it keep that form (the next round of the match, say), not ?battle=.
+  // On any pinned moment page (?t= with ?battle= or ?match=), moving to another battle
+  // replaces ?t= with ?t=0 so reloading after auto-advance keeps `openedAtMoment` true
+  // while still starting the next battle at 0:00 (issue #422).
   function syncBattleUrl(battle) {
     try {
       if (!window.history || typeof window.history.replaceState !== "function") return;
       const url = new URL(location.href);
       if (url.searchParams.get("battle") === String(battle)) return;
-      const byRound = !url.searchParams.has("battle") && url.searchParams.has("match");
+      const hasLeague = Boolean(player.manifest && player.manifest.league);
+      const byRound = hasLeague ? (player.keepByRound || byRoundMode(url.searchParams)) : false;
       if (byRound && linkedBattle(url.searchParams, player.manifest) === battle) return;
       const named = byRound ? roundOf(player.manifest, battle) : null;
       if (named) {
         url.searchParams.set("match", named.match);
         url.searchParams.set("round", String(named.round));
+        url.searchParams.delete("battle");
       } else {
         url.searchParams.set("battle", String(battle));
         url.searchParams.delete("match");
         url.searchParams.delete("round");
       }
       // ?t= is the start moment of the battle it was shared with, not of this one.
-      url.searchParams.delete("t");
+      // Leaving a league match for a non-league battle in ?match= mode also keeps t=0
+      // so reloading never clears `openedAtMoment` (issue #422).
+      if (player.keepMoment || (byRound && !named)) url.searchParams.set("t", "0");
+      else url.searchParams.delete("t");
       window.history.replaceState(window.history.state, "", url.href);
     } catch (_) {
       // Best-effort: a sandboxed or file:// page that refuses replaceState still plays.
@@ -384,6 +477,8 @@
     const q = new URLSearchParams(location.search);
     const byIndex = parseInt(q.get("battle"), 10);
     const pinned = q.has("battle") ? byIndex : linkedBattle(q, player.manifest);
+    player.keepMoment = Number.isFinite(pinned) && q.has("t");
+    player.keepByRound = Boolean(player.manifest.league) && byRoundMode(q);
     player.pauseAt = parseInt(q.get("pause_at"), 10);
     const inOrder = Number.isFinite(pinned) || Boolean(player.manifest.league);
     player.order = inOrder
@@ -413,9 +508,19 @@
     let s = Number(seconds);
     if (blank || !Number.isFinite(s)) s = Math.min(player.idx, last) / POLICY_HZ;
     const url = new URL(location.href);
-    url.searchParams.set("battle", String(player.order[player.pos]));
-    url.searchParams.delete("match");
-    url.searchParams.delete("round");
+    const battle = player.order[player.pos];
+    const hasLeague = Boolean(player.manifest && player.manifest.league);
+    const byRound = hasLeague && (player.keepByRound || byRoundMode(url.searchParams));
+    const named = byRound ? roundOf(player.manifest, battle) : null;
+    if (named) {
+      url.searchParams.set("match", named.match);
+      url.searchParams.set("round", String(named.round));
+      url.searchParams.delete("battle");
+    } else {
+      url.searchParams.set("battle", String(battle));
+      url.searchParams.delete("match");
+      url.searchParams.delete("round");
+    }
     url.searchParams.set("t", String(Math.max(0, Math.floor(s))));
     return url.href;
   }
@@ -593,6 +698,13 @@
         nextBattle(1).catch(console.error);
       });
     });
+    if (byRoundMode()) {
+      for (const id of ["showcaseIdx", "mobileShowcaseIdx"]) {
+        const node = document.getElementById(id);
+        if (node) node.textContent = "…";
+      }
+      setStepNavLabels(true);
+    }
     updateBanner();
   });
 })();

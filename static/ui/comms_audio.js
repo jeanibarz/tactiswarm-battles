@@ -8,7 +8,7 @@
  *     -> VHF bandpass filter (1250 Hz, Q=1.35)
  *     -> radioDuck (ducks smoothly when broadcast casters are speaking)
  *     -> radioBus (independent Operator Radio volume slider, persisted in localStorage)
- *     -> master destination (shared mute switch [M] + soft limiter)
+ *     -> master destination (shared mute switch [M]; SFX and voice buses are peak-limited upstream)
  */
 
 export const RADIO_VOLUME_STORAGE_KEY = "tactiswarm.radio_volume.v1";

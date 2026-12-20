@@ -26,7 +26,10 @@ export const DEFAULT_MID_SERIES_MAX_WALL_S = 3.6;
 export const DEFAULT_MIN_FRAMES = 20;
 export const DEFAULT_TAIL_HOLD_FRAMES = 6;
 export const DEFAULT_POLICY_HZ = POLICY_HZ || 20;
+export const REPLAY_CAM_SIN_PITCH = Math.sin((48 * Math.PI) / 180);
+export const REPLAY_CAM_BASE_HALF_EXTENT = 26.8;
 
+const SITE_CENTRIC_TITLES = new Set(["BUZZER DEFUSE", "NINJA DEFUSE"]);
 const DEFUSE_TITLES = new Set(["BUZZER DEFUSE", "NINJA DEFUSE"]);
 const CLUTCH_COMEBACK_TITLES = new Set([
   "CLUTCH",
@@ -562,4 +565,416 @@ export function renderInstantReplayOverlay(el, state, { onSkip = null } = {}) {
 
   if (el.hidden) el.hidden = false;
   el.classList.add("is-active");
+}
+
+// ---------------------------------------------------------------------------
+// Broadcast Replay Camera Lock — pure target resolver (Node-testable, zero DOM)
+// ---------------------------------------------------------------------------
+
+function finiteNum(v) {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+function getFrameObj(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  return entry.frame && typeof entry.frame === "object" ? entry.frame : entry;
+}
+
+/**
+ * Build a case-insensitive callsign -> agent.id lookup across replay frames.
+ * Handles 5v5, 8v8, sparse IDs, human drop-in seats, and legacy "RED #k" /
+ * "BLUE #k" labels when `callsignRegistry` is absent.
+ *
+ * @param {Array<object>} frames
+ * @param {{ callsignFor?: Function } | null | undefined} callsignRegistry
+ * @returns {Map<string, number>}
+ */
+export function buildCallsignToAgentIdMap(frames, callsignRegistry = null) {
+  const byName = new Map();
+  if (!Array.isArray(frames) || frames.length === 0) return byName;
+
+  const teamAgents = {
+    0: new Map(), // agent.id -> explicit seat or null
+    1: new Map(),
+  };
+  let humanSeat = -1;
+
+  for (let i = 0; i < frames.length; i++) {
+    const f = getFrameObj(frames[i]);
+    if (!f) continue;
+    if (humanSeat < 0 && Number.isInteger(f.human_seat) && f.human_seat >= 0) {
+      humanSeat = f.human_seat;
+    }
+    const agents = Array.isArray(f.agents) ? f.agents : [];
+    for (let j = 0; j < agents.length; j++) {
+      const ag = agents[j];
+      if (!ag || typeof ag !== "object") continue;
+      const aid = Number.isInteger(ag.id) ? ag.id : null;
+      const team = ag.team === 1 ? 1 : ag.team === 0 ? 0 : null;
+      if (aid === null || team === null) continue;
+      const seat = Number.isInteger(ag.seat) && ag.seat >= 0 ? ag.seat : null;
+      if (!teamAgents[team].has(aid) || (teamAgents[team].get(aid) === null && seat !== null)) {
+        teamAgents[team].set(aid, seat);
+      }
+    }
+  }
+
+  for (const team of [0, 1]) {
+    const teamStr = team === 1 ? "blue" : "red";
+    const teamTag = team === 1 ? "BLUE" : "RED";
+    const ids = Array.from(teamAgents[team].keys()).sort((a, b) => a - b);
+    for (let idx = 0; idx < ids.length; idx++) {
+      const aid = ids[idx];
+      const explicitSeat = teamAgents[team].get(aid);
+      const seat = explicitSeat !== null ? explicitSeat : idx;
+      const isHuman = team === 0 && humanSeat >= 0 && seat === humanSeat;
+      byName.set(`${teamTag.toLowerCase()} #${seat + 1}`, aid);
+      byName.set(`${teamStr[0]}${seat + 1}`, aid);
+      if (callsignRegistry && typeof callsignRegistry.callsignFor === "function") {
+        try {
+          const info = callsignRegistry.callsignFor(teamStr, seat, { isHuman });
+          if (info && typeof info.name === "string" && info.name.trim()) {
+            byName.set(info.name.trim().toLowerCase(), aid);
+          }
+        } catch (_) {
+          // Guard RangeError for seat >= MAX_SEATS_PER_TEAM
+        }
+      }
+    }
+  }
+
+  return byName;
+}
+
+function findAgentById(frame, agentId) {
+  if (!frame || !Array.isArray(frame.agents) || agentId === null) return null;
+  for (let i = 0; i < frame.agents.length; i++) {
+    const ag = frame.agents[i];
+    if (ag && ag.id === agentId) return ag;
+  }
+  return null;
+}
+
+function isAliveAgent(ag) {
+  return Boolean(ag && ag.alive && !ag.downed && finiteNum(ag.x) !== null && finiteNum(ag.y) !== null);
+}
+
+function siteCoordFrom(raw) {
+  if (!Array.isArray(raw) || raw.length < 2) return null;
+  const x = finiteNum(raw[0]);
+  const y = finiteNum(raw[1]);
+  if (x === null || y === null) return null;
+  return { x, y };
+}
+
+function computeReplayZoomAndTarget(anchorX, anchorZ, spanX, spanZ, mapW, mapH, aspect, soundHintVisible, lastAnchor, anchorKind) {
+  const safeAspect = Number.isFinite(aspect) && aspect > 0.2 ? aspect : 1.6;
+  const isPortrait = safeAspect < 1.0;
+  const halfW0 = isPortrait
+    ? Math.max(REPLAY_CAM_BASE_HALF_EXTENT, mapW * 0.5 + 2.4)
+    : REPLAY_CAM_BASE_HALF_EXTENT * safeAspect;
+  const halfH0 = isPortrait
+    ? halfW0 / Math.max(0.2, safeAspect)
+    : REPLAY_CAM_BASE_HALF_EXTENT;
+  const halfZ0 = halfH0 / REPLAY_CAM_SIN_PITCH;
+
+  // Vertical safe bands leave clear breathing room for .ir-header, .ir-footer, and .sound-hint
+  // (on mobile .sound-hint docks above .ir-footer at the bottom; on desktop above .ir-header at top).
+  const topFrac = isPortrait ? 0.14 : (soundHintVisible ? 0.14 : 0.10);
+  const botFrac = isPortrait ? (soundHintVisible ? 0.24 : 0.14) : 0.09;
+  const safeFracY = Math.max(0.45, 1.0 - topFrac - botFrac);
+
+  const fitX = (2 * halfW0) / Math.max(8, spanX);
+  const fitZ = (2 * halfZ0 * safeFracY) / Math.max(8, spanZ);
+  const minZoom = isPortrait ? 1.85 : 1.55;
+  const maxZoom = isPortrait ? 2.65 : 2.35;
+  let zoom = clamp(Math.min(fitX, fitZ), minZoom, maxZoom);
+  zoom = clamp(zoom, 1.0, 3.5);
+
+  // Small zoom deadzone keeps continuous tracking rock steady without breathing jitter.
+  if (
+    lastAnchor &&
+    lastAnchor.anchorKind === anchorKind &&
+    Number.isFinite(lastAnchor.zoom) &&
+    Math.abs(zoom - lastAnchor.zoom) < 0.05
+  ) {
+    zoom = lastAnchor.zoom;
+  }
+
+  const halfW = halfW0 / zoom;
+  const halfZ = halfZ0 / zoom;
+  // Positive (topFrac - botFrac) shifts camera North (-Z) so subject drops clear of top header.
+  // Negative (mobile w/ bottom .sound-hint) shifts camera South (+Z) so subject rises clear of bottom pills.
+  const targetZ = anchorZ - (topFrac - botFrac) * halfZ;
+  const rim = 1.0;
+
+  const x = halfW >= mapW * 0.5
+    ? mapW * 0.5
+    : clamp(anchorX, Math.max(0, halfW - rim), Math.min(mapW, mapW - halfW + rim));
+  const z = halfZ >= mapH * 0.5
+    ? mapH * 0.5
+    : clamp(targetZ, Math.max(0, halfZ - rim), Math.min(mapH, mapH - halfZ + rim));
+
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(zoom)) return null;
+  return { x, z, zoom, anchorKind };
+}
+
+/**
+ * Pure Broadcast Replay Camera Lock resolver for a single frame inside the
+ * instant-replay window. Strictly honest-view Fog-of-War gated via
+ * `opts.isVisibleInView(x, y, team, agent)` and NaN-/small-map-safe.
+ *
+ * Anchor priority:
+ *   1. Site-centric titles (BUZZER DEFUSE / NINJA DEFUSE / armed POTR) -> actor + site blend or armed/visible site
+ *   2. Actor-centric titles (TRIPLE / QUAD / kill POTR / live CLUTCH) -> actor + duel target or aim-lead
+ *   3. Post-death CLUTCH / missing actor -> armed site (catches bomb detonation!)
+ *   4. Combat cluster / ghosts -> weighted visible firefight (covers COMEBACK ops=[])
+ *   5. null -> caller falls back cleanly to 1.0x overview
+ *
+ * @param {object | null | undefined} moment
+ * @param {Array<object>} frames
+ * @param {number} frameIdx
+ * @param {object} [opts]
+ * @returns {{ x: number, z: number, zoom: number, anchorKind: "actor" | "actor_duel" | "site" | "cluster" } | null}
+ */
+export function resolveInstantReplayCameraFrame(moment, frames, frameIdx, opts = {}) {
+  if (!moment || !Array.isArray(frames) || frames.length === 0) return null;
+  const idx = clamp(Number.isInteger(frameIdx) ? frameIdx : 0, 0, frames.length - 1);
+  const frame = getFrameObj(frames[idx]);
+  if (!frame) return null;
+
+  const mapMeta = opts.mapMeta || null;
+  const mapW = finiteNum(mapMeta && mapMeta.w) > 0 ? mapMeta.w : (finiteNum(frame.map_w) > 0 ? frame.map_w : 64);
+  const mapH = finiteNum(mapMeta && mapMeta.h) > 0 ? mapMeta.h : (finiteNum(frame.map_h) > 0 ? frame.map_h : 64);
+  const aspect = finiteNum(opts.viewportAspect) > 0.2 ? opts.viewportAspect : 1.6;
+  const soundHintVisible = Boolean(opts.soundHintVisible);
+  const lastAnchor = opts.lastAnchor || null;
+  const isVisFn = typeof opts.isVisibleInView === "function" ? opts.isVisibleInView : null;
+  const safeVis = (x, y, team, ag = null) => {
+    if (finiteNum(x) === null || finiteNum(y) === null) return false;
+    if (!isVisFn) return true;
+    try {
+      return Boolean(isVisFn(x, y, team, ag));
+    } catch (_) {
+      return false;
+    }
+  };
+
+  const csMap = opts.callsignMap instanceof Map
+    ? opts.callsignMap
+    : buildCallsignToAgentIdMap(frames, opts.callsignRegistry || null);
+
+  const ops = Array.isArray(moment.operators) ? moment.operators : [];
+  const ev = moment.evidence && typeof moment.evidence === "object" ? moment.evidence : {};
+  const title = typeof moment.title === "string" ? moment.title.toUpperCase() : "";
+  const isSiteCentric = SITE_CENTRIC_TITLES.has(title) || ev.event_kind === "armed";
+
+  const actorName = ops.length > 0 && typeof ops[0] === "string" ? ops[0].trim().toLowerCase() : "";
+  const actorId = actorName && csMap.has(actorName) ? csMap.get(actorName) : null;
+  const actor = findAgentById(frame, actorId);
+  const actorVisibleAlive = isAliveAgent(actor) && safeVis(actor.x, actor.y, actor.team, actor);
+
+  // Resolve objective site (armed site is public even under honest FoW, matching diorama3d.js).
+  const sa = siteCoordFrom(frame.site_a) || siteCoordFrom(mapMeta && mapMeta.site_a);
+  const sb = siteCoordFrom(frame.site_b) || siteCoordFrom(mapMeta && mapMeta.site_b);
+  const siteAArmed = Boolean(frame.site_a_armed) || frame.armed_site === 1;
+  const siteBArmed = Boolean(frame.site_b_armed) || frame.armed_site === 2;
+  let sitePt = null;
+  if (ev.site === "A" && sa && (siteAArmed || safeVis(sa.x, sa.y, -1, null))) sitePt = sa;
+  else if (ev.site === "B" && sb && (siteBArmed || safeVis(sb.x, sb.y, -1, null))) sitePt = sb;
+  else if (siteAArmed && sa) sitePt = sa;
+  else if (siteBArmed && sb) sitePt = sb;
+  else if (sa && (finiteNum(frame.site_a_prog) || 0) > 0.04 && safeVis(sa.x, sa.y, -1, null)) sitePt = sa;
+  else if (sb && (finiteNum(frame.site_b_prog) || 0) > 0.04 && safeVis(sb.x, sb.y, -1, null)) sitePt = sb;
+
+  // Helper: collect recent visible death locations inside [idx - 8, idx]
+  const recentDeaths = [];
+  const winStart = Math.max(1, idx - 8);
+  for (let k = winStart; k <= idx; k++) {
+    const prev = getFrameObj(frames[k - 1]);
+    const curr = getFrameObj(frames[k]);
+    if (!prev || !curr || !Array.isArray(prev.agents) || !Array.isArray(curr.agents)) continue;
+    for (let j = 0; j < curr.agents.length; j++) {
+      const ca = curr.agents[j];
+      if (!ca || ca.alive || ca.downed) continue;
+      const pa = findAgentById(prev, ca.id);
+      if (isAliveAgent(pa) && safeVis(ca.x, ca.y, ca.team, ca)) {
+        recentDeaths.push({ id: ca.id, x: finiteNum(ca.x) ?? pa.x, y: finiteNum(ca.y) ?? pa.y, team: ca.team, age: idx - k });
+      }
+    }
+  }
+
+  // 1. Site-centric moments (BUZZER DEFUSE, NINJA DEFUSE, PLAY OF THE ROUND:armed)
+  if (isSiteCentric && sitePt) {
+    if (actorVisibleAlive) {
+      const dist = Math.hypot(actor.x - sitePt.x, actor.y - sitePt.y);
+      if (dist <= 16) {
+        const ax = sitePt.x * 0.55 + actor.x * 0.45;
+        const az = sitePt.y * 0.55 + actor.y * 0.45;
+        const spanX = clamp(Math.abs(actor.x - sitePt.x) * 1.5 + 14, 20, 34);
+        const spanZ = clamp(Math.abs(actor.y - sitePt.y) * 1.5 + 14, 18, 30);
+        return computeReplayZoomAndTarget(ax, az, spanX, spanZ, mapW, mapH, aspect, soundHintVisible, lastAnchor, "site");
+      }
+    }
+    return computeReplayZoomAndTarget(sitePt.x, sitePt.y, 22, 20, mapW, mapH, aspect, soundHintVisible, lastAnchor, "site");
+  }
+
+  // 2. Actor-centric duel / solo lock (TRIPLE, QUAD, ACE, kill POTR, live CLUTCH)
+  if (actorVisibleAlive) {
+    const ax = actor.x;
+    const ay = actor.y;
+    let targetX = null;
+    let targetY = null;
+
+    // 2a. Active tracer fired by the hero (current frame first, then +/- 2 frames)
+    const tracers = Array.isArray(frame.tracers) ? frame.tracers : [];
+    for (let i = 0; i < tracers.length; i++) {
+      const tr = tracers[i];
+      if (!tr || typeof tr !== "object") continue;
+      const x0 = finiteNum(tr.x0);
+      const y0 = finiteNum(tr.y0);
+      const x1 = finiteNum(tr.x1);
+      const y1 = finiteNum(tr.y1);
+      if (x0 === null || y0 === null || x1 === null || y1 === null) continue;
+      const isActorShot = tr.owner === actor.id || Math.hypot(x0 - ax, y0 - ay) <= 1.5;
+      if (isActorShot && safeVis(x1, y1, -1, null)) {
+        targetX = x1;
+        targetY = y1;
+        break;
+      }
+    }
+
+    // 2b. Recently killed enemy (closest to current frame, within 22 m)
+    if (targetX === null) {
+      let bestAge = Infinity;
+      let bestD = Infinity;
+      for (let i = 0; i < recentDeaths.length; i++) {
+        const d = recentDeaths[i];
+        if (d.team === actor.team) continue;
+        const dist = Math.hypot(d.x - ax, d.y - ay);
+        if (dist <= 22 && (d.age < bestAge || (d.age === bestAge && dist < bestD))) {
+          bestAge = d.age;
+          bestD = dist;
+          targetX = d.x;
+          targetY = d.y;
+        }
+      }
+    }
+
+    // 2c. Named moment victims that are still alive & visible within 24 m
+    if (targetX === null && Array.isArray(ev.victims) && Array.isArray(frame.agents)) {
+      let bestD = 24;
+      for (let i = 0; i < ev.victims.length; i++) {
+        const vName = typeof ev.victims[i] === "string" ? ev.victims[i].trim().toLowerCase() : "";
+        const vId = vName && csMap.has(vName) ? csMap.get(vName) : null;
+        const vag = findAgentById(frame, vId);
+        if (!isAliveAgent(vag) || vag.team === actor.team || !safeVis(vag.x, vag.y, vag.team, vag)) continue;
+        const dist = Math.hypot(vag.x - ax, vag.y - ay);
+        if (dist <= bestD) {
+          bestD = dist;
+          targetX = vag.x;
+          targetY = vag.y;
+        }
+      }
+    }
+
+    // 2d. Nearest visible alive enemy within 22 m
+    if (targetX === null && Array.isArray(frame.agents)) {
+      let bestD = 22;
+      for (let i = 0; i < frame.agents.length; i++) {
+        const en = frame.agents[i];
+        if (!isAliveAgent(en) || en.team === actor.team || !safeVis(en.x, en.y, en.team, en)) continue;
+        const dist = Math.hypot(en.x - ax, en.y - ay);
+        if (dist <= bestD) {
+          bestD = dist;
+          targetX = en.x;
+          targetY = en.y;
+        }
+      }
+    }
+
+    if (targetX !== null && targetY !== null) {
+      let dx = targetX - ax;
+      let dy = targetY - ay;
+      const dist = Math.hypot(dx, dy);
+      const maxOffset = 16;
+      if (dist > maxOffset && dist > 1e-4) {
+        const s = maxOffset / dist;
+        dx *= s;
+        dy *= s;
+      }
+      // Bias toward the actor (0.62) so camera stays inside the hero's LOS corridor (cleaner acoustics).
+      const anchorX = ax + dx * 0.38;
+      const anchorZ = ay + dy * 0.38;
+      const spanX = clamp(Math.abs(dx) * 1.45 + 12, 20, 40);
+      const spanZ = clamp(Math.abs(dy) * 1.45 + 12, 18, 34);
+      return computeReplayZoomAndTarget(anchorX, anchorZ, spanX, spanZ, mapW, mapH, aspect, soundHintVisible, lastAnchor, "actor_duel");
+    }
+
+    const aim = finiteNum(actor.aim);
+    const lead = 1.0;
+    const anchorX = aim !== null ? ax + Math.cos(aim) * lead : ax;
+    const anchorZ = aim !== null ? ay + Math.sin(aim) * lead : ay;
+    return computeReplayZoomAndTarget(anchorX, anchorZ, 20, 18, mapW, mapH, aspect, soundHintVisible, lastAnchor, "actor");
+  }
+
+  // 3. Dead/absent actor with an armed objective (catches CLUTCH detonation climax!)
+  if (sitePt && (siteAArmed || siteBArmed)) {
+    return computeReplayZoomAndTarget(sitePt.x, sitePt.y, 22, 20, mapW, mapH, aspect, soundHintVisible, lastAnchor, "site");
+  }
+
+  // 4. Combat cluster / ghosts fallback (covers COMEBACK ops=[] and post-death kill endings)
+  let wSum = 0;
+  let wxSum = 0;
+  let wySum = 0;
+  let mnX = Infinity;
+  let mxX = -Infinity;
+  let mnY = Infinity;
+  let mxY = -Infinity;
+  const addPt = (x, y, w) => {
+    if (finiteNum(x) === null || finiteNum(y) === null || !(w > 0)) return;
+    wSum += w;
+    wxSum += x * w;
+    wySum += y * w;
+    if (x < mnX) mnX = x;
+    if (x > mxX) mxX = x;
+    if (y < mnY) mnY = y;
+    if (y > mxY) mxY = y;
+  };
+
+  const tracers = Array.isArray(frame.tracers) ? frame.tracers : [];
+  for (let i = 0; i < tracers.length; i++) {
+    const tr = tracers[i];
+    if (!tr || typeof tr !== "object") continue;
+    const ownerAg = Number.isInteger(tr.owner) ? findAgentById(frame, tr.owner) : null;
+    if (safeVis(tr.x0, tr.y0, tr.team ?? -1, ownerAg)) addPt(tr.x0, tr.y0, 1.5);
+    if (safeVis(tr.x1, tr.y1, -1, null)) addPt(tr.x1, tr.y1, 2.0);
+  }
+  for (let i = 0; i < recentDeaths.length; i++) {
+    const d = recentDeaths[i];
+    addPt(d.x, d.y, 2.5);
+  }
+  if (sitePt) addPt(sitePt.x, sitePt.y, 2.0);
+
+  const agents = Array.isArray(frame.agents) ? frame.agents : [];
+  if (wSum === 0) {
+    const prefTeam = moment.team === "blue" ? 1 : moment.team === "red" ? 0 : -1;
+    for (let i = 0; i < agents.length; i++) {
+      const ag = agents[i];
+      if (!isAliveAgent(ag) || !safeVis(ag.x, ag.y, ag.team, ag)) continue;
+      if (prefTeam < 0 || ag.team === prefTeam) addPt(ag.x, ag.y, 1.5);
+    }
+  }
+  const ghosts = Array.isArray(frame.ghosts) ? frame.ghosts : [];
+  for (let i = 0; i < ghosts.length; i++) {
+    const g = ghosts[i];
+    if (g && safeVis(g.x, g.y, -1, null)) addPt(g.x, g.y, 1.0);
+  }
+
+  if (wSum <= 0 || !Number.isFinite(mnX)) return null;
+  const cx = wxSum / wSum;
+  const cy = wySum / wSum;
+  const spanX = clamp((mxX - mnX) + 12, 22, 42);
+  const spanZ = clamp((mxY - mnY) + 12, 20, 38);
+  return computeReplayZoomAndTarget(cx, cy, spanX, spanZ, mapW, mapH, aspect, soundHintVisible, lastAnchor, "cluster");
 }

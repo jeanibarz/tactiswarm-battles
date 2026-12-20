@@ -14,14 +14,16 @@
   const FOCUS = "#f59e0b";
 
   const css = `
-  .lg-link{display:inline-flex;align-items:center;gap:6px;margin-left:8px;padding:6px 10px;border-radius:8px;
-    border:1px solid rgba(148,163,184,.35);color:#e2e8f0;text-decoration:none;font:700 12px/1 Inter,system-ui,sans-serif;
-    white-space:nowrap}
+  .lg-link{display:inline-flex;align-items:center;gap:6px;margin-left:0;height:28px;padding:0 8px;border-radius:8px;
+    border:1px solid rgba(148,163,184,.35);color:#e2e8f0;text-decoration:none;font:700 10.5px/1 Inter,system-ui,sans-serif;
+    white-space:nowrap;flex-shrink:0;box-sizing:border-box}
   .lg-link:hover{border-color:#38bdf8;color:#7dd3fc}
   .lg-link:focus-visible,.lg-card button:focus-visible,.lg-card a:focus-visible{outline:3px solid #e2e8f0;outline-offset:2px}
-  @media (max-width:760px){.topbar .lg-link{display:none}}
+  @media (max-width:899px){.topbar .lg-link{display:none}}
   .lg-banner-row{margin:6px 0 2px;font-size:12px;line-height:1.45;color:#cbd5e1}
-  .lg-banner-row a{color:#7dd3fc}
+  .lg-banner-row a{color:#7dd3fc;font-weight:600;text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
+  .lg-banner-row a:hover{color:#bae6fd}
+  .lg-banner-row a:focus-visible{outline:2px solid #e2e8f0;outline-offset:2px;border-radius:3px}
   .lg-veil{position:fixed;inset:0;z-index:9000;display:flex;align-items:center;justify-content:center;
     background:rgba(4,8,14,.62);padding:16px;box-sizing:border-box}
   .lg-card{width:min(520px,100%);max-height:calc(100dvh - 32px);overflow:auto;box-sizing:border-box;
@@ -67,6 +69,93 @@
 
   const L = () => window.TactiSwarmLeague;
   const name = (id) => (idx.teams.get(id) || { name: id }).name;
+  const DEFAULT_INTRO_FULL = "5v5 tactical shooter · Self-taught AI vs hand-coded bots";
+  const DEFAULT_INTRO_COMPACT = "AI 5v5 shooter";
+  const DEFAULT_SHIM_META_LEAD = "5v5 tactical shooter played by self-play AI teams, replayed in your browser. Press V for 2D radar.\n            ";
+
+  function isExhibition(meta) {
+    return Boolean(meta && meta.exhibition === true);
+  }
+
+  function exhibitionPresetMeta(meta) {
+    const key = meta && typeof meta.preset_key === "string" ? meta.preset_key : "";
+    if (key === "swarm_8v8") {
+      return {
+        shortLabel: "8v8",
+        chipLabel: "SWARM 8V8",
+        twistDesc: "Eight operators a side · both bomb sites",
+      };
+    }
+    if (key === "ricochet_arena") {
+      return {
+        shortLabel: "Ricochet",
+        chipLabel: "RICOCHET",
+        twistDesc: "Bullets bounce once off solid walls",
+      };
+    }
+    if (key === "total_blackout") {
+      return {
+        shortLabel: "Blackout",
+        chipLabel: "TOTAL BLACKOUT",
+        twistDesc: "60° flashlight cones · 1.6× footsteps",
+      };
+    }
+    const rawName = meta && typeof meta.preset_name === "string" ? meta.preset_name.trim() : "";
+    const rawDesc = meta && typeof meta.preset_desc === "string" ? meta.preset_desc.trim() : "";
+    return {
+      shortLabel: rawName || "Exhibition",
+      chipLabel: (rawName || "EXHIBITION").toUpperCase(),
+      twistDesc: rawDesc || "Bonus rule-twist round",
+    };
+  }
+
+  function exhibitionPositions(manifest) {
+    const battles = manifest && Array.isArray(manifest.battles) ? manifest.battles : [];
+    const out = [];
+    for (let i = 0; i < battles.length; i++) {
+      if (isExhibition(battles[i])) out.push(i);
+    }
+    return out;
+  }
+
+  function setShimHeadPrefix(prefix) {
+    const headSpan = document.querySelector("#replayShimBanner .shim-head > span");
+    if (!headSpan) return;
+    const idxSpan = headSpan.querySelector('[data-k="idx"]');
+    if (idxSpan) {
+      if (headSpan.firstChild && headSpan.firstChild.nodeType === Node.TEXT_NODE) {
+        headSpan.firstChild.nodeValue = prefix;
+      } else {
+        headSpan.insertBefore(document.createTextNode(prefix), idxSpan);
+      }
+    } else {
+      headSpan.textContent = prefix;
+    }
+  }
+
+  function setShimMetaLead(text) {
+    const metaEl = document.querySelector("#replayShimBanner .shim-meta");
+    if (!metaEl) return;
+    if (metaEl.firstChild && metaEl.firstChild.nodeType === Node.TEXT_NODE) {
+      metaEl.firstChild.nodeValue = text;
+    } else {
+      metaEl.insertBefore(document.createTextNode(text), metaEl.firstChild || null);
+    }
+  }
+
+  function setIntroCopy(fullText, compactText) {
+    const introBar = document.getElementById("showcaseIntroBar");
+    if (!introBar) return;
+    const introLinks = document.getElementById("showcaseIntroLinks");
+    const fullEl = introBar.querySelector(".sib-full");
+    if (fullEl && !(introLinks && introLinks.contains(fullEl))) {
+      fullEl.textContent = fullText;
+    }
+    const compactEl = introBar.querySelector(".sib-compact");
+    if (compactEl && !(introLinks && introLinks.contains(compactEl))) {
+      compactEl.textContent = compactText;
+    }
+  }
 
   function el(tag, attrs, ...children) {
     const node = document.createElement(tag);
@@ -92,59 +181,158 @@
   }
 
   function formatTeamModel(team) {
-    if (!team) return { model: "", modelFull: "", kind: "learned" };
+    if (!team) return { model: "", modelPlain: "", modelFull: "", ckpt: "", kind: "learned" };
     if (team.kind === "scripted") {
       const bot = String(team.bot || "scripted");
+      const full = `Hand-coded bot (${bot})`;
       return {
-        model: `BOT · ${bot}`,
-        modelFull: `Scripted ${bot} bot`,
+        model: `Bot · ${bot}`,
+        modelPlain: full,
+        modelFull: full,
+        ckpt: "",
         kind: "scripted",
       };
     }
     const lineage = String(team.lineage || "").trim();
     const ckpt = String(team.checkpoint || "").trim();
-    const shortTag = lineage || ckpt.replace(/(_latest)?\.pt$/i, "") || "JEPA";
-    const fullParts = [];
-    if (ckpt) fullParts.push(ckpt);
-    else if (lineage) fullParts.push(lineage);
+    const ckptTag = ckpt || lineage || "";
+    const plainParts = ["Self-taught AI"];
     const ev = team.eval && typeof team.eval === "object" ? team.eval : null;
-    if (ev && typeof ev.train_step === "number" && ev.train_step > 0) {
-      fullParts.push(ev.train_step >= 1e6 ? `${(ev.train_step / 1e6).toFixed(1)}M steps` : `${ev.train_step} steps`);
+    if (ev && Number.isFinite(ev.train_step) && ev.train_step > 0) {
+      plainParts.push(ev.train_step >= 1e6 ? `${(ev.train_step / 1e6).toFixed(1)}M steps` : `${ev.train_step} steps`);
     }
-    if (ev && typeof ev.mean_win_rate_pct === "number") {
-      fullParts.push(`${ev.mean_win_rate_pct.toFixed(1)}% WR vs bots`);
+    if (ev && Number.isFinite(ev.mean_win_rate_pct)) {
+      plainParts.push(`${ev.mean_win_rate_pct.toFixed(1)}% vs bots`);
     }
+    const fullParts = ckptTag ? [...plainParts, ckptTag] : plainParts;
     return {
-      model: `JEPA · ${shortTag}`,
-      modelFull: fullParts.join(" · ") || shortTag,
+      model: "Self-taught AI",
+      modelPlain: plainParts.join(" · "),
+      modelFull: fullParts.join(" · "),
+      ckpt: ckptTag,
       kind: "learned",
     };
   }
 
   function onBattle(ev) {
     closeCard();
+    if (!idx) return;
     const detail = ev.detail || {};
-    const pointer = detail.meta && detail.meta.league;
-    if (!idx || !pointer) return;
+    const meta = detail.meta || null;
+    if (isExhibition(meta)) {
+      const pm = exhibitionPresetMeta(meta);
+      const blueName = String(meta.blue_label || "Blue");
+      const redName = String(meta.red_label || "Red");
+      const presetName = (typeof meta.preset_name === "string" && meta.preset_name.trim()) || "Chaos Exhibition";
+      const mapName = typeof meta.map_name === "string" ? meta.map_name : "";
+      setShimHeadPrefix("Exhibition Battle ");
+      setShimMetaLead(
+        pm.shortLabel === "8v8"
+          ? "8v8 Chaos Exhibition played by self-play AI teams, replayed in your browser. Press V for 2D radar. "
+          : "Chaos Exhibition played by self-play AI teams, replayed in your browser. Press V for 2D radar. "
+      );
+      const btn = document.getElementById("showcaseMatchupBtn");
+      if (btn) {
+        const span = btn.querySelector("[data-k=matchup]");
+        if (span) span.textContent = pm.shortLabel;
+        btn.title = `${presetName} — ${blueName} vs ${redName}${mapName ? ` on ${mapName}` : ""}`;
+      }
+      const row = document.querySelector("#replayShimBanner .lg-banner-row");
+      if (row) {
+        row.textContent = "";
+        row.append(
+          `${presetName} — ${pm.twistDesc}${mapName ? `, on ${mapName}` : ""}. Bonus match (outside Season 1). `,
+          el("a", { href: "league.html#exhibitionSec" }, "Season hub ↗"),
+          " · ",
+          el("a", { href: "league.html#train" }, "Train your own AI →"),
+        );
+      }
+      const fullIntro = `${pm.shortLabel === "8v8" ? "8v8 tactical shooter" : presetName} · Chaos Exhibition`;
+      const compactIntro = pm.shortLabel === "8v8" ? "AI 8v8 chaos" : `EXH · ${pm.shortLabel}`;
+      setIntroCopy(fullIntro, compactIntro);
+      const identityDetail = {
+        source: "exhibition",
+        blue: {
+          name: blueName,
+          role: "CT",
+          model: "",
+          modelFull: "",
+          kind: "exhibition",
+          elo: null,
+          winOddsPct: null,
+          seriesScore: null,
+        },
+        red: {
+          name: redName,
+          role: "T",
+          model: "",
+          modelFull: "",
+          kind: "exhibition",
+          elo: null,
+          winOddsPct: null,
+          seriesScore: null,
+        },
+        league: null,
+        exhibition: {
+          preset_id: meta.preset_id != null ? meta.preset_id : null,
+          preset_key: meta.preset_key || null,
+          preset_name: presetName,
+          shortLabel: pm.shortLabel,
+          chipLabel: pm.chipLabel,
+        },
+      };
+      window.__tactiswarmTeamIdentity = identityDetail;
+      window.dispatchEvent(new CustomEvent("tactiswarm:team-identity", { detail: identityDetail }));
+      return;
+    }
+    const pointer = meta && meta.league;
+    setShimHeadPrefix("Recorded AI Battle ");
+    setShimMetaLead(DEFAULT_SHIM_META_LEAD);
+    setIntroCopy(DEFAULT_INTRO_FULL, DEFAULT_INTRO_COMPACT);
+    if (!pointer) {
+      const row = document.querySelector("#replayShimBanner .lg-banner-row");
+      if (row) row.textContent = "";
+      return;
+    }
     const match = idx.matches.get(pointer.match);
     if (!match) return;
     const s = scoreBefore(match, pointer.round);
     const round = Array.isArray(match.rounds) ? match.rounds[pointer.round - 1] : null;
     const label = `${L().stageLabel(match)} · ${name(match.home)} ${s[match.home]}–${s[match.away]} ${name(match.away)} · Round ${pointer.round}`;
     const shortStage = match.stage === "regular" ? `MD${match.matchday}` : L().stageLabel(match);
-    const shortLabel = `${shortStage} · ${name(match.home)} ${s[match.home]}–${s[match.away]} ${name(match.away)}`;
+    const shortLabel = `${shortStage} · ${s[match.home]}–${s[match.away]}`;
     const btn = document.getElementById("showcaseMatchupBtn");
     if (btn) {
       const span = btn.querySelector("[data-k=matchup]");
       if (span) span.textContent = shortLabel;
       btn.title = `${label} on ${match.map_name} — click for battle info`;
     }
+    let byRound = false;
+    try {
+      const q = new URLSearchParams(window.location.search);
+      byRound = !q.has("battle") && q.has("match");
+    } catch (_err) {
+      byRound = false;
+    }
+    if (byRound) {
+      const stage = L().stageLabel(match);
+      const pillTitle = `${stage} · Round ${pointer.round}`;
+      const pillAria = `Round ${pointer.round} of ${stage}`;
+      for (const id of ["showcaseIdx", "mobileShowcaseIdx"]) {
+        const node = document.getElementById(id);
+        if (!node) continue;
+        node.title = pillTitle;
+        node.setAttribute("aria-label", pillAria);
+      }
+    }
     const row = document.querySelector("#replayShimBanner .lg-banner-row");
     if (row) {
       row.textContent = "";
       row.append(
         `${label}, on ${match.map_name}. `,
-        el("a", { href: "league.html" }, "Season table and results"),
+        el("a", { href: "league.html" }, "Season table ↗"),
+        " · ",
+        el("a", { href: "league.html#train" }, "Train your own AI →"),
       );
     }
 
@@ -166,19 +354,17 @@
       : null;
     const atkOdds = defOdds !== null ? (100 - defOdds) : null;
 
+    const formatMeta = (modelInfo, elo, odds) => {
+      const eloPart = elo !== null ? `Elo ${elo}${odds !== null ? ` (${odds}%)` : ""}` : "";
+      return [modelInfo.modelPlain, eloPart, modelInfo.ckpt].filter(Boolean).join(" · ");
+    };
     const blueMetaEl = document.querySelector("#replayShimBanner [data-k=blue-meta]");
     if (blueMetaEl) {
-      const parts = [];
-      if (defModel.modelFull) parts.push(defModel.modelFull);
-      if (defElo !== null) parts.push(`ELO ${defElo}${defOdds !== null ? ` (${defOdds}%)` : ""}`);
-      blueMetaEl.textContent = parts.join(" · ");
+      blueMetaEl.textContent = formatMeta(defModel, defElo, defOdds);
     }
     const redMetaEl = document.querySelector("#replayShimBanner [data-k=red-meta]");
     if (redMetaEl) {
-      const parts = [];
-      if (atkModel.modelFull) parts.push(atkModel.modelFull);
-      if (atkElo !== null) parts.push(`ELO ${atkElo}${atkOdds !== null ? ` (${atkOdds}%)` : ""}`);
-      redMetaEl.textContent = parts.join(" · ");
+      redMetaEl.textContent = formatMeta(atkModel, atkElo, atkOdds);
     }
 
     const identityDetail = {
@@ -247,9 +433,15 @@
     if (!idx) return;
     const detail = ev.detail || {};
     const pos = detail.pos;
-    L().markWatched(idx.league, detail.battle);
-    const pointer = detail.meta && detail.meta.league;
+    const meta = detail.meta || null;
+    if (isExhibition(meta)) {
+      ev.preventDefault();
+      showExhibitionCard(meta, pos, detail.battle);
+      return;
+    }
+    const pointer = meta && meta.league;
     if (!pointer) return;
+    L().markWatched(idx.league, detail.battle);
     const match = idx.matches.get(pointer.match);
     if (!match) return;
     const filmed = L().filmedBattles(match);
@@ -266,6 +458,55 @@
     }
     ev.preventDefault();
     showCard(match, pos);
+  }
+
+  function showExhibitionCard(meta, pos, battle) {
+    closeCard();
+    const manifest = window.TactiSwarmShowcase ? window.TactiSwarmShowcase.manifest() : null;
+    const exhList = exhibitionPositions(manifest);
+    const currentBattle = Number.isInteger(battle) ? battle : pos;
+    const exhIdx = exhList.indexOf(currentBattle);
+    const presetName = (typeof meta.preset_name === "string" && meta.preset_name.trim()) || "Chaos Exhibition";
+    const mapName = typeof meta.map_name === "string" ? meta.map_name : "";
+    let headline = "Draw";
+    if (meta.winner === "Blue" || meta.winner === "Red") {
+      const winnerTeamName = meta.winner === "Blue" ? (meta.blue_label || "Blue") : (meta.red_label || "Red");
+      headline = `${winnerTeamName} win ${presetName}`;
+    }
+    const actions = el("div", { class: "lg-actions" });
+    if (exhList.length > 1) {
+      const nextExhBattle = exhList[(exhIdx >= 0 ? exhIdx + 1 : 0) % exhList.length];
+      const nextBtn = el("button", { type: "button", class: "lg-primary" }, "Next Chaos");
+      nextBtn.addEventListener("click", () => {
+        closeCard();
+        window.TactiSwarmShowcase.next(nextExhBattle - pos).catch(console.error);
+      });
+      actions.append(nextBtn);
+    }
+    const againBtn = el("button", { type: "button", class: "lg-secondary" }, "Watch again");
+    againBtn.addEventListener("click", () => {
+      closeCard();
+      window.TactiSwarmShowcase.next(0).catch(console.error);
+    });
+    actions.append(
+      againBtn,
+      el("a", { href: `./?battle=${L().resumePos(manifest)}`, class: "lg-secondary" }, "Season 1"),
+      el("a", { href: "league.html#exhibitionSec", class: "lg-secondary" }, "Season hub"),
+    );
+    const lines = [
+      el("div", { class: "lg-kicker" }, `EXHIBITION COMPLETE · ${presetName.toUpperCase()}${mapName ? ` · ${mapName}` : ""}`),
+      el("div", { class: "lg-headline" }, headline),
+      el("div", { style: "font-size:13.5px;color:#cbd5e1" }, "Bonus match — Season 1 standings and watch progress were not changed."),
+      actions,
+    ];
+    const box = el("div", { class: "lg-card", role: "dialog", "aria-modal": "false", "aria-label": "Exhibition result" }, ...lines);
+    card = el("div", { class: "lg-veil" }, box);
+    card.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeCard();
+    });
+    document.body.append(card);
+    const first = box.querySelector(".lg-actions button");
+    if (first) first.focus({ preventScroll: true });
   }
 
   // Pick'Em (issue #390) on the card: the visitor's verdict on the match just finished.
@@ -394,9 +635,18 @@
       const again = el("button", { type: "button", class: "lg-primary" }, "Watch again from the start");
       again.addEventListener("click", () => {
         closeCard();
-        window.TactiSwarmShowcase.next(1).catch(console.error); // the shim loops back to battle 1
+        window.TactiSwarmShowcase.next(-pos).catch(console.error); // loop back to battle 0, not an exhibition
       });
       actions.append(again);
+      const exhList = exhibitionPositions(window.TactiSwarmShowcase.manifest());
+      if (exhList.length > 0) {
+        const tryExh = el("button", { type: "button", class: "lg-secondary" }, "Try Chaos Exhibition");
+        tryExh.addEventListener("click", () => {
+          closeCard();
+          window.TactiSwarmShowcase.next(exhList[0] - pos).catch(console.error);
+        });
+        actions.append(tryExh);
+      }
     }
     actions.append(el("a", { href: "league.html", class: "lg-secondary" }, "Season table"));
     lines.push(actions);
@@ -423,6 +673,60 @@
     const banner = document.querySelector("#replayShimBanner .shim-head");
     if (banner && !document.querySelector("#replayShimBanner .lg-banner-row")) {
       banner.after(el("div", { class: "lg-banner-row" }));
+    }
+    const introBar = document.getElementById("showcaseIntroBar");
+    const introLinks = document.getElementById("showcaseIntroLinks");
+    if (introBar && !introBar.querySelector('[data-lg-intro="1"]')) {
+      const introFull = introBar.querySelector(".sib-full");
+      if (introFull && !(introLinks && introLinks.contains(introFull))) {
+        introFull.textContent = "5v5 tactical shooter · Self-taught AI vs hand-coded bots";
+      }
+    }
+    if (introLinks && !introLinks.querySelector('[data-lg-intro="1"]')) {
+      const extraDesktop = introLinks.querySelector(".sib-extra-desktop");
+      const dismissBtn = introLinks.querySelector("#showcaseIntroDismiss");
+      let anchor = null;
+      if (extraDesktop && dismissBtn && typeof extraDesktop.compareDocumentPosition === "function") {
+        anchor = (extraDesktop.compareDocumentPosition(dismissBtn) & Node.DOCUMENT_POSITION_FOLLOWING)
+          ? extraDesktop
+          : dismissBtn;
+      } else {
+        anchor = dismissBtn || extraDesktop || null;
+      }
+      while (anchor && anchor.parentNode && anchor.parentNode !== introLinks) {
+        anchor = anchor.parentNode;
+      }
+      const seasonLink = el(
+        "a",
+        { class: "sib-link sib-season", href: "league.html", "data-lg-intro": "1", "aria-label": "Season table and results" },
+        "Season",
+      );
+      const trainLink = el(
+        "a",
+        { class: "sib-link sib-train", href: "league.html#train", "data-lg-intro": "1" },
+        el("span", { class: "sib-full" }, "Train your own AI →"),
+        el("span", { class: "sib-compact" }, "Train"),
+      );
+      if (anchor && anchor.parentNode === introLinks) {
+        introLinks.insertBefore(seasonLink, anchor);
+        introLinks.insertBefore(trainLink, anchor);
+      } else {
+        introLinks.append(seasonLink, trainLink);
+      }
+    }
+    const sheetLinks = document.getElementById("sheetLinks");
+    if (sheetLinks && !sheetLinks.querySelector("a")) {
+      sheetLinks.append(
+        el("a", { class: "sheet-pill-link", href: "league.html", "aria-label": "Season table and results" }, "Season"),
+        el("a", { class: "sheet-pill-link", href: "league.html#train", "aria-label": "Train your own AI team" }, "Train"),
+      );
+    }
+    const helpLinks = document.getElementById("helpDialogLinks");
+    if (helpLinks && !helpLinks.querySelector('[data-lg-help="1"]')) {
+      helpLinks.prepend(
+        el("a", { class: "dialog-foot-link", href: "league.html", "data-lg-help": "1" }, "Season ↗"),
+        el("a", { class: "dialog-foot-link", href: "league.html#train", "data-lg-help": "1" }, "Train your own AI →"),
+      );
     }
   }
 
