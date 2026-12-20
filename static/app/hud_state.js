@@ -214,9 +214,14 @@ export function createHudStateController(deps) {
     if (rf & RULE_RICOCHET) pushRuleTag("RICOCHET");
     if (rf & RULE_FRIENDLY_FIRE) pushRuleTag("FRIENDLY FIRE");
     if (rf & RULE_TACTICAL_REALISM) pushRuleTag("REALISM");
-    if (rf & RULE_LEGACY_DEFUSE) pushRuleTag("LEGACY DEFUSE");
-    if (rf & RULE_LEGACY_ACOUSTICS) pushRuleTag("LEGACY ACOUSTICS");
-    if (rf & RULE_LEGACY_FLASH) pushRuleTag("LEGACY FLASH");
+    const isShowcaseHud =
+      typeof document !== "undefined" &&
+      Boolean(document && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.mode === "showcase");
+    if (!isShowcaseHud) {
+      if (rf & RULE_LEGACY_DEFUSE) pushRuleTag("LEGACY DEFUSE");
+      if (rf & RULE_LEGACY_ACOUSTICS) pushRuleTag("LEGACY ACOUSTICS");
+      if (rf & RULE_LEGACY_FLASH) pushRuleTag("LEGACY FLASH");
+    }
     if (rf & RULE_HE_GRENADES) pushRuleTag("HE FRAGS");
     if (ui.ruleChip) {
       if (ruleTags.length > 0) {

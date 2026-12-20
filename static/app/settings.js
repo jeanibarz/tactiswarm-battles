@@ -388,6 +388,9 @@ export function createSettingsController(deps) {
     }
 
     deps.SFX.setTimeScale(startRes.speed);
+    if (deps.voiceScheduler && typeof deps.voiceScheduler.stop === "function") {
+      deps.voiceScheduler.stop();
+    }
     deps.SFX.playReplayTransition("enter", { reducedMotion: deps.prefersReducedMotion });
     // Dispatch the opening instant-replay frame audio after playing=true and timeScale are set.
     const openingEntry = replayState.frozenBuf[replayState.idx];
@@ -1070,8 +1073,26 @@ export function createSettingsController(deps) {
       : deps.showcasePrehydrated
         ? Math.min(Math.max(0, buf.length - 1), deps.liveDisplayIdx + deps.showcaseHoldOffset)
         : buf.length - 1;
-    const paused = Boolean(replayState.active || (deps.serverState && deps.serverState.paused) || frame.paused);
-    const interpAlpha = paused ? 0 : clamp((nowMs - deps.frameRecvMs) / Math.max(16, deps.tickMs), 0, 1);
+    const isReplay = Boolean(replayState.active);
+    const effSpeed =
+      isReplay && typeof replayState.speedOverride === "number" && Number.isFinite(replayState.speedOverride) && replayState.speedOverride > 0
+        ? replayState.speedOverride
+        : deps.serverState && typeof deps.serverState.speed === "number" && Number.isFinite(deps.serverState.speed) && deps.serverState.speed > 0
+          ? deps.serverState.speed
+          : typeof frame.speed === "number" && Number.isFinite(frame.speed) && frame.speed > 0
+            ? frame.speed
+            : 1.0;
+    const paused = isReplay
+      ? !replayState.playing
+      : Boolean((deps.serverState && deps.serverState.paused) || frame.paused);
+    const voicePaused = isReplay
+      ? (!replayState.playing || Boolean(replayState.isInstantReplay))
+      : paused;
+    const interpAlpha = paused
+      ? 0
+      : isReplay
+        ? clamp(Number.isFinite(replayState.playAccum) ? replayState.playAccum : 0, 0, 1)
+        : clamp((nowMs - deps.frameRecvMs) / Math.max(16, deps.tickMs), 0, 1);
     const simTimeS = computeReplayClockSeconds({
       frame,
       buffer: buf,
@@ -1080,16 +1101,11 @@ export function createSettingsController(deps) {
       paused,
       policyHz: POLICY_HZ,
     });
-    const effSpeed =
-      deps.serverState && typeof deps.serverState.speed === "number" && Number.isFinite(deps.serverState.speed) && deps.serverState.speed > 0
-        ? deps.serverState.speed
-        : typeof frame.speed === "number" && Number.isFinite(frame.speed) && frame.speed > 0
-          ? frame.speed
-          : 1.0;
 
     // Drive WebAudio voice scheduler on the exact replay clock even when visual captions are hidden.
+    // Keep Play-of-the-Round Instant Replay voice-silent so 0.5x climax SFX stay unducked.
     if (deps.voiceScheduler) {
-      deps.voiceScheduler.update({ simTimeS, paused, speed: effSpeed });
+      deps.voiceScheduler.update({ simTimeS, paused: voicePaused, speed: effSpeed });
     }
     const activeSpeech = deps.voiceScheduler ? deps.voiceScheduler.getActiveSpeech() : null;
 

@@ -40,7 +40,7 @@ export function computeEjectionPort(mx, my, mz, ux, uz, weapon, out = null) {
 
 /**
  * Pure state-machine decision for synchronized spent-magazine drops on reload.
- * Fires only inside the mag-out strip window (0.14 <= reloadProg < 0.30) when reload progress
+ * Fires only inside the mag-out strip window (0.28 <= reloadProg < 0.44) when reload progress
  * is available — preventing late phantom drops after scrubbing into a mid-reload or when a hidden
  * reloader steps out of fog of war past the strip beat — falls back to reload-start edge on
  * legacy recordings without progress, excludes non-magazine weapons (SG, knife), and resets
@@ -191,7 +191,7 @@ void main() {
     vec3 v = V * exp(-k * age);
     v.y -= iD.z * age;
     if (c.y < ${FLOOR_Y}) {
-      c.y = ${FLOOR_Y} + (${FLOOR_Y} - c.y) * 0.3;
+      c.y = ${FLOOR_Y} + min((${FLOOR_Y} - c.y) * 0.3, 0.14);
       v.y = abs(v.y) * 0.3;
     }
     vec2 d = vec2(dot(v, camR), dot(v, camU));
@@ -246,7 +246,7 @@ void main() {
     }
     float s = max(size, 0.75 * uPx);
     wp = c + (camR * r.x + camU * r.y) * s * 2.0;
-    wp.y = max(wp.y, 0.02);
+    wp.y = max(wp.y, air > 0.05 ? 0.02 : 0.045);
     vB = vec4(ang, air, spNorm, 0.0);
   } else if (kind == ${K_RING} || kind == ${K_POOL}) {
     wp = P + vec3(q.x, 0.0, q.y) * size * 2.0;
@@ -333,7 +333,7 @@ void main() {
     float vig = smoothstep(1.0, 0.16, r);
     float vig2 = vig * vig;
     float wN = vnoise(uv * 3.8 + vec2(seed * 17.3, t * 1.4));
-    float halo = exp(-r * r * 8.2) * vig2 * (0.86 + 0.28 * wN);
+    float halo = exp(-r * r * 11.5) * vig2 * (0.86 + 0.28 * wN);
     float core = exp(-r * r * 28.0);
     float warmth = clamp((col.r - col.b) / max(max(col.r, col.b), 1e-3) * 2.4, 0.0, 1.0) * smoothstep(0.08, 0.20, col.g / max(col.r, 1e-3));
     float heat = clamp(exp(-r * r * 11.5) * (1.0 - t * 0.5) + (wN - 0.5) * 0.18, 0.0, 1.0);
@@ -362,21 +362,21 @@ void main() {
     float nw3 = vnoise(uv * 11.5 - warp * 1.4 + vec2(-seed * 13.1, t * 2.6));
     float turb = nw1 * 0.42 + nw2 * 0.36 + nw3 * 0.22;
     float fireR = r + (turb - 0.50) * 0.68 - t * 0.16;
-    float fireShell = smoothstep(0.76, 0.20, fireR) * smoothstep(0.18, 0.72, turb + (0.48 - r) * 0.9);
+    float fireShell = smoothstep(0.72, 0.18, fireR) * smoothstep(0.22, 0.74, turb + (0.44 - r) * 0.9);
     float fireCore = exp(-r * r * 26.0) * (0.85 + 0.30 * nw2);
-    float fireWisps = smoothstep(0.68, 0.30, fireR) * smoothstep(0.46, 0.80, nw2 * 0.6 + nw3 * 0.4) * 0.65;
-    float fireA = (fireCore * 0.85 + fireShell * 0.72 + fireWisps) * smoothstep(0.96, 0.44, r);
-    // Clean optical diffraction flare for flashbang & ballistic shield hits
+    float fireWisps = smoothstep(0.62, 0.24, fireR) * smoothstep(0.48, 0.82, nw2 * 0.6 + nw3 * 0.4) * 0.58;
+    float fireA = (fireCore * 0.85 + fireShell * 0.66 + fireWisps) * smoothstep(0.86, 0.28, r);
+    // Clean optical diffraction flare for flashbang & ballistic shield hits (crisp pinpoint, zero grey flower blob)
     float ang = r > 1e-4 ? atan(uv.y, uv.x) : 0.0;
     float lFreq = max(aux, 4.0);
-    float optVig = smoothstep(0.95, 0.28, r);
-    float flareH = exp(-abs(uv.y) * 72.0) * exp(-abs(uv.x) * 4.4);
-    float flareV = exp(-abs(uv.x) * 80.0) * exp(-abs(uv.y) * 8.0) * 0.45;
+    float optVig = smoothstep(0.78, 0.16, r);
+    float flareH = exp(-abs(uv.y) * 140.0) * exp(-abs(uv.x) * 6.5);
+    float flareV = exp(-abs(uv.x) * 150.0) * exp(-abs(uv.y) * 12.0) * 0.18;
     float needleBase = abs(cos(ang * (lFreq * 0.5) + seed * 6.2831));
-    float needles = pow(max(needleBase, 1e-4), 68.0) * exp(-r * 6.5);
-    float optHalo = exp(-r * r * 12.0) * optVig * 0.22;
-    float optCore = exp(-r * r * 26.0);
-    float optA = (optCore * 0.90 + optHalo + 0.38 * flareH + flareV + 0.22 * needles) * optVig;
+    float needles = pow(max(needleBase, 1e-4), 160.0) * exp(-r * 10.5);
+    float optHalo = exp(-r * r * 26.0) * optVig * 0.08;
+    float optCore = exp(-r * r * 38.0);
+    float optA = (optCore * 0.95 + optHalo + 0.28 * flareH + flareV + 0.09 * needles) * optVig;
     // Rich thermal ramp for fire: smoky crimson rim -> vivid orange -> gold -> monotonic white-hot center
     float peakR = max(col.r, 0.8);
     float fHeat = clamp(1.0 - fireR * 1.45 + (nw2 - 0.5) * 0.38 - t * 0.35, 0.0, 1.0);
@@ -480,7 +480,7 @@ void main() {
       float wNorm = across / max(prof, 0.04);
       float core = exp(-wNorm * wNorm * 10.5);
       float halo = exp(-across * across * 4.2) * (1.0 - u);
-      float flying = 1.0 - step(vB.y + vB.w * 0.32, vB.x);
+      float flying = smoothstep(vB.y + vB.w * 0.32, vB.y - vB.w * 0.06, vB.x);
       float peak = max(max(col.r, col.g), max(col.b, 1.0));
       col = mix(col, vec3(1.12, 1.06, 0.92) * peak, core * 0.72 * (1.0 - u));
       a = (core + 0.24 * halo) * nose * (1.0 - u) * flying * nearShooter;
@@ -545,6 +545,9 @@ void main() {
   }
 
   a *= vCol.a;
+  if (kind == ${K_GLOW} || kind == ${K_STAR} || kind == ${K_PUFF}) {
+    a *= smoothstep(0.0, 0.14, vW.y);
+  }
   if (a < 0.004) discard;
 #ifdef ADDITIVE
   vec3 pCol = col * a;
@@ -553,7 +556,7 @@ void main() {
   if (pMax > 0.42) {
     float comp = (0.42 + (pMax - 0.42) / (1.0 + (pMax - 0.42) * 1.80)) / max(pMax, 1e-4);
     float pLuma = dot(pCol, vec3(0.2126, 0.7152, 0.0722));
-    pCol = max(mix(vec3(pLuma), pCol, 1.35) * comp, vec3(0.0));
+    pCol = max(mix(vec3(pLuma), pCol, 1.10) * comp, vec3(0.0));
   }
   pCol *= 0.62;
   #endif

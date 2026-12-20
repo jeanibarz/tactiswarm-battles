@@ -10,6 +10,49 @@ import {
   part, limb, chamferBox, extrudeXY, extrudeXYHole, tubeArc, latheY, bake, makeConcaveLinerLathe, solidArc, domeBand,
 } from './ops_gear.js';
 
+// Shared Makarov PM slide finish (keeps static/dropped and rigged slide bit-for-bit identical)
+const MAKAROV_SLIDE_BODY_COL = 0x3b4450;
+const MAKAROV_SLIDE_RIB_COL = 0x4e5968;
+
+function appendPumpForendParts(L, team) {
+  const isCT = team === 1;
+  const stockMat = isCT ? MAT_GUN_POLY : MAT_WOOD;
+  const pumpCol = isCT ? COL.gunRubber : COL.wood;
+  const pumpDark = isCT ? COL.gunPark : COL.woodDark;
+  const pumpMid = isCT ? MID_RUBBER : MID_WOOD;
+  // Slightly flattened vertically around mag tube (y=-0.008, r=0.028) so top clears barrel bottom (y=0.0244)
+  part(L, 0, new THREE.CylinderGeometry(0.049, 0.049, 0.180, 14), pumpCol, 0, 0.340, -0.012, 0, 0, 0, -Math.PI / 2, 0.68, 1, 1, stockMat[0], stockMat[1], pumpMid);
+  for (let k = -2; k <= 2; k++) {
+    part(L, 0, new THREE.CylinderGeometry(0.054, 0.054, 0.015, 14), pumpDark, 0, 0.340 + k * 0.029, -0.012, 0, 0, 0, -Math.PI / 2, 0.66, 1, 1, stockMat[0], stockMat[1], pumpMid);
+  }
+}
+
+function appendPistolSlideParts(P, isT) {
+  if (!isT) {
+    P(chamferBox(0.258, 0.038, 0.042, 0.007), COL.gunAnod, 0, MAT_GUN_ANOD, 0.095, 0.051, 0, 0, 0, 0, MID_GUNMETAL);
+    P(chamferBox(0.250, 0.012, 0.032, 0.004), COL.steel, 0, MAT_GUN_ANOD, 0.095, 0.071, 0, 0, 0, 0, MID_GUNMETAL);
+    P(chamferBox(0.050, 0.018, 0.006, 0.001), COL.linerDark, 0, MAT_RUBBER, 0.098, 0.057, 0.020, 0, 0, 0, MID_RUBBER);
+    for (const sx of [-0.018, -0.008, 0.002, 0.012, 0.022]) {
+      P(chamferBox(0.004, 0.028, 0.045, 0.001), COL.gunPark, 0, MAT_GUN_PARK, sx, 0.050, 0, 0, 0, 0, MID_GUNMETAL);
+    }
+    P(chamferBox(0.012, 0.009, 0.009, 0.002), COL.gunPark, 0, MAT_GUN_PARK, 0.210, 0.080, 0, 0, 0, 0, MID_GUNMETAL);
+    P(chamferBox(0.004, 0.004, 0.005, 0.001), 0x7fdba4, 0.08, MAT_OPTIC, 0.205, 0.081, 0, 0, 0, 0, MID_OPTIC);
+    P(chamferBox(0.010, 0.009, 0.024, 0.002), COL.gunPark, 0, MAT_GUN_PARK, -0.020, 0.080, 0, 0, 0, 0, MID_GUNMETAL);
+    for (const sz of [-1, 1]) {
+      P(chamferBox(0.004, 0.004, 0.004, 0.001), 0x7fdba4, 0.06, MAT_OPTIC, -0.025, 0.081, sz * 0.008, 0, 0, 0, MID_OPTIC);
+    }
+  } else {
+    P(chamferBox(0.244, 0.036, 0.038, 0.010), MAKAROV_SLIDE_BODY_COL, 0, MAT_GUN_PARK, 0.092, 0.049, 0, 0, 0, 0, MID_GUNMETAL);
+    P(chamferBox(0.238, 0.010, 0.026, 0.004), MAKAROV_SLIDE_RIB_COL, 0, MAT_STEEL, 0.092, 0.068, 0, 0, 0, 0, MID_STEEL);
+    P(chamferBox(0.044, 0.016, 0.005, 0.001), COL.linerDark, 0, MAT_RUBBER, 0.092, 0.055, 0.018, 0, 0, 0, MID_RUBBER);
+    for (const sx of [-0.016, -0.007, 0.002, 0.011]) {
+      P(chamferBox(0.004, 0.026, 0.041, 0.001), COL.gunPark, 0, MAT_GUN_PARK, sx, 0.049, 0, 0, 0, 0, MID_GUNMETAL);
+    }
+    P(chamferBox(0.010, 0.008, 0.008, 0.002), 0x9c7b32, 0.04, MAT_OPTIC, 0.204, 0.077, 0, 0, 0, 0, MID_OPTIC);
+    P(chamferBox(0.010, 0.008, 0.020, 0.002), COL.gunPark, 0, MAT_GUN_PARK, -0.018, 0.076, 0, 0, 0, 0, MID_GUNMETAL);
+  }
+}
+
 export function buildWeaponGeometry(w, team, includeMag = true, includeBolt = true, includeSlide = true) {
   const L = [];
   const isCT = team === 1;
@@ -27,9 +70,11 @@ export function buildWeaponGeometry(w, team, includeMag = true, includeBolt = tr
     const stockCol = isCT ? COL.gunPoly : COL.wood;
     const stockMid = isCT ? MID_POLYMER : MID_WOOD;
     const stockMat = isCT ? MAT_GUN_POLY : MAT_WOOD;
-    const pumpCol = isCT ? COL.gunRubber : COL.wood;
-    const pumpDark = isCT ? COL.gunPark : COL.woodDark;
-    const pumpMid = isCT ? MID_RUBBER : MID_WOOD;
+    // Trigger-guard front vertical strut + curved trigger shoe (seals 3.5 mm gap up into receiver plate)
+    P(new THREE.BoxGeometry(0.012, 0.028, 0.024), COL.gunPark, 0, MAT_GUN_PARK, 0.071, -0.026, 0, 0, 0, 0, MID_GUNMETAL);
+    P(extrudeXY([
+      [0.042, -0.016], [0.050, -0.016], [0.044, -0.024], [0.046, -0.0295], [0.039, -0.0295], [0.037, -0.023],
+    ], 0.008, 0, 0), COL.steel, 0, MAT_STEEL, 0, 0, 0, 0, 0, 0, MID_STEEL);
     P(chamferBox(0.305, 0.112, 0.094, 0.010), COL.gunPark, 0, MAT_GUN_PARK, 0.070, 0.036, 0, 0, 0, 0, MID_GUNMETAL);
     P(chamferBox(0.282, 0.026, 0.070, 0.005), COL.gunAnod, 0, MAT_GUN_ANOD, 0.070, 0.096, 0, 0, 0, 0, MID_GUNMETAL);
     // Brushed bolt carrier / ejection port
@@ -48,10 +93,7 @@ export function buildWeaponGeometry(w, team, includeMag = true, includeBolt = tr
     P(chamferBox(0.38, 0.016, 0.036, 0.003), COL.steel, 0, MAT_STEEL, 0.42, 0.104, 0, 0, 0, 0, MID_STEEL);
     // Ribbed pump forend (matte charcoal polymer Benelli CT vs warm oiled-walnut M870 T!)
     if (includeMag) {
-      P(new THREE.CylinderGeometry(0.049, 0.049, 0.180, 14), pumpCol, 0, stockMat, 0.340, -0.012, 0, 0, 0, -Math.PI / 2, pumpMid);
-      for (let k = -2; k <= 2; k++) {
-        P(new THREE.CylinderGeometry(0.054, 0.054, 0.015, 14), pumpDark, 0, stockMat, 0.340 + k * 0.029, -0.012, 0, 0, 0, -Math.PI / 2, pumpMid);
-      }
+      appendPumpForendParts(L, team);
     }
     // Weaponlight tucked flush into mag tube and barrel clamp (zero floating gap, 0 extra tris)
     P(new THREE.CylinderGeometry(0.018, 0.018, 0.092, 10, 1, false), COL.gunPark, 0, MAT_GUN_PARK, 0.53, -0.038, 0.030, 0, 0, -Math.PI / 2, MID_GUNMETAL);
@@ -260,7 +302,7 @@ export function buildWeaponGeometry(w, team, includeMag = true, includeBolt = tr
       P(extrudeXY([
         [-0.010, 0.048], [0.110, 0.048], [0.092, 0.140], [0.024, 0.140],
       ], 0.020, 0.003, 1), 0x45493b, 0, MAT_GUN_PARK, 0, 0, -0.036, 0, 0, 0, MID_GUNMETAL);
-      P(new THREE.CylinderGeometry(0.036, 0.031, 0.044, 12, 1, true), COL.gunRubber, 0, MAT_RUBBER, -0.042, 0.155, scZ, 0, 0, -Math.PI / 2, MID_RUBBER);
+      P(new THREE.CylinderGeometry(0.031, 0.040, 0.044, 12, 1, true), COL.gunRubber, 0, MAT_RUBBER, -0.042, 0.155, scZ, 0, 0, -Math.PI / 2, MID_RUBBER);
     } else {
       for (const rxOff of [0.02, 0.20]) {
         P(chamferBox(0.028, 0.066, 0.052, 0.006), COL.gunAnod, 0, MAT_GUN_ANOD, rxOff, 0.118, 0, 0, 0, 0, MID_GUNMETAL);
@@ -364,29 +406,16 @@ export function buildWeaponGeometry(w, team, includeMag = true, includeBolt = tr
         [0.014, -0.021], [0.052, -0.021], [0.059, -0.011], [0.054, -0.003], [0.016, -0.003],
       ], 0.013, 0.002, 1), COL.gunDark, 0, MAT_GUN, 0, 0, 0, 0, 0, 0, MID_GUNMETAL);
       P(chamferBox(0.006, 0.018, 0.006, 0.002), COL.steel, 0, MAT_STEEL, 0.038, -0.012, 0, 0, 0, -0.20, MID_STEEL);
-      // Dust cover + rounded blued-steel slide (bore face aligned w/ WEAPON_MUZZLE[3]=0.235) + top rib + spur hammer
+      // Dust cover + rounded parkerized-steel slide (bore face aligned w/ WEAPON_MUZZLE[3]=0.235) + top rib + spur hammer
       P(chamferBox(0.212, 0.030, 0.032, 0.005), COL.gunDark, 0, MAT_GUN, 0.091, 0.026, 0, 0, 0, 0, MID_GUNMETAL);
       if (includeSlide) {
-        P(chamferBox(0.244, 0.036, 0.038, 0.010), 0x323942, 0, MAT_GUN, 0.092, 0.049, 0, 0, 0, 0, MID_GUNMETAL);
-        P(chamferBox(0.238, 0.010, 0.026, 0.004), 0x3e4752, 0, MAT_STEEL, 0.092, 0.068, 0, 0, 0, 0, MID_STEEL);
+        appendPistolSlideParts(P, true);
       }
       P(chamferBox(0.022, 0.018, 0.014, 0.003), COL.steel, 0, MAT_STEEL, -0.032, 0.050, 0, 0, 0, 0.55, MID_STEEL);
-      if (includeSlide) {
-        P(chamferBox(0.044, 0.016, 0.005, 0.001), COL.linerDark, 0, MAT_RUBBER, 0.092, 0.055, 0.018, 0, 0, 0, MID_RUBBER);
-      }
       P(chamferBox(0.040, 0.012, 0.004, 0.001), COL.steel, 0, MAT_STEEL, 0.094, 0.055, 0.016, 0, 0, 0, MID_STEEL);
-      if (includeSlide) {
-        for (const sx of [-0.016, -0.007, 0.002, 0.011]) {
-          P(chamferBox(0.004, 0.026, 0.041, 0.001), COL.gunDark, 0, MAT_GUN, sx, 0.049, 0, 0, 0, 0, MID_GUNMETAL);
-        }
-      }
-      // Barrel bushing + dark bore (face at x=0.235 matching shared WEAPON_MUZZLE[3]) + low-profile iron sights
+      // Barrel bushing + dark bore (face at x=0.235 matching shared WEAPON_MUZZLE[3])
       P(new THREE.CylinderGeometry(0.0105, 0.0105, 0.020, 10), COL.steel, 0, MAT_STEEL, 0.223, 0.049, 0, 0, 0, -Math.PI / 2, MID_STEEL);
       P(new THREE.CylinderGeometry(0.0065, 0.0065, 0.004, 8), COL.linerDark, 0, MAT_RUBBER, 0.233, 0.049, 0, 0, 0, -Math.PI / 2, MID_RUBBER);
-      if (includeSlide) {
-        P(chamferBox(0.010, 0.008, 0.008, 0.002), 0x9c7b32, 0.04, MAT_OPTIC, 0.204, 0.077, 0, 0, 0, 0, MID_OPTIC);
-        P(chamferBox(0.010, 0.008, 0.020, 0.002), COL.gunDark, 0, MAT_GUN, -0.018, 0.076, 0, 0, 0, 0, MID_GUNMETAL);
-      }
     }
   } else {
     // Combat knives: distinct CT single-edged angular Tanto vs T clipped-point Bowie (sleek ~8.5 mm spine, readable at 48 deg ortho!)
@@ -421,6 +450,16 @@ export function buildWeaponGeometry(w, team, includeMag = true, includeBolt = tr
       P(extrudeXY([
         [0.076, -0.006], [0.312, -0.006], [0.362, 0.014], [0.318, -0.026], [0.258, -0.042], [0.168, -0.042], [0.076, -0.036],
       ], 0.004, 0.0008, 1), COL.brightSteel, 0, MAT_STEEL, 0, 0, 0, 0, 0, 0, MID_STEEL);
+      // Machined bright edge bevel strips along straight edge, belly and clipped tip (overhead specular read)
+      const bowieEdgePts = [
+        [0.076, -0.036], [0.168, -0.042], [0.258, -0.042], [0.318, -0.026], [0.362, 0.014],
+      ];
+      for (let i = 0; i < bowieEdgePts.length - 1; i++) {
+        const [x0, y0] = bowieEdgePts[i];
+        const [x1, y1] = bowieEdgePts[i + 1];
+        const dx = x1 - x0, dy = y1 - y0;
+        P(new THREE.BoxGeometry(Math.hypot(dx, dy), 0.004, 0.0042), COL.brightSteel, 0, MAT_STEEL, 0.5 * (x0 + x1), 0.5 * (y0 + y1), 0, 0, 0, Math.atan2(dy, dx), MID_STEEL);
+      }
       P(new THREE.BoxGeometry(0.132, 0.010, 0.0072), COL.gunPark, 0, MAT_GUN_PARK, 0.168, 0.014, 0, 0, 0, 0, MID_GUNMETAL);
     }
   }
@@ -440,32 +479,9 @@ export function buildAkBoltHandleGeometry() {
 // Animated Glock 19 (team=1) / Makarov PM (team=0) upper slide in weapon-local coordinates (reuses rig.boltMesh).
 export function buildPistolSlideGeometry(team) {
   const L = [];
-  const isT = team === 0;
   const P = (geom, hex, glow, mat, px, py, pz, rx = 0, ry = 0, rz = 0, mid = -1) =>
     part(L, 0, geom, hex, glow, px, py, pz, rx, ry, rz, 1, 1, 1, mat[0], mat[1], mid);
-  if (!isT) {
-    P(chamferBox(0.258, 0.038, 0.042, 0.007), COL.gunAnod, 0, MAT_GUN_ANOD, 0.095, 0.051, 0, 0, 0, 0, MID_GUNMETAL);
-    P(chamferBox(0.250, 0.012, 0.032, 0.004), COL.steel, 0, MAT_GUN_ANOD, 0.095, 0.071, 0, 0, 0, 0, MID_GUNMETAL);
-    P(chamferBox(0.050, 0.018, 0.006, 0.001), COL.linerDark, 0, MAT_RUBBER, 0.098, 0.057, 0.020, 0, 0, 0, MID_RUBBER);
-    for (const sx of [-0.018, -0.008, 0.002, 0.012, 0.022]) {
-      P(chamferBox(0.004, 0.028, 0.045, 0.001), COL.gunPark, 0, MAT_GUN_PARK, sx, 0.050, 0, 0, 0, 0, MID_GUNMETAL);
-    }
-    P(chamferBox(0.012, 0.009, 0.009, 0.002), COL.gunPark, 0, MAT_GUN_PARK, 0.210, 0.080, 0, 0, 0, 0, MID_GUNMETAL);
-    P(chamferBox(0.004, 0.004, 0.005, 0.001), 0x7fdba4, 0.08, MAT_OPTIC, 0.205, 0.081, 0, 0, 0, 0, MID_OPTIC);
-    P(chamferBox(0.010, 0.009, 0.024, 0.002), COL.gunPark, 0, MAT_GUN_PARK, -0.020, 0.080, 0, 0, 0, 0, MID_GUNMETAL);
-    for (const sz of [-1, 1]) {
-      P(chamferBox(0.004, 0.004, 0.004, 0.001), 0x7fdba4, 0.06, MAT_OPTIC, -0.025, 0.081, sz * 0.008, 0, 0, 0, MID_OPTIC);
-    }
-  } else {
-    P(chamferBox(0.244, 0.036, 0.038, 0.010), 0x3b4450, 0, MAT_GUN_PARK, 0.092, 0.049, 0, 0, 0, 0, MID_GUNMETAL);
-    P(chamferBox(0.238, 0.010, 0.026, 0.004), 0x4e5968, 0, MAT_STEEL, 0.092, 0.068, 0, 0, 0, 0, MID_STEEL);
-    P(chamferBox(0.044, 0.016, 0.005, 0.001), COL.linerDark, 0, MAT_RUBBER, 0.092, 0.055, 0.018, 0, 0, 0, MID_RUBBER);
-    for (const sx of [-0.016, -0.007, 0.002, 0.011]) {
-      P(chamferBox(0.004, 0.026, 0.041, 0.001), COL.gunPark, 0, MAT_GUN_PARK, sx, 0.049, 0, 0, 0, 0, MID_GUNMETAL);
-    }
-    P(chamferBox(0.010, 0.008, 0.008, 0.002), 0x9c7b32, 0.04, MAT_OPTIC, 0.204, 0.077, 0, 0, 0, 0, MID_OPTIC);
-    P(chamferBox(0.010, 0.008, 0.020, 0.002), COL.gunPark, 0, MAT_GUN_PARK, -0.018, 0.076, 0, 0, 0, 0, MID_GUNMETAL);
-  }
+  appendPistolSlideParts(P, team === 0);
   return bake(L, false);
 }
 
@@ -516,17 +532,7 @@ export function buildThrowCanisterGeometry(kind) {
 // Reuses bake() so pbr/aTexUv/aTan/aMatId match dropWeaponMat with zero extra shader programs.
 export function buildPumpForendGeometry(team) {
   const L = [];
-  const isCT = team === 1;
-  const stockMat = isCT ? MAT_GUN_POLY : MAT_WOOD;
-  const pumpCol = isCT ? COL.gunRubber : COL.wood;
-  const pumpDark = isCT ? COL.gunPark : COL.woodDark;
-  const pumpMid = isCT ? MID_RUBBER : MID_WOOD;
-  const P = (geom, hex, glow, mat, px, py, pz, rx = 0, ry = 0, rz = 0, mid = -1) =>
-    part(L, 0, geom, hex, glow, px, py, pz, rx, ry, rz, 1, 1, 1, mat[0], mat[1], mid);
-  P(new THREE.CylinderGeometry(0.049, 0.049, 0.180, 14), pumpCol, 0, stockMat, 0.340, -0.012, 0, 0, 0, -Math.PI / 2, pumpMid);
-  for (let k = -2; k <= 2; k++) {
-    P(new THREE.CylinderGeometry(0.054, 0.054, 0.015, 14), pumpDark, 0, stockMat, 0.340 + k * 0.029, -0.012, 0, 0, 0, -Math.PI / 2, pumpMid);
-  }
+  appendPumpForendParts(L, team);
   return bake(L, false);
 }
 
@@ -602,7 +608,7 @@ export function buildPoppedHelmetGeometry(team) {
     // Crossed matte nylon chinstrap webbing + chin cup
     P(new THREE.BoxGeometry(0.024, 0.006, 0.304), COL.pad, 0, MAT_ARMOR, 0.018, 0.032, 0, 0, 0.18, 0, 1, 1, 1, MID_CORDURA);
     P(new THREE.BoxGeometry(0.024, 0.006, 0.304), COL.pad, 0, MAT_ARMOR, -0.018, 0.030, 0, 0, -0.18, 0, 1, 1, 1, MID_CORDURA);
-    P(new THREE.BoxGeometry(0.054, 0.014, 0.058), COL.ctVest, 0, MAT_ARMOR, 0.0, 0.034, 0.0, 0, 0, 0, 1, 1, 1, MID_CORDURA);
+    P(new THREE.BoxGeometry(0.054, 0.014, 0.058), isBlue ? COL.ctVest : COL.tBoot, 0, isBlue ? MAT_ARMOR : MAT_LEATHER, 0.0, 0.034, 0.0, 0, 0, 0, 1, 1, 1, isBlue ? MID_CORDURA : MID_LEATHER);
   };
   if (isBlue) {
     // CT RAID high-cut matte slate-graphite ballistic shell + concave liner + foam pads + chinstrap webbing
@@ -617,7 +623,7 @@ export function buildPoppedHelmetGeometry(team) {
     P(new THREE.BoxGeometry(0.044, 0.062, 0.068), COL.gunDark, 0, MAT_GUN, 0.206, 0.086, 0, 0, 0, -0.25, 1, 1, 1, MID_GUNMETAL);
     P(new THREE.BoxGeometry(0.054, 0.068, 0.112), COL.ctVest, 0, MAT_ARMOR, -0.186, 0.070, 0, 0, 0, 0.22, 1, 1, 1, MID_CORDURA);
     for (const sz of [-1, 1]) {
-      P(new THREE.BoxGeometry(0.146, 0.022, 0.020), COL.gunDark, 0, MAT_GUN, 0.012, 0.050, sz * 0.182, 0, 0, 0, 1, 1, 1, MID_POLYMER);
+      P(new THREE.BoxGeometry(0.146, 0.022, 0.020), COL.gunDark, 0, MAT_GUN, 0.012, 0.050, sz * 0.196, 0, 0, 0, 1, 1, 1, MID_POLYMER);
       P(new THREE.CylinderGeometry(0.022, 0.022, 0.018, 8), COL.steel, 0, MAT_STEEL, 0.046, 0.054, sz * 0.198, Math.PI / 2, 0, 0, 1, 1, 1, MID_STEEL);
     }
     P(new THREE.BoxGeometry(0.118, 0.014, 0.086), COL.ctVest, 0, MAT_FATIGUE, -0.020, 0.194, 0, 0, 0, 0, 1, 1, 1, MID_PATCH);
@@ -702,9 +708,9 @@ export function buildShieldChassisGeometry(team) {
     P(solidArc(0.625, 0.630, 0.452, 0.494, -0.58, 0.58, 14), 0x1f6aa0, 0, MAT_FATIGUE, 0, 0, 0, 0, 0, 0, MID_PATCH);
     P(solidArc(0.624, 0.630, -0.320, -0.295, -0.42, 0.0, 6, -0.095), 0x1f6aa0, 0, MAT_FATIGUE, 0, 0, 0, 0, 0, 0, MID_PATCH);
     P(solidArc(0.624, 0.630, -0.320, -0.295, 0.0, 0.42, 6, -0.095), 0x1f6aa0, 0, MAT_FATIGUE, 0, 0, 0, 0, 0, 0, MID_PATCH);
-    // Shrouded dual LED floodlight bar w/ brow hood & recessed neutral optics (soft glow 0.18)
-    P(chamferBox(0.046, 0.036, 0.29, 0.007), COL.gunDark, 0, MAT_GUN, 0.634, 0.102, 0, 0, 0, 0, MID_GUNMETAL);
-    P(chamferBox(0.056, 0.008, 0.28, 0.002), COL.pad, 0, MAT_RUBBER, 0.642, 0.120, 0, 0, 0, 0, MID_RUBBER);
+    // Shrouded dual LED floodlight bar w/ brow hood & recessed neutral optics (back face x=0.601 seals flush on curved r=0.626 slab)
+    P(chamferBox(0.056, 0.036, 0.29, 0.007), COL.gunDark, 0, MAT_GUN, 0.629, 0.102, 0, 0, 0, 0, MID_GUNMETAL);
+    P(chamferBox(0.069, 0.008, 0.28, 0.002), COL.pad, 0, MAT_RUBBER, 0.6355, 0.120, 0, 0, 0, 0, MID_RUBBER);
     for (const sz of [-1, 1]) {
       P(new THREE.CylinderGeometry(0.017, 0.017, 0.012, 12), COL.steel, 0, MAT_STEEL, 0.654, 0.100, sz * 0.088, 0, 0, -Math.PI / 2, MID_STEEL);
       P(new THREE.CylinderGeometry(0.013, 0.013, 0.008, 12), 0xdbe6ef, 0.18, MAT_OPTIC, 0.657, 0.100, sz * 0.088, 0, 0, -Math.PI / 2, MID_OPTIC);

@@ -12,10 +12,15 @@ export function createNetworkController(deps) {
     recordMapPayload,
     replayState,
     setHumanPosture,
+    showToast,
     ui,
     updateCoachUI,
     updateHudFromFrame,
   } = deps;
+
+  function notifyError(msg) {
+    if (typeof showToast === "function") showToast(msg);
+  }
 
   // ================= NETWORKING (WS + SSE FALLBACK) =================
   async function postCoachDirective(team, directive, reset = false) {
@@ -27,7 +32,10 @@ export function createNetworkController(deps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        notifyError(`Coach directive failed (HTTP ${res.status})`);
+        return;
+      }
       const data = await res.json();
       if (data && data.state) applyStateUI(data.state);
       if (data && data.coach) {
@@ -37,6 +45,7 @@ export function createNetworkController(deps) {
       }
     } catch (err) {
       console.error("Coach error:", err);
+      notifyError("Coach directive failed — server unreachable");
     }
   }
 
@@ -66,6 +75,10 @@ export function createNetworkController(deps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
+      if (!res.ok) {
+        notifyError(`Control update failed (HTTP ${res.status})`);
+        return;
+      }
       const data = await res.json();
       if (data.state) applyStateUI(data.state);
       if (data.map) {
@@ -73,6 +86,7 @@ export function createNetworkController(deps) {
       }
     } catch (err) {
       console.error("Control error:", err);
+      notifyError("Control update failed — server unreachable");
     }
   }
 
@@ -122,11 +136,22 @@ export function createNetworkController(deps) {
   // so the viewer reopens it: 1 s, doubling, at most 30 s, and back to 1 s once open.
   let sseRetryTimer = null;
   let sseRetryAttempt = 0;
+  let wsRetryTimer = null;
+  let wsRetryAttempt = 0;
   function sseRetryDelayMs(attempt) {
     return Math.min(30000, 1000 * 2 ** Math.min(attempt, 5));
   }
+  function safeParseAndHandle(raw) {
+    try { handleIncomingMessage(JSON.parse(raw)); } catch (_) {}
+  }
 
   function connectSSE() {
+    if (wsRetryTimer) { clearTimeout(wsRetryTimer); wsRetryTimer = null; }
+    if (deps.ws) {
+      const prevWs = deps.ws;
+      deps.ws = null;
+      try { prevWs.close(); } catch (_) {}
+    }
     if (sseRetryTimer) { clearTimeout(sseRetryTimer); sseRetryTimer = null; }
     if (deps.sse) { try { deps.sse.close(); } catch (_) {} }
     deps.transportMode = "sse";
@@ -136,12 +161,16 @@ export function createNetworkController(deps) {
       sseRetryAttempt = 0;
       setConnStatus("LIVE · SSE", true);
     });
-    source.addEventListener("map", (e) => handleIncomingMessage(JSON.parse(e.data)));
-    source.addEventListener("frame", (e) => handleIncomingMessage(JSON.parse(e.data)));
-    source.addEventListener("state", (e) => handleIncomingMessage(JSON.parse(e.data)));
-    source.addEventListener("coach", (e) => handleIncomingMessage(JSON.parse(e.data)));
+    source.addEventListener("map", (e) => safeParseAndHandle(e.data));
+    source.addEventListener("frame", (e) => safeParseAndHandle(e.data));
+    source.addEventListener("state", (e) => safeParseAndHandle(e.data));
+    source.addEventListener("coach", (e) => safeParseAndHandle(e.data));
     source.onerror = () => {
       deps.SFX.stopFlashRing();
+      if (source.isStaticReplay) {
+        setConnStatus("REPLAY FAILED", false);
+        return;
+      }
       setConnStatus("RECONNECTING", false);
       // 2 is EventSource.CLOSED. The recorded-replay stand-in (static_replay_shim.js)
       // reports a failed load while still at 0, so it never loops here.
@@ -155,6 +184,13 @@ export function createNetworkController(deps) {
   }
 
   function connectTransport(wsAvailable) {
+    if (wsRetryTimer) { clearTimeout(wsRetryTimer); wsRetryTimer = null; }
+    if (sseRetryTimer) { clearTimeout(sseRetryTimer); sseRetryTimer = null; }
+    if (deps.ws) {
+      const prevWs = deps.ws;
+      deps.ws = null;
+      try { prevWs.close(); } catch (_) {}
+    }
     if (!wsAvailable) {
       connectSSE();
       return;
@@ -162,33 +198,56 @@ export function createNetworkController(deps) {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${proto}//${location.host}/ws/live`;
     let opened = false;
+    let fellBack = false;
+    let ws;
+    function fallbackToSSE() {
+      if (ws !== deps.ws || opened || fellBack) return;
+      fellBack = true;
+      deps.ws = null;
+      connectSSE();
+    }
     try {
-      deps.ws = new WebSocket(url);
-      deps.ws.onopen = () => {
+      ws = new WebSocket(url);
+      deps.ws = ws;
+      ws.onopen = () => {
+        if (ws !== deps.ws) return;
         opened = true;
+        wsRetryAttempt = 0;
+        sseRetryAttempt = 0;
+        if (sseRetryTimer) { clearTimeout(sseRetryTimer); sseRetryTimer = null; }
+        if (deps.sse) {
+          const prevSse = deps.sse;
+          deps.sse = null;
+          try { prevSse.close(); } catch (_) {}
+        }
         deps.transportMode = "ws";
         setConnStatus("LIVE · WS", true);
       };
-      deps.ws.onmessage = (ev) => {
-        try { handleIncomingMessage(JSON.parse(ev.data)); } catch (_) {}
+      ws.onmessage = (ev) => {
+        if (ws !== deps.ws) return;
+        safeParseAndHandle(ev.data);
       };
-      deps.ws.onerror = () => {
-        if (!opened) {
-          deps.ws = null;
-          connectSSE();
-        }
+      ws.onerror = () => {
+        fallbackToSSE();
       };
-      deps.ws.onclose = () => {
+      ws.onclose = () => {
+        if (ws !== deps.ws) return;
         deps.SFX.stopFlashRing();
         if (!opened) {
-          deps.ws = null;
-          connectSSE();
+          fallbackToSSE();
         } else {
+          deps.ws = null;
           setConnStatus("RECONNECTING", false);
-          setTimeout(() => connectTransport(true), 1200);
+          if (!wsRetryTimer) {
+            wsRetryTimer = setTimeout(() => {
+              wsRetryTimer = null;
+              connectTransport(true);
+            }, sseRetryDelayMs(wsRetryAttempt++));
+          }
         }
       };
     } catch (_) {
+      deps.ws = null;
       connectSSE();
     }
   }

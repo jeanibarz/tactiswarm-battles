@@ -21,7 +21,7 @@ export const OPS_ENV_FALLBACK_GLSL = [
   '#endif',
 ].join('\n');
 
-// Shared procedural PBR micro-detail GLSL chunk (unconditional sampling prevents branch mip-derivative seams!)
+// Shared procedural PBR micro-detail GLSL chunk (unconditional sampling prevents branch mip-derivative seams and keeps low-uDetail roughness/albedo continuous!)
 export const OPS_DETAIL_DECL_GLSL = [
   'uniform sampler2D tRipstop;',
   'uniform sampler2D tGear;',
@@ -52,7 +52,7 @@ export const OPS_DETAIL_SAMPLE_GLSL = [
   '} else if (opsMid < 1.5) {',
   '  dSmp = sGear; nAmp = 0.44; albAmp = 0.30; rBias = (dSmp.a - 0.5) * 0.24; opsMod = 1.0 + (sGear.b - 0.5) * albAmp;',
   '} else if (opsMid < 2.5) {',
-  '  dSmp = sGear; nAmp = 0.22; albAmp = 0.14; rBias = (sGear.a - 0.5) * 0.26; opsMod = 1.0 + (sGear.a - 0.5) * albAmp;',
+  '  dSmp = vec4(sHard.rg, sGear.a, sGear.a); nAmp = 0.14; albAmp = 0.14; rBias = (sGear.a - 0.5) * 0.26; opsMod = 1.0 + (sGear.a - 0.5) * albAmp;',
   '} else if (opsMid < 3.5) {',
   '  dSmp = sHard; nAmp = 0.26; albAmp = 0.16; rBias = (sHard.a - 0.5) * 0.30; opsMod = 1.0 + (sHard.a - 0.5) * albAmp;',
   '} else if (opsMid < 4.5) {',
@@ -62,9 +62,9 @@ export const OPS_DETAIL_SAMPLE_GLSL = [
   '} else if (opsMid < 6.5) {',
   '  dSmp = vec4(sRip.rg, sCloth.b, sCloth.a); nAmp = 0.18; albAmp = 0.0; rBias = 0.08; opsMod = mix(0.28, 1.24, sCloth.b);',
   '} else if (opsMid < 7.5) {',
-  '  dSmp = sGear; nAmp = 0.30; albAmp = 0.22; rBias = (dSmp.a - 0.5) * 0.26; opsMod = 1.0 + (dSmp.b - 0.5) * albAmp;',
+  '  dSmp = vec4(sRip.rg, sCloth.a, sHard.a); nAmp = 0.14; albAmp = 0.18; rBias = (dSmp.a - 0.5) * 0.22; opsMod = 1.0 + (dSmp.b - 0.5) * albAmp;',
   '} else if (opsMid < 8.5) {',
-  '  dSmp = sGear; nAmp = 0.22; albAmp = 0.18; rBias = (dSmp.a - 0.5) * 0.20; opsMod = 1.0 + (dSmp.b - 0.5) * albAmp;',
+  '  dSmp = vec4(sRip.rg, 0.5, sHard.a); nAmp = 0.12; albAmp = 0.0; rBias = (dSmp.a - 0.5) * 0.18; opsMod = 1.0;',
   '} else if (opsMid < 9.5) {',
   '  dSmp = sHard; nAmp = 0.24; albAmp = 0.14; rBias = (sHard.a - 0.5) * 0.26; opsMod = 1.0 + (sHard.a - 0.5) * albAmp;',
   '} else if (opsMid < 10.5) {',
@@ -72,7 +72,7 @@ export const OPS_DETAIL_SAMPLE_GLSL = [
   '} else if (opsMid < 11.5) {',
   '  dSmp = vec4(sRip.rg, sHard.b, sHard.a); nAmp = 0.12; albAmp = 0.0; rBias = (sHard.a - 0.5) * 0.22; opsMod = mix(0.56, 1.30, sHard.b);',
   '} else if (opsMid < 12.5) {',
-  '  dSmp = sGear; nAmp = 0.20; albAmp = 0.18; rBias = (dSmp.a - 0.5) * 0.22; opsMod = 1.0 + (dSmp.b - 0.5) * albAmp;',
+  '  dSmp = vec4(sHard.rg, 0.5, sHard.a); nAmp = 0.10; albAmp = 0.0; rBias = (dSmp.a - 0.5) * 0.22; opsMod = 1.0;',
   '} else if (opsMid > 13.5 && opsMid < 14.5) {',
   '  dSmp = sGear; nAmp = 0.42; albAmp = 0.32; rBias = (dSmp.a - 0.5) * 0.24; opsMod = 1.0 + (dSmp.b - 0.5) * albAmp;',
   '} else if (opsMid > 14.5) {',

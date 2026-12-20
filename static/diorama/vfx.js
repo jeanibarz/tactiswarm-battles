@@ -230,7 +230,7 @@ export function createVfx(deps) {
   decalGeom.setAttribute('dQ', decalAttrQ);
   decalGeom.setAttribute('dC', decalAttrC);
   decalGeom.setAttribute('dN', decalAttrN);
-  decalGeom.instanceCount = MAX_DECALS;
+  decalGeom.instanceCount = 0;
   const uKeyMin = { value: 0 };
   const uKeyMax = { value: 0 };
   const decalMat = tm(new THREE.ShaderMaterial({
@@ -256,10 +256,22 @@ export function createVfx(deps) {
   scene.add(decalMesh);
   let decalCursor = 0;
   let decalDirty = false;
+  let decalDirtyLo = -1;
+  let decalDirtyHi = -1;
+  let decalWrapped = false;
+  let decalHighCount = 0;
   let decalHighKey = -1; // newest tick key that already left its marks (no duplicates on scrub-forward)
   let curKey = 0;
   let roundBase = 0;
   let decalsAllowed = false;
+
+  function markDecalDirty(idx) {
+    if (idx + 1 > decalHighCount) decalHighCount = idx + 1;
+    if (decalDirtyLo < 0) { decalDirtyLo = idx; decalDirtyHi = idx; }
+    else if (idx < decalDirtyLo) decalWrapped = true;
+    else if (idx > decalDirtyHi) decalDirtyHi = idx;
+    decalDirty = true;
+  }
 
   const _snapWall = { wx: 0, wz: 0, nx: 0, nz: 1, maxY: 0 };
   // Zero-alloc ray-AABB wall face snap (preserves public findBackSpatterWall for unit tests).
@@ -329,18 +341,20 @@ export function createVfx(deps) {
 
   function addDecal(kind, x, y, z, radius, c, gain, alpha, nx = 0, ny = 1, nz = 0, maxY = 0) {
     if (!decalsAllowed) return;
-    const o = decalCursor * 4;
+    const idx = decalCursor;
+    const o = idx * 4;
     decalData.p[o] = x; decalData.p[o + 1] = y; decalData.p[o + 2] = z; decalData.p[o + 3] = radius;
     decalData.q[o] = Math.random() * 6.2832; decalData.q[o + 1] = kind; decalData.q[o + 2] = curKey; decalData.q[o + 3] = Math.random();
     decalData.c[o] = c[0] * gain; decalData.c[o + 1] = c[1] * gain; decalData.c[o + 2] = c[2] * gain; decalData.c[o + 3] = alpha;
     decalData.n[o] = nx; decalData.n[o + 1] = ny; decalData.n[o + 2] = nz; decalData.n[o + 3] = maxY;
     decalCursor = (decalCursor + 1) % MAX_DECALS;
-    decalDirty = true;
+    markDecalDirty(idx);
   }
   // Deterministic blood decal stamper (never consumes Math.random, supports oriented splatters/smears & runtime gib trails).
   function addBloodDecal(kind, x, y, z, radius, angle, seed, alpha, darkMix = 0, allowInTick = false, nx = 0, ny = 1, nz = 0, maxY = 0) {
     if (!decalsAllowed && !allowInTick) return;
-    const o = decalCursor * 4;
+    const idx = decalCursor;
+    const o = idx * 4;
     const cA = C.bloodWet;
     const cB = C.bloodDark;
     const dm = clamp(darkMix, 0, 1);
@@ -352,12 +366,13 @@ export function createVfx(deps) {
     decalData.c[o + 3] = alpha;
     decalData.n[o] = nx; decalData.n[o + 1] = ny; decalData.n[o + 2] = nz; decalData.n[o + 3] = maxY;
     decalCursor = (decalCursor + 1) % MAX_DECALS;
-    decalDirty = true;
+    markDecalDirty(idx);
   }
   // Deterministic non-blood decal stamper (never consumes Math.random).
   function addDetDecal(kind, x, y, z, radius, c, gain, alpha, seed, nx = 0, ny = 1, nz = 0, maxY = 0) {
     if (!decalsAllowed) return;
-    const o = decalCursor * 4;
+    const idx = decalCursor;
+    const o = idx * 4;
     const h0 = bloodHash01(x, z, (seed | 0) + 17);
     const h1 = bloodHash01(z, x, (seed | 0) + 31);
     decalData.p[o] = x; decalData.p[o + 1] = y; decalData.p[o + 2] = z; decalData.p[o + 3] = radius;
@@ -365,13 +380,18 @@ export function createVfx(deps) {
     decalData.c[o] = c[0] * gain; decalData.c[o + 1] = c[1] * gain; decalData.c[o + 2] = c[2] * gain; decalData.c[o + 3] = alpha;
     decalData.n[o] = nx; decalData.n[o + 1] = ny; decalData.n[o + 2] = nz; decalData.n[o + 3] = maxY;
     decalCursor = (decalCursor + 1) % MAX_DECALS;
-    decalDirty = true;
+    markDecalDirty(idx);
   }
   function clearDecals() {
     for (let i = 0; i < MAX_DECALS; i++) {
       decalData.q[i * 4 + 2] = -1;
       decalData.n[i * 4] = 0; decalData.n[i * 4 + 1] = 1; decalData.n[i * 4 + 2] = 0; decalData.n[i * 4 + 3] = 0;
     }
+    decalCursor = 0;
+    decalHighCount = 0;
+    decalDirtyLo = 0;
+    decalDirtyHi = MAX_DECALS - 1;
+    decalWrapped = true;
     decalDirty = true;
     decalHighKey = -1;
   }
@@ -379,11 +399,66 @@ export function createVfx(deps) {
 
   // ---------- Smoke ----------
   let frameNo = 0;
+  // Ring of recent HE detonations (x, z, tick) so reactive #525 smoke dispersal knows blast direction.
+  const MAX_HE_BLASTS = 8;
+  const recentHeBlasts = new Float32Array(MAX_HE_BLASTS * 3);
+  for (let i = 0; i < MAX_HE_BLASTS; i++) recentHeBlasts[i * 3 + 2] = -999;
+  let recentHeCursor = 0;
+  function recordHeBlast(x, z) {
+    const o = recentHeCursor * 3;
+    recentHeBlasts[o] = x;
+    recentHeBlasts[o + 1] = z;
+    recentHeBlasts[o + 2] = curTick;
+    recentHeCursor = (recentHeCursor + 1) % MAX_HE_BLASTS;
+  }
+  function getRecentHeBlast(sx, sz, out) {
+    let bestD2 = 10.5 * 10.5;
+    let found = false;
+    for (let i = 0; i < MAX_HE_BLASTS; i++) {
+      const o = i * 3;
+      const bt = recentHeBlasts[o + 2];
+      if (bt < curTick - 4 || bt > curTick + 1) continue;
+      const dx = sx - recentHeBlasts[o];
+      const dz = sz - recentHeBlasts[o + 1];
+      const d2 = dx * dx + dz * dz;
+      if (d2 <= bestD2) {
+        bestD2 = d2;
+        const d = Math.hypot(dx, dz);
+        out.x = d > 0.05 ? dx / d : 1;
+        out.z = d > 0.05 ? dz / d : 0;
+        found = true;
+      }
+    }
+    return found;
+  }
+  function onSmokeDisperse(sx, sz, dx, dz, R, str) {
+    if (!isVisibleInView(sx, sz, -1)) return;
+    const s = (Math.imul(Math.round(sx * 8) | 0, 0x9e3779b1) ^ Math.imul(Math.round(sz * 8) | 0, 0x85ebca6b) ^ Math.imul((curTick + 5) | 0, 0xc2b2ae35)) >>> 0;
+    const px = -dz;
+    const pz = dx;
+    const nWisp = n(5);
+    for (let k = 0; k < nWisp; k++) {
+      const h0 = bloodHash01(sx, sz, s + k * 19 + 3);
+      const h1 = bloodHash01(sz, sx, s + k * 23 + 7);
+      const lat = (h0 - 0.5) * 1.45;
+      const spd = (2.8 + h1 * 3.4) * str;
+      emit(
+        layerAlpha, K_PUFF,
+        sx - dx * R * 0.25 + px * lat * R * 0.45, 0.55 + h1 * 1.05, sz - dz * R * 0.25 + pz * lat * R * 0.45,
+        dx * spd + px * lat * 1.8, 0.65 + h0 * 1.15, dz * spd + pz * lat * 1.8,
+        0.58 + h1 * 0.34, C.powder, 0.92, 0.62, 0.65, 1.35 + h0 * 0.55,
+        -0.25, 2.2, h0, (h1 - 0.5) * 1.6, 0.72 * str, k * 0.025,
+      );
+    }
+    ring(sx, 0.09, sz, C.powder, 0.95, 0.55, 0.35 * R, R * (1.15 + 0.35 * str), 0.34, 0.055, 0);
+  }
   const { smokeMesh, updateSmoke } = createSmokeSystem({
     scene, camera, low, tg, tm, quadIndex, quadPos,
     uTime, uPx, uArena, uSun, uKeyCol, uSkyCol,
     getNow: () => now,
     getFrameNo: () => frameNo,
+    getRecentHeBlast,
+    onSmokeDisperse,
   });
 
 
@@ -457,9 +532,10 @@ export function createVfx(deps) {
   }
 
   // ---------- Effect recipes ----------
-  const recentMuzzles = new Float32Array(8 * 4); // x, y, tick, ownerIdOrNeg1: one flash per shooter per tick
+  const MAX_RECENT_MUZZLES = 16;
+  const recentMuzzles = new Float32Array(MAX_RECENT_MUZZLES * 4); // x, y, tick, ownerIdOrNeg1: one flash per shooter per tick
   let recentMuzzleCursor = 0;
-  for (let i = 0; i < 8; i++) { recentMuzzles[i * 4 + 2] = -1; recentMuzzles[i * 4 + 3] = -1; }
+  for (let i = 0; i < MAX_RECENT_MUZZLES; i++) { recentMuzzles[i * 4 + 2] = -1; recentMuzzles[i * 4 + 3] = -1; }
 
   const _ejectPort = { x: 0, y: 0, z: 0, back: 0, right: 0 };
 
@@ -849,6 +925,10 @@ export function createVfx(deps) {
           sx = x0 + ux * clampAlong;
           sy = fy;
           sz = y0 + uz * clampAlong;
+          // Point-blank clamp: keep muzzle flash in front of shooter & short of target too.
+          fx = sx;
+          fy = sy;
+          fz = sz;
         }
       }
     }
@@ -889,7 +969,7 @@ export function createVfx(deps) {
     // reveal what the round hit behind a wall, and vice versa.
     if (shooterVisible) {
       let dup = false;
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < MAX_RECENT_MUZZLES; i++) {
         const ro = i * 4;
         if (recentMuzzles[ro + 2] !== curTick) continue;
         const prevOwner = recentMuzzles[ro + 3];
@@ -903,7 +983,7 @@ export function createVfx(deps) {
       if (!dup) {
         const o = recentMuzzleCursor * 4;
         recentMuzzles[o] = x0; recentMuzzles[o + 1] = y0; recentMuzzles[o + 2] = curTick; recentMuzzles[o + 3] = shooterId;
-        recentMuzzleCursor = (recentMuzzleCursor + 1) % 8;
+        recentMuzzleCursor = (recentMuzzleCursor + 1) % MAX_RECENT_MUZZLES;
         muzzleFlash(fx, fy, fz, ux, uz, weapon);
       }
     }
@@ -1076,7 +1156,12 @@ export function createVfx(deps) {
         sparks(x1, 1.05, y1, ux, uz, n(4), C.crimson, C.fireEdge, HDR.spark * 0.7, 4, delay);
         const sAng = Math.atan2(uz, ux);
         const sh = bloodHash01(x1, y1, curTick * 7 + 10);
-        addBloodDecal(4, x1 + ux * 0.55, 0.044, y1 + uz * 0.55, 0.68, sAng + 0.18, sh, 0.88, 0.18);
+        if (isSolidTile(x1 + ux * 0.55, y1 + uz * 0.55)) {
+          const ws = snapWallDecalToFace(x1, y1, ux, uz, 1.0, x1, y1);
+          addBloodDecal(7, ws.wx, clamp(1.02, 0.25, ws.maxY > 0 ? ws.maxY - 0.12 : 1.35), ws.wz, 0.56, sAng, sh, 0.88, 0.18, false, ws.nx, 0, ws.nz, ws.maxY);
+        } else {
+          addBloodDecal(4, x1 + ux * 0.55, 0.044, y1 + uz * 0.55, 0.68, sAng + 0.18, sh, 0.88, 0.18);
+        }
         addBloodDecal(6, x1 + ux * 0.25, 0.043, y1 + uz * 0.25, 0.52, sAng - 0.35, bloodHash01(y1, x1, curTick + 10), 0.76, 0.32);
       } else if (weapon === 4 && hitKind === 7) {
         const ix = x1 - ux * 0.08;
@@ -1106,7 +1191,12 @@ export function createVfx(deps) {
           emit(layerAlpha, K_PUFF, x1, 1.05, y1, uz * 1.2, 0.25, -ux * 1.2, 0.30, C.bloodMist, 0.5, 0.45, 0.09, 0.30, 0, 3.0, Math.random(), 0, 0, delay);
           chips(x1, 1.0, y1, ux, uz, n(2), C.blood, 0.6, 0.02, 0.028, 1.0, 2.2, 0.9, delay);
           const slashAng = Math.atan2(-ux, uz);
-          addBloodDecal(4, x1 + uz * 0.38, 0.044, y1 - ux * 0.38, 0.44, slashAng, bloodHash01(x1, y1, curTick * 5 + 9), 0.76, 0.22);
+          if (isSolidTile(x1 + uz * 0.38, y1 - ux * 0.38)) {
+            const ws = snapWallDecalToFace(x1, y1, uz, -ux, 0.85, x1, y1);
+            addBloodDecal(7, ws.wx, clamp(1.0, 0.25, ws.maxY > 0 ? ws.maxY - 0.12 : 1.35), ws.wz, 0.38, slashAng, bloodHash01(x1, y1, curTick * 5 + 9), 0.78, 0.22, false, ws.nx, 0, ws.nz, ws.maxY);
+          } else {
+            addBloodDecal(4, x1 + uz * 0.38, 0.044, y1 - ux * 0.38, 0.44, slashAng, bloodHash01(x1, y1, curTick * 5 + 9), 0.76, 0.22);
+          }
         }
       }
     }
@@ -1136,6 +1226,7 @@ export function createVfx(deps) {
 
   function heExplosionBurst(x, z) {
     // Fiery amber-orange frag blast sphere + shockwave + ember shower + floor scorch + debris (distinct from white flashBurst).
+    recordHeBlast(x, z);
     const heSeed = (Math.imul(curTick + 3, 0x9e3779b1) ^ Math.imul(Math.round(x * 8) | 0, 0x85ebca6b) ^ Math.imul(Math.round(z * 8) | 0, 0xc2b2ae35)) >>> 0;
     const hCore = bloodHash01(x, z, heSeed + 3);
     const hEdge = bloodHash01(z, x, heSeed + 7);
@@ -1385,15 +1476,15 @@ export function createVfx(deps) {
     let vy;
     let vrMax;
     if (weapon === 2) {
-      c.sx = 1.24; c.sy = 1.28; c.sz = 1.24; c.floorY = 0.031;
+      c.sx = 1.24; c.sy = 1.28; c.sz = 1.24; c.floorY = 0.048;
       vSide = rnd(2.2, 3.3); vFwd = rnd(-0.6, 0.2); vy = rnd(2.0, 2.8);
       vrMax = 20; c.maxAge = 4.2;
     } else if (weapon === 3) {
-      c.sx = 1.05; c.sy = 0.58; c.sz = 1.05; c.floorY = 0.026;
+      c.sx = 1.05; c.sy = 0.58; c.sz = 1.05; c.floorY = 0.046;
       vSide = rnd(1.9, 3.0); vFwd = rnd(-0.8, -0.1); vy = rnd(2.3, 3.3);
       vrMax = 30; c.maxAge = 3.2;
     } else {
-      c.sx = 1.04; c.sy = 1.04; c.sz = 1.04; c.floorY = 0.026;
+      c.sx = 1.04; c.sy = 1.04; c.sz = 1.04; c.floorY = 0.046;
       vSide = rnd(2.6, 4.0); vFwd = rnd(-0.9, -0.2); vy = rnd(2.2, 3.2);
       vrMax = 26; c.maxAge = 3.6;
     }
@@ -1471,6 +1562,7 @@ export function createVfx(deps) {
   const GIB_GRAVITY = 17.5;
   function makeGibPool(geom, maxCount, floorY, bounceRest, friction, restRx, restRz, wallPad = 0.22) {
     const inst = new THREE.InstancedMesh(tg(geom), flashCanMat, maxCount);
+    inst.name = 'gibPool';
     inst.count = 0;
     inst.visible = false;
     inst.frustumCulled = false;
@@ -1505,8 +1597,8 @@ export function createVfx(deps) {
       makeGibPool(buildGibLegGeometry(1), MAX_GIB_LEG, 0.088, 0.24, 9.6, 0, 0, 0.44),
     ],
     torso: [
-      makeGibPool(buildGibTorsoGeometry(0), MAX_GIB_TORSO, 0.095, 0.22, 10.5, 0, 0, 0.30),
-      makeGibPool(buildGibTorsoGeometry(1), MAX_GIB_TORSO, 0.095, 0.22, 10.5, 0, 0, 0.30),
+      makeGibPool(buildGibTorsoGeometry(0), MAX_GIB_TORSO, 0.070, 0.22, 10.5, 0, 0, 0.30),
+      makeGibPool(buildGibTorsoGeometry(1), MAX_GIB_TORSO, 0.070, 0.22, 10.5, 0, 0, 0.30),
     ],
     flesh: makeGibPool(buildGibFleshGeometry(), MAX_GIB_FLESH, 0.055, 0.26, 9.2, 0, 0, 0.16),
   };
@@ -1578,7 +1670,7 @@ export function createVfx(deps) {
     const hitZ = isSolidTile(g.x, nz + sz) || isSolidTile(g.x, nz);
     if (hitX || hitZ) {
       const wallSpd = Math.hypot(g.vx, g.vz);
-      if (allowTrails && wallSpd > 1.4 && g.bleedBudget > 0) {
+      if (allowTrails && wallSpd > 1.4 && g.bleedBudget > 0 && isVisibleInView(g.x, g.z, -1)) {
         const ang = Math.atan2(g.vz, g.vx);
         const sh = bloodHash01(g.x, g.z, g.seed + g.bounces * 17 + 5);
         const gNx = hitX ? (g.vx > 0 ? -1 : 1) : 0;
@@ -1614,7 +1706,7 @@ export function createVfx(deps) {
 
     // Airborne arterial blood droplets trailing fast-flying body parts
     const hSpd = Math.hypot(g.vx, g.vz);
-    if (airborne && allowTrails && hSpd > 2.2 && g.bleedBudget > 0) {
+    if (airborne && allowTrails && hSpd > 2.2 && g.bleedBudget > 0 && isVisibleInView(g.x, g.z, -1)) {
       g.airDropAcc += dt * 11;
       if (g.airDropAcc >= 1) {
         g.airDropAcc = 0;
@@ -1631,7 +1723,7 @@ export function createVfx(deps) {
       const impactVy = Math.abs(g.vy);
       if (impactVy > 0.75 && g.bounces < 4) {
         g.bounces++;
-        if (allowTrails && impactVy > 1.35 && g.bleedBudget > 0) {
+        if (allowTrails && impactVy > 1.35 && g.bleedBudget > 0 && isVisibleInView(g.x, g.z, -1)) {
           const bAng = hSpd > 0.15 ? Math.atan2(g.vz, g.vx) : (g.seed * 1.7);
           const sh = bloodHash01(g.x, g.z, g.seed + g.bounces * 23);
           const splatR = 0.28 + Math.min(0.42, impactVy * 0.048) * g.scale;
@@ -1657,7 +1749,7 @@ export function createVfx(deps) {
           const ratio = nextSpd / hSpd;
           const stepD = hSpd * dt;
           g.skidDist += stepD;
-          if (allowTrails && g.skidDist >= 0.30 && g.bleedBudget > 0) {
+          if (allowTrails && g.skidDist >= 0.30 && g.bleedBudget > 0 && isVisibleInView(g.x, g.z, -1)) {
             g.skidDist = 0;
             const sAng = Math.atan2(g.vz, g.vx);
             const sh = bloodHash01(g.x, g.z, g.seed + Math.round(g.bleedBudget * 11));
@@ -1682,7 +1774,7 @@ export function createVfx(deps) {
           g.rx = pool.restRx;
           g.rz = pool.restRz;
           g.settled = true;
-          if (allowTrails && g.bleedBudget > 0) {
+          if (allowTrails && g.bleedBudget > 0 && isVisibleInView(g.x, g.z, -1)) {
             const sh = bloodHash01(g.x, g.z, g.seed + 131);
             addBloodDecal(5, g.x, 0.042, g.z, (0.24 + sh * 0.18) * g.scale, sh * 6.2832, sh, 0.78, 0.38, true);
             g.bleedBudget = 0;
@@ -1705,6 +1797,7 @@ export function createVfx(deps) {
         const sdt = dt / nSub;
         for (let sub = 0; sub < nSub && !g.settled; sub++) integrateGibStep(pool, g, sdt, allowTrails);
       }
+      if (!isVisibleInView(g.x, g.z, -1)) continue;
       _magDummy.position.set(g.x, g.y, g.z);
       _magDummy.rotation.set(g.rx, g.ry, g.rz);
       _magDummy.scale.setScalar(g.scale);
@@ -2320,7 +2413,7 @@ export function createVfx(deps) {
   // Non-drop clatter weapon pool: pooled REGULAR THREE.Mesh (NOT InstancedMesh -> 0 countActiveGibs interference, 0 DC idle).
   const CLATTER_CENTER_X = [-0.18, -0.22, -0.34, -0.10, -0.10];
   const CLATTER_SCALE = [1.12, 1.12, 1.12, 1.22, 1.25];
-  const CLATTER_FLOOR_Y = [0.080, 0.085, 0.105, 0.050, 0.040];
+  const CLATTER_FLOOR_Y = [0.086, 0.085, 0.128, 0.050, 0.040];
   const CLATTER_WALL_PAD = [0.36, 0.36, 0.44, 0.18, 0.18];
   const useDetailedClatter = Array.isArray(deps.clatterWeaponGeoms) && deps.clatterWeaponGeoms.length === 5;
   const useTeamClatter = useDetailedClatter && Array.isArray(deps.clatterWeaponGeomsByTeam) && deps.clatterWeaponGeomsByTeam.length === 2;
@@ -2338,6 +2431,7 @@ export function createVfx(deps) {
   for (let i = 0; i < MAX_CLATTER_WEAPONS; i++) {
     const root = new THREE.Group();
     root.name = `clatterWeapon_${i}`;
+    root.rotation.order = 'YXZ';
     root.visible = false;
     const mesh = new THREE.Mesh(clatterGeoms[1], dropGunMat);
     mesh.name = `clatterWeaponMesh_${i}`;
@@ -3121,7 +3215,7 @@ export function createVfx(deps) {
       L.wrapped = true; // full upload on the next flush
     }
     recentMuzzleCursor = 0;
-    for (let i = 0; i < 8; i++) { recentMuzzles[i * 4 + 2] = -1; recentMuzzles[i * 4 + 3] = -1; }
+    for (let i = 0; i < MAX_RECENT_MUZZLES; i++) { recentMuzzles[i * 4 + 2] = -1; recentMuzzles[i * 4 + 3] = -1; }
     clearDynLights();
     helmetDinkedThisTick.fill(0);
     victimImpactDelay.fill(-1);
@@ -3250,6 +3344,7 @@ export function createVfx(deps) {
         prevReload.fill(0);
         prevHp.fill(-1);
         canTracker.clear(); // a canister of the next round never continues one of this round
+        for (let i = 0; i < MAX_HE_BLASTS; i++) recentHeBlasts[i * 3 + 2] = -999;
       }
     }
     prevRound = round;
@@ -3493,7 +3588,7 @@ export function createVfx(deps) {
       else flashCanInst.setMatrixAt(flUsed++, _magDummy.matrix);
     }
     heCanMat.userData.uSparkPulse.value = heUsed > 0
-      ? 0.75 + (0.55 + 0.65 * maxHeUrgency) * Math.sin(ctx.nowSec * (32 + 36 * maxHeUrgency))
+      ? 0.35 + (0.65 + 0.85 * maxHeUrgency) * (0.5 + 0.5 * Math.sin(ctx.nowSec * (32 + 36 * maxHeUrgency)))
       : 0.85;
     const activeSmokes = frame.smokes || [];
     const nSmCan = Math.min(activeSmokes.length, MAX_SMOKES);
@@ -3510,7 +3605,7 @@ export function createVfx(deps) {
       const offX = (seed - 0.5) * 0.65;
       const offZ = 0.52;
       const canScale = sc * 1.25;
-      _magDummy.position.set(sm.x + offX, 0.105 * canScale, sm.y + offZ);
+      _magDummy.position.set(sm.x + offX, 0.114 * canScale, sm.y + offZ);
       _magDummy.rotation.set(rx, baseYaw, Math.PI * 0.5);
       _magDummy.scale.setScalar(canScale);
       _magDummy.updateMatrix();
@@ -3828,9 +3923,9 @@ export function createVfx(deps) {
       const settleStep = gibDt * clamp(gibRate, 0.35, 2.0);
       if (simPhysStep < settleStep) simPhysStep = settleStep;
     }
-    stepDebrisPool(magState, MAX_MAGS, spentMagInst, simPhysStep, 0.04, 14, 0.32, 0, 0.8);
-    stepDebrisPool(hullState, MAX_HULLS, shotgunHullInst, simPhysStep, 0.032, 15, 0.38, Math.PI * 0.5, 0.7);
-    stepDebrisPool(brassCasingState, maxCasings, brassCasingInst, simPhysStep, 0.022, 16, 0.42, Math.PI * 0.5, 0.65);
+    stepDebrisPool(magState, MAX_MAGS, spentMagInst, simPhysStep, 0.048, 14, 0.32, 0, 0.8);
+    stepDebrisPool(hullState, MAX_HULLS, shotgunHullInst, simPhysStep, 0.048, 15, 0.38, Math.PI * 0.5, 0.7);
+    stepDebrisPool(brassCasingState, maxCasings, brassCasingInst, simPhysStep, 0.046, 16, 0.42, Math.PI * 0.5, 0.65);
     stepDebrisPool(plankState, MAX_PLANKS, doorPlankInst, simPhysStep, 0.032, 16, 0.34, 0, 0.9);
     const allowGibTrails = simPhysStep > 0 && curKey >= decalHighKey;
     for (let p = 0; p < allGibPools.length; p++) {
@@ -4019,7 +4114,7 @@ export function createVfx(deps) {
     if (ctx.newTick || !smallStep || prevArmed < 0) prevArmed = armed;
 
     // ---- Smoke ----
-    updateSmoke(frame, dt, honestTeam >= 0);
+    updateSmoke(frame, dt, honestTeam >= 0, vfxPaused, Boolean(ctx.newTick && smallStep && step > 0));
 
     // ---- Heal tethers & field-medic triage ----
     if (!smallStep) {
@@ -4580,11 +4675,32 @@ export function createVfx(deps) {
     if (curKey > decalHighKey) decalHighKey = curKey;
     decalsAllowed = !ctx.isReplay; // host events (live play only) arrive between frames
     if (decalDirty) {
+      if (!decalWrapped && decalDirtyLo >= 0) {
+        const off = decalDirtyLo * 4;
+        const cnt = (decalDirtyHi - decalDirtyLo + 1) * 4;
+        decalAttrP.addUpdateRange(off, cnt);
+        decalAttrQ.addUpdateRange(off, cnt);
+        decalAttrC.addUpdateRange(off, cnt);
+        decalAttrN.addUpdateRange(off, cnt);
+      } else {
+        decalAttrP.clearUpdateRanges();
+        decalAttrQ.clearUpdateRanges();
+        decalAttrC.clearUpdateRanges();
+        decalAttrN.clearUpdateRanges();
+        decalAttrP.addUpdateRange(0, MAX_DECALS * 4);
+        decalAttrQ.addUpdateRange(0, MAX_DECALS * 4);
+        decalAttrC.addUpdateRange(0, MAX_DECALS * 4);
+        decalAttrN.addUpdateRange(0, MAX_DECALS * 4);
+      }
       decalAttrP.needsUpdate = true;
       decalAttrQ.needsUpdate = true;
       decalAttrC.needsUpdate = true;
       decalAttrN.needsUpdate = true;
+      decalGeom.instanceCount = decalHighCount;
       decalDirty = false;
+      decalDirtyLo = -1;
+      decalDirtyHi = -1;
+      decalWrapped = false;
     }
     stepDynLights();
     flushLayer(layerAdd);

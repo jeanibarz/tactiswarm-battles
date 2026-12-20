@@ -625,6 +625,7 @@
     constructor(url) {
       this.url = url;
       this.readyState = 0;
+      this.isStaticReplay = true;
       this.onerror = null;
       this._listeners = {};
       player.sources.add(this);
@@ -642,6 +643,9 @@
           startTimer();
         },
         (err) => {
+          // Keep readyState at 0 for cache-skew safety: an older cached network.js
+          // without the isStaticReplay check retries on readyState === 2.
+          player.sources.delete(this);
           console.error("Replay load failed:", err);
           if (this.onerror) this.onerror(err);
         }

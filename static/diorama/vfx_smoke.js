@@ -20,11 +20,13 @@ varying vec3 vDome;
 void main() {
   vec3 camR = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
   vec3 camU = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  vec3 camF = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
   vec2 q = position.xy;
   float cs = cos(sR.y);
   float sn = sin(sR.y);
   vec2 r = vec2(q.x * cs - q.y * sn, q.x * sn + q.y * cs);
   vec3 wp;
+  float flatDepth = 0.0;
   vDome = vec3(0.0, 1.0, 0.0);
   if (sR.x < 0.5) {
     vec3 across = camR * r.x + camU * r.y;
@@ -32,6 +34,7 @@ void main() {
     // Outward direction of the whole cloud at this point: where the puff sits in the dome,
     // plus where this corner sits on the puff. Lighting it makes one mass out of the puffs.
     vDome = vec3(sR.z * 1.6, 0.25 + sP.y / 2.6, sR.w * 1.6) + across * 0.9;
+    flatDepth = 1.0;
   } else {
     wp = sP.xyz + vec3(r.x, 0.0, r.y) * sP.w * 2.0;
   }
@@ -40,6 +43,12 @@ void main() {
   vMode = sR;
   vW = wp;
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+  if (flatDepth > 0.5) {
+    // Capped flatDepth push prevents 4 m billboard puffs from slicing harshly through walls/cover.
+    vec3 depthAt = sP.xyz + camF * min(sP.w * 0.28, 0.35);
+    vec4 dp = projectionMatrix * viewMatrix * vec4(depthAt, 1.0);
+    gl_Position.z = (dp.z / max(dp.w, 1e-4)) * gl_Position.w;
+  }
 }
 `;
 
@@ -162,7 +171,8 @@ void main() {
 export function createSmokeSystem(ctx) {
   const {
     scene, camera, low, tg, tm, quadIndex, quadPos,
-    uTime, uPx, uArena, uSun, uKeyCol, uSkyCol, getNow, getFrameNo,
+    uTime, uPx, uArena, uSun, uKeyCol, uSkyCol, getFrameNo,
+    getRecentHeBlast = null, onSmokeDisperse = null,
   } = ctx;
 
   const PUFFS = low ? 7 : 14;
@@ -202,10 +212,17 @@ export function createSmokeSystem(ctx) {
   scene.add(smokeMesh);
   // Per-cloud smoothed state, keyed by position (frame smoke ids are list indices and get reused).
   const smokeSlots = [];
-  for (let i = 0; i < MAX_SMOKES; i++) smokeSlots.push({ x: -999, y: -999, grow: 0, seen: -1 });
+  for (let i = 0; i < MAX_SMOKES; i++) {
+    smokeSlots.push({
+      x: -999, y: -999, grow: 0, seen: -1,
+      prevTtl: -1, dispAge: -1, dispStr: 0, dispDx: 1, dispDz: 0, dispStartTtl: 0,
+    });
+  }
+  const _blastDir = { x: 1, z: 0, found: false };
+  let smokeTime = 0;
   const puffKey = new Float32Array(SMOKE_INST);
   const puffOrder = new Uint16Array(SMOKE_INST);
-  const puffTmp = new Float32Array(MAX_SMOKES * 8); // per cloud: growth, erosion, fade-in, seed, radius
+  const puffTmp = new Float32Array(MAX_SMOKES * 12); // per cloud: g, erosion, fadeIn, seed, R, ttlFrac, ringEnd, dispPush, dispErode, dispDx, dispDz, dispGlow
   const puffScratch = new Float32Array(SMOKE_INST * 10); // per puff: x y z radius seed opacity erosion shade domeX domeZ
   const _camF = new THREE.Vector3();
 
@@ -223,10 +240,16 @@ export function createSmokeSystem(ctx) {
     // A cloud first seen with most of its life left is being thrown now: let it billow out.
     // Otherwise (scrubbed into the middle of its life) it starts at its current size.
     s.grow = ttl > SMOKE_TTL_TICKS - 6 ? 0 : clamp((SMOKE_TTL_TICKS - ttl) / TICKS_PER_SEC / 1.5, 0, 1);
+    s.prevTtl = ttl;
+    s.dispAge = -1;
+    s.dispStr = 0;
+    s.dispDx = 1;
+    s.dispDz = 0;
+    s.dispStartTtl = 0;
     return s;
   }
 
-  function updateSmoke(frame, dt, honest) {
+  function updateSmoke(frame, dt, honest, paused = false, allowDisperse = true) {
     const smokes = frame.smokes || [];
     const nSm = Math.min(smokes.length, MAX_SMOKES);
     smokeMesh.visible = nSm > 0;
@@ -234,6 +257,8 @@ export function createSmokeSystem(ctx) {
       smokeGeom.instanceCount = 0;
       return;
     }
+    const stepDt = paused ? 0 : Math.max(0, dt);
+    smokeTime += stepDt;
     uDensity.value = honest ? 0.97 : 0.74;
     camera.getWorldDirection(_camF).negate(); // toward the viewer
     let count = 0;
@@ -244,47 +269,93 @@ export function createSmokeSystem(ctx) {
       const R = Math.max(1.2, sm.r || 3.4);
       const ttl = sm.ttl ?? 80;
       const slot = smokeSlotFor(sm.x, sm.y, ttl, getFrameNo());
-      slot.seen = getFrameNo();
-      const ageSec = (SMOKE_TTL_TICKS - ttl) / TICKS_PER_SEC;
-      const targetGrow = clamp(ageSec / 1.5, 0, 1);
-      slot.grow += (targetGrow - slot.grow) * (1 - Math.exp(-9 * dt));
-      const g = 1 - (1 - slot.grow) * (1 - slot.grow);
-      const endT = clamp(ttl / 26, 0, 1); // last 1.3 s: ragged dissolve
-      const erosion = (1 - endT) * 1.25;
-      const fadeIn = clamp(ageSec / 0.25, 0, 1);
       const seed = hash01(sm.x * 3.1 + sm.y * 7.7);
-      const base = i * 8;
+      // Detect sharp HE-blast TTL truncation (#525 detonate_he Pass C) on the same live cloud.
+      if (!allowDisperse && slot.prevTtl > 0 && Math.abs(slot.prevTtl - ttl) >= 10) {
+        slot.dispAge = -1;
+        slot.dispStr = 0;
+        slot.prevTtl = ttl;
+      } else if (allowDisperse && slot.seen >= getFrameNo() - 2 && slot.prevTtl - ttl >= 10 && slot.dispAge < 0) {
+        const cutFrac = clamp((slot.prevTtl - ttl) / 90, 0.45, 1.0);
+        slot.dispAge = 0;
+        slot.dispStr = cutFrac;
+        slot.dispStartTtl = ttl;
+        if (typeof getRecentHeBlast === 'function' && getRecentHeBlast(sm.x, sm.y, _blastDir)) {
+          slot.dispDx = _blastDir.x;
+          slot.dispDz = _blastDir.z;
+        } else {
+          const fallbackAng = seed * 6.2832;
+          slot.dispDx = Math.cos(fallbackAng);
+          slot.dispDz = Math.sin(fallbackAng);
+        }
+        if (typeof onSmokeDisperse === 'function') {
+          onSmokeDisperse(sm.x, sm.y, slot.dispDx, slot.dispDz, R, cutFrac);
+        }
+      }
+      slot.prevTtl = ttl;
+      slot.seen = getFrameNo();
+      let dispPush = 0;
+      let dispErode = 0;
+      let dispGlow = 0;
+      if (slot.dispAge >= 0) {
+        slot.dispAge += stepDt;
+        const dispU = clamp(slot.dispAge / 0.85, 0, 1);
+        const inv = 1 - dispU;
+        dispPush = (1 - inv * inv * Math.sqrt(inv)) * slot.dispStr;
+        dispErode = dispU * 0.65 * slot.dispStr;
+        dispGlow = (1 - dispU) * (1 - dispU) * slot.dispStr;
+        if (dispU >= 1) slot.dispAge = -1;
+      }
+      const ageSec = (SMOKE_TTL_TICKS - ttl) / TICKS_PER_SEC;
+      const targetGrow = slot.dispAge >= 0 ? 1.0 : clamp(ageSec / 1.5, 0, 1);
+      slot.grow += (targetGrow - slot.grow) * (1 - Math.exp(-9 * stepDt));
+      const g = 1 - (1 - slot.grow) * (1 - slot.grow);
+      // Keep the retreating shocked rim briefly visible during blast-parting instead of vanishing at ttl=10.
+      const baseEndT = clamp(ttl / 26, 0, 1);
+      const shockHold = slot.dispAge >= 0 ? clamp(1 - slot.dispAge / 0.72, 0, 1) * 0.72 : 0;
+      const endT = Math.max(baseEndT, shockHold * clamp(ttl / 4, 0, 1));
+      const erosion = (1 - endT) * 1.15 + dispErode;
+      const fadeIn = clamp(ageSec / 0.25, 0, 1);
+      const base = i * 12;
       puffTmp[base] = g; puffTmp[base + 1] = erosion; puffTmp[base + 2] = fadeIn; puffTmp[base + 3] = seed; puffTmp[base + 4] = R;
       puffTmp[base + 5] = clamp(ttl / SMOKE_TTL_TICKS, 0, 1); puffTmp[base + 6] = clamp(ttl / 10, 0, 1);
+      puffTmp[base + 7] = dispPush; puffTmp[base + 8] = dispErode;
+      puffTmp[base + 9] = slot.dispDx; puffTmp[base + 10] = slot.dispDz; puffTmp[base + 11] = dispGlow;
 
       // shadow, pushed away from the sun
       let o = (flat++) * 4;
-      smokeP[o] = sm.x - SUN_DIR.x * 1.5 * g; smokeP[o + 1] = 0.05; smokeP[o + 2] = sm.y - SUN_DIR.z * 1.5 * g; smokeP[o + 3] = R * (0.3 + 0.82 * g);
+      smokeP[o] = sm.x - SUN_DIR.x * 1.5 * g; smokeP[o + 1] = 0.05; smokeP[o + 2] = sm.y - SUN_DIR.z * 1.5 * g; smokeP[o + 3] = R * (0.3 + 0.82 * g + 0.25 * dispPush);
       smokeQ[o] = seed; smokeQ[o + 1] = 0.5 * fadeIn * endT; smokeQ[o + 2] = erosion; smokeQ[o + 3] = 1;
       smokeR[o] = 2; smokeR[o + 1] = seed * 6.28; smokeR[o + 2] = 0; smokeR[o + 3] = 0;
       // haze
       o = (flat++) * 4;
-      smokeP[o] = sm.x; smokeP[o + 1] = 0.09; smokeP[o + 2] = sm.y; smokeP[o + 3] = R * (0.25 + 0.8 * g);
-      smokeQ[o] = seed + 0.37; smokeQ[o + 1] = 0.9 * fadeIn; smokeQ[o + 2] = erosion; smokeQ[o + 3] = 0.6;
-      smokeR[o] = 1; smokeR[o + 1] = getNow() * 0.03 + seed * 6.28; smokeR[o + 2] = 0; smokeR[o + 3] = 0;
+      smokeP[o] = sm.x + slot.dispDx * dispPush * 0.45 * R; smokeP[o + 1] = 0.09; smokeP[o + 2] = sm.y + slot.dispDz * dispPush * 0.45 * R; smokeP[o + 3] = R * (0.25 + 0.8 * g + 0.35 * dispPush);
+      smokeQ[o] = seed + 0.37; smokeQ[o + 1] = 0.9 * fadeIn * clamp(1 - dispErode * 0.65, 0.25, 1); smokeQ[o + 2] = erosion; smokeQ[o + 3] = 0.6 + 0.22 * dispGlow;
+      smokeR[o] = 1; smokeR[o + 1] = smokeTime * 0.03 + seed * 6.28; smokeR[o + 2] = 0; smokeR[o + 3] = 0;
     }
     count = flat;
     // Pass 2: billboard puffs, gathered then depth-sorted far to near.
     let np = 0;
     for (let i = 0; i < nSm; i++) {
       const sm = smokes[i];
-      const base = i * 8;
+      const base = i * 12;
       const g = puffTmp[base];
       const erosion = puffTmp[base + 1];
       const fadeIn = puffTmp[base + 2];
       const seed = puffTmp[base + 3];
       const R = puffTmp[base + 4];
+      const dispPush = puffTmp[base + 7];
+      const dispDx = puffTmp[base + 9];
+      const dispDz = puffTmp[base + 10];
+      const dispGlow = puffTmp[base + 11];
+      const perpX = -dispDz;
+      const perpZ = dispDx;
       for (let k = 0; k < PUFFS; k++) {
         const h1 = hash01(seed * 91.7 + k * 13.13);
         const h2 = hash01(seed * 47.3 + k * 29.7);
         const h3 = hash01(seed * 17.9 + k * 71.1);
         let ringR; let height; let size; let ang;
-        const drift = getNow() * (0.05 + 0.05 * h3) * (k % 2 === 0 ? 1 : -1);
+        const drift = smokeTime * (0.05 + 0.05 * h3) * (k % 2 === 0 ? 1 : -1);
         if (k === 0) {
           ringR = 0.04; height = 1.25; size = 0.6; ang = 0;
         } else if (low ? k < 5 : k < 7) {
@@ -299,18 +370,34 @@ export function createSmokeSystem(ctx) {
           ang = ((k - 10) / 4) * 6.2832 + seed * 1.7 + drift * 0.6 + 0.6;
           ringR = 0.76 + 0.08 * h1; height = 0.55 + 0.3 * h2; size = 0.26 + 0.06 * h3;
         }
-        const breathe = 1 + 0.045 * Math.sin(getNow() * (0.5 + h1) + h2 * 6.28);
-        const domeX = Math.cos(ang) * ringR * g;
-        const domeZ = Math.sin(ang) * ringR * g;
+        const breathe = 1 + 0.045 * Math.sin(smokeTime * (0.5 + h1) + h2 * 6.28);
+        let domeX = Math.cos(ang) * ringR * g;
+        let domeZ = Math.sin(ang) * ringR * g;
+        let puffErosion = erosion + (1 - g) * 0.25;
+        let puffScale = size * R * (0.22 + 0.78 * g) * breathe;
+        let py = height * (0.35 + 0.65 * g) + 0.06 * Math.sin(smokeTime * 0.6 + h3 * 6.28);
+        if (dispPush > 0.001) {
+          // Blast-parting shockwave: blow puffs outward & slightly curled away from HE, hollowing core.
+          const isCore = k === 0 || ringR < 0.35;
+          const radialKick = dispPush * (isCore ? 0.85 : 0.48 + 0.42 * h1);
+          const curl = dispPush * (h2 - 0.5) * 0.72;
+          const outLen = Math.hypot(domeX, domeZ);
+          const outX = outLen > 1e-3 ? domeX / outLen : dispDx;
+          const outZ = outLen > 1e-3 ? domeZ / outLen : dispDz;
+          domeX += outX * radialKick * 0.45 + dispDx * radialKick * 0.55 + perpX * curl;
+          domeZ += outZ * radialKick * 0.45 + dispDz * radialKick * 0.55 + perpZ * curl;
+          py = clamp(py + dispPush * (isCore ? 0.45 : 0.18 + 0.22 * h3), 0.2, 2.55);
+          puffScale *= 1 + dispPush * 0.28;
+          if (isCore) puffErosion += dispPush * 0.58;
+        }
         const px = sm.x + domeX * R;
         const pz = sm.y + domeZ * R;
-        const py = height * (0.35 + 0.65 * g) + 0.06 * Math.sin(getNow() * 0.6 + h3 * 6.28);
         const o = np * 10;
         puffKey[np] = px * _camF.x + py * _camF.y + pz * _camF.z;
         puffOrder[np] = np;
-        puffScratch[o] = px; puffScratch[o + 1] = py; puffScratch[o + 2] = pz; puffScratch[o + 3] = size * R * (0.22 + 0.78 * g) * breathe;
+        puffScratch[o] = px; puffScratch[o + 1] = py; puffScratch[o + 2] = pz; puffScratch[o + 3] = puffScale;
         puffScratch[o + 4] = seed + k * 0.173; puffScratch[o + 5] = fadeIn * (0.82 + 0.18 * h2);
-        puffScratch[o + 6] = erosion + (1 - g) * 0.25; puffScratch[o + 7] = 0.66 + 0.4 * clamp(py / 2.4, 0, 1);
+        puffScratch[o + 6] = puffErosion; puffScratch[o + 7] = (0.66 + 0.4 * clamp(py / 2.4, 0, 1)) * (1 + 0.24 * dispGlow);
         puffScratch[o + 8] = domeX; puffScratch[o + 9] = domeZ;
         np++;
       }
@@ -337,7 +424,7 @@ export function createSmokeSystem(ctx) {
     // clouds do not obscure the crisp perimeter while depthTest: true lets walls occlude it).
     for (let i = 0; i < nSm; i++) {
       const sm = smokes[i];
-      const base = i * 8;
+      const base = i * 12;
       const g = puffTmp[base];
       const fadeIn = puffTmp[base + 2];
       const seed = puffTmp[base + 3];

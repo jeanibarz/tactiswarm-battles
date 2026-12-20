@@ -193,8 +193,8 @@ export function createDropinInput(deps) {
       if (exitCinemaMode()) e.preventDefault();
       return;
     }
-    // Suppress game/global shortcuts while <dialog> modal is open
-    if (chrome.hasOpenOverlay() && document.getElementById("helpDialog")?.open) return;
+    // Suppress game/global shortcuts while any overlay (help dialog, popover, or league card) is open
+    if (chrome.hasOpenOverlay() || document.querySelector(".lg-veil")) return;
 
     // Global [V] instant 2D Radar <-> 2.5D Diorama toggle (active in spectator & human drop-in)
     if (e.code === "KeyV" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {

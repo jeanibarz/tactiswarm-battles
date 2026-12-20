@@ -2456,16 +2456,27 @@ import { createDropinInput } from "./static/app/dropin_input.js";
   }
 
   function fallbackFromWebGL(reasonMsg) {
-    dioramaUnavailable = true;
+    const prev = diorama;
     diorama = null;
+    const wasActive = !dioramaUnavailable || prev !== null || renderMode === "2.5d";
+    dioramaUnavailable = true;
+    dioramaRenderIdx = 0;
+    lastDioramaMapVersion = -1;
     lastDioramaW = 0;
     lastDioramaH = 0;
     renderMode = "2d";
     window.__renderMode = "2d";
+    document.documentElement.dataset.renderMode = "2d";
+    SFX.setSpectatorCamera(null);
+    panState.active = false;
     canvasFrame.classList.remove("mode-25d");
+    canvas3d.style.display = "";
+    if (prev && typeof prev.dispose === "function") {
+      try { prev.dispose(); } catch (_) {}
+    }
     updateRenderModePills();
     resizeArena();
-    if (reasonMsg) showToast(reasonMsg);
+    if (wasActive && reasonMsg) showToast(reasonMsg);
   }
 
   canvas3d.addEventListener("webglcontextlost", (e) => {
@@ -2521,6 +2532,7 @@ import { createDropinInput } from "./static/app/dropin_input.js";
     dioramaLoading = (async () => {
       try {
         const mod = await import("./static/diorama3d.js?v=30");
+        if (dioramaUnavailable) return null;
         if (!mod || typeof mod.createDiorama3D !== "function") {
           throw new Error("createDiorama3D export missing");
         }
@@ -2528,6 +2540,12 @@ import { createDropinInput } from "./static/app/dropin_input.js";
         const inst = mod.createDiorama3D(canvas3d, { testMode, quality: qOpt });
         if (!inst) {
           throw new Error("WebGL unavailable");
+        }
+        if (dioramaUnavailable) {
+          if (typeof inst.dispose === "function") {
+            try { inst.dispose(); } catch (_) {}
+          }
+          return null;
         }
         diorama = inst;
         lastDioramaMapVersion = -1;
@@ -2553,7 +2571,7 @@ import { createDropinInput } from "./static/app/dropin_input.js";
       try { await dioramaLoading; } catch (_) {}
       if (gen !== dioramaQualityGen) return;
     }
-    if (renderMode !== "2.5d") return;
+    if (renderMode !== "2.5d" || dioramaUnavailable) return;
     if (diorama) {
       try { diorama.dispose(); } catch (_) {}
       diorama = null;
@@ -2563,7 +2581,7 @@ import { createDropinInput } from "./static/app/dropin_input.js";
     lastDioramaW = 0;
     lastDioramaH = 0;
     const inst = await ensureDiorama();
-    if (gen !== dioramaQualityGen || renderMode !== "2.5d" || !inst) return;
+    if (gen !== dioramaQualityGen || renderMode !== "2.5d" || dioramaUnavailable || !inst) return;
     resizeArena();
     if (mapData) syncDioramaMap(mapData);
     if (followAgentId !== null && typeof inst.setFollowAgent === "function") {
@@ -4304,8 +4322,28 @@ import { createDropinInput } from "./static/app/dropin_input.js";
   });
 
   ui.refreshCkptBtn.addEventListener("click", async () => {
-    const st = await fetch("/api/state").then((r) => r.json());
-    applyStateUI(st);
+    const btn = ui.refreshCkptBtn;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    try {
+      const res = await fetch("/api/state");
+      if (!res.ok) {
+        showToast(`Checkpoint scan failed (HTTP ${res.status})`);
+        return;
+      }
+      const st = await res.json();
+      if (!st || typeof st !== "object" || Array.isArray(st)) {
+        throw new Error("Invalid /api/state payload");
+      }
+      applyStateUI(st);
+    } catch (err) {
+      console.error("Checkpoint scan error:", err);
+      showToast("Checkpoint scan failed — server unreachable");
+    } finally {
+      btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+    }
   });
 
   ui.presetGrid.addEventListener("click", (e) => {
@@ -4349,8 +4387,14 @@ import { createDropinInput } from "./static/app/dropin_input.js";
         await setRenderMode("2.5d");
       }
     } catch (err) {
-      setConnStatus("SERVER OFFLINE", false);
-      ui.engineBanner.textContent = "Failed to connect to viewer server: " + err;
+      if (document.documentElement.dataset.mode === "showcase") {
+        console.error("Showcase replay boot failed:", err);
+        setConnStatus("REPLAY FAILED", false);
+        ui.engineBanner.textContent = "Failed to load recorded replay. Please refresh the page.";
+      } else {
+        setConnStatus("SERVER OFFLINE", false);
+        ui.engineBanner.textContent = "Failed to connect to viewer server: " + err;
+      }
       ui.engineBanner.classList.add("visible");
     }
   }

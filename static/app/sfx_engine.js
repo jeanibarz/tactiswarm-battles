@@ -166,6 +166,11 @@ export function createSfxEngine(deps) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return null;
         ac = new AudioCtx();
+        if (typeof ac.addEventListener === "function") {
+          ac.addEventListener("statechange", () => {
+            if (typeof onAudioUnlock === "function") onAudioUnlock();
+          });
+        }
         master = ac.createGain();
         master.gain.value = masterOutGain();
         master.connect(ac.destination);
@@ -603,6 +608,7 @@ export function createSfxEngine(deps) {
     }
 
     function flushAcoustics() {
+      timeScale = 1.0;
       reverbLastWet = 0;
       reverbReturnOpen = false;
       if (reverbReturn && ac && ac.state !== "closed") {
@@ -3633,11 +3639,37 @@ export function createSfxEngine(deps) {
     refreshVoiceUI();
   }
 
+  let audioPollTimer = null;
+  function shouldPollAudioUI() {
+    const ctx = SFX.getAudioContext();
+    return (
+      !(typeof document !== "undefined" && document.hidden) &&
+      !testMode &&
+      !muteMode &&
+      deps.sfxEnabled &&
+      SFX.isSupported() &&
+      !SFX.isRunning() &&
+      !(ctx && ctx.state === "closed")
+    );
+  }
+  function syncAudioPollTimer() {
+    if (shouldPollAudioUI()) {
+      if (audioPollTimer === null) audioPollTimer = setInterval(refreshAudioUI, 500);
+    } else if (audioPollTimer !== null) {
+      clearInterval(audioPollTimer);
+      audioPollTimer = null;
+    }
+  }
+
   // Unified Audio Control status & 0px-delta suspended indicator on #sfxToggle.
   function refreshAudioUI() {
     const supported = SFX.isSupported();
     const running = SFX.isRunning();
     const suspended = deps.sfxEnabled && !muteMode && supported && !running;
+    const audioState = !deps.sfxEnabled ? "muted" : suspended ? "suspended" : "active";
+    if (typeof document !== "undefined" && document && document.documentElement && document.documentElement.dataset) {
+      document.documentElement.dataset.audioState = audioState;
+    }
     if (ui.sfxToggle) {
       ui.sfxToggle.classList.toggle("sfx-on", deps.sfxEnabled);
       ui.sfxToggle.classList.toggle("sfx-suspended", suspended);
@@ -3645,16 +3677,16 @@ export function createSfxEngine(deps) {
       ui.sfxToggle.title = !deps.sfxEnabled
         ? "Sound muted — click or press [M] to unmute"
         : suspended
-          ? "Sound waiting for gesture — click or press [M] to enable"
+          ? "Click to enable sound [M]"
           : "Sound on — click or press [M] to mute";
     }
-      if (ui.audioStatusLine) {
+    if (ui.audioStatusLine) {
       ui.audioStatusLine.classList.toggle("suspended", suspended);
       ui.audioStatusLine.classList.toggle("muted", !deps.sfxEnabled);
       ui.audioStatusLine.textContent = !deps.sfxEnabled
         ? "Sound muted"
         : suspended
-          ? "Waiting for gesture — click speaker to enable"
+          ? "Sound ready — click speaker to enable"
           : "Audio active";
     }
     if (ui.mobileAudioBtn) {
@@ -3665,7 +3697,7 @@ export function createSfxEngine(deps) {
       ui.mobileAudioBtn.title = !deps.sfxEnabled
         ? "Sound muted — tap to unmute"
         : suspended
-          ? "Sound waiting for gesture — tap to enable"
+          ? "Tap to enable sound"
           : "Sound on — tap to mute";
     }
     const showSoundHint =
@@ -3679,10 +3711,10 @@ export function createSfxEngine(deps) {
       ui.soundHint.hidden = !showSoundHint;
     }
     refreshVoiceUI();
+    syncAudioPollTimer();
   }
   SFX.setOnUnlock(refreshAudioUI);
   refreshAudioUI();
-  if (SFX.isSupported()) setInterval(refreshAudioUI, 500);
 
   function handleAudioToggle({ isTrusted = false } = {}) {
     // Trusted click / [M] outside ?test=1 / ?mute=1 while WebAudio is suspended unlocks
@@ -3712,8 +3744,10 @@ export function createSfxEngine(deps) {
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         SFX.setRoomToneActive(false);
+        syncAudioPollTimer();
       } else {
         deps.lastRenderMs = performance.now();
+        refreshAudioUI();
       }
     });
   }

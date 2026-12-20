@@ -1051,8 +1051,10 @@ export function createVoiceScheduler({
     getActiveSpeech,
     getDebugState,
     stop: () => {
+      const hadState = Boolean(active || pausedClip);
       stopActiveSource({ fadeOutS: 0 });
       pausedClip = null;
+      if (hadState) onStateChange(getDebugState());
     },
   };
 }

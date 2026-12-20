@@ -639,7 +639,19 @@ export function createReplayEngine(deps) {
       if (ui.replayBarEl) ui.replayBarEl.classList.toggle("is-paused", !isPlaying);
     }
     if (ui.replayLiveBtn) {
+      const isShowcase =
+        typeof document !== "undefined" &&
+        Boolean(document && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.mode === "showcase");
       ui.replayLiveBtn.classList.toggle("pulse", replayState.active);
+      ui.replayLiveBtn.classList.toggle("is-showcase", isShowcase);
+      const nextText = isShowcase ? "RESUME ⏭" : "LIVE ⏭";
+      const nextTitle = isShowcase ? "Return to Broadcast Playhead [L]" : "Jump to Live [L]";
+      const nextAria = isShowcase ? "Resume showcase playback" : "Jump to live broadcast";
+      if (ui.replayLiveBtn.textContent !== nextText) ui.replayLiveBtn.textContent = nextText;
+      if (ui.replayLiveBtn.title !== nextTitle) ui.replayLiveBtn.title = nextTitle;
+      if (typeof ui.replayLiveBtn.setAttribute === "function") {
+        ui.replayLiveBtn.setAttribute("aria-label", nextAria);
+      }
     }
     if (ui.replayRibbon || ui.replayProgressFill || replayTickEls.length > 0) {
       const ctx = getTimelineContext();

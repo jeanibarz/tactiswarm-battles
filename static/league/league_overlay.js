@@ -502,7 +502,10 @@
     const box = el("div", { class: "lg-card", role: "dialog", "aria-modal": "false", "aria-label": "Exhibition result" }, ...lines);
     card = el("div", { class: "lg-veil" }, box);
     card.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closeCard();
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        closeCard();
+      }
     });
     document.body.append(card);
     const first = box.querySelector(".lg-actions button");
@@ -654,7 +657,10 @@
     const box = el("div", { class: "lg-card", role: "dialog", "aria-modal": "false", "aria-label": "Match result" }, ...lines);
     card = el("div", { class: "lg-veil" }, box);
     card.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closeCard();
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        closeCard();
+      }
     });
     document.body.append(card);
     // The main action, not a Pick button, takes the focus: Enter keeps moving the season on.

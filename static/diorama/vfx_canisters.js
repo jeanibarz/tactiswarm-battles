@@ -457,11 +457,11 @@ export function makeCanisterMaterial(sparkCol, tm) {
         .replace('#include <common>', '#include <common>\nuniform float uSparkPulse;\nattribute float glow;\nvarying float vGlow;')
         .replace(
           '#include <begin_vertex>',
-          '#include <begin_vertex>\nvGlow = glow;\nif (glow > 0.5) {\n  vec3 spC = vec3(0.0, 0.20, 0.0);\n  transformed = spC + (transformed - spC) * (0.65 + 0.40 * uSparkPulse);\n}'
+          '#include <begin_vertex>\nvGlow = glow;\nif (glow > 0.5) {\n  vec3 spC = vec3(0.0, 0.20, 0.0);\n  transformed = spC + (transformed - spC) * (0.65 + 0.40 * max(uSparkPulse, 0.0));\n}'
         );
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', '#include <common>\nuniform vec3 uSparkCol;\nuniform float uSparkPulse;\nvarying float vGlow;')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uSparkCol * vGlow * (vGlow > 0.5 ? uSparkPulse : 0.65);')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uSparkCol * vGlow * (vGlow > 0.5 ? max(uSparkPulse, 0.0) : 0.65);')
         .replace(
           '#include <lights_fragment_maps>',
           [
