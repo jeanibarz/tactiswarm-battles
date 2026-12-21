@@ -11,6 +11,7 @@
 (() => {
   "use strict";
   const COUNTDOWN_S = 8;
+  const PLAY_LEAD_S = 3;
   const FOCUS = "#f59e0b";
 
   const css = `
@@ -26,9 +27,13 @@
   .lg-banner-row a:focus-visible{outline:2px solid #e2e8f0;outline-offset:2px;border-radius:3px}
   .lg-veil{position:fixed;inset:0;z-index:9000;display:flex;align-items:center;justify-content:center;
     background:rgba(4,8,14,.62);padding:16px;box-sizing:border-box}
-  .lg-card{width:min(520px,100%);max-height:calc(100dvh - 32px);overflow:auto;box-sizing:border-box;
-    background:#0c121e;color:#e2e8f0;border:1px solid #2e4568;border-radius:16px;padding:22px;
-    font:14px/1.5 Inter,system-ui,sans-serif;box-shadow:0 24px 60px rgba(0,0,0,.5);display:flex;flex-direction:column;gap:14px}
+  .lg-card{width:min(560px,100%);max-height:calc(100dvh - 32px);overflow:auto;box-sizing:border-box;
+    background:#0c121e;color:#e2e8f0;border:1px solid #2e4568;border-radius:16px;padding:18px 20px;
+    font:14px/1.45 Inter,system-ui,sans-serif;box-shadow:0 24px 60px rgba(0,0,0,.5);display:flex;flex-direction:column;gap:10px;
+    scrollbar-width:thin;scrollbar-color:#2e4568 transparent}
+  .lg-card::-webkit-scrollbar{width:6px}
+  .lg-card::-webkit-scrollbar-thumb{background:#2e4568;border-radius:999px}
+  .lg-card::-webkit-scrollbar-track{background:transparent}
   .lg-kicker{font:700 11px/1.2 'JetBrains Mono',ui-monospace,monospace;letter-spacing:.1em;color:#8ca0bc;text-transform:uppercase}
   .lg-score{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px}
   .lg-score .t{font-size:20px;font-weight:800;overflow-wrap:break-word;min-width:0}
@@ -36,16 +41,16 @@
   .lg-score .t.r{text-align:right}
   .lg-score .n{font:800 32px/1 'JetBrains Mono',ui-monospace,monospace}
   .lg-headline{font-size:17px;font-weight:800}
-  .lg-facts{display:flex;flex-wrap:wrap;gap:8px}
-  .lg-fact{background:#111a2b;border:1px solid #1c2a42;border-radius:10px;padding:8px 10px;font-size:13px}
+  .lg-facts{display:flex;flex-wrap:wrap;gap:6px}
+  .lg-fact{background:#111a2b;border:1px solid #1c2a42;border-radius:10px;padding:6px 10px;font-size:13px}
   .lg-fact b{font-family:'JetBrains Mono',ui-monospace,monospace}
   .lg-delta-pos{color:#34d399;font-weight:700}
   .lg-delta-neg{color:#fb7185;font-weight:700}
   .lg-list{margin:0;padding:0;list-style:none;border-top:1px solid #1c2a42}
-  .lg-list li{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #1c2a42;font-size:13px}
-  .lg-next{background:#111a2b;border:1px solid #38bdf8;border-radius:12px;padding:12px 14px}
+  .lg-list li{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid #1c2a42;font-size:13px}
+  .lg-next{background:#111a2b;border:1px solid #38bdf8;border-radius:12px;padding:10px 12px}
   .lg-actions{display:flex;flex-wrap:wrap;gap:8px}
-  .lg-actions button,.lg-actions a{font:700 14px/1 Inter,system-ui,sans-serif;padding:11px 14px;border-radius:10px;cursor:pointer;text-decoration:none}
+  .lg-actions button,.lg-actions a{font:700 13px/1 Inter,system-ui,sans-serif;padding:10px 13px;border-radius:10px;cursor:pointer;text-decoration:none;white-space:nowrap}
   .lg-primary{background:#38bdf8;color:#06111c;border:0}
   .lg-secondary{background:transparent;color:#e2e8f0;border:1px solid #2e4568}
   .lg-picks{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
@@ -57,6 +62,13 @@
   .lg-flair{font:800 12px/1.2 'JetBrains Mono',ui-monospace,monospace;color:#06111c;background:#f59e0b;border-radius:6px;padding:4px 8px}
   .lg-verdict{align-self:flex-start;font:800 13px/1.2 'JetBrains Mono',ui-monospace,monospace;border-radius:8px;padding:6px 10px}
   .lg-verdict.fav{background:#0f2e24;color:#34d399}.lg-verdict.upset{background:#3b2a0b;color:#f59e0b}.lg-verdict.miss{background:#3a1520;color:#fda4af}
+  .lg-pickem-summary{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;background:#111a2b;border:1px solid #1c2a42;
+    border-radius:10px;padding:8px 12px;font-size:13px}
+  .lg-pickem-stat{font:700 12.5px/1.2 'JetBrains Mono',ui-monospace,monospace;color:#e2e8f0;flex:1 1 auto;min-width:0}
+  .lg-copy-btn{font:700 12px/1 Inter,system-ui,sans-serif;padding:7px 10px;border-radius:8px;background:transparent;
+    color:#7dd3fc;border:1px solid #2e4568;cursor:pointer;white-space:nowrap}
+  .lg-copy-btn:hover{border-color:#38bdf8;color:#bae6fd}
+  .lg-copy-status{font:600 12px/1.2 Inter,system-ui,sans-serif;color:#8ca0bc}
   .lg-toast{position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:8999;background:#0c121e;color:#e2e8f0;
     border:1px solid #2e4568;border-radius:10px;padding:8px 14px;font:600 13px/1.4 Inter,system-ui,sans-serif;
     box-shadow:0 10px 30px rgba(0,0,0,.4);pointer-events:none;max-width:calc(100vw - 32px)}
@@ -523,6 +535,66 @@
     return el("div", { class: `lg-verdict ${outcome}`, "data-pick-verdict": outcome }, text);
   }
 
+  // Clipboard, then share sheet, then manual prompt. Never rejects.
+  async function copyScorecardText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return "Copied.";
+    } catch (_err) { /* no clipboard access: try the next way */ }
+    try {
+      if (navigator.share) {
+        await navigator.share({ text });
+        return "Shared.";
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") return "";
+    }
+    try {
+      window.prompt("Copy your scorecard:", text);
+    } catch (_err) { /* no dialogs */ }
+    return "";
+  }
+
+  // Running Pick'Em record vs Elo + spoiler-free share button on the post-match card.
+  function pickemSummaryRow(league, rev, pause) {
+    const state = L().loadPicks(league);
+    const rec = L().pickemRecord(idx, rev, state.picks);
+    if (!rec.picked) return null;
+    const status = el("span", { class: "lg-copy-status", role: "status", "aria-live": "polite" });
+    const copyBtn = el("button", { type: "button", class: "lg-copy-btn", "data-copy-scorecard": "" }, "Copy scorecard");
+    copyBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (pause) pause();
+      copyScorecardText(L().pickemScorecard(league, rec)).then((how) => {
+        status.textContent = how;
+      });
+    });
+    const stat = el("span", { class: "lg-pickem-stat", "data-pickem-summary": "" },
+      `You ${rec.hits}/${rec.picked} · Elo ${rec.eloHits}/${rec.eloDecided} · Streak ${rec.streak}`);
+    return el("div", { class: "lg-pickem-summary" }, stat, copyBtn, status);
+  }
+
+  // Best play from manifest.top_plays belonging to the finished match (with lead-in).
+  function topPlayForMatch(manifest, match) {
+    const plays = manifest && Array.isArray(manifest.top_plays) ? manifest.top_plays : [];
+    let best = null;
+    for (const p of plays) {
+      if (!p || !Number.isInteger(p.battle) || typeof p.title !== "string" || !Number.isFinite(p.t)) continue;
+      const at = idx.battleOf.get(p.battle);
+      if (!at || at.match.id !== match.id) continue;
+      const tier = Number.isInteger(p.tier) ? p.tier : 1;
+      if (!best || tier > best.tier) {
+        best = {
+          battle: p.battle,
+          title: p.title,
+          tier,
+          href: `./?battle=${p.battle}&t=${Math.max(0, Math.floor(p.t - PLAY_LEAD_S))}`,
+        };
+      }
+    }
+    return best;
+  }
+
   // Pick buttons for the next match while it can still be picked (league_common pickOpen):
   // its teams are named, no round of it was watched, its result is not shown.
   function nextPicks(next, rev, pause) {
@@ -569,9 +641,19 @@
     if (match.stage === "third") headline = `${name(winner)} finish 3rd`;
     lines.push(el("div", { class: "lg-kicker" }, `${L().stageLabel(match)} · ${match.map_name}`), score,
       el("div", { class: "lg-headline" }, headline));
+    let goBtn = null;
+    // Picking or copying stops the countdown, so the card is not pulled away mid-action; the
+    // label still starts with "Watch next" and the button still moves on.
+    const pause = () => {
+      if (countdown) clearInterval(countdown);
+      countdown = null;
+      if (goBtn) goBtn.textContent = "Watch next";
+    };
     const rev = L().revealed(idx, L().loadProgress(league));
     const verdict = pickVerdict(match, rev);
     if (verdict) lines.push(verdict);
+    const pickemSummary = pickemSummaryRow(league, rev, pause);
+    if (pickemSummary) lines.push(pickemSummary);
 
     const facts = el("div", { class: "lg-facts" });
     for (const tid of [winner, loser]) {
@@ -607,15 +689,8 @@
       // A final whose teams would give away unwatched semi results: "Winner of semi 1 vs ...".
       const hidden = L().sidesHidden(idx, next, rev);
       const side = (id) => L().sideName(idx, next, id, hidden);
-      const go = el("button", { type: "button", class: "lg-primary" }, `Watch next (${COUNTDOWN_S})`);
-      go.addEventListener("click", continueSeason);
-      // Picking stops the countdown, so the card is not pulled away mid-choice; the
-      // label still starts with "Watch next" and the button still moves on.
-      const pause = () => {
-        if (countdown) clearInterval(countdown);
-        countdown = null;
-        go.textContent = "Watch next";
-      };
+      goBtn = el("button", { type: "button", class: "lg-primary" }, `Watch next (${COUNTDOWN_S})`);
+      goBtn.addEventListener("click", continueSeason);
       lines.push(el("div", { class: "lg-next" },
         el("div", { class: "lg-kicker" }, "Next up"),
         el("div", { style: "font-weight:800;font-size:16px" }, `${L().stageLabel(next)}: ${side(next.home)} vs ${side(next.away)}`),
@@ -623,11 +698,11 @@
         hidden ? null : nextPicks(next, rev, pause)));
       const stay = el("button", { type: "button", class: "lg-secondary" }, "Stay here");
       stay.addEventListener("click", closeCard);
-      actions.append(go, stay);
+      actions.append(goBtn, stay);
       let left = COUNTDOWN_S;
       countdown = setInterval(() => {
         left -= 1;
-        go.textContent = `Watch next (${left})`;
+        if (goBtn) goBtn.textContent = `Watch next (${left})`;
         if (left <= 0) continueSeason();
       }, 1000);
     } else {
@@ -650,6 +725,15 @@
         });
         actions.append(tryExh);
       }
+    }
+    const topPlay = topPlayForMatch(window.TactiSwarmShowcase && window.TactiSwarmShowcase.manifest(), match);
+    if (topPlay) {
+      actions.append(el("a", {
+        href: topPlay.href,
+        class: "lg-secondary",
+        "data-replay-top-play": "",
+        title: topPlay.title,
+      }, "Replay top play"));
     }
     actions.append(el("a", { href: "league.html", class: "lg-secondary" }, "Season table"));
     lines.push(actions);

@@ -125,6 +125,8 @@ export function createSfxEngine(deps) {
       }
       if (outputMuted) {
         stopFlashRing();
+        setFlashBlind(0);
+        clearPunchFeedback();
         flushAcoustics();
         roomToneActive = false;
         if (roomToneLevel && ac && ac.state !== "closed") {
@@ -3733,6 +3735,7 @@ export function createSfxEngine(deps) {
       SFX.stopFlashRing();
       SFX.setRoomToneActive(false);
       if (deps.voiceScheduler) deps.voiceScheduler.stop();
+      if (deps.commsAudio && typeof deps.commsAudio.reset === "function") deps.commsAudio.reset();
       SFX.setSpeechDuck(false);
     } else if (isTrusted && !testMode && !muteMode) {
       SFX.unlock();

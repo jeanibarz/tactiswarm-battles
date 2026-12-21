@@ -391,6 +391,7 @@ export function createSettingsController(deps) {
     if (deps.voiceScheduler && typeof deps.voiceScheduler.stop === "function") {
       deps.voiceScheduler.stop();
     }
+    commsAudio.reset();
     deps.SFX.playReplayTransition("enter", { reducedMotion: deps.prefersReducedMotion });
     // Dispatch the opening instant-replay frame audio after playing=true and timeScale are set.
     const openingEntry = replayState.frozenBuf[replayState.idx];
@@ -826,6 +827,7 @@ export function createSettingsController(deps) {
     initialVolume: savedRadioVol !== null ? savedRadioVol : 0.85,
     initialVoiceEnabled: savedRadioVoice !== null ? savedRadioVoice : true,
   });
+  deps.commsAudio = commsAudio;
 
   deps.voiceScheduler = createVoiceScheduler({
     getAudioContext: () => deps.SFX.getAudioContext(),
@@ -1049,6 +1051,7 @@ export function createSettingsController(deps) {
     const mergedDoc = doc ? mergeVoiceDurationsIntoCommentary(doc, voice) : null;
     deps.commentaryTimeline = mergedDoc ? normalizeCommentaryDoc(mergedDoc, { battleId, factsHash }) : null;
     deps.activeCaptionId = null;
+    commsAudio.reset();
     if (deps.voiceScheduler) {
       deps.voiceScheduler.loadCues(voice || null, deps.commentaryTimeline);
     }

@@ -16,7 +16,7 @@ export const RADIO_VOICE_STORAGE_KEY = "tactiswarm.radio_voice.v1";
 
 export const DEFAULT_RADIO_VOLUME = 0.85;
 export const RADIO_CASTER_DUCK_GAIN = 0.45;
-export const DEFAULT_MIN_EVENT_GAP_MS = 160;
+export const DEFAULT_MIN_EVENT_GAP_MS = 220;
 export const DEFAULT_MIN_SPEECH_GAP_MS = 1800;
 
 function clamp(v, lo, hi) {
@@ -137,7 +137,18 @@ export function createCommsAudio({
 
     const bus = ac.createGain();
     bus.gain.value = busGainValue();
-    bus.connect(dst);
+    if (typeof ac.createDynamicsCompressor === "function") {
+      const lim = ac.createDynamicsCompressor();
+      if (lim.threshold) lim.threshold.value = -2;
+      if (lim.knee) lim.knee.value = 6;
+      if (lim.ratio) lim.ratio.value = 12;
+      if (lim.attack) lim.attack.value = 0.003;
+      if (lim.release) lim.release.value = 0.1;
+      bus.connect(lim);
+      lim.connect(dst);
+    } else {
+      bus.connect(dst);
+    }
 
     const duck = ac.createGain();
     duck.gain.value = casterDucked ? RADIO_CASTER_DUCK_GAIN : 1.0;

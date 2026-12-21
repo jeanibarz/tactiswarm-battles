@@ -32,6 +32,14 @@
 
   const watchHref = (battle) => `./?battle=${battle}`;
 
+  function teamTypeLabel(t) {
+    if (t && t.kind === "scripted") {
+      const bot = String(t.bot || "").trim();
+      return bot ? `Hand-coded bot · ${bot}` : "Hand-coded bot";
+    }
+    return "Self-taught AI";
+  }
+
   // How the rounds the visitor may see ended (issue #297): every round of the matches in
   // `rev.shown` only, so an unwatched result is never counted. `rows` are the endings,
   // most frequent first, labelled by `L.reasonText`; `focus` counts the followed team's
@@ -796,7 +804,7 @@
           svg("polygon", { points: "26,15 36,20.5 36,31.5 26,37 16,31.5 16,20.5", fill: FOCUS })),
         h("div", { style: "display:flex;flex-direction:column;gap:4px" },
           h("div", { style: "font-size:24px;font-weight:800" }, ft.name),
-          h("div", { class: "small muted" }, `Our best AI (training run ${L.teamDescriptor(ft)})`))),
+          h("div", { class: "small muted" }, ft.kind === "scripted" ? teamTypeLabel(ft) : "Our best self-taught AI"))),
       h("div", { class: "stats3" },
         h("div", {}, h("b", {}, String(Math.round(focusRating))), h("span", {}, `Rating (${delta >= 0 ? "+" : "−"}${Math.abs(delta)} this season)`)),
         h("div", {}, h("b", {}, rev.tableDay > 0 && fRow ? L.ordinal(fRow.position) : "—"), h("span", {}, "In the table")),
@@ -940,7 +948,7 @@
       form.slice(-3).join(" ") || "—");
     const tbody = h("tbody", {}, rows.map((r) => h("tr", { class: r.team === focus ? "focus" : null },
       h("td", { class: "n" }, String(r.position)),
-      h("th", { scope: "row" }, name(r.team), " ", h("span", { class: "desc" }, L.teamDescriptor(team(r.team)) + (r.team === focus ? " · followed" : ""))),
+      h("th", { scope: "row" }, name(r.team), " ", h("span", { class: "desc" }, teamTypeLabel(team(r.team)) + (r.team === focus ? " · followed" : ""))),
       h("td", { class: "n" }, String(Math.round(r.rating))),
       h("td", { class: "n" }, `${r.won}–${r.lost}`),
       h("td", { class: "n" }, `${r.round_diff > 0 ? "+" : r.round_diff < 0 ? "−" : ""}${Math.abs(r.round_diff)}`),
@@ -958,7 +966,7 @@
       h("div", { style: "flex:2 1 640px;min-width:0;display:flex;flex-direction:column;gap:14px" },
         h("h2", {}, rev.tableDay > 0 ? `Standings after matchday ${rev.tableDay}` : "Teams, by starting rating"),
         h("div", { class: "tablewrap" }, h("table", { class: "st" },
-          h("thead", {}, h("tr", {}, ["#", "Team · training run", "Rating", "W–L", "Rounds ±", "Last 3"].map((t) => h("th", { scope: "col" }, t)))),
+          h("thead", {}, h("tr", {}, ["#", "Team · type", "Rating", "W–L", "Rounds ±", "Last 3"].map((t) => h("th", { scope: "col" }, t)))),
           tbody)),
         h("div", { class: "small muted" }, "Ranked by matches won, then rounds won minus lost, then rounds won, then rating. The top 4 reach the knockout."),
         gridBox(idx, rev, rows.map((r) => r.team), name, focus)),

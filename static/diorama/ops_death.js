@@ -5,7 +5,7 @@
  */
 import * as THREE from '../vendor/three.module.min.js';
 import {
-  BODY_SCALE, THIGH, SHIN, ANKLE_H, HIP_W, SPINE, SHOULDER_Y, SHOULDER_W, NECK_Y, HEAD_C, UARM, FARM, H_STAND, H_KNEEL, H_PRONE, B_PELVIS, B_CHEST, B_HEAD, B_THIGH_L, B_SHIN_L, B_FOOT_L, B_THIGH_R, B_SHIN_R, B_FOOT_R, B_UARM_L, B_FARM_L, B_UARM_R, B_FARM_R, FALL_WALL_OFFSETS, DC_STD, DC_SG, DC_DMR, DC_MELEE, DC_HEADSHOT, DC_HE, DC_PRONE, DC_FLANK, DC_NAMES, corpseSeed, clamp, lerp, smooth01, wrapPi, HEAD_TOP, N_BONES, PRONE_X,
+  BODY_SCALE, TAU, THIGH, SHIN, ANKLE_H, HIP_W, SPINE, SHOULDER_Y, SHOULDER_W, NECK_Y, HEAD_C, UARM, FARM, H_STAND, H_KNEEL, H_PRONE, B_PELVIS, B_CHEST, B_HEAD, B_THIGH_L, B_SHIN_L, B_FOOT_L, B_THIGH_R, B_SHIN_R, B_FOOT_R, B_UARM_L, B_FARM_L, B_UARM_R, B_FARM_R, FALL_WALL_OFFSETS, DC_STD, DC_SG, DC_DMR, DC_MELEE, DC_HEADSHOT, DC_HE, DC_PRONE, DC_FLANK, DC_NAMES, EV_PRONE_ROLL, EV_SLIDE, EV_DIVE, corpseSeed, clamp, lerp, smooth01, wrapPi, HEAD_TOP, N_BONES, PRONE_X,
 } from './ops_constants.js';
 import { _yAxis } from './ops_gear.js';
 import { DECAL_VS, STAIN_FS } from './ops_materials.js';
@@ -83,7 +83,8 @@ export function createCorpseSystem(ctx) {
     corpses.push({
       active: false, agentId: -1, group, yawGroup, pivot, body, bones, skin, skinGlass, stumpCaps,
       stain, stainU, born: 0, simAge: 0, animate: false, laidDown: false, startCrouch: 0, pendingDir: false,
-      fallAng: 0, aim: 0, done: false, variant: 0, dc: DC_STD, seed: 0, spinSign: 1, startTh: 0,
+      fallAng: 0, startFallAng: 0, aim: 0, done: false, variant: 0, dc: DC_STD, seed: 0, spinSign: 1, startTh: 0,
+      startLiftY: 0, startPivRx: 0, startTiltOff: 0,
       dismemberMask: 0, launchDist: 0.12, launchH: 0, backOff: 0,
       blastX: 0, blastZ: 0, blastDist: 99, isBomb: false,
       killWeapon: -1, victimWeapon: 1, hitDist: 6.0, isBackstab: false, isHeadshot: false,
@@ -486,19 +487,46 @@ export function createCorpseSystem(ctx) {
     // Killed while lying prone (and on screen): no fall. The body stays where it lay, face
     // down along its aim, and slumps smoothly. The corpse pivots at its feet, so those go to
     // where the prone body's feet were.
-    slot.laidDown = Boolean(animate && m.init && m.proneK > 0.5);
-    // Mid-dive / mid-pushup death continuity: seed collapse tilt from proneK instead of snapping upright to H_STAND
-    slot.startTh = (!slot.laidDown && animate && m.init && m.proneK > 0.15 && m.proneK <= 0.5)
-      ? lerp(0.18, Math.PI * 0.40, (m.proneK - 0.15) / 0.35)
+    slot.laidDown = Boolean(animate && m.init && m.proneK > 0.88);
+    // Mid-dive / mid-pushup death continuity: continuous piecewise tilt and backOff ramp across proneK in (0.15, 0.88]
+    const proneRamp = (!slot.laidDown && animate && m.init && m.proneK > 0.15)
+      ? clamp((m.proneK - 0.15) / 0.73, 0, 1)
       : 0;
+    slot.startTh = proneRamp > 0
+      ? (m.proneK <= 0.5
+        ? lerp(0.18, Math.PI * 0.40, (m.proneK - 0.15) / 0.35)
+        : lerp(Math.PI * 0.40, Math.PI / 2, (m.proneK - 0.5) / 0.38))
+      : 0;
+    // Capture mid-vault / mid-dive height, slide backward lean, and prone-roll twist for frame-0 continuity
+    const vaultLift = (animate && m.init) ? Math.sin(clamp(m.vaultP, 0, 1) * Math.PI) * 1.0 : 0;
+    const evBell = (animate && m.init && m.evKind > 0) ? Math.sin(Math.PI * clamp(m.evU, 0, 1)) : 0;
+    const evBell2 = evBell * evBell;
+    const diveLift = (m.evKind === EV_DIVE) ? 0.3 * evBell2 : 0;
+    slot.startLiftY = vaultLift + diveLift;
+    slot.startPivRx = 0;
+    slot.startTiltOff = 0;
+    if (animate && m.init && m.evKind === EV_DIVE && !slot.laidDown) {
+      slot.startTh = Math.max(slot.startTh, 0.35 * evBell2);
+    } else if (animate && m.init && m.evKind === EV_SLIDE && !slot.laidDown) {
+      slot.startTiltOff = -0.38 * evBell2;
+    } else if (animate && m.init && m.evKind === EV_PRONE_ROLL) {
+      const side = Math.sin(wrapPi(m.evDir - m.torsoYaw)) >= 0 ? 1 : -1;
+      slot.startPivRx = wrapPi(side * TAU * smooth01(m.evU));
+    }
+    slot.startFallAng = slot.aim;
     if (slot.startTh > 0) slot.fallAng = slot.aim;
     slot.startCrouch = (animate && m.init && !slot.laidDown && slot.startTh <= 0) ? clamp(m.crouchK, 0, 1) : 0;
+    const fullBack = (0.8 - PRONE_X) * BODY_SCALE;
     let back = 0;
     if (slot.laidDown) {
-      back = (0.8 - PRONE_X) * BODY_SCALE;
+      back = fullBack;
       slot.fallAng = slot.aim;
       slot.dc = DC_PRONE;
       slot.launchDist = 0;
+    } else if (proneRamp > 0) {
+      back = fullBack * proneRamp;
+    }
+    if (back > 0) {
       slot.group.position.set(x - Math.cos(slot.aim) * back, 0, y - Math.sin(slot.aim) * back);
     }
     slot.backOff = back;
@@ -976,18 +1004,24 @@ export function createCorpseSystem(ctx) {
         if (showCaps) { caps[0].position.set(0.006, NECK_Y + 0.040, 0); caps[0].visible = true; }
       }
       if (dm & 2) {
+        const role = slot.info ? (slot.info.role | 0) : 1;
+        const bulk = role === 0 ? 1.09 : role === 2 ? 0.94 : 1.0;
+        const stumpZ = 0.205 * bulk;
         slot.bones[B_UARM_L].position.set(S[0], S[1], S[2]);
         slot.bones[B_FARM_L].position.set(S[0], S[1], S[2]);
         slot.bones[B_UARM_L].scale.setScalar(0);
         slot.bones[B_FARM_L].scale.setScalar(0);
-        if (showCaps) { caps[1].position.set(0, SHOULDER_Y - 0.015, -(SHOULDER_W + 0.033)); caps[1].visible = true; }
+        if (showCaps) { caps[1].position.set(0, SHOULDER_Y - 0.015, -stumpZ); caps[1].visible = true; }
       }
       if (dm & 4) {
+        const role = slot.info ? (slot.info.role | 0) : 1;
+        const bulk = role === 0 ? 1.09 : role === 2 ? 0.94 : 1.0;
+        const stumpZ = 0.205 * bulk;
         slot.bones[B_UARM_R].position.set(S[3], S[4], S[5]);
         slot.bones[B_FARM_R].position.set(S[3], S[4], S[5]);
         slot.bones[B_UARM_R].scale.setScalar(0);
         slot.bones[B_FARM_R].scale.setScalar(0);
-        if (showCaps) { caps[2].position.set(0, SHOULDER_Y - 0.015, SHOULDER_W + 0.033); caps[2].visible = true; }
+        if (showCaps) { caps[2].position.set(0, SHOULDER_Y - 0.015, stumpZ); caps[2].visible = true; }
       }
       if (dm & 8) {
         slot.bones[B_THIGH_L].position.set(P.hip[0], P.hip[1], P.hip[2]);
@@ -1210,16 +1244,22 @@ export function createCorpseSystem(ctx) {
     if (slot.startTh > 0 && !slot.laidDown && dc !== DC_HE) {
       const midK = clamp(th / (Math.PI / 2), 0, 1);
       th = lerp(slot.startTh, Math.PI / 2, midK);
-      // Fold knees smoothly on frame 0 so pelvis descends from mid-dive height instead of bouncing upward
-      const midBuckle = 0.78 * (1 - smooth01(elapsed / 0.34));
+      // Smoothly ramp knees in so pelvis descends from mid-dive height with zero frame-0 pop
+      const midBuckle = 0.78 * smooth01(elapsed / 0.025) * (1 - smooth01(elapsed / 0.34));
       if (midBuckle > buckle) buckle = midBuckle;
       dip = Math.max(dip, 0.24 * buckle);
     }
     if (elapsed > 3.8 || !slot.animate) slot.done = true;
-    const k = th / (Math.PI / 2);
-    slot.yawGroup.rotation.y = -slot.fallAng;
+    const k = clamp(th / (Math.PI / 2), 0, 1);
+    const evPivRx = slot.startPivRx ? slot.startPivRx * (1 - smooth01(elapsed / 0.30)) : 0;
+    const evTiltOff = slot.startTiltOff ? slot.startTiltOff * (1 - smooth01(elapsed / 0.22)) : 0;
+    const thVisual = th + evTiltOff;
+    const curFallAng = (slot.startTh > 0 && !slot.laidDown && dc !== DC_HE)
+      ? slot.startFallAng + wrapPi(slot.fallAng - slot.startFallAng) * smooth01(elapsed / 0.28)
+      : slot.fallAng;
+    slot.yawGroup.rotation.y = -curFallAng;
     // Body twists as it falls toward a natural settled side (supine, prone, or 3/4 prone for backstab)
-    const rel = wrapPi(slot.aim - slot.fallAng);
+    const rel = wrapPi(slot.aim - curFallAng);
     const flat = (dc === DC_MELEE && slot.isBackstab)
       ? 0
       : (Math.abs(rel) > Math.PI / 2 ? Math.PI * Math.sign(rel || 1) : 0);
@@ -1228,18 +1268,23 @@ export function createCorpseSystem(ctx) {
       ? wrapPi(flat - rel) + slot.spinSign * Math.PI
       : wrapPi(flat + restCant - rel);
     const bodyYawRest = -(rel + twistDelta);
+    const fallProg = (slot.startTh > 0 && !slot.laidDown && dc !== DC_HE) ? smooth01(elapsed / 0.34) : k;
     const bodyYaw = (dc === DC_PRONE || slot.laidDown)
       ? 0
-      : -(rel + twistDelta * smooth01(k * 1.25));
+      : -(rel + twistDelta * smooth01(fallProg * 1.25));
     const faceUp = Math.cos(bodyYawRest) < 0 && dc !== DC_PRONE && !slot.laidDown;
 
+    const effPivRx = pivRx + evPivRx;
     slot.body.rotation.set(0, bodyYaw, 0);
-    slot.pivot.rotation.set(pivRx, 0, -th);
+    slot.pivot.rotation.set(effPivRx, 0, -thVisual);
     slot.pivot.position.x = slide;
+    const airDrop = slot.startLiftY > 0.001
+      ? slot.startLiftY * Math.max(0, 1 - (elapsed / Math.sqrt(Math.max(0.05, 2 * slot.startLiftY / 9.81))) ** 2)
+      : 0;
     const restDecay = 1 - smooth01((k - 0.60) / 0.40);
-    const basePivY = (slot.startTh > 0 && !slot.laidDown && dc !== DC_HE)
+    const basePivY = ((slot.startTh > 0 && !slot.laidDown && dc !== DC_HE)
       ? 0.21 * smooth01(elapsed / 0.42) * restDecay - dip
-      : 0.21 * k * restDecay - dip + launchY;
+      : 0.21 * k * restDecay - dip + launchY) + airDrop;
     slot.skin.visible = (slot.dismemberMask & 32) === 0;
     poseCorpseBones(slot, boneK, buckle, whip, flail, clutch, faceUp, settleK);
 
@@ -1248,13 +1293,13 @@ export function createCorpseSystem(ctx) {
     if ((dm & 32) === 0) {
       const cY = Math.cos(bodyYaw);
       const sY = Math.sin(bodyYaw);
-      const cX = Math.cos(pivRx);
-      const sX = Math.sin(pivRx);
+      const cX = Math.cos(effPivRx);
+      const sX = Math.sin(effPivRx);
       const P = pose;
       const b = slot.bones;
       let dTh = 0;
       const tiltW = smooth01((k - 0.82) / 0.18) * settleK * (dc === DC_HE ? smooth01((elapsed - 0.74) / 0.16) : 1);
-      if (tiltW > 0.001 && Math.abs(pivRx) < 1e-4) {
+      if (tiltW > 0.001 && Math.abs(effPivRx) < 1e-4 && Math.abs(evTiltOff) < 1e-4) {
         const cT0 = Math.cos(th);
         const sT0 = Math.sin(th);
         // Zero-alloc lower/upper body contact hulls (max 9 lower, 10 upper points)
@@ -1326,8 +1371,8 @@ export function createCorpseSystem(ctx) {
           slot.body.rotation.set(0, bodyYaw, -dTh);
         }
       }
-      const cT = Math.cos(th + dTh);
-      const sT = Math.sin(th + dTh);
+      const cT = Math.cos(thVisual + dTh);
+      const sT = Math.sin(thVisual + dTh);
       const uBx = BODY_SCALE * (-cY * sT * cX + sY * sX);
       const uBy = BODY_SCALE * (cT * cX);
       const uBz = BODY_SCALE * (-sY * sT * cX - cY * sX);
@@ -1540,6 +1585,9 @@ export function createCorpseSystem(ctx) {
         : (slot.aim + Math.PI + (((slot.seed & 0xff) / 255) - 0.5) * 0.9);
       slot.laidDown = false;
       slot.startTh = 0;
+      slot.startLiftY = 0;
+      slot.startPivRx = 0;
+      slot.startTiltOff = 0;
       slot.startCrouch = 0;
       slot.backOff = 0;
       slot.group.position.set(x, 0, y);
@@ -1614,8 +1662,8 @@ export function createCorpseSystem(ctx) {
     const absRel = Math.abs(rel);
     if (absRel > 0.1) slot.spinSign = rel >= 0 ? 1 : -1;
     // If dying with a solid wall directly behind the fall line, deflect along the clearest corridor
-    // so the fallen upper body and head do not clip into concrete.
-    if (!slot.laidDown && slot.startTh <= 0) {
+    // so the fallen upper body and head do not clip into concrete (including mid-dive deaths).
+    if (!slot.laidDown) {
       slot.fallAng = findClearFallAng(x, y, slot.fallAng, slot.spinSign);
     }
 
@@ -1693,6 +1741,10 @@ export function createCorpseSystem(ctx) {
       slot.helmetPop = false;
       slot.laidDown = false;
       slot.startTh = 0;
+      slot.startLiftY = 0;
+      slot.startPivRx = 0;
+      slot.startTiltOff = 0;
+      slot.startFallAng = 0;
       slot.startCrouch = 0;
       slot.pendingDir = false;
       slot.isBackstab = false;
@@ -1728,6 +1780,10 @@ export function createCorpseSystem(ctx) {
         slot.helmetPop = false;
         slot.laidDown = false;
         slot.startTh = 0;
+        slot.startLiftY = 0;
+        slot.startPivRx = 0;
+        slot.startTiltOff = 0;
+        slot.startFallAng = 0;
         slot.startCrouch = 0;
         slot.pendingDir = false;
         slot.isBackstab = false;

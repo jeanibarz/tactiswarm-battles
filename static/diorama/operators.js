@@ -1126,17 +1126,6 @@ export function createOperators(o) {
     let humanAgent = null;
     let coneUsed = 0;
     let wedgeCount = 0;
-    const kFast = 1 - Math.exp(-18 * dt);
-    const kMed = 1 - Math.exp(-10 * dt);
-    const kSlow = 1 - Math.exp(-7 * dt);
-    const kRollUp = 1 - Math.exp(-50 * dt);
-    const kDropDn = 1 - Math.exp(-42 * dt);
-    const kSwingIn = 1 - Math.exp(-90 * dt);
-    const kDraw = 1 - Math.exp(-24 * dt);
-    const kSlash = 1 - Math.exp(-26 * dt);
-    const kSlashU = 1 - Math.exp(-32 * dt);
-    const kIdleIn = 1 - Math.exp(-dt / IDLE_IN_TAU);
-    const kIdleOut = 1 - Math.exp(-dt / IDLE_OUT_TAU);
     const P = pose;
     // Sim-time step shared by flinch/blast choreography and corpses (freezes cleanly on pause, scales in slow-mo).
     // During an unpaused round-end hold (frame.done && !paused), sim ticks stop arriving for 1.6-2.2 s:
@@ -1150,9 +1139,23 @@ export function createOperators(o) {
       const settleStep = dtClamped * clamp(clock.corpseRate, 0.35, 2.0);
       if (simStep < settleStep) simStep = settleStep;
     }
-    const fxStep = (clock.corpseTickWall < 0 || clock.lastTick < 0) ? dt : simStep;
+    // Freeze completely while paused on the same tick (simStep===0), while allowing paused Step-Fwd
+    // replay ticks (which refill corpseBudget by step/20) to advance rig smoothers accurately.
+    const rigDt = isPaused ? simStep : dt;
+    const fxStep = isPaused ? simStep : ((clock.corpseTickWall < 0 || clock.lastTick < 0) ? dt : simStep);
+    const kFast = 1 - Math.exp(-18 * rigDt);
+    const kMed = 1 - Math.exp(-10 * rigDt);
+    const kSlow = 1 - Math.exp(-7 * rigDt);
+    const kRollUp = 1 - Math.exp(-50 * rigDt);
+    const kDropDn = 1 - Math.exp(-42 * rigDt);
+    const kSwingIn = 1 - Math.exp(-90 * rigDt);
+    const kDraw = 1 - Math.exp(-24 * rigDt);
+    const kSlash = 1 - Math.exp(-26 * rigDt);
+    const kSlashU = 1 - Math.exp(-32 * rigDt);
+    const kIdleIn = 1 - Math.exp(-rigDt / IDLE_IN_TAU);
+    const kIdleOut = 1 - Math.exp(-rigDt / IDLE_OUT_TAU);
     // Gait/crawl keep wall-time speed parity across slow-mo/fast-forward (m.vx/vz are per wall sec) while freezing on pause
-    const gaitDt = isPaused ? 0 : dt;
+    const gaitDt = isPaused ? simStep : dt;
     const kGaitFast = 1 - Math.exp(-18 * gaitDt);
     _agById.fill(null);
     _healerByPatient.fill(-1);
@@ -1360,13 +1363,13 @@ export function createOperators(o) {
         m.tickX = ag.x; m.tickY = ag.y; m.tickLast = curTick; m.tickAge = 0;
         m.tvx = 0; m.tvz = 0; m.tvxL = 0; m.tvzL = 0; m.brakeK = 0; m.aFwdS = 0; m.aLatS = 0;
       } else {
-        m.tickAge += dt;
+        m.tickAge += rigDt;
       }
 
       // Torso follows aim; legs follow movement (clamped relative to torso, backpedal aware)
       const prevTorso = m.torsoYaw;
       m.torsoYaw = approachAngle(m.torsoYaw, aim, kFast);
-      const tr = wrapPi(m.torsoYaw - prevTorso) / dt;
+      const tr = rigDt > 1e-5 ? wrapPi(m.torsoYaw - prevTorso) / rigDt : 0;
       m.turnRate += (tr - m.turnRate) * kMed;
       let legTarget = m.torsoYaw;
       if (sp > 0.35) {
@@ -1426,7 +1429,7 @@ export function createOperators(o) {
         m.workKind = curWorkKind;
         m.workProg = curWorkProg;
       } else {
-        const wStep = Math.min(dt, 0.05) / 0.48;
+        const wStep = Math.min(rigDt, 0.05) / 0.48;
         if (inSiteChan) m.workK = Math.min(1, m.workK + wStep);
         else m.workK = Math.max(0, m.workK - wStep);
         if (curWorkKind !== WORK_NONE) {
@@ -1439,14 +1442,14 @@ export function createOperators(o) {
       }
       // the dive and the get-up last exactly as long as the sim's posture shift
       const prevProneK = m.proneK;
-      if (wantProne && !ag.vaulting) m.proneK = Math.min(1, m.proneK + dt / PRONE_DOWN_S);
-      else m.proneK = Math.max(0, m.proneK - dt / PRONE_UP_S);
+      if (wantProne && !ag.vaulting) m.proneK = Math.min(1, m.proneK + rigDt / PRONE_DOWN_S);
+      else m.proneK = Math.max(0, m.proneK - rigDt / PRONE_UP_S);
       m.moveK += (clamp((sp - 0.25) / 0.8, 0, 1) - m.moveK) * kMed;
       m.sprintK += (((ag.last_act === 1 && sp > 3.2) ? 1 : 0) - m.sprintK) * kMed;
       const leanTarget = (!ag.vaulting && !ag.prone && !ag.posture_shift && !shieldUp) ? clamp(ag.lean || 0, -1, 1) : 0;
       m.leanK += (leanTarget - m.leanK) * kFast;
-      if (ag.vaulting) m.vaultP = Math.min(1, m.vaultP + dt * 3.2);
-      else m.vaultP = Math.max(0, m.vaultP - dt * 4.5);
+      if (ag.vaulting) m.vaultP = Math.min(1, m.vaultP + rigDt * 3.2);
+      else m.vaultP = Math.max(0, m.vaultP - rigDt * 4.5);
       // RFC #188 context evade: the phase follows the sim's evade_ticks, so replays and scrubbing stay in step
       const evT = ag.evade_ticks | 0;
       const evK = ag.evade_kind | 0;
@@ -1460,14 +1463,14 @@ export function createOperators(o) {
       if (m.evKind > 0 && evT > 0 && sp > 0.8) m.evDir = Math.atan2(m.vz, m.vx);
       if (m.evKind > 0) {
         const evTarget = evT > 0 ? clamp(1 - (evT - 1) / m.evDur, 0, 1) : 1;
-        m.evU += (Math.max(m.evU, evTarget) - m.evU) * Math.min(1, dt * 14);
+        m.evU += (Math.max(m.evU, evTarget) - m.evU) * Math.min(1, rigDt * 14);
         if (evT === 0 && m.evU > 0.97) { m.evKind = 0; m.evU = 0; }
         else if (m.evKind === EV_DIVE) m.proneK = Math.max(m.proneK, smooth01(m.evU)); // the dive is the drop to prone
         else if (m.evKind === EV_SLIDE || m.evKind === EV_CROUCH_ROLL) m.crouchK = Math.max(m.crouchK, smooth01(m.evU * 3));
       }
       // Track drop (+1) vs push-up (-1) direction smoothly after EV_DIVE clamp for C1 mid-shift reversals
       const dpk = m.proneK - prevProneK;
-      const kProneDir = 1 - Math.exp(-dt / 0.11);
+      const kProneDir = 1 - Math.exp(-rigDt / 0.11);
       if (dpk > 1e-6) {
         m.proneDir = prevProneK <= 1e-4 ? 1 : m.proneDir + (1 - m.proneDir) * kProneDir;
       } else if (dpk < -1e-6) {
@@ -1530,7 +1533,7 @@ export function createOperators(o) {
       m.hurtK += (clamp((0.35 - hpF) / 0.35, 0, 1) - m.hurtK) * kSlow;
       const tId = ag.healing_target ?? -1;
       const isHealing = tId >= 0 && tId < 32 && tId !== aid && !ag.vaulting && !shieldUp && !inSiteChan;
-      const hStep = Math.min(dt, 0.05) / 0.28;
+      const hStep = Math.min(rigDt, 0.05) / 0.28;
       if (isHealing) m.healK = Math.min(1, m.healK + hStep);
       else m.healK = Math.max(0, m.healK - hStep);
       let kneelTgt = 0;
@@ -1541,7 +1544,7 @@ export function createOperators(o) {
           kneelTgt = tgt.prone ? 1.0 : (tgt.crouched ? 0.65 : 0.18);
         }
       }
-      const hkStep = Math.min(dt, 0.05) / 0.48;
+      const hkStep = Math.min(rigDt, 0.05) / 0.48;
       if (isHealing && m.moveK < 0.5) m.healKneelK += clamp(kneelTgt - m.healKneelK, -hkStep, hkStep);
       else m.healKneelK = Math.max(0, m.healKneelK - hkStep);
       if (m.healK < 0.001 && !isHealing) {
@@ -1691,8 +1694,8 @@ export function createOperators(o) {
           m.brakeLat = (-m.tvxL * sy + m.tvzL * cy) / spTL;
         }
       }
-      const kBrakeIn = 1 - Math.exp(-26 * dt);
-      const kBrakeOut = 1 - Math.exp(-7.5 * dt);
+      const kBrakeIn = 1 - Math.exp(-26 * rigDt);
+      const kBrakeOut = 1 - Math.exp(-7.5 * rigDt);
       m.brakeK += (brakeTgt - m.brakeK) * (brakeTgt > m.brakeK ? kBrakeIn : kBrakeOut);
       if (m.brakeK < 1e-5 && brakeTgt === 0) m.brakeK = 0;
       const brake = m.brakeK * up * (1 - wk);
@@ -1741,7 +1744,7 @@ export function createOperators(o) {
       const blindWob = _blReact.sway * 0.38 + _blReact.tremor * 0.10;
       const blindLx = bSnap > 0 ? (m.blindFx * cy + m.blindFz * sy) : 0;
       const blindLz = bSnap > 0 ? (-m.blindFx * sy + m.blindFz * cy) : 0;
-      m.breathPh = (m.breathPh + dt * (1.9 + 1.6 * m.hurtK + 1.8 * m.exhK)) % TAU;
+      m.breathPh = (m.breathPh + rigDt * (1.9 + 1.6 * m.hurtK + 1.8 * m.exhK)) % TAU;
       const breath = slashW > 0 ? Math.sin(m.breathPh) * (1 - slashW) : Math.sin(m.breathPh);
       const kick = m.recoilT < 0.6 ? m.recoilAmp * Math.exp(-m.recoilT * (RECOIL_DECAY[m.recoilW] ?? 16)) : 0;
       const burstClimb = m.burstK > 0 ? m.burstK * (BURST_CLIMB[m.recoilW] ?? 0.04) * (1 - m.reloadK) : 0;
@@ -1961,6 +1964,7 @@ export function createOperators(o) {
       if (evCrollW > 0.001) P.py -= 0.08 * evCrollW;
       if (evSlideW > 0.001) P.py = lerp(P.py, 0.44, evSlideW);
       const medicDropW = m.healKneelK * hk * (1 - mvK) * up * (1 - cK);
+      const effKneel = clamp(kneel + medicDropW, 0, 1);
       if (medicDropW > 0.001) P.py = lerp(P.py, H_KNEEL, medicDropW);
       const rollBase = clamp(m.turnRate * 0.045, -0.16, 0.16) + _blReact.tremor * 0.15 + 0.13 * aLat;
       const roll = rollBase + flR;
@@ -2090,7 +2094,7 @@ export function createOperators(o) {
       // ---- feet
       const F = P.foot;
       // Only engage downward right-knee kneel pole once pelvis is near kneeling height (eliminates floor clip & 2-frame snap)
-      const kneelLeg = kneel * (1 - smooth01(pk / 0.28)) * smooth01((P.py - 0.36) / 0.085);
+      const kneelLeg = effKneel * (1 - smooth01(pk / 0.28)) * smooth01((P.py - 0.36) / 0.085);
       const dropKneeW = smooth01((pk - 0.06) / 0.22) * (1 - smooth01((pk - 0.58) / 0.30)) * proneDownW;
       const driveL = smooth01((0.84 - pk) / 0.24) * (1 - smooth01((0.30 - pk) / 0.28)) * proneUpW;
       const driveR = smooth01((0.78 - pk) / 0.24) * (1 - smooth01((0.22 - pk) / 0.22)) * proneUpW;
@@ -2122,7 +2126,8 @@ export function createOperators(o) {
           // late swing counts too, so a foot that lands behind the hip (back-pedalling) arrives on its toe
           const lateStart = lerp(0.72, 0.62, m.backW);
           const late = m.fmode[s] === 1 ? smooth01((m.fsw[s] - lateStart) / (1 - lateStart)) : 0;
-          const rollTgt = (m.fmode[s] === 0 ? 1 : late) * smooth01((trail - ROLL_START) / ROLL_SPAN) * ROLL_MAX * gaitW * (1 - kneel) * lerp(1, 0.80, m.backW);
+          const fwdRollGate = lerp(1, 0.35, smooth01((absLat - 0.55) / 0.40));
+          const rollTgt = (m.fmode[s] === 0 ? 1 : late) * smooth01((trail - ROLL_START) / ROLL_SPAN) * ROLL_MAX * gaitW * (1 - effKneel) * lerp(1, 0.80, m.backW) * fwdRollGate;
           m.froll[s] += (rollTgt - m.froll[s]) * (rollTgt > m.froll[s] ? kRollUp : kFast);
           const aRoll = m.froll[s] * up * (1 - vs);
           let ax = ax0;
@@ -2577,10 +2582,15 @@ export function createOperators(o) {
         gx = lerp(gx, C[0] + 0.14, tuckW * 0.65);
         gy = lerp(gy, C[1] + 0.02, tuckW * 0.65);
         gz = lerp(gz, C[2] + 0.02, tuckW * 0.80);
-        // Tuck long barrel snugly across chest parallel to roll axis so operator rolls tightly on floor
-        if (evCrollW > 0.001 && wIdx < 3) {
-          wYaw = lerp(wYaw, 1.48, evCrollW * 0.92);
-          wPitch = lerp(wPitch, 0.22, evCrollW * 0.70);
+        // Tuck long barrel snugly parallel to the actual body-local roll axis so lateral rolls never rocket the body upward
+        if (evCrollW > 0.001 && dispW < 3) {
+          const relEv = wrapPi(m.evDir - m.torsoYaw);
+          let axX = Math.sin(relEv);
+          let axZ = -Math.cos(relEv);
+          if (axX * 0.5 + axZ * 0.866 < 0) { axX = -axX; axZ = -axZ; }
+          const tuckYaw = Math.atan2(axZ, axX);
+          wYaw = lerp(wYaw, tuckYaw, evCrollW * 0.92);
+          wPitch = lerp(wPitch, 0.0, evCrollW * 0.85);
         }
       }
       // Per-weapon draw arcs: pistol right-hip holster pull, knife cross-chest sheath, rifle low-ready bring-up
@@ -2649,8 +2659,12 @@ export function createOperators(o) {
         }
         const stx = pe > 0.001 ? lerp(C[0] + sfx, PRONE_X + 0.58 + sfx * 0.55, pe) : C[0] + sfx;
         const sty = pe > 0.001 ? lerp(C[1] + sfy, 0.22 + sfy * 0.28, pe) : C[1] + sfy;
-        const stz = pe > 0.001 ? lerp(C[2] + sfz, sfz * 0.72, pe) : C[2] + sfz;
+        let stz = pe > 0.001 ? lerp(C[2] + sfz, sfz * 0.72, pe) : C[2] + sfz;
         const sPitchEff = pe > 0.001 ? sPitch * lerp(1, 0.45, pe) : sPitch;
+        if (wSh > 0.001) {
+          stz = lerp(stz, Math.max(stz, C[2] + 0.52), wSh);
+          sYaw = lerp(sYaw, Math.max(sYaw, -0.25), wSh);
+        }
         gx = lerp(gx, stx, slashW);
         gy = lerp(gy, sty, slashW);
         gz = lerp(gz, stz, slashW);
@@ -3058,15 +3072,24 @@ export function createOperators(o) {
         rx = lerp(rx, thx, tk);
         ry = lerp(ry, thy, tk);
         rz = lerp(rz, thz, tk);
-        // Left hand cradles long-gun forend (reachable) or stays free-guard for pistol/knife (never grips muzzle/blade)
-        if (wIdx === 3) {
-          lx = lerp(lx, C[0] + 0.18, tk);
-          ly = lerp(ly, C[1] - 0.02, tk);
-          lz = lerp(lz, C[2] - 0.16, tk);
-        } else if (wIdx === 4) {
-          lx = lerp(lx, C[0] + 0.20, tk);
-          ly = lerp(ly, C[1] - 0.04, tk);
-          lz = lerp(lz, C[2] - 0.18, tk);
+        // Left hand cradles long-gun forend, pistol grip, or knife handle (reachable, clears muzzle/blade)
+        if (wIdx === 3 || wIdx === 4) {
+          let tlx = wIdx === 3 ? (gx - ux * 0.05 * ws) : gx;
+          let tly = wIdx === 3 ? (gy - uy * 0.05 * ws) : gy;
+          let tlz = wIdx === 3 ? (gz - uz * 0.05 * ws) : gz;
+          const tdx = tlx - S[0];
+          const tdy = tly - S[1];
+          const tdz = tlz - S[2];
+          const td = Math.hypot(tdx, tdy, tdz);
+          if (td > 0.50) {
+            const sc = 0.50 / td;
+            tlx = S[0] + tdx * sc;
+            tly = S[1] + tdy * sc;
+            tlz = S[2] + tdz * sc;
+          }
+          lx = lerp(lx, tlx, tk);
+          ly = lerp(ly, tly, tk);
+          lz = lerp(lz, tlz, tk);
         } else {
           const supL = WEAPON_SUPPORT[wIdx] * ws;
           let tlx = gx + fx * supL;
@@ -3184,12 +3207,15 @@ export function createOperators(o) {
         lz = lerp(lz, -0.26, knifeProneW);
       }
       if (slashW > 0.001) {
-        const glx = pe > 0.001 ? lerp(C[0] + 0.24, PRONE_X + 0.62, pe) : C[0] + 0.24;
-        const gly = pe > 0.001 ? lerp(C[1] + 0.22, 0.18, pe) : C[1] + 0.22;
-        const glz = pe > 0.001 ? lerp(C[2] - 0.16, -0.22, pe) : C[2] - 0.16;
-        lx = lerp(lx, glx, slashW);
-        ly = lerp(ly, gly, slashW);
-        lz = lerp(lz, glz, slashW);
+        const sgw = slashW * (1 - wShHand);
+        if (sgw > 0.001) {
+          const glx = pe > 0.001 ? lerp(C[0] + 0.24, PRONE_X + 0.62, pe) : C[0] + 0.24;
+          const gly = pe > 0.001 ? lerp(C[1] + 0.22, 0.18, pe) : C[1] + 0.22;
+          const glz = pe > 0.001 ? lerp(C[2] - 0.16, -0.22, pe) : C[2] - 0.16;
+          lx = lerp(lx, glx, sgw);
+          ly = lerp(ly, gly, sgw);
+          lz = lerp(lz, glz, sgw);
+        }
       }
       if (braceW > 0.001) {
         // Support-hand floor brace ahead-left on drop-to-prone / palm push-off beside shoulder on push-up-to-stand
@@ -3320,7 +3346,7 @@ export function createOperators(o) {
         } else if (m.evKind === EV_SLIDE) {
           evAng = -0.38 * evBell2; evPivY = 0.16; evLift = 0;
         } else if (m.evKind === EV_RUSH) {
-          evAng = 0.26 * evBell2; evFwd = 0.16 * evBell2;
+          evAng = 0.26 * evBell2; evFwd = 0;
         }
       }
       if (evAng !== 0 || evLift !== 0 || evFwd !== 0) {
@@ -3419,6 +3445,39 @@ export function createOperators(o) {
           }
           const extraLift = maxDef - (isRollEv ? baseDef : 0);
           if (extraLift > 0) evPosY += extraLift;
+          // Seated AR/DMR magazine bottom (independent lift so rest shortfall never pulls body downward)
+          let propExtra = 0;
+          if (isRollEv && rig.magMesh.visible && !m.magOut && (dispW === 1 || dispW === 2)) {
+            const magFwd = (dispW === 1 ? 0.23 : 0.18) * ws;
+            const magDn = (dispW === 1 ? -0.245 : -0.125) * ws;
+            const magX = (gx + fx * magFwd + ux * magDn) * BODY_SCALE;
+            const magY = (gy + fy * magFwd + uy * magDn) * BODY_SCALE;
+            const magZ = (gz + fz * magFwd + uz * magDn) * BODY_SCALE;
+            _evPiv.set(magX, magY, magZ).applyQuaternion(qb);
+            const dMag = 0.03 - (evPosY + _evPiv.y);
+            const dbMag = Math.max(0, 0.03 - (restY + magY));
+            if (dMag - dbMag > propExtra) propExtra = dMag - dbMag;
+          }
+          // Breacher stowed back-shield outer corners (independent lift so rest shortfall never pulls body downward)
+          if (isRollEv && backShield) {
+            const cbsX = _frChest[0], cbsY = _frChest[1], cbsZ = _frChest[2];
+            const cbuX = _frChest[3], cbuY = _frChest[4], cbuZ = _frChest[5];
+            const cbrX = _frChest[6], cbrY = _frChest[7], cbrZ = _frChest[8];
+            for (let syi = -1; syi <= 1; syi += 2) {
+              const lyS = syi > 0 ? 0.43 : -0.08;
+              for (let szi = -1; szi <= 1; szi += 2) {
+                const lzS = szi * 0.28;
+                const bsx = (C[0] + cbsX * (-0.26) + cbuX * lyS + cbrX * lzS) * BODY_SCALE;
+                const bsy = (C[1] + cbsY * (-0.26) + cbuY * lyS + cbrY * lzS) * BODY_SCALE;
+                const bsz = (C[2] + cbsZ * (-0.26) + cbuZ * lyS + cbrZ * lzS) * BODY_SCALE;
+                _evPiv.set(bsx, bsy, bsz).applyQuaternion(qb);
+                const dBs = 0.025 - (evPosY + _evPiv.y);
+                const dbBs = Math.max(0, 0.025 - (restY + bsy));
+                if (dBs - dbBs > propExtra) propExtra = dBs - dbBs;
+              }
+            }
+          }
+          if (propExtra > 0) evPosY += propExtra;
         }
         _evPiv.set(0, evPivY, 0).applyQuaternion(_qEv);
         rig.body.position.set(dx * evFwd - _evPiv.x, evPosY, dz * evFwd - _evPiv.z);

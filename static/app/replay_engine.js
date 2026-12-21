@@ -143,6 +143,10 @@ export function createReplayEngine(deps) {
       deps.lastLiveTick = -1;
       resetLiveKillFeed();
       invalidateGaugesAnalytics(true);
+      if (!replayState.active) {
+        displayedTimelineMarkers.length = 0;
+        refreshReplayTicks();
+      }
     }
     mapTilesByVersion.set(mv, tilesCopy);
     deps.latestLiveMap = { ...mp, tiles: tilesCopy, map_version: mv };
@@ -596,7 +600,17 @@ export function createReplayEngine(deps) {
       return;
     }
     if (replayState.frozenBuf.length === 0) return;
-    if (!replayState.isInstantReplay) replayState.speedOverride = null;
+    if (replayState.isInstantReplay) {
+      // Exiting Instant Replay cleanly restores 1.0x audio and hides the REPLAY
+      // overlay while preserving pending battle-end handoff for when the user
+      // leaves replay (same contract as stepReplay / jumpToEventMarker).
+      abortInstantReplay();
+      replayState.playing = false;
+      replayState.playAccum = 0;
+      updateReplayBarUI();
+      return;
+    }
+    replayState.speedOverride = null;
     if (replayState.idx >= replayState.frozenBuf.length - 1) {
       clearReplayAudioDedupe();
       deps.SFX.resetReplayTrackers();
@@ -978,8 +992,7 @@ export function createReplayEngine(deps) {
     if (humanState.active) return;
     if (replayState.isInstantReplay) abortInstantReplay();
     const raw = replayState.active ? replayState.frozenMarkers : deps.liveReplayMarkers;
-    const pool = displayedTimelineMarkers.length > 0 ? displayedTimelineMarkers : raw;
-    const markers = pool.filter((m) => m && !m.concealed);
+    const markers = raw.filter((m) => m && !m.concealed);
     if (markers.length === 0) return;
     const cur = replayState.active
       ? replayState.idx

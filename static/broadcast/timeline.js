@@ -969,7 +969,9 @@ export function formatScrubTooltip({
             ? marker.swingDelta
             : null;
       if (rawSwing !== null && Math.abs(rawSwing) >= 0.005) {
-        parts.push(`+${Math.round(Math.abs(rawSwing) * 100)}%`);
+        const swingPct = Math.round(Math.abs(rawSwing) * 100);
+        // swingDelta is signed deltaRed (>0 favors Red, <0 favors Blue).
+        parts.push(rawSwing >= 0 ? `RED +${swingPct}%` : `BLUE +${swingPct}%`);
       }
       return `${parts.join(" · ")}${extraSuffix}`;
     }

@@ -743,7 +743,7 @@ export function createVoiceScheduler({
     const elapsedWall = Math.max(0, nowAc - active.startedAtAcTime);
     const clipPos = active.clipOffsetS + elapsedWall * active.playbackRate;
     const dur = Math.max(0.1, active.cue.duration_s);
-    if (clipPos > dur + 0.15) return null;
+    // Keep caption lock intact while `active` is still playing (until onended/stop releases duck).
     return {
       id: active.cue.id,
       cue: active.cue,
