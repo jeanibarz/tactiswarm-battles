@@ -743,7 +743,12 @@ export function createSfxEngine(deps) {
     const PAN_WIDTH = 0.6;
     function panForX(x) {
       if (!Number.isFinite(x)) return 0;
-      const half = (typeof MAP_W === "number" ? MAP_W : 64) / 2;
+      const mw = (spectatorCam && Number.isFinite(spectatorCam.mapW) && spectatorCam.mapW > 0)
+        ? spectatorCam.mapW
+        : ((typeof deps !== "undefined" && deps.mapData && Number.isFinite(deps.mapData.w ?? deps.mapData.width))
+          ? (deps.mapData.w ?? deps.mapData.width)
+          : (typeof MAP_W === "number" ? MAP_W : 64));
+      const half = mw / 2;
       return Math.max(-1, Math.min(1, (x - half) / half)) * PAN_WIDTH;
     }
 

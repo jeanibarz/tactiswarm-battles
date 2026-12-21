@@ -13,7 +13,7 @@ import { PALETTE, SUN_DIR } from './common.js?v=25';
 import {
   TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR, WALL_H, THIN_H, LOW_H,
   shadowTintFor, valueNoiseCanvas, speckleCanvas,
-  doorIsHorizontal, findDoorPairs,
+  doorIsHorizontal, findDoorPairs, parseHexInt,
 } from './env_bake.js?v=26';
 
 export { doorIsHorizontal, findDoorPairs };
@@ -237,7 +237,7 @@ export function findHeroRoofRects(field) {
  * Builds the merged wall geometry for a map.
  * Returns { sides, tops, heroStats } BufferGeometries & hero metadata.
  */
-export function buildWallGeometry(field) {
+export function buildWallGeometry(field, theme = null) {
   const { w, h, tiles, wallH, block } = field;
   const sides = new GeoBuilder(SIDE_UV, 1 / 1.6);
   const tops = new GeoBuilder(TOP_UV);
@@ -255,13 +255,26 @@ export function buildWallGeometry(field) {
     col.b = Math.min(col.b, max);
     return col;
   };
-  const cSide = new THREE.Color(PALETTE.wallSide).multiplyScalar(1.9).multiply(new THREE.Color(1.22, 1.0, 0.8));
-  const cCap = new THREE.Color(PALETTE.wallCap).multiplyScalar(0.5);
-  const cTrim = new THREE.Color(PALETTE.wallTrim).multiplyScalar(0.62);
+  const th = theme || {};
+  const sideHex = th.wallSide ? parseHexInt(th.wallSide, PALETTE.wallSide) : PALETTE.wallSide;
+  const capHex = th.wallTop ? parseHexInt(th.wallTop, PALETTE.wallCap) : PALETTE.wallCap;
+  const hasCustomSide = Boolean(th.wallSide);
+  const hasCustomCap = Boolean(th.wallTop);
+  const cSide = hasCustomSide
+    ? clampLinear(new THREE.Color(sideHex).multiplyScalar(1.45), 0.74)
+    : new THREE.Color(PALETTE.wallSide).multiplyScalar(1.9).multiply(new THREE.Color(1.22, 1.0, 0.8));
+  const cCap = hasCustomCap
+    ? clampLinear(new THREE.Color(capHex).multiplyScalar(0.88), 0.62)
+    : new THREE.Color(PALETTE.wallCap).multiplyScalar(0.5);
+  const cTrim = hasCustomCap
+    ? clampLinear(new THREE.Color(capHex).multiplyScalar(1.08), 0.70)
+    : new THREE.Color(PALETTE.wallTrim).multiplyScalar(0.62);
   const cTrimSun = clampLinear(cTrim.clone().multiplyScalar(1.08));
   const cTrimShade = clampLinear(cTrim.clone().multiplyScalar(0.84).multiply(new THREE.Color(0.95, 0.98, 1.04)));
   const cJoint = clampLinear(cCap.clone().multiplyScalar(0.38));
-  const cRoof = new THREE.Color(0x4b5058);
+  const cRoof = hasCustomCap
+    ? clampLinear(new THREE.Color(capHex).multiplyScalar(0.62), 0.48)
+    : new THREE.Color(0x4b5058);
   const cRoofAo = cRoof.clone().multiplyScalar(0.55);
   const cInner = cSide.clone().multiplyScalar(0.7);
   const cFrame = new THREE.Color(0x565c65);
@@ -1807,6 +1820,252 @@ export function createDoorLeafTexture(renderer) {
 }
 
 /**
+ * Per-style procedural wall-side, wall-top, and wood-cover textures.
+ * Keeps existing concrete/plywood/door textures for 'asphalt' & 'steel' so default
+ * golden renders stay sharp; produces genuinely distinct masonry/plaster/panel/marble/moss
+ * surface grain for themed maps. Returns `{ side, top, wood, ownsTextures }`.
+ */
+export function createStyleTextures(renderer, style, rng) {
+  if (!style || style === 'asphalt' || style === 'steel') {
+    return null; // Caller uses shared concrete/plywood textures
+  }
+
+  // ---- SIDE TEXTURE (512x256, tileable) ----
+  const SW = 512, SH = 256;
+  const sc = document.createElement('canvas');
+  sc.width = SW;
+  sc.height = SH;
+  const sg = sc.getContext('2d');
+
+  // ---- TOP TEXTURE (256x256, tileable) ----
+  const TS = 256;
+  const tc = document.createElement('canvas');
+  tc.width = TS;
+  tc.height = TS;
+  const tg = tc.getContext('2d');
+
+  // ---- COVER WOOD TEXTURE (256x256, tileable) ----
+  const wc = document.createElement('canvas');
+  wc.width = TS;
+  wc.height = TS;
+  const wg = wc.getContext('2d');
+
+  if (style === 'cobble') {
+    // Stucco plaster wall side with faint trowelled warmth & stone plinth base
+    sg.fillStyle = '#dcd6cc';
+    sg.fillRect(0, 0, SW, SH);
+    sg.fillStyle = 'rgba(0,0,0,0.06)';
+    for (let k = 0; k < 48; k++) {
+      const cx = rng() * SW, cy = rng() * SH, r = 18 + rng() * 38;
+      const gr = sg.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
+      gr.addColorStop(0, rng() > 0.5 ? 'rgba(255,248,236,0.09)' : 'rgba(60,44,32,0.08)');
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      sg.fillStyle = gr;
+      sg.fillRect(cx - r, cy - r, r * 2, r * 2);
+    }
+    // Lower stone wainscot / ashlar course
+    sg.fillStyle = 'rgba(0,0,0,0.12)';
+    sg.fillRect(0, SH * 0.72, SW, SH * 0.28);
+    sg.strokeStyle = 'rgba(0,0,0,0.28)';
+    sg.lineWidth = 2;
+    sg.beginPath(); sg.moveTo(0, SH * 0.72); sg.lineTo(SW, SH * 0.72); sg.stroke();
+    for (let x = 0; x < SW; x += 64) {
+      sg.beginPath(); sg.moveTo(x, SH * 0.72); sg.lineTo(x, SH); sg.stroke();
+    }
+    sg.save(); sg.globalCompositeOperation = 'overlay'; sg.globalAlpha = 0.42;
+    sg.drawImage(valueNoiseCanvas(256, 8, rng, 3, 75, 185), 0, 0, SW, SH);
+    sg.restore();
+
+    // Terracotta barrel-tile roof texture
+    tg.fillStyle = '#cfbeb0';
+    tg.fillRect(0, 0, TS, TS);
+    const cols = 8;
+    const cw = TS / cols;
+    for (let i = 0; i < cols; i++) {
+      const x = i * cw;
+      const gr = tg.createLinearGradient(x, 0, x + cw, 0);
+      gr.addColorStop(0, 'rgba(0,0,0,0.22)');
+      gr.addColorStop(0.35, 'rgba(255,246,232,0.18)');
+      gr.addColorStop(0.75, 'rgba(0,0,0,0.05)');
+      gr.addColorStop(1, 'rgba(0,0,0,0.26)');
+      tg.fillStyle = gr;
+      tg.fillRect(x, 0, cw, TS);
+    }
+    for (let y = 0; y < TS; y += 32) {
+      tg.fillStyle = 'rgba(0,0,0,0.26)';
+      tg.fillRect(0, y, TS, 2);
+      tg.fillStyle = 'rgba(255,244,230,0.12)';
+      tg.fillRect(0, y + 2, TS, 1.5);
+    }
+  } else if (style === 'sandstone') {
+    // Dressed sun-baked sandstone ashlar courses
+    sg.fillStyle = '#ddd4c4';
+    sg.fillRect(0, 0, SW, SH);
+    const rows = 4, rh = SH / rows;
+    for (let r = 0; r < rows; r++) {
+      const y = r * rh;
+      const off = (r & 1) ? 48 : 0;
+      for (let x = -48; x < SW + 48; x += 96) {
+        const tone = 198 + Math.floor((rng() - 0.5) * 44);
+        sg.fillStyle = `rgb(${tone},${tone - 4},${tone - 10})`;
+        sg.fillRect(x + off + 1.5, y + 1.5, 93, rh - 3);
+      }
+      // Mortar groove
+      sg.fillStyle = 'rgba(54,42,28,0.36)';
+      sg.fillRect(0, y, SW, 2.5);
+      sg.fillStyle = 'rgba(255,248,232,0.18)';
+      sg.fillRect(0, y + 2.5, SW, 1.2);
+    }
+    sg.save(); sg.globalCompositeOperation = 'overlay'; sg.globalAlpha = 0.48;
+    sg.drawImage(valueNoiseCanvas(256, 10, rng, 3, 72, 188), 0, 0, SW, SH);
+    sg.restore();
+
+    // Warm sun-baked plaster cap
+    tg.fillStyle = '#e0d6c6';
+    tg.fillRect(0, 0, TS, TS);
+    tg.save(); tg.globalCompositeOperation = 'overlay'; tg.globalAlpha = 0.45;
+    tg.drawImage(valueNoiseCanvas(TS, 7, rng, 4, 78, 184), 0, 0, TS, TS);
+    tg.globalAlpha = 0.24;
+    tg.drawImage(speckleCanvas(TS, rng, 64), 0, 0);
+    tg.restore();
+  } else if (style === 'office') {
+    // Clean vertical architectural drywall / glass-mullion paneling
+    sg.fillStyle = '#d8dee6';
+    sg.fillRect(0, 0, SW, SH);
+    for (let x = 0; x < SW; x += 64) {
+      sg.fillStyle = (x / 64) & 1 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)';
+      sg.fillRect(x, 0, 64, SH);
+      sg.fillStyle = 'rgba(0,0,0,0.28)';
+      sg.fillRect(x, 0, 2, SH);
+      sg.fillStyle = 'rgba(255,255,255,0.22)';
+      sg.fillRect(x + 2, 0, 1.2, SH);
+    }
+    // Crisp dado / chair rail
+    sg.fillStyle = 'rgba(0,0,0,0.22)';
+    sg.fillRect(0, SH * 0.62, SW, 4);
+    sg.fillStyle = 'rgba(255,255,255,0.20)';
+    sg.fillRect(0, SH * 0.62 - 2, SW, 2);
+    // Acoustic ceiling tile grid on wall caps
+    tg.fillStyle = '#dde2e8';
+    tg.fillRect(0, 0, TS, TS);
+    const cell = TS / 4;
+    tg.strokeStyle = 'rgba(0,0,0,0.24)';
+    tg.lineWidth = 2;
+    for (let i = 0; i <= 4; i++) {
+      const p = i * cell;
+      tg.beginPath(); tg.moveTo(p, 0); tg.lineTo(p, TS); tg.stroke();
+      tg.beginPath(); tg.moveTo(0, p); tg.lineTo(TS, p); tg.stroke();
+    }
+    tg.save(); tg.globalCompositeOperation = 'overlay'; tg.globalAlpha = 0.22;
+    tg.drawImage(speckleCanvas(TS, rng, 50), 0, 0);
+    tg.restore();
+  } else if (style === 'marble') {
+    // Fluted classical slate/marble facade with horizontal brass reveal band
+    sg.fillStyle = '#cfd2d8';
+    sg.fillRect(0, 0, SW, SH);
+    for (let x = 0; x < SW; x += 32) {
+      const gr = sg.createLinearGradient(x, 0, x + 32, 0);
+      gr.addColorStop(0, 'rgba(0,0,0,0.22)');
+      gr.addColorStop(0.5, 'rgba(255,255,255,0.12)');
+      gr.addColorStop(1, 'rgba(0,0,0,0.20)');
+      sg.fillStyle = gr;
+      sg.fillRect(x, 0, 32, SH);
+    }
+    // Thin brushed-brass cornice/trim bands
+    sg.fillStyle = 'rgba(220, 194, 138, 0.55)';
+    sg.fillRect(0, 10, SW, 5);
+    sg.fillRect(0, SH - 18, SW, 4);
+    sg.save(); sg.globalCompositeOperation = 'overlay'; sg.globalAlpha = 0.30;
+    sg.drawImage(valueNoiseCanvas(256, 6, rng, 3, 82, 178), 0, 0, SW, SH);
+    sg.restore();
+
+    // Smooth veined marble roof slabs with fine brass inlay border
+    tg.fillStyle = '#d4d6dc';
+    tg.fillRect(0, 0, TS, TS);
+    tg.strokeStyle = 'rgba(255,255,255,0.16)';
+    for (let k = 0; k < 14; k++) {
+      let cx = rng() * TS, cy = rng() * TS, ang = 0.7 + (rng() - 0.5) * 0.6;
+      tg.lineWidth = 1 + rng() * 2;
+      tg.beginPath(); tg.moveTo(cx, cy);
+      for (let s = 0; s < 5; s++) {
+        ang += (rng() - 0.5) * 0.7;
+        cx += Math.cos(ang) * 26; cy += Math.sin(ang) * 26;
+        tg.lineTo(cx, cy);
+      }
+      tg.stroke();
+    }
+    tg.strokeStyle = 'rgba(218, 192, 136, 0.45)';
+    tg.lineWidth = 2;
+    tg.strokeRect(2, 2, TS - 4, TS - 4);
+  } else {
+    // 'moss' — carved ancient ashlar blocks with dark mossy mortar & lichen patches
+    sg.fillStyle = '#c4ccc0';
+    sg.fillRect(0, 0, SW, SH);
+    const rows = 4, rh = SH / rows;
+    for (let r = 0; r < rows; r++) {
+      const y = r * rh;
+      const off = (r & 1) ? 40 : 0;
+      for (let x = -40; x < SW + 40; x += 80) {
+        const tone = 180 + Math.floor((rng() - 0.5) * 56);
+        sg.fillStyle = `rgb(${tone},${tone + 6},${tone - 4})`;
+        sg.fillRect(x + off + 2, y + 2, 76, rh - 4);
+      }
+      sg.fillStyle = 'rgba(32, 48, 30, 0.46)';
+      sg.fillRect(0, y, SW, 3);
+    }
+    // Soft mossy creep along base of wall
+    const mg = sg.createLinearGradient(0, SH * 0.55, 0, SH);
+    mg.addColorStop(0, 'rgba(42,74,40,0)');
+    mg.addColorStop(1, 'rgba(38,68,36,0.38)');
+    sg.fillStyle = mg;
+    sg.fillRect(0, SH * 0.55, SW, SH * 0.45);
+    sg.save(); sg.globalCompositeOperation = 'overlay'; sg.globalAlpha = 0.52;
+    sg.drawImage(valueNoiseCanvas(256, 8, rng, 4, 65, 190), 0, 0, SW, SH);
+    sg.restore();
+
+    // Weathered overgrown stone ledge cap
+    tg.fillStyle = '#cad2c4';
+    tg.fillRect(0, 0, TS, TS);
+    tg.strokeStyle = 'rgba(34,54,32,0.38)';
+    tg.lineWidth = 2;
+    tg.strokeRect(0, TS * 0.5, TS, TS * 0.5);
+    for (let k = 0; k < 22; k++) {
+      const cx = rng() * TS, cy = rng() * TS, r = 10 + rng() * 24;
+      const lg = tg.createRadialGradient(cx, cy, 1, cx, cy, r);
+      lg.addColorStop(0, 'rgba(48, 86, 46, 0.34)');
+      lg.addColorStop(1, 'rgba(48, 86, 46, 0)');
+      tg.fillStyle = lg;
+      tg.fillRect(cx - r, cy - r, r * 2, r * 2);
+    }
+    tg.save(); tg.globalCompositeOperation = 'overlay'; tg.globalAlpha = 0.45;
+    tg.drawImage(valueNoiseCanvas(TS, 8, rng, 3, 70, 185), 0, 0, TS, TS);
+    tg.restore();
+  }
+
+  // ---- Style-matched cover timber/panel texture ----
+  wg.fillStyle = style === 'office' ? '#cfc4b8' : style === 'marble' ? '#c8c4bc' : '#dcd4c8';
+  wg.fillRect(0, 0, TS, TS);
+  const grainAlpha = style === 'office' ? 0.05 : 0.085;
+  for (let k = 0; k < 140; k++) {
+    const y = rng() * TS;
+    const x = rng() * TS;
+    const len = 50 + rng() * 180;
+    wg.fillStyle = rng() > 0.45 ? `rgba(0,0,0,${grainAlpha})` : `rgba(255,255,255,${grainAlpha})`;
+    wg.fillRect(x, y, len, 1 + rng() * 1.4);
+    wg.fillRect(x - TS, y, len, 1 + rng() * 1.4);
+  }
+  wg.save(); wg.globalCompositeOperation = 'overlay'; wg.globalAlpha = 0.36;
+  wg.drawImage(valueNoiseCanvas(TS, 4, rng, 3, 75, 182), 0, 0, TS, TS);
+  wg.restore();
+
+  return {
+    side: finishTexture(sc, renderer),
+    top: finishTexture(tc, renderer),
+    wood: finishTexture(wc, renderer),
+  };
+}
+
+/**
  * Breachable door leaf geometry centered vertically (y in [-h/2, +h/2]) so it drops
  * straight into the existing door InstancedMesh transform and syncDoors().
  * Combines a timber slab (UVs in [0..1, 0..0.92]) with 3D brushed-steel top breach cap,
@@ -2373,7 +2632,7 @@ export function findThinCoverClusters(field) {
  *
  * Returns `{ geometry, stats }` (geometry is null when the map has zero thin-cover tiles).
  */
-export function buildThinCoverGeometry(field, sunVis = null, height = THIN_H) {
+export function buildThinCoverGeometry(field, sunVis = null, height = THIN_H, theme = null) {
   const { w, h, tiles } = field;
   const plan = findThinCoverClusters(field);
   const { clusters, cellTier, cellCluster } = plan;
@@ -2398,7 +2657,8 @@ export function buildThinCoverGeometry(field, sunVis = null, height = THIN_H) {
   const isThin = (x, y) => inBounds(x, y) && tiles[y * w + x] === TILE_THIN_COVER;
 
   // Base linear timber/steel palette (all channels strictly <= 0.72 linear after tint).
-  const woodBase = new THREE.Color(PALETTE.coverWood).lerp(new THREE.Color(0.2, 0.2, 0.2), 0.32);
+  const woodHex = (theme && theme.coverWood) ? parseHexInt(theme.coverWood, PALETTE.coverWood) : PALETTE.coverWood;
+  const woodBase = new THREE.Color(woodHex).lerp(new THREE.Color(0.2, 0.2, 0.2), 0.32);
   const strapBase = new THREE.Color(0x3a3d44);
   const strapTopBase = new THREE.Color(0x525864);
   const buckleBase = new THREE.Color(0x747e8c);
@@ -3599,7 +3859,7 @@ export function findLowCoverClusters(field) {
  *
  * Returns `{ geometry, stats }` (`geometry` is null when the map has zero low-cover tiles).
  */
-export function buildLowCoverGeometry(field, sunVis = null, height = LOW_H) {
+export function buildLowCoverGeometry(field, sunVis = null, height = LOW_H, theme = null) {
   const plan = findLowCoverClusters(field);
   const { runs, junctions, isolated } = plan;
   const totalTiles = runs.reduce((acc, r) => acc + r.len, 0) + junctions.length + isolated.length;
@@ -3624,7 +3884,8 @@ export function buildLowCoverGeometry(field, sunVis = null, height = LOW_H) {
   const up = [0, 1, 0];
 
   // Base linear palette (strictly <= 0.60 linear after tint: zero bloom, faction-neutral).
-  const base = new THREE.Color(PALETTE.coverConcrete);
+  const stoneHex = (theme && theme.coverStone) ? parseHexInt(theme.coverStone, PALETTE.coverConcrete) : PALETTE.coverConcrete;
+  const base = new THREE.Color(stoneHex);
   const cTopBase = base.clone().multiplyScalar(1.38);
   const cBevelBase = base.clone().multiplyScalar(1.24);
   const cHiBase = base.clone().multiplyScalar(1.10);

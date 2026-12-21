@@ -1,6 +1,6 @@
 {
  "schema_version": 2,
- "export_features_version": 5,
+ "export_features_version": 6,
  "faction_theme": "blue_ct_red_t",
  "default_he_grenades": true,
  "battles": [
@@ -11,31 +11,31 @@
    "best_model_side": "red",
    "winner": "Red",
    "win_reason": "red_eliminated",
-   "ticks": 409,
-   "kills_blue": 3,
+   "ticks": 258,
+   "kills_blue": 0,
    "kills_red": 5,
    "map_seed": 1000011,
    "map_id": 0,
    "map_name": "Outpost",
    "preset_name": "Classic 5v5",
-   "excitement_score": 123.54,
+   "excitement_score": 99.27,
    "league": {
     "match": "m01",
     "round": 1
    },
    "has_commentary": true,
-   "commentary_lines": 7,
+   "commentary_lines": 6,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "c3d8b7512d37dce426e1949885ae8c22390ec3772a5d313208fdacc0141ab337",
+   "facts_hash": "2aabd691d132065e014d8a4067fd1f2e1ddf8aec23ce4f2f8509384b8fe86125",
    "has_moments": true,
-   "moments_count": 7,
+   "moments_count": 4,
    "has_voice": true,
-   "voice_lines": 7,
+   "voice_lines": 6,
    "voice_cues": "00_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 206331,
-   "voice_mb": 0.197
+   "voice_bytes": 385614,
+   "voice_mb": 0.368
   },
   {
    "file": "01.json.gz",
@@ -44,47 +44,47 @@
    "best_model_side": "blue",
    "winner": "Blue",
    "win_reason": "blue_eliminated",
-   "ticks": 324,
+   "ticks": 187,
    "kills_blue": 5,
-   "kills_red": 3,
+   "kills_red": 1,
    "map_seed": 1000018,
    "map_id": 0,
    "map_name": "Outpost",
    "preset_name": "Classic 5v5",
-   "excitement_score": 170.9,
+   "excitement_score": 99.58,
    "league": {
     "match": "m01",
     "round": 2
    },
    "has_commentary": true,
-   "commentary_lines": 8,
+   "commentary_lines": 5,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "9efad4ad663ed5f239e8ded828ce8e184a2812917441d402e0eb52e0eeba2313",
+   "facts_hash": "15ade469991462ddb3e854920e85b7eb2fab389809cc174a3a7b4dd4399337a2",
    "has_moments": true,
-   "moments_count": 7,
+   "moments_count": 5,
    "has_voice": true,
-   "voice_lines": 8,
+   "voice_lines": 5,
    "voice_cues": "01_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 217704,
-   "voice_mb": 0.208
+   "voice_bytes": 144417,
+   "voice_mb": 0.138
   },
   {
    "file": "02.json.gz",
    "blue_label": "Hivemind",
    "red_label": "Ironclad",
    "best_model_side": "blue",
-   "winner": "Red",
-   "win_reason": "red_eliminated",
-   "ticks": 513,
-   "kills_blue": 3,
-   "kills_red": 5,
+   "winner": "Blue",
+   "win_reason": "blue_eliminated",
+   "ticks": 661,
+   "kills_blue": 5,
+   "kills_red": 2,
    "map_seed": 1000415,
-   "map_id": 1,
-   "map_name": "Sandgate",
+   "map_id": 19,
+   "map_name": "Agency",
    "preset_name": "Classic 5v5",
-   "excitement_score": 169.76,
+   "excitement_score": 119.24,
    "league": {
     "match": "m05",
     "round": 1
@@ -92,16 +92,16 @@
    "has_commentary": true,
    "commentary_lines": 9,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "3691f6566aac50d3d7868ee91ff4e239450d96899daef62d1c26bb05777fddcc",
+   "facts_hash": "04e8409e47e581564b4b183b18e0a1530ec73839c002f8bdc810a2d224c3a759",
    "has_moments": true,
-   "moments_count": 7,
+   "moments_count": 4,
    "has_voice": true,
    "voice_lines": 9,
    "voice_cues": "02_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 266709,
-   "voice_mb": 0.254
+   "voice_bytes": 289173,
+   "voice_mb": 0.276
   },
   {
    "file": "03.json.gz",
@@ -109,197 +109,197 @@
    "red_label": "Hivemind",
    "best_model_side": "red",
    "winner": "Red",
-   "win_reason": "site_detonated",
-   "ticks": 690,
-   "kills_blue": 4,
-   "kills_red": 3,
+   "win_reason": "red_eliminated",
+   "ticks": 643,
+   "kills_blue": 1,
+   "kills_red": 5,
    "map_seed": 1000422,
-   "map_id": 1,
-   "map_name": "Sandgate",
+   "map_id": 19,
+   "map_name": "Agency",
    "preset_name": "Classic 5v5",
-   "excitement_score": 165.72,
+   "excitement_score": 131.67,
    "league": {
     "match": "m05",
     "round": 2
    },
    "has_commentary": true,
-   "commentary_lines": 11,
+   "commentary_lines": 10,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "f57faac1ed798eb2673ca23bf887213facd2914bac8233cc82f63b039da1e1aa",
+   "facts_hash": "155c9eae1f43f0f09f0aa94af8c529126b25b3c21c2e59f11593254cb1935b8d",
    "has_moments": true,
-   "moments_count": 6,
+   "moments_count": 5,
    "has_voice": true,
-   "voice_lines": 11,
+   "voice_lines": 10,
    "voice_cues": "03_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 302127,
-   "voice_mb": 0.288
+   "voice_bytes": 520386,
+   "voice_mb": 0.496
   },
   {
    "file": "04.json.gz",
-   "blue_label": "Hivemind",
-   "red_label": "Ironclad",
-   "best_model_side": "blue",
-   "winner": "Red",
-   "win_reason": "site_detonated",
-   "ticks": 777,
-   "kills_blue": 4,
-   "kills_red": 4,
-   "map_seed": 1000429,
-   "map_id": 1,
-   "map_name": "Sandgate",
-   "preset_name": "Classic 5v5",
-   "excitement_score": 150.89,
-   "league": {
-    "match": "m05",
-    "round": 3
-   },
-   "has_commentary": true,
-   "commentary_lines": 11,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "38027ec0723f71fdc6500004fbc925f55299f8e39171adeebd7aad10c33ee46a",
-   "has_moments": true,
-   "moments_count": 7,
-   "has_voice": true,
-   "voice_lines": 11,
-   "voice_cues": "04_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 331503,
-   "voice_mb": 0.316
-  },
-  {
-   "file": "05.json.gz",
    "blue_label": "Spearhead",
    "red_label": "Hivemind",
    "best_model_side": "red",
    "winner": "Red",
    "win_reason": "red_eliminated",
-   "ticks": 384,
+   "ticks": 386,
    "kills_blue": 2,
    "kills_red": 5,
    "map_seed": 1000819,
-   "map_id": 2,
-   "map_name": "Bazaar",
+   "map_id": 1,
+   "map_name": "Sandgate",
    "preset_name": "Classic 5v5",
-   "excitement_score": 157.87,
+   "excitement_score": 165.5,
    "league": {
     "match": "m09",
     "round": 1
    },
    "has_commentary": true,
-   "commentary_lines": 7,
+   "commentary_lines": 9,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "02496db64391a7c5d2a0ab77529c4f913b5c7a07b1dc858e865a675cb53c4c41",
+   "facts_hash": "8bbd1d4489245c07f0ee94a6d8577d487a1a93779a28f2e0686bb0ef5e484287",
    "has_moments": true,
-   "moments_count": 4,
+   "moments_count": 5,
    "has_voice": true,
-   "voice_lines": 7,
-   "voice_cues": "05_voice/cues.json",
+   "voice_lines": 9,
+   "voice_cues": "04_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 191739,
-   "voice_mb": 0.183
+   "voice_bytes": 234069,
+   "voice_mb": 0.223
   },
   {
-   "file": "06.json.gz",
+   "file": "05.json.gz",
    "blue_label": "Hivemind",
    "red_label": "Spearhead",
    "best_model_side": "blue",
-   "winner": "Blue",
-   "win_reason": "bomb_defused",
-   "ticks": 712,
-   "kills_blue": 5,
-   "kills_red": 4,
+   "winner": "Red",
+   "win_reason": "red_eliminated",
+   "ticks": 364,
+   "kills_blue": 3,
+   "kills_red": 5,
    "map_seed": 1000826,
-   "map_id": 2,
-   "map_name": "Bazaar",
+   "map_id": 1,
+   "map_name": "Sandgate",
    "preset_name": "Classic 5v5",
-   "excitement_score": 163.16,
+   "excitement_score": 170.82,
    "league": {
     "match": "m09",
     "round": 2
    },
    "has_commentary": true,
-   "commentary_lines": 13,
+   "commentary_lines": 8,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "25ed03af61f051a428afd714c7f13e064c4f018ccf1b524c754dd8103760f896",
+   "facts_hash": "7737c96016c905f630ff1fd78944172fac618271e8b762c619af826b915fbdc1",
    "has_moments": true,
-   "moments_count": 10,
+   "moments_count": 6,
    "has_voice": true,
-   "voice_lines": 13,
+   "voice_lines": 8,
+   "voice_cues": "05_voice/cues.json",
+   "voice_audio_format": "mp3",
+   "voice_bitrate": "64k",
+   "voice_bytes": 215016,
+   "voice_mb": 0.205
+  },
+  {
+   "file": "06.json.gz",
+   "blue_label": "Spearhead",
+   "red_label": "Hivemind",
+   "best_model_side": "red",
+   "winner": "Blue",
+   "win_reason": "blue_eliminated",
+   "ticks": 440,
+   "kills_blue": 5,
+   "kills_red": 2,
+   "map_seed": 1000833,
+   "map_id": 1,
+   "map_name": "Sandgate",
+   "preset_name": "Classic 5v5",
+   "excitement_score": 154.07,
+   "league": {
+    "match": "m09",
+    "round": 3
+   },
+   "has_commentary": true,
+   "commentary_lines": 8,
+   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
+   "facts_hash": "3d0c48cfd4c9ed5e789129ee24b3b08f4e4430fd3919a4069362301db35cdf5c",
+   "has_moments": true,
+   "moments_count": 3,
+   "has_voice": true,
+   "voice_lines": 8,
    "voice_cues": "06_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 390921,
-   "voice_mb": 0.373
+   "voice_bytes": 207336,
+   "voice_mb": 0.198
   },
   {
    "file": "07.json.gz",
    "blue_label": "Hivemind",
    "red_label": "Pathfinders",
    "best_model_side": "blue",
-   "winner": "Blue",
-   "win_reason": "bomb_defused",
-   "ticks": 535,
+   "winner": "Red",
+   "win_reason": "site_detonated",
+   "ticks": 949,
    "kills_blue": 5,
-   "kills_red": 1,
+   "kills_red": 2,
    "map_seed": 1001223,
-   "map_id": 3,
-   "map_name": "Old Town",
+   "map_id": 11,
+   "map_name": "Corporate",
    "preset_name": "Classic 5v5",
-   "excitement_score": 135.04,
+   "excitement_score": 123.96,
    "league": {
     "match": "m13",
     "round": 1
    },
    "has_commentary": true,
-   "commentary_lines": 11,
+   "commentary_lines": 12,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "c1fea01fcd0044278caea08f3390e88ae5cbb8b3da48e74d52599646f8fe6127",
+   "facts_hash": "a59b54b2df3ea09bf31c7674a74f8ef16907b95d733e0c9c562d308f792676bd",
    "has_moments": true,
    "moments_count": 6,
    "has_voice": true,
-   "voice_lines": 11,
+   "voice_lines": 12,
    "voice_cues": "07_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 290607,
-   "voice_mb": 0.277
+   "voice_bytes": 380124,
+   "voice_mb": 0.363
   },
   {
    "file": "08.json.gz",
    "blue_label": "Pathfinders",
    "red_label": "Hivemind",
    "best_model_side": "red",
-   "winner": "Blue",
-   "win_reason": "blue_eliminated",
-   "ticks": 235,
-   "kills_blue": 5,
-   "kills_red": 2,
+   "winner": "Red",
+   "win_reason": "site_detonated",
+   "ticks": 943,
+   "kills_blue": 2,
+   "kills_red": 4,
    "map_seed": 1001230,
-   "map_id": 3,
-   "map_name": "Old Town",
+   "map_id": 11,
+   "map_name": "Corporate",
    "preset_name": "Classic 5v5",
-   "excitement_score": 135.08,
+   "excitement_score": 125.46,
    "league": {
     "match": "m13",
     "round": 2
    },
    "has_commentary": true,
-   "commentary_lines": 5,
+   "commentary_lines": 9,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "82bccbf20cc9967ea54211d118d4ddfa18f63a5dbeb6cd5c6c1e89c20b576710",
+   "facts_hash": "2e8ce69ed9dd72e171ebc0fa9582987c2354dd92c3f1084dadff0bfef73fbc5d",
    "has_moments": true,
-   "moments_count": 7,
+   "moments_count": 5,
    "has_voice": true,
-   "voice_lines": 5,
+   "voice_lines": 9,
    "voice_cues": "08_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 125601,
-   "voice_mb": 0.12
+   "voice_bytes": 303765,
+   "voice_mb": 0.29
   },
   {
    "file": "09.json.gz",
@@ -308,14 +308,14 @@
    "best_model_side": "blue",
    "winner": "Blue",
    "win_reason": "blue_eliminated",
-   "ticks": 403,
+   "ticks": 438,
    "kills_blue": 5,
-   "kills_red": 3,
+   "kills_red": 1,
    "map_seed": 1001237,
-   "map_id": 3,
-   "map_name": "Old Town",
+   "map_id": 11,
+   "map_name": "Corporate",
    "preset_name": "Classic 5v5",
-   "excitement_score": 155.98,
+   "excitement_score": 142.34,
    "league": {
     "match": "m13",
     "round": 3
@@ -323,16 +323,16 @@
    "has_commentary": true,
    "commentary_lines": 8,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "f0427871f5cc55cd42b2e6354b396c9102184aec8fe8d96f3dd0eb7e960d045e",
+   "facts_hash": "96da329e994bccc51ceea885c87c01277df502c6e787a6cb2c94dab1dfb011fa",
    "has_moments": true,
-   "moments_count": 6,
+   "moments_count": 5,
    "has_voice": true,
    "voice_lines": 8,
    "voice_cues": "09_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 213480,
-   "voice_mb": 0.204
+   "voice_bytes": 228264,
+   "voice_mb": 0.218
   },
   {
    "file": "10.json.gz",
@@ -340,48 +340,48 @@
    "red_label": "Hivemind",
    "best_model_side": "red",
    "winner": "Red",
-   "win_reason": "site_detonated",
-   "ticks": 676,
-   "kills_blue": 3,
-   "kills_red": 3,
+   "win_reason": "red_eliminated",
+   "ticks": 343,
+   "kills_blue": 2,
+   "kills_red": 5,
    "map_seed": 1001627,
    "map_id": 4,
    "map_name": "Reactor",
    "preset_name": "Classic 5v5",
-   "excitement_score": 143.8,
+   "excitement_score": 169.07,
    "league": {
     "match": "m17",
     "round": 1
    },
    "has_commentary": true,
-   "commentary_lines": 9,
+   "commentary_lines": 7,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "1c58dde61974b6ec1fc2ef10818d071aa7d45734bcdcabb9c3f52e3cc26bf2b2",
+   "facts_hash": "2a0833cbd127aa7b6ce90b7e270a13a705559da130fe22604de6a89bb4a5bdd9",
    "has_moments": true,
-   "moments_count": 4,
+   "moments_count": 7,
    "has_voice": true,
-   "voice_lines": 9,
+   "voice_lines": 7,
    "voice_cues": "10_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 283221,
-   "voice_mb": 0.27
+   "voice_bytes": 219195,
+   "voice_mb": 0.209
   },
   {
    "file": "11.json.gz",
    "blue_label": "Hivemind",
    "red_label": "Marksmen",
    "best_model_side": "blue",
-   "winner": "Red",
-   "win_reason": "site_detonated",
-   "ticks": 999,
-   "kills_blue": 4,
-   "kills_red": 4,
+   "winner": "Blue",
+   "win_reason": "bomb_defused",
+   "ticks": 531,
+   "kills_blue": 5,
+   "kills_red": 1,
    "map_seed": 1001634,
    "map_id": 4,
    "map_name": "Reactor",
    "preset_name": "Classic 5v5",
-   "excitement_score": 90.68,
+   "excitement_score": 119.51,
    "league": {
     "match": "m17",
     "round": 2
@@ -389,197 +389,164 @@
    "has_commentary": true,
    "commentary_lines": 10,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "f4180312130de26ed7a78e37641c324064cddbf2ed4093cf9dca15582ff3a928",
+   "facts_hash": "941f554084470201bf9d626e6a1b10cadb6960b2fc616e4898d3a03dd3bf8a98",
    "has_moments": true,
-   "moments_count": 7,
+   "moments_count": 4,
    "has_voice": true,
    "voice_lines": 10,
    "voice_cues": "11_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 342210,
-   "voice_mb": 0.326
+   "voice_bytes": 278850,
+   "voice_mb": 0.266
   },
   {
    "file": "12.json.gz",
-   "blue_label": "Marksmen",
-   "red_label": "Hivemind",
-   "best_model_side": "red",
-   "winner": "Red",
-   "win_reason": "red_eliminated",
-   "ticks": 244,
-   "kills_blue": 1,
-   "kills_red": 5,
-   "map_seed": 1001641,
-   "map_id": 4,
-   "map_name": "Reactor",
-   "preset_name": "Classic 5v5",
-   "excitement_score": 148.07,
-   "league": {
-    "match": "m17",
-    "round": 3
-   },
-   "has_commentary": true,
-   "commentary_lines": 5,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "dd1ab5beaa8849da841ca4bb953297429e247b134ea4a3174ad56906148fdd79",
-   "has_moments": true,
-   "moments_count": 5,
-   "has_voice": true,
-   "voice_lines": 5,
-   "voice_cues": "12_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 137889,
-   "voice_mb": 0.132
-  },
-  {
-   "file": "13.json.gz",
    "blue_label": "Hivemind",
    "red_label": "Tacticians",
    "best_model_side": "blue",
    "winner": "Blue",
    "win_reason": "blue_eliminated",
-   "ticks": 386,
+   "ticks": 481,
    "kills_blue": 5,
    "kills_red": 1,
    "map_seed": 1002031,
-   "map_id": 5,
-   "map_name": "Depot",
+   "map_id": 18,
+   "map_name": "Ziggurat",
    "preset_name": "Classic 5v5",
-   "excitement_score": 124.42,
+   "excitement_score": 129.29,
    "league": {
     "match": "m21",
     "round": 1
    },
    "has_commentary": true,
-   "commentary_lines": 7,
+   "commentary_lines": 8,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "fd9c3ac26087bf982fb0e15c24e6b8d2338716f6841d734c76369e4c692dbe13",
+   "facts_hash": "77031d37dac305d700ac8485956b137b406d28d8e7b16f808a70632f6187d023",
    "has_moments": true,
-   "moments_count": 6,
+   "moments_count": 4,
    "has_voice": true,
-   "voice_lines": 7,
-   "voice_cues": "13_voice/cues.json",
+   "voice_lines": 8,
+   "voice_cues": "12_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 202683,
-   "voice_mb": 0.193
+   "voice_bytes": 257640,
+   "voice_mb": 0.246
   },
   {
-   "file": "14.json.gz",
+   "file": "13.json.gz",
    "blue_label": "Tacticians",
    "red_label": "Hivemind",
    "best_model_side": "red",
    "winner": "Red",
    "win_reason": "red_eliminated",
-   "ticks": 237,
-   "kills_blue": 1,
+   "ticks": 721,
+   "kills_blue": 2,
    "kills_red": 5,
    "map_seed": 1002038,
-   "map_id": 5,
-   "map_name": "Depot",
+   "map_id": 18,
+   "map_name": "Ziggurat",
    "preset_name": "Classic 5v5",
-   "excitement_score": 146.09,
+   "excitement_score": 155.48,
    "league": {
     "match": "m21",
     "round": 2
    },
    "has_commentary": true,
-   "commentary_lines": 6,
+   "commentary_lines": 11,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "eb6bbd84ef5263aff05a3665c3c5f7f8ccd7edbf8cf18e909c2faf84fb2ab415",
+   "facts_hash": "1b3dd83340f3d768c981d800e29851c98279219ce56defc9d384b6c3847c9f01",
    "has_moments": true,
    "moments_count": 6,
    "has_voice": true,
-   "voice_lines": 6,
-   "voice_cues": "14_voice/cues.json",
+   "voice_lines": 11,
+   "voice_cues": "13_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 176334,
-   "voice_mb": 0.168
+   "voice_bytes": 339951,
+   "voice_mb": 0.324
   },
   {
-   "file": "15.json.gz",
+   "file": "14.json.gz",
    "blue_label": "Bunker",
    "red_label": "Hivemind",
    "best_model_side": "red",
    "winner": "Red",
    "win_reason": "red_eliminated",
-   "ticks": 298,
+   "ticks": 427,
    "kills_blue": 1,
    "kills_red": 5,
    "map_seed": 1002435,
-   "map_id": 6,
-   "map_name": "Carousel",
+   "map_id": 8,
+   "map_name": "Canal",
    "preset_name": "Classic 5v5",
-   "excitement_score": 166.86,
+   "excitement_score": 122.3,
    "league": {
     "match": "m25",
     "round": 1
    },
    "has_commentary": true,
-   "commentary_lines": 6,
+   "commentary_lines": 8,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "2bf2ac5a6812c1cf7c95b50a9c7f845c1aad1b91e6b6cd1cfa5569f0e692807a",
+   "facts_hash": "e980c3b681f29d8a6eea509aaa66f73439efc68310d38faefef6e540969d44ac",
    "has_moments": true,
    "moments_count": 4,
    "has_voice": true,
-   "voice_lines": 6,
-   "voice_cues": "15_voice/cues.json",
+   "voice_lines": 8,
+   "voice_cues": "14_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 175566,
-   "voice_mb": 0.167
+   "voice_bytes": 229416,
+   "voice_mb": 0.219
   },
   {
-   "file": "16.json.gz",
+   "file": "15.json.gz",
    "blue_label": "Hivemind",
    "red_label": "Bunker",
    "best_model_side": "blue",
    "winner": "Blue",
    "win_reason": "blue_eliminated",
-   "ticks": 320,
+   "ticks": 276,
    "kills_blue": 5,
-   "kills_red": 2,
+   "kills_red": 1,
    "map_seed": 1002442,
-   "map_id": 6,
-   "map_name": "Carousel",
+   "map_id": 8,
+   "map_name": "Canal",
    "preset_name": "Classic 5v5",
-   "excitement_score": 157.59,
+   "excitement_score": 129.88,
    "league": {
     "match": "m25",
     "round": 2
    },
    "has_commentary": true,
-   "commentary_lines": 6,
+   "commentary_lines": 5,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "a1b728a2e6fb1cebb8b4f555fd5880b1f5ec7a9d01309f972d59bc75302076f4",
+   "facts_hash": "0a6906cbc5c01130b8ed60ab4052e335821dc75b041de8031d22e71a6d6b3d67",
    "has_moments": true,
    "moments_count": 6,
    "has_voice": true,
-   "voice_lines": 6,
-   "voice_cues": "16_voice/cues.json",
+   "voice_lines": 5,
+   "voice_cues": "15_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 201678,
-   "voice_mb": 0.192
+   "voice_bytes": 161505,
+   "voice_mb": 0.154
   },
   {
-   "file": "17.json.gz",
-   "blue_label": "Ironclad",
+   "file": "16.json.gz",
+   "blue_label": "Pathfinders",
    "red_label": "Hivemind",
    "best_model_side": "red",
    "winner": "Red",
    "win_reason": "red_eliminated",
-   "ticks": 524,
+   "ticks": 618,
    "kills_blue": 2,
    "kills_red": 5,
    "map_seed": 1002839,
-   "map_id": 7,
-   "map_name": "Switchyard",
+   "map_id": 16,
+   "map_name": "Vertigo Deck",
    "preset_name": "Classic 5v5",
-   "excitement_score": 149.51,
+   "excitement_score": 150.34,
    "league": {
     "match": "m29",
     "round": 1
@@ -587,73 +554,109 @@
    "has_commentary": true,
    "commentary_lines": 9,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "6698ab4a832afbceb165d8334f388ff4159b886a3f3e2a75addd857561ca1c04",
+   "facts_hash": "a0277f6e290b54f9ab7c541348ab7d0a1030e071dbcaf38236e5093996354a44",
    "has_moments": true,
    "moments_count": 5,
    "has_voice": true,
    "voice_lines": 9,
-   "voice_cues": "17_voice/cues.json",
+   "voice_cues": "16_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 234837,
-   "voice_mb": 0.224
+   "voice_bytes": 287829,
+   "voice_mb": 0.274
   },
   {
-   "file": "18.json.gz",
+   "file": "17.json.gz",
    "blue_label": "Hivemind",
-   "red_label": "Ironclad",
+   "red_label": "Pathfinders",
    "best_model_side": "blue",
-   "winner": "Red",
-   "win_reason": "red_eliminated",
-   "ticks": 695,
-   "kills_blue": 3,
-   "kills_red": 5,
+   "winner": "Blue",
+   "win_reason": "blue_eliminated",
+   "ticks": 410,
+   "kills_blue": 5,
+   "kills_red": 2,
    "map_seed": 1002846,
-   "map_id": 7,
-   "map_name": "Switchyard",
+   "map_id": 16,
+   "map_name": "Vertigo Deck",
    "preset_name": "Classic 5v5",
-   "excitement_score": 107.99,
+   "excitement_score": 149.37,
    "league": {
     "match": "m29",
     "round": 2
    },
    "has_commentary": true,
-   "commentary_lines": 9,
+   "commentary_lines": 7,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "aa4b0ba38316ad0f30cad234ce3655e097a018da8164575f4647dfb64f041deb",
+   "facts_hash": "6a40d753c6f87e7e6d283eb26b62238adc171af6ac6effcf923ce2c35df0b996",
    "has_moments": true,
-   "moments_count": 5,
+   "moments_count": 6,
    "has_voice": true,
-   "voice_lines": 9,
-   "voice_cues": "18_voice/cues.json",
+   "voice_lines": 7,
+   "voice_cues": "17_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 355989,
-   "voice_mb": 0.339
+   "voice_bytes": 205755,
+   "voice_mb": 0.196
   },
   {
-   "file": "19.json.gz",
+   "file": "18.json.gz",
    "blue_label": "Ironclad",
    "red_label": "Hivemind",
    "best_model_side": "red",
-   "winner": "Red",
-   "win_reason": "red_eliminated",
-   "ticks": 359,
-   "kills_blue": 2,
-   "kills_red": 5,
-   "map_seed": 1002853,
-   "map_id": 7,
-   "map_name": "Switchyard",
+   "winner": "Blue",
+   "win_reason": "timeout",
+   "ticks": 701,
+   "kills_blue": 3,
+   "kills_red": 3,
+   "map_seed": 1003142,
+   "map_id": 10,
+   "map_name": "Bella Italia",
    "preset_name": "Classic 5v5",
-   "excitement_score": 160.47,
+   "excitement_score": 136.33,
    "league": {
-    "match": "m29",
-    "round": 3
+    "match": "m32",
+    "round": 1
    },
    "has_commentary": true,
    "commentary_lines": 8,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "34ee1af5e222c2425f3862eb4cf192c2e82f9fa782b9f862dd203620d5bb990f",
+   "facts_hash": "6ab6408479965d109fc16d4aed1b9a01c2bd3c0a4612b61c57c4b6ce8ab888e9",
+   "has_moments": true,
+   "moments_count": 4,
+   "has_voice": true,
+   "voice_lines": 8,
+   "voice_cues": "18_voice/cues.json",
+   "voice_audio_format": "mp3",
+   "voice_bitrate": "64k",
+   "voice_bytes": 269160,
+   "voice_mb": 0.257,
+   "has_wp_mc": true,
+   "wp_mc_k": 16,
+   "wp_mc_samples": 42
+  },
+  {
+   "file": "19.json.gz",
+   "blue_label": "Hivemind",
+   "red_label": "Ironclad",
+   "best_model_side": "blue",
+   "winner": "Blue",
+   "win_reason": "timeout",
+   "ticks": 701,
+   "kills_blue": 3,
+   "kills_red": 2,
+   "map_seed": 1003149,
+   "map_id": 10,
+   "map_name": "Bella Italia",
+   "preset_name": "Classic 5v5",
+   "excitement_score": 110.04,
+   "league": {
+    "match": "m32",
+    "round": 2
+   },
+   "has_commentary": true,
+   "commentary_lines": 8,
+   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
+   "facts_hash": "61dbc07df3bda3c9dbb2b34d291229b9d28f4f02f91aa71f218d52e81c667242",
    "has_moments": true,
    "moments_count": 5,
    "has_voice": true,
@@ -661,111 +664,63 @@
    "voice_cues": "19_voice/cues.json",
    "voice_audio_format": "mp3",
    "voice_bitrate": "64k",
-   "voice_bytes": 237480,
-   "voice_mb": 0.226
+   "voice_bytes": 263592,
+   "voice_mb": 0.251,
+   "has_wp_mc": true,
+   "wp_mc_k": 16,
+   "wp_mc_samples": 41
   },
   {
    "file": "20.json.gz",
-   "blue_label": "Pathfinders",
-   "red_label": "Hivemind",
-   "best_model_side": "red",
+   "blue_label": "Hivemind",
+   "red_label": "Ironclad",
+   "best_model_side": "blue",
    "winner": "Blue",
    "win_reason": "timeout",
    "ticks": 701,
    "kills_blue": 4,
-   "kills_red": 4,
-   "map_seed": 1003142,
-   "map_id": 8,
-   "map_name": "Canal",
-   "preset_name": "Classic 5v5",
-   "excitement_score": 150.56,
-   "league": {
-    "match": "m32",
-    "round": 1
-   },
-   "has_commentary": true,
-   "commentary_lines": 11,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "79aae164a8ae8b83d97ed8b6a35dc537288dee88c09f4e4b6e66ca8a0a8df96e",
-   "has_moments": true,
-   "moments_count": 7,
-   "has_wp_mc": true,
-   "wp_mc_k": 16,
-   "wp_mc_samples": 44
-  },
-  {
-   "file": "21.json.gz",
-   "blue_label": "Hivemind",
-   "red_label": "Pathfinders",
-   "best_model_side": "blue",
-   "winner": "Blue",
-   "win_reason": "blue_eliminated",
-   "ticks": 304,
-   "kills_blue": 5,
-   "kills_red": 2,
-   "map_seed": 1003149,
-   "map_id": 8,
-   "map_name": "Canal",
-   "preset_name": "Classic 5v5",
-   "excitement_score": 142.68,
-   "league": {
-    "match": "m32",
-    "round": 2
-   },
-   "has_commentary": true,
-   "commentary_lines": 7,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "112180e20a77455c0b291034db1add7f6df5e019a4e9ad00b33b896fa65e85b0",
-   "has_moments": true,
-   "moments_count": 7,
-   "has_wp_mc": true,
-   "wp_mc_k": 16,
-   "wp_mc_samples": 22
-  },
-  {
-   "file": "22.json.gz",
-   "blue_label": "Hivemind",
-   "red_label": "Pathfinders",
-   "best_model_side": "blue",
-   "winner": "Red",
-   "win_reason": "red_eliminated",
-   "ticks": 408,
-   "kills_blue": 4,
-   "kills_red": 5,
+   "kills_red": 3,
    "map_seed": 1003156,
-   "map_id": 8,
-   "map_name": "Canal",
+   "map_id": 10,
+   "map_name": "Bella Italia",
    "preset_name": "Classic 5v5",
-   "excitement_score": 157.09,
+   "excitement_score": 139.98,
    "league": {
     "match": "m32",
     "round": 3
    },
    "has_commentary": true,
-   "commentary_lines": 9,
+   "commentary_lines": 10,
    "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "9cf7487da146cf28a0cb116fed70955eacd938ba4f0710fa6a2a82dfe731b7e8",
+   "facts_hash": "44d1238384a4e8072e7bc77d62562269d4d533c1c848a576a9478d0357c005a0",
    "has_moments": true,
-   "moments_count": 9,
+   "moments_count": 4,
+   "has_voice": true,
+   "voice_lines": 10,
+   "voice_cues": "20_voice/cues.json",
+   "voice_audio_format": "mp3",
+   "voice_bitrate": "64k",
+   "voice_bytes": 244674,
+   "voice_mb": 0.233,
    "has_wp_mc": true,
    "wp_mc_k": 16,
-   "wp_mc_samples": 30
+   "wp_mc_samples": 43
   },
   {
-   "file": "23.json.gz",
+   "file": "21.json.gz",
    "blue_label": "Ironclad",
    "red_label": "Hivemind",
    "best_model_side": "red",
-   "winner": "Red",
-   "win_reason": "red_eliminated",
-   "ticks": 463,
-   "kills_blue": 6,
-   "kills_red": 8,
+   "winner": "Blue",
+   "win_reason": "timeout",
+   "ticks": 701,
+   "kills_blue": 7,
+   "kills_red": 7,
    "map_seed": 1090911,
    "map_id": 0,
    "map_name": "Outpost",
    "preset_name": "Swarm 8v8",
-   "excitement_score": 163.84,
+   "excitement_score": 146.0,
    "exhibition": true,
    "preset_id": 7,
    "preset_key": "swarm_8v8",
@@ -774,48 +729,48 @@
    "moments_count": 8
   },
   {
-   "file": "24.json.gz",
+   "file": "22.json.gz",
    "blue_label": "Hivemind",
    "red_label": "Ironclad",
    "best_model_side": "blue",
    "winner": "Blue",
    "win_reason": "blue_eliminated",
-   "ticks": 658,
+   "ticks": 370,
    "kills_blue": 5,
-   "kills_red": 2,
+   "kills_red": 1,
    "map_seed": 1091012,
    "map_id": 3,
    "map_name": "Old Town",
    "preset_name": "Ricochet Breach",
-   "excitement_score": 137.9,
+   "excitement_score": 138.77,
    "exhibition": true,
    "preset_id": 4,
    "preset_key": "ricochet_arena",
    "preset_desc": "Projectiles ricochet once off solid walls \u2014 unlocks bank-shot corner clears.",
    "has_moments": true,
-   "moments_count": 5
+   "moments_count": 4
   },
   {
-   "file": "25.json.gz",
+   "file": "23.json.gz",
    "blue_label": "Ironclad",
    "red_label": "Hivemind",
    "best_model_side": "red",
    "winner": "Blue",
    "win_reason": "blue_eliminated",
-   "ticks": 509,
+   "ticks": 399,
    "kills_blue": 5,
-   "kills_red": 2,
+   "kills_red": 3,
    "map_seed": 1091113,
    "map_id": 1,
    "map_name": "Sandgate",
    "preset_name": "Total Blackout",
-   "excitement_score": 141.12,
+   "excitement_score": 159.65,
    "exhibition": true,
    "preset_id": 1,
    "preset_key": "total_blackout",
    "preset_desc": "Narrow 60\u00b0 flashlight cones + 1.6\u00d7 louder footstep ripples. Pure acoustic swarm stalking.",
    "has_moments": true,
-   "moments_count": 6
+   "moments_count": 5
   }
  ],
  "league": {
@@ -836,6 +791,38 @@
    {
     "id": "hivemind",
     "name": "Hivemind",
+    "kind": "learned",
+    "start_rating": 1981,
+    "checkpoint": "era3_arm1_s44_latest.pt",
+    "lineage": "era3_arm1",
+    "eval": {
+     "eval_file": "eval_s23_latest.json",
+     "train_step": 110632960,
+     "mean_win_rate_pct": 96.6,
+     "vs_bots_pct": {
+      "rush": 97.7,
+      "hold": 94.5,
+      "tactical": 97.7
+     },
+     "physics_era": 3,
+     "is_legacy_physics": false,
+     "git_sha": "317421a56e2c",
+     "resolved_rule_flags": 15505408,
+     "snag_4t_rate": 6e-05
+    },
+    "trained_maps": [
+     0,
+     2,
+     4,
+     5,
+     6,
+     7,
+     9
+    ]
+   },
+   {
+    "id": "ironclad",
+    "name": "Ironclad",
     "kind": "learned",
     "start_rating": 1957,
     "checkpoint": "combat_c3e_s43_latest.pt",
@@ -864,8 +851,8 @@
     ]
    },
    {
-    "id": "ironclad",
-    "name": "Ironclad",
+    "id": "spearhead",
+    "name": "Spearhead",
     "kind": "learned",
     "start_rating": 1943,
     "checkpoint": "combat_c3d_s43_latest.pt",
@@ -894,8 +881,8 @@
     ]
    },
    {
-    "id": "spearhead",
-    "name": "Spearhead",
+    "id": "pathfinders",
+    "name": "Pathfinders",
     "kind": "learned",
     "start_rating": 1887,
     "checkpoint": "combat_c3c_s43_latest.pt",
@@ -924,8 +911,8 @@
     ]
    },
    {
-    "id": "pathfinders",
-    "name": "Pathfinders",
+    "id": "marksmen",
+    "name": "Marksmen",
     "kind": "learned",
     "start_rating": 1811,
     "checkpoint": "combat_c3b_s43_latest.pt",
@@ -942,36 +929,6 @@
      "physics_era": 0,
      "is_legacy_physics": false,
      "snag_4t_rate": 8.2e-05
-    },
-    "trained_maps": [
-     0,
-     2,
-     4,
-     5,
-     6,
-     7,
-     9
-    ]
-   },
-   {
-    "id": "marksmen",
-    "name": "Marksmen",
-    "kind": "learned",
-    "start_rating": 1541,
-    "checkpoint": "combat_c3_s43_latest.pt",
-    "lineage": "combat_c3",
-    "eval": {
-     "eval_file": "eval_s23_latest.json",
-     "train_step": 34160640,
-     "mean_win_rate_pct": 69.3,
-     "vs_bots_pct": {
-      "rush": 75.8,
-      "hold": 67.2,
-      "tactical": 64.8
-     },
-     "physics_era": 0,
-     "is_legacy_physics": false,
-     "snag_4t_rate": 6e-06
     },
     "trained_maps": [
      0,
@@ -1012,18 +969,18 @@
     "new_for_focus": false
    },
    {
+    "map_id": 19,
+    "name": "Agency",
+    "new_for_focus": true
+   },
+   {
     "map_id": 1,
     "name": "Sandgate",
     "new_for_focus": true
    },
    {
-    "map_id": 2,
-    "name": "Bazaar",
-    "new_for_focus": false
-   },
-   {
-    "map_id": 3,
-    "name": "Old Town",
+    "map_id": 11,
+    "name": "Corporate",
     "new_for_focus": true
    },
    {
@@ -1032,23 +989,23 @@
     "new_for_focus": false
    },
    {
-    "map_id": 5,
-    "name": "Depot",
-    "new_for_focus": false
-   },
-   {
-    "map_id": 6,
-    "name": "Carousel",
-    "new_for_focus": false
-   },
-   {
-    "map_id": 7,
-    "name": "Switchyard",
-    "new_for_focus": false
+    "map_id": 18,
+    "name": "Ziggurat",
+    "new_for_focus": true
    },
    {
     "map_id": 8,
     "name": "Canal",
+    "new_for_focus": true
+   },
+   {
+    "map_id": 16,
+    "name": "Vertigo Deck",
+    "new_for_focus": true
+   },
+   {
+    "map_id": 10,
+    "name": "Bella Italia",
     "new_for_focus": true
    },
    {
@@ -1163,10 +1120,10 @@
       "defender": "blitz",
       "winner": "hivemind",
       "win_reason": "defenders_eliminated",
-      "ticks": 409,
+      "ticks": 258,
       "kills": {
        "hivemind": 5,
-       "blitz": 3
+       "blitz": 0
       },
       "battle": 0
      },
@@ -1177,9 +1134,9 @@
       "defender": "hivemind",
       "winner": "hivemind",
       "win_reason": "attackers_eliminated",
-      "ticks": 324,
+      "ticks": 187,
       "kills": {
-       "blitz": 3,
+       "blitz": 1,
        "hivemind": 5
       },
       "battle": 1
@@ -1192,11 +1149,11 @@
     "winner": "hivemind",
     "loser": "blitz",
     "rating_before": {
-     "hivemind": 1957,
+     "hivemind": 1981,
      "blitz": 1400
     },
     "rating_after": {
-     "hivemind": 1958,
+     "hivemind": 1982,
      "blitz": 1399
     }
    },
@@ -1217,10 +1174,10 @@
       "defender": "bunker",
       "winner": "ironclad",
       "win_reason": "defenders_eliminated",
-      "ticks": 368,
+      "ticks": 252,
       "kills": {
        "ironclad": 5,
-       "bunker": 2
+       "bunker": 0
       }
      },
      {
@@ -1230,9 +1187,9 @@
       "defender": "ironclad",
       "winner": "ironclad",
       "win_reason": "attackers_eliminated",
-      "ticks": 266,
+      "ticks": 224,
       "kills": {
-       "bunker": 1,
+       "bunker": 0,
        "ironclad": 5
       }
      }
@@ -1244,11 +1201,11 @@
     "winner": "ironclad",
     "loser": "bunker",
     "rating_before": {
-     "ironclad": 1943,
+     "ironclad": 1957,
      "bunker": 1400
     },
     "rating_after": {
-     "ironclad": 1945,
+     "ironclad": 1958,
      "bunker": 1399
     }
    },
@@ -1269,9 +1226,9 @@
       "defender": "spearhead",
       "winner": "spearhead",
       "win_reason": "attackers_eliminated",
-      "ticks": 295,
+      "ticks": 284,
       "kills": {
-       "tacticians": 1,
+       "tacticians": 2,
        "spearhead": 5
       }
      },
@@ -1282,7 +1239,7 @@
       "defender": "tacticians",
       "winner": "spearhead",
       "win_reason": "defenders_eliminated",
-      "ticks": 359,
+      "ticks": 568,
       "kills": {
        "spearhead": 5,
        "tacticians": 2
@@ -1297,11 +1254,11 @@
     "loser": "tacticians",
     "rating_before": {
      "tacticians": 1400,
-     "spearhead": 1887
+     "spearhead": 1943
     },
     "rating_after": {
-     "tacticians": 1398,
-     "spearhead": 1889
+     "tacticians": 1399,
+     "spearhead": 1945
     }
    },
    {
@@ -1321,10 +1278,10 @@
       "defender": "marksmen",
       "winner": "pathfinders",
       "win_reason": "defenders_eliminated",
-      "ticks": 279,
+      "ticks": 499,
       "kills": {
        "pathfinders": 5,
-       "marksmen": 0
+       "marksmen": 4
       }
      },
      {
@@ -1334,10 +1291,10 @@
       "defender": "pathfinders",
       "winner": "marksmen",
       "win_reason": "defenders_eliminated",
-      "ticks": 590,
+      "ticks": 350,
       "kills": {
        "marksmen": 5,
-       "pathfinders": 3
+       "pathfinders": 4
       }
      },
      {
@@ -1345,36 +1302,36 @@
       "seed": 1000328,
       "attacker": "marksmen",
       "defender": "pathfinders",
-      "winner": "marksmen",
-      "win_reason": "defenders_eliminated",
-      "ticks": 471,
+      "winner": "pathfinders",
+      "win_reason": "attackers_eliminated",
+      "ticks": 424,
       "kills": {
-       "marksmen": 5,
-       "pathfinders": 4
+       "marksmen": 3,
+       "pathfinders": 5
       }
      }
     ],
     "score": {
-     "pathfinders": 1,
-     "marksmen": 2
+     "pathfinders": 2,
+     "marksmen": 1
     },
-    "winner": "marksmen",
-    "loser": "pathfinders",
+    "winner": "pathfinders",
+    "loser": "marksmen",
     "rating_before": {
-     "pathfinders": 1811,
-     "marksmen": 1541
+     "pathfinders": 1887,
+     "marksmen": 1811
     },
     "rating_after": {
-     "pathfinders": 1784,
-     "marksmen": 1568
+     "pathfinders": 1900,
+     "marksmen": 1798
     }
    },
    {
     "id": "m05",
     "stage": "regular",
     "matchday": 2,
-    "map_id": 1,
-    "map_name": "Sandgate",
+    "map_id": 19,
+    "map_name": "Agency",
     "home": "ironclad",
     "away": "hivemind",
     "featured": true,
@@ -1384,12 +1341,12 @@
       "seed": 1000415,
       "attacker": "ironclad",
       "defender": "hivemind",
-      "winner": "ironclad",
-      "win_reason": "defenders_eliminated",
-      "ticks": 513,
+      "winner": "hivemind",
+      "win_reason": "attackers_eliminated",
+      "ticks": 661,
       "kills": {
-       "ironclad": 5,
-       "hivemind": 3
+       "ironclad": 2,
+       "hivemind": 5
       },
       "battle": 2
      },
@@ -1399,50 +1356,36 @@
       "attacker": "hivemind",
       "defender": "ironclad",
       "winner": "hivemind",
-      "win_reason": "site_detonated",
-      "ticks": 690,
+      "win_reason": "defenders_eliminated",
+      "ticks": 643,
       "kills": {
-       "hivemind": 3,
-       "ironclad": 4
+       "hivemind": 5,
+       "ironclad": 1
       },
       "battle": 3
-     },
-     {
-      "n": 3,
-      "seed": 1000429,
-      "attacker": "ironclad",
-      "defender": "hivemind",
-      "winner": "ironclad",
-      "win_reason": "site_detonated",
-      "ticks": 777,
-      "kills": {
-       "ironclad": 4,
-       "hivemind": 4
-      },
-      "battle": 4
      }
     ],
     "score": {
-     "ironclad": 2,
-     "hivemind": 1
+     "ironclad": 0,
+     "hivemind": 2
     },
-    "winner": "ironclad",
-    "loser": "hivemind",
+    "winner": "hivemind",
+    "loser": "ironclad",
     "rating_before": {
-     "ironclad": 1945,
-     "hivemind": 1958
+     "ironclad": 1958,
+     "hivemind": 1982
     },
     "rating_after": {
-     "ironclad": 1961,
-     "hivemind": 1941
+     "ironclad": 1943,
+     "hivemind": 1997
     }
    },
    {
     "id": "m06",
     "stage": "regular",
     "matchday": 2,
-    "map_id": 1,
-    "map_name": "Sandgate",
+    "map_id": 19,
+    "map_name": "Agency",
     "home": "blitz",
     "away": "spearhead",
     "featured": false,
@@ -1454,9 +1397,9 @@
       "defender": "spearhead",
       "winner": "spearhead",
       "win_reason": "attackers_eliminated",
-      "ticks": 503,
+      "ticks": 327,
       "kills": {
-       "blitz": 3,
+       "blitz": 0,
        "spearhead": 5
       }
      },
@@ -1467,10 +1410,10 @@
       "defender": "blitz",
       "winner": "spearhead",
       "win_reason": "defenders_eliminated",
-      "ticks": 426,
+      "ticks": 384,
       "kills": {
        "spearhead": 5,
-       "blitz": 2
+       "blitz": 0
       }
      }
     ],
@@ -1482,19 +1425,19 @@
     "loser": "blitz",
     "rating_before": {
      "blitz": 1399,
-     "spearhead": 1889
+     "spearhead": 1945
     },
     "rating_after": {
-     "blitz": 1397,
-     "spearhead": 1891
+     "blitz": 1398,
+     "spearhead": 1946
     }
    },
    {
     "id": "m07",
     "stage": "regular",
     "matchday": 2,
-    "map_id": 1,
-    "map_name": "Sandgate",
+    "map_id": 19,
+    "map_name": "Agency",
     "home": "pathfinders",
     "away": "bunker",
     "featured": false,
@@ -1506,7 +1449,7 @@
       "defender": "bunker",
       "winner": "pathfinders",
       "win_reason": "defenders_eliminated",
-      "ticks": 427,
+      "ticks": 375,
       "kills": {
        "pathfinders": 5,
        "bunker": 1
@@ -1519,9 +1462,9 @@
       "defender": "pathfinders",
       "winner": "pathfinders",
       "win_reason": "attackers_eliminated",
-      "ticks": 274,
+      "ticks": 401,
       "kills": {
-       "bunker": 0,
+       "bunker": 1,
        "pathfinders": 5
       }
      }
@@ -1533,20 +1476,20 @@
     "winner": "pathfinders",
     "loser": "bunker",
     "rating_before": {
-     "pathfinders": 1784,
+     "pathfinders": 1900,
      "bunker": 1399
     },
     "rating_after": {
-     "pathfinders": 1787,
-     "bunker": 1396
+     "pathfinders": 1902,
+     "bunker": 1397
     }
    },
    {
     "id": "m08",
     "stage": "regular",
     "matchday": 2,
-    "map_id": 1,
-    "map_name": "Sandgate",
+    "map_id": 19,
+    "map_name": "Agency",
     "home": "tacticians",
     "away": "marksmen",
     "featured": false,
@@ -1557,10 +1500,10 @@
       "attacker": "tacticians",
       "defender": "marksmen",
       "winner": "marksmen",
-      "win_reason": "attackers_eliminated",
-      "ticks": 283,
+      "win_reason": "bomb_defused",
+      "ticks": 669,
       "kills": {
-       "tacticians": 1,
+       "tacticians": 2,
        "marksmen": 5
       }
      },
@@ -1570,11 +1513,11 @@
       "attacker": "marksmen",
       "defender": "tacticians",
       "winner": "marksmen",
-      "win_reason": "site_detonated",
-      "ticks": 710,
+      "win_reason": "defenders_eliminated",
+      "ticks": 677,
       "kills": {
-       "marksmen": 4,
-       "tacticians": 4
+       "marksmen": 5,
+       "tacticians": 2
       }
      }
     ],
@@ -1585,20 +1528,20 @@
     "winner": "marksmen",
     "loser": "tacticians",
     "rating_before": {
-     "tacticians": 1398,
-     "marksmen": 1568
+     "tacticians": 1399,
+     "marksmen": 1798
     },
     "rating_after": {
-     "tacticians": 1389,
-     "marksmen": 1577
+     "tacticians": 1396,
+     "marksmen": 1801
     }
    },
    {
     "id": "m09",
     "stage": "regular",
     "matchday": 3,
-    "map_id": 2,
-    "map_name": "Bazaar",
+    "map_id": 1,
+    "map_name": "Sandgate",
     "home": "hivemind",
     "away": "spearhead",
     "featured": true,
@@ -1610,49 +1553,63 @@
       "defender": "spearhead",
       "winner": "hivemind",
       "win_reason": "defenders_eliminated",
-      "ticks": 384,
+      "ticks": 386,
       "kills": {
        "hivemind": 5,
        "spearhead": 2
       },
-      "battle": 5
+      "battle": 4
      },
      {
       "n": 2,
       "seed": 1000826,
       "attacker": "spearhead",
       "defender": "hivemind",
-      "winner": "hivemind",
-      "win_reason": "bomb_defused",
-      "ticks": 712,
+      "winner": "spearhead",
+      "win_reason": "defenders_eliminated",
+      "ticks": 364,
       "kills": {
-       "spearhead": 4,
-       "hivemind": 5
+       "spearhead": 5,
+       "hivemind": 3
+      },
+      "battle": 5
+     },
+     {
+      "n": 3,
+      "seed": 1000833,
+      "attacker": "hivemind",
+      "defender": "spearhead",
+      "winner": "spearhead",
+      "win_reason": "attackers_eliminated",
+      "ticks": 440,
+      "kills": {
+       "hivemind": 2,
+       "spearhead": 5
       },
       "battle": 6
      }
     ],
     "score": {
-     "hivemind": 2,
-     "spearhead": 0
+     "hivemind": 1,
+     "spearhead": 2
     },
-    "winner": "hivemind",
-    "loser": "spearhead",
+    "winner": "spearhead",
+    "loser": "hivemind",
     "rating_before": {
-     "hivemind": 1941,
-     "spearhead": 1891
+     "hivemind": 1997,
+     "spearhead": 1946
     },
     "rating_after": {
-     "hivemind": 1955,
-     "spearhead": 1877
+     "hivemind": 1979,
+     "spearhead": 1964
     }
    },
    {
     "id": "m10",
     "stage": "regular",
     "matchday": 3,
-    "map_id": 2,
-    "map_name": "Bazaar",
+    "map_id": 1,
+    "map_name": "Sandgate",
     "home": "pathfinders",
     "away": "ironclad",
     "featured": false,
@@ -1662,12 +1619,12 @@
       "seed": 1000920,
       "attacker": "pathfinders",
       "defender": "ironclad",
-      "winner": "pathfinders",
-      "win_reason": "defenders_eliminated",
-      "ticks": 555,
+      "winner": "ironclad",
+      "win_reason": "attackers_eliminated",
+      "ticks": 349,
       "kills": {
-       "pathfinders": 5,
-       "ironclad": 2
+       "pathfinders": 2,
+       "ironclad": 5
       }
      },
      {
@@ -1675,36 +1632,36 @@
       "seed": 1000927,
       "attacker": "ironclad",
       "defender": "pathfinders",
-      "winner": "pathfinders",
-      "win_reason": "attackers_eliminated",
-      "ticks": 430,
+      "winner": "ironclad",
+      "win_reason": "defenders_eliminated",
+      "ticks": 601,
       "kills": {
-       "ironclad": 1,
-       "pathfinders": 5
+       "ironclad": 5,
+       "pathfinders": 2
       }
      }
     ],
     "score": {
-     "pathfinders": 2,
-     "ironclad": 0
+     "pathfinders": 0,
+     "ironclad": 2
     },
-    "winner": "pathfinders",
-    "loser": "ironclad",
+    "winner": "ironclad",
+    "loser": "pathfinders",
     "rating_before": {
-     "pathfinders": 1787,
-     "ironclad": 1961
+     "pathfinders": 1902,
+     "ironclad": 1943
     },
     "rating_after": {
-     "pathfinders": 1811,
-     "ironclad": 1938
+     "pathfinders": 1888,
+     "ironclad": 1957
     }
    },
    {
     "id": "m11",
     "stage": "regular",
     "matchday": 3,
-    "map_id": 2,
-    "map_name": "Bazaar",
+    "map_id": 1,
+    "map_name": "Sandgate",
     "home": "blitz",
     "away": "marksmen",
     "featured": false,
@@ -1714,12 +1671,12 @@
       "seed": 1001021,
       "attacker": "blitz",
       "defender": "marksmen",
-      "winner": "blitz",
-      "win_reason": "site_detonated",
-      "ticks": 667,
+      "winner": "marksmen",
+      "win_reason": "attackers_eliminated",
+      "ticks": 255,
       "kills": {
-       "blitz": 4,
-       "marksmen": 3
+       "blitz": 0,
+       "marksmen": 5
       }
      },
      {
@@ -1729,47 +1686,34 @@
       "defender": "blitz",
       "winner": "marksmen",
       "win_reason": "defenders_eliminated",
-      "ticks": 253,
+      "ticks": 334,
       "kills": {
        "marksmen": 5,
        "blitz": 1
       }
-     },
-     {
-      "n": 3,
-      "seed": 1001035,
-      "attacker": "blitz",
-      "defender": "marksmen",
-      "winner": "blitz",
-      "win_reason": "site_detonated",
-      "ticks": 638,
-      "kills": {
-       "blitz": 3,
-       "marksmen": 4
-      }
      }
     ],
     "score": {
-     "blitz": 2,
-     "marksmen": 1
+     "blitz": 0,
+     "marksmen": 2
     },
-    "winner": "blitz",
-    "loser": "marksmen",
+    "winner": "marksmen",
+    "loser": "blitz",
     "rating_before": {
-     "blitz": 1397,
-     "marksmen": 1577
+     "blitz": 1398,
+     "marksmen": 1801
     },
     "rating_after": {
-     "blitz": 1421,
-     "marksmen": 1553
+     "blitz": 1395,
+     "marksmen": 1804
     }
    },
    {
     "id": "m12",
     "stage": "regular",
     "matchday": 3,
-    "map_id": 2,
-    "map_name": "Bazaar",
+    "map_id": 1,
+    "map_name": "Sandgate",
     "home": "tacticians",
     "away": "bunker",
     "featured": false,
@@ -1780,10 +1724,10 @@
       "attacker": "tacticians",
       "defender": "bunker",
       "winner": "bunker",
-      "win_reason": "bomb_defused",
-      "ticks": 748,
+      "win_reason": "attackers_eliminated",
+      "ticks": 356,
       "kills": {
-       "tacticians": 3,
+       "tacticians": 2,
        "bunker": 5
       }
      },
@@ -1792,49 +1736,36 @@
       "seed": 1001129,
       "attacker": "bunker",
       "defender": "tacticians",
-      "winner": "tacticians",
-      "win_reason": "attackers_eliminated",
-      "ticks": 372,
-      "kills": {
-       "bunker": 1,
-       "tacticians": 5
-      }
-     },
-     {
-      "n": 3,
-      "seed": 1001136,
-      "attacker": "bunker",
-      "defender": "tacticians",
       "winner": "bunker",
-      "win_reason": "site_detonated",
-      "ticks": 625,
+      "win_reason": "defenders_eliminated",
+      "ticks": 436,
       "kills": {
-       "bunker": 4,
-       "tacticians": 0
+       "bunker": 5,
+       "tacticians": 2
       }
      }
     ],
     "score": {
-     "tacticians": 1,
+     "tacticians": 0,
      "bunker": 2
     },
     "winner": "bunker",
     "loser": "tacticians",
     "rating_before": {
-     "tacticians": 1389,
-     "bunker": 1396
+     "tacticians": 1396,
+     "bunker": 1397
     },
     "rating_after": {
-     "tacticians": 1374,
-     "bunker": 1411
+     "tacticians": 1380,
+     "bunker": 1413
     }
    },
    {
     "id": "m13",
     "stage": "regular",
     "matchday": 4,
-    "map_id": 3,
-    "map_name": "Old Town",
+    "map_id": 11,
+    "map_name": "Corporate",
     "home": "pathfinders",
     "away": "hivemind",
     "featured": true,
@@ -1844,11 +1775,11 @@
       "seed": 1001223,
       "attacker": "pathfinders",
       "defender": "hivemind",
-      "winner": "hivemind",
-      "win_reason": "bomb_defused",
-      "ticks": 535,
+      "winner": "pathfinders",
+      "win_reason": "site_detonated",
+      "ticks": 949,
       "kills": {
-       "pathfinders": 1,
+       "pathfinders": 2,
        "hivemind": 5
       },
       "battle": 7
@@ -1858,12 +1789,12 @@
       "seed": 1001230,
       "attacker": "hivemind",
       "defender": "pathfinders",
-      "winner": "pathfinders",
-      "win_reason": "attackers_eliminated",
-      "ticks": 235,
+      "winner": "hivemind",
+      "win_reason": "site_detonated",
+      "ticks": 943,
       "kills": {
-       "hivemind": 2,
-       "pathfinders": 5
+       "hivemind": 4,
+       "pathfinders": 2
       },
       "battle": 8
      },
@@ -1874,9 +1805,9 @@
       "defender": "hivemind",
       "winner": "hivemind",
       "win_reason": "attackers_eliminated",
-      "ticks": 403,
+      "ticks": 438,
       "kills": {
-       "pathfinders": 3,
+       "pathfinders": 1,
        "hivemind": 5
       },
       "battle": 9
@@ -1889,20 +1820,20 @@
     "winner": "hivemind",
     "loser": "pathfinders",
     "rating_before": {
-     "pathfinders": 1811,
-     "hivemind": 1955
+     "pathfinders": 1888,
+     "hivemind": 1979
     },
     "rating_after": {
-     "pathfinders": 1801,
-     "hivemind": 1965
+     "pathfinders": 1876,
+     "hivemind": 1991
     }
    },
    {
     "id": "m14",
     "stage": "regular",
     "matchday": 4,
-    "map_id": 3,
-    "map_name": "Old Town",
+    "map_id": 11,
+    "map_name": "Corporate",
     "home": "spearhead",
     "away": "marksmen",
     "featured": false,
@@ -1914,10 +1845,10 @@
       "defender": "marksmen",
       "winner": "spearhead",
       "win_reason": "defenders_eliminated",
-      "ticks": 314,
+      "ticks": 556,
       "kills": {
        "spearhead": 5,
-       "marksmen": 2
+       "marksmen": 1
       }
      },
      {
@@ -1926,11 +1857,11 @@
       "attacker": "marksmen",
       "defender": "spearhead",
       "winner": "marksmen",
-      "win_reason": "site_detonated",
-      "ticks": 960,
+      "win_reason": "defenders_eliminated",
+      "ticks": 497,
       "kills": {
-       "marksmen": 4,
-       "spearhead": 3
+       "marksmen": 5,
+       "spearhead": 1
       }
      },
      {
@@ -1938,36 +1869,36 @@
       "seed": 1001338,
       "attacker": "marksmen",
       "defender": "spearhead",
-      "winner": "marksmen",
-      "win_reason": "site_detonated",
-      "ticks": 729,
+      "winner": "spearhead",
+      "win_reason": "timeout",
+      "ticks": 701,
       "kills": {
-       "marksmen": 3,
-       "spearhead": 5
+       "marksmen": 4,
+       "spearhead": 4
       }
      }
     ],
     "score": {
-     "spearhead": 1,
-     "marksmen": 2
+     "spearhead": 2,
+     "marksmen": 1
     },
-    "winner": "marksmen",
-    "loser": "spearhead",
+    "winner": "spearhead",
+    "loser": "marksmen",
     "rating_before": {
-     "spearhead": 1877,
-     "marksmen": 1553
+     "spearhead": 1964,
+     "marksmen": 1804
     },
     "rating_after": {
-     "spearhead": 1850,
-     "marksmen": 1581
+     "spearhead": 1973,
+     "marksmen": 1795
     }
    },
    {
     "id": "m15",
     "stage": "regular",
     "matchday": 4,
-    "map_id": 3,
-    "map_name": "Old Town",
+    "map_id": 11,
+    "map_name": "Corporate",
     "home": "tacticians",
     "away": "ironclad",
     "featured": false,
@@ -1979,9 +1910,9 @@
       "defender": "ironclad",
       "winner": "ironclad",
       "win_reason": "attackers_eliminated",
-      "ticks": 254,
+      "ticks": 597,
       "kills": {
-       "tacticians": 1,
+       "tacticians": 3,
        "ironclad": 5
       }
      },
@@ -1990,36 +1921,49 @@
       "seed": 1001432,
       "attacker": "ironclad",
       "defender": "tacticians",
-      "winner": "ironclad",
-      "win_reason": "defenders_eliminated",
-      "ticks": 299,
+      "winner": "tacticians",
+      "win_reason": "timeout",
+      "ticks": 701,
       "kills": {
-       "ironclad": 5,
-       "tacticians": 1
+       "ironclad": 2,
+       "tacticians": 4
+      }
+     },
+     {
+      "n": 3,
+      "seed": 1001439,
+      "attacker": "tacticians",
+      "defender": "ironclad",
+      "winner": "ironclad",
+      "win_reason": "bomb_defused",
+      "ticks": 622,
+      "kills": {
+       "tacticians": 1,
+       "ironclad": 5
       }
      }
     ],
     "score": {
-     "tacticians": 0,
+     "tacticians": 1,
      "ironclad": 2
     },
     "winner": "ironclad",
     "loser": "tacticians",
     "rating_before": {
-     "tacticians": 1374,
-     "ironclad": 1938
+     "tacticians": 1380,
+     "ironclad": 1957
     },
     "rating_after": {
-     "tacticians": 1373,
-     "ironclad": 1939
+     "tacticians": 1379,
+     "ironclad": 1958
     }
    },
    {
     "id": "m16",
     "stage": "regular",
     "matchday": 4,
-    "map_id": 3,
-    "map_name": "Old Town",
+    "map_id": 11,
+    "map_name": "Corporate",
     "home": "blitz",
     "away": "bunker",
     "featured": false,
@@ -2029,12 +1973,12 @@
       "seed": 1001526,
       "attacker": "blitz",
       "defender": "bunker",
-      "winner": "bunker",
-      "win_reason": "attackers_eliminated",
-      "ticks": 382,
+      "winner": "blitz",
+      "win_reason": "defenders_eliminated",
+      "ticks": 539,
       "kills": {
-       "blitz": 4,
-       "bunker": 5
+       "blitz": 5,
+       "bunker": 2
       }
      },
      {
@@ -2043,40 +1987,27 @@
       "attacker": "bunker",
       "defender": "blitz",
       "winner": "blitz",
-      "win_reason": "attackers_eliminated",
-      "ticks": 375,
+      "win_reason": "bomb_defused",
+      "ticks": 1046,
       "kills": {
-       "bunker": 2,
+       "bunker": 3,
        "blitz": 5
-      }
-     },
-     {
-      "n": 3,
-      "seed": 1001540,
-      "attacker": "bunker",
-      "defender": "blitz",
-      "winner": "bunker",
-      "win_reason": "defenders_eliminated",
-      "ticks": 352,
-      "kills": {
-       "bunker": 5,
-       "blitz": 3
       }
      }
     ],
     "score": {
-     "blitz": 1,
-     "bunker": 2
+     "blitz": 2,
+     "bunker": 0
     },
-    "winner": "bunker",
-    "loser": "blitz",
+    "winner": "blitz",
+    "loser": "bunker",
     "rating_before": {
-     "blitz": 1421,
-     "bunker": 1411
+     "blitz": 1395,
+     "bunker": 1413
     },
     "rating_after": {
-     "blitz": 1404,
-     "bunker": 1428
+     "blitz": 1412,
+     "bunker": 1396
     }
    },
    {
@@ -2095,11 +2026,11 @@
       "attacker": "hivemind",
       "defender": "marksmen",
       "winner": "hivemind",
-      "win_reason": "site_detonated",
-      "ticks": 676,
+      "win_reason": "defenders_eliminated",
+      "ticks": 343,
       "kills": {
-       "hivemind": 3,
-       "marksmen": 3
+       "hivemind": 5,
+       "marksmen": 2
       },
       "battle": 10
      },
@@ -2108,43 +2039,29 @@
       "seed": 1001634,
       "attacker": "marksmen",
       "defender": "hivemind",
-      "winner": "marksmen",
-      "win_reason": "site_detonated",
-      "ticks": 999,
+      "winner": "hivemind",
+      "win_reason": "bomb_defused",
+      "ticks": 531,
       "kills": {
-       "marksmen": 4,
-       "hivemind": 4
+       "marksmen": 1,
+       "hivemind": 5
       },
       "battle": 11
-     },
-     {
-      "n": 3,
-      "seed": 1001641,
-      "attacker": "hivemind",
-      "defender": "marksmen",
-      "winner": "hivemind",
-      "win_reason": "defenders_eliminated",
-      "ticks": 244,
-      "kills": {
-       "hivemind": 5,
-       "marksmen": 1
-      },
-      "battle": 12
      }
     ],
     "score": {
      "hivemind": 2,
-     "marksmen": 1
+     "marksmen": 0
     },
     "winner": "hivemind",
     "loser": "marksmen",
     "rating_before": {
-     "hivemind": 1965,
-     "marksmen": 1581
+     "hivemind": 1991,
+     "marksmen": 1795
     },
     "rating_after": {
-     "hivemind": 1968,
-     "marksmen": 1578
+     "hivemind": 1999,
+     "marksmen": 1787
     }
    },
    {
@@ -2163,10 +2080,10 @@
       "attacker": "tacticians",
       "defender": "pathfinders",
       "winner": "pathfinders",
-      "win_reason": "bomb_defused",
-      "ticks": 598,
+      "win_reason": "attackers_eliminated",
+      "ticks": 238,
       "kills": {
-       "tacticians": 1,
+       "tacticians": 0,
        "pathfinders": 5
       }
      },
@@ -2177,10 +2094,10 @@
       "defender": "tacticians",
       "winner": "pathfinders",
       "win_reason": "defenders_eliminated",
-      "ticks": 371,
+      "ticks": 482,
       "kills": {
        "pathfinders": 5,
-       "tacticians": 0
+       "tacticians": 2
       }
      }
     ],
@@ -2191,12 +2108,12 @@
     "winner": "pathfinders",
     "loser": "tacticians",
     "rating_before": {
-     "tacticians": 1373,
-     "pathfinders": 1801
+     "tacticians": 1379,
+     "pathfinders": 1876
     },
     "rating_after": {
-     "tacticians": 1370,
-     "pathfinders": 1804
+     "tacticians": 1377,
+     "pathfinders": 1877
     }
    },
    {
@@ -2216,7 +2133,7 @@
       "defender": "bunker",
       "winner": "spearhead",
       "win_reason": "defenders_eliminated",
-      "ticks": 259,
+      "ticks": 358,
       "kills": {
        "spearhead": 5,
        "bunker": 1
@@ -2229,10 +2146,10 @@
       "defender": "spearhead",
       "winner": "bunker",
       "win_reason": "site_detonated",
-      "ticks": 670,
+      "ticks": 776,
       "kills": {
-       "bunker": 2,
-       "spearhead": 2
+       "bunker": 4,
+       "spearhead": 5
       }
      },
      {
@@ -2242,7 +2159,7 @@
       "defender": "bunker",
       "winner": "spearhead",
       "win_reason": "defenders_eliminated",
-      "ticks": 320,
+      "ticks": 370,
       "kills": {
        "spearhead": 5,
        "bunker": 0
@@ -2256,12 +2173,12 @@
     "winner": "spearhead",
     "loser": "bunker",
     "rating_before": {
-     "spearhead": 1850,
-     "bunker": 1428
+     "spearhead": 1973,
+     "bunker": 1396
     },
     "rating_after": {
-     "spearhead": 1852,
-     "bunker": 1425
+     "spearhead": 1974,
+     "bunker": 1395
     }
    },
    {
@@ -2279,12 +2196,12 @@
       "seed": 1001930,
       "attacker": "blitz",
       "defender": "ironclad",
-      "winner": "ironclad",
-      "win_reason": "bomb_defused",
-      "ticks": 437,
+      "winner": "blitz",
+      "win_reason": "site_detonated",
+      "ticks": 633,
       "kills": {
-       "blitz": 0,
-       "ironclad": 5
+       "blitz": 3,
+       "ironclad": 3
       }
      },
      {
@@ -2292,36 +2209,36 @@
       "seed": 1001937,
       "attacker": "ironclad",
       "defender": "blitz",
-      "winner": "ironclad",
-      "win_reason": "defenders_eliminated",
-      "ticks": 271,
+      "winner": "blitz",
+      "win_reason": "bomb_defused",
+      "ticks": 435,
       "kills": {
-       "ironclad": 5,
-       "blitz": 1
+       "ironclad": 2,
+       "blitz": 2
       }
      }
     ],
     "score": {
-     "blitz": 0,
-     "ironclad": 2
+     "blitz": 2,
+     "ironclad": 0
     },
-    "winner": "ironclad",
-    "loser": "blitz",
+    "winner": "blitz",
+    "loser": "ironclad",
     "rating_before": {
-     "blitz": 1404,
-     "ironclad": 1939
+     "blitz": 1412,
+     "ironclad": 1958
     },
     "rating_after": {
-     "blitz": 1403,
-     "ironclad": 1940
+     "blitz": 1442,
+     "ironclad": 1928
     }
    },
    {
     "id": "m21",
     "stage": "regular",
     "matchday": 6,
-    "map_id": 5,
-    "map_name": "Depot",
+    "map_id": 18,
+    "map_name": "Ziggurat",
     "home": "tacticians",
     "away": "hivemind",
     "featured": true,
@@ -2333,12 +2250,12 @@
       "defender": "hivemind",
       "winner": "hivemind",
       "win_reason": "attackers_eliminated",
-      "ticks": 386,
+      "ticks": 481,
       "kills": {
        "tacticians": 1,
        "hivemind": 5
       },
-      "battle": 13
+      "battle": 12
      },
      {
       "n": 2,
@@ -2347,12 +2264,12 @@
       "defender": "tacticians",
       "winner": "hivemind",
       "win_reason": "defenders_eliminated",
-      "ticks": 237,
+      "ticks": 721,
       "kills": {
        "hivemind": 5,
-       "tacticians": 1
+       "tacticians": 2
       },
-      "battle": 14
+      "battle": 13
      }
     ],
     "score": {
@@ -2362,20 +2279,20 @@
     "winner": "hivemind",
     "loser": "tacticians",
     "rating_before": {
-     "tacticians": 1370,
-     "hivemind": 1968
+     "tacticians": 1377,
+     "hivemind": 1999
     },
     "rating_after": {
-     "tacticians": 1369,
-     "hivemind": 1969
+     "tacticians": 1376,
+     "hivemind": 2000
     }
    },
    {
     "id": "m22",
     "stage": "regular",
     "matchday": 6,
-    "map_id": 5,
-    "map_name": "Depot",
+    "map_id": 18,
+    "map_name": "Ziggurat",
     "home": "marksmen",
     "away": "bunker",
     "featured": false,
@@ -2387,7 +2304,7 @@
       "defender": "bunker",
       "winner": "marksmen",
       "win_reason": "defenders_eliminated",
-      "ticks": 230,
+      "ticks": 902,
       "kills": {
        "marksmen": 5,
        "bunker": 1
@@ -2399,11 +2316,11 @@
       "attacker": "bunker",
       "defender": "marksmen",
       "winner": "marksmen",
-      "win_reason": "attackers_eliminated",
-      "ticks": 571,
+      "win_reason": "timeout",
+      "ticks": 701,
       "kills": {
-       "bunker": 0,
-       "marksmen": 5
+       "bunker": 2,
+       "marksmen": 4
       }
      }
     ],
@@ -2414,20 +2331,20 @@
     "winner": "marksmen",
     "loser": "bunker",
     "rating_before": {
-     "marksmen": 1578,
-     "bunker": 1425
+     "marksmen": 1787,
+     "bunker": 1395
     },
     "rating_after": {
-     "marksmen": 1587,
-     "bunker": 1416
+     "marksmen": 1790,
+     "bunker": 1392
     }
    },
    {
     "id": "m23",
     "stage": "regular",
     "matchday": 6,
-    "map_id": 5,
-    "map_name": "Depot",
+    "map_id": 18,
+    "map_name": "Ziggurat",
     "home": "blitz",
     "away": "pathfinders",
     "featured": false,
@@ -2438,10 +2355,10 @@
       "attacker": "blitz",
       "defender": "pathfinders",
       "winner": "pathfinders",
-      "win_reason": "bomb_defused",
-      "ticks": 537,
+      "win_reason": "attackers_eliminated",
+      "ticks": 345,
       "kills": {
-       "blitz": 1,
+       "blitz": 0,
        "pathfinders": 5
       }
      },
@@ -2452,7 +2369,7 @@
       "defender": "blitz",
       "winner": "pathfinders",
       "win_reason": "defenders_eliminated",
-      "ticks": 289,
+      "ticks": 652,
       "kills": {
        "pathfinders": 5,
        "blitz": 0
@@ -2466,20 +2383,20 @@
     "winner": "pathfinders",
     "loser": "blitz",
     "rating_before": {
-     "blitz": 1403,
-     "pathfinders": 1804
+     "blitz": 1442,
+     "pathfinders": 1877
     },
     "rating_after": {
-     "blitz": 1400,
-     "pathfinders": 1806
+     "blitz": 1440,
+     "pathfinders": 1880
     }
    },
    {
     "id": "m24",
     "stage": "regular",
     "matchday": 6,
-    "map_id": 5,
-    "map_name": "Depot",
+    "map_id": 18,
+    "map_name": "Ziggurat",
     "home": "spearhead",
     "away": "ironclad",
     "featured": false,
@@ -2489,12 +2406,12 @@
       "seed": 1002334,
       "attacker": "spearhead",
       "defender": "ironclad",
-      "winner": "spearhead",
-      "win_reason": "defenders_eliminated",
-      "ticks": 593,
+      "winner": "ironclad",
+      "win_reason": "timeout",
+      "ticks": 701,
       "kills": {
-       "spearhead": 5,
-       "ironclad": 4
+       "spearhead": 3,
+       "ironclad": 2
       }
      },
      {
@@ -2502,12 +2419,12 @@
       "seed": 1002341,
       "attacker": "ironclad",
       "defender": "spearhead",
-      "winner": "ironclad",
-      "win_reason": "defenders_eliminated",
-      "ticks": 570,
+      "winner": "spearhead",
+      "win_reason": "timeout",
+      "ticks": 701,
       "kills": {
-       "ironclad": 5,
-       "spearhead": 3
+       "ironclad": 4,
+       "spearhead": 4
       }
      },
      {
@@ -2516,11 +2433,11 @@
       "attacker": "ironclad",
       "defender": "spearhead",
       "winner": "ironclad",
-      "win_reason": "site_detonated",
-      "ticks": 890,
+      "win_reason": "defenders_eliminated",
+      "ticks": 569,
       "kills": {
-       "ironclad": 4,
-       "spearhead": 2
+       "ironclad": 5,
+       "spearhead": 0
       }
      }
     ],
@@ -2531,20 +2448,20 @@
     "winner": "ironclad",
     "loser": "spearhead",
     "rating_before": {
-     "spearhead": 1852,
-     "ironclad": 1940
+     "spearhead": 1974,
+     "ironclad": 1928
     },
     "rating_after": {
-     "spearhead": 1840,
-     "ironclad": 1952
+     "spearhead": 1956,
+     "ironclad": 1946
     }
    },
    {
     "id": "m25",
     "stage": "regular",
     "matchday": 7,
-    "map_id": 6,
-    "map_name": "Carousel",
+    "map_id": 8,
+    "map_name": "Canal",
     "home": "hivemind",
     "away": "bunker",
     "featured": true,
@@ -2556,12 +2473,12 @@
       "defender": "bunker",
       "winner": "hivemind",
       "win_reason": "defenders_eliminated",
-      "ticks": 298,
+      "ticks": 427,
       "kills": {
        "hivemind": 5,
        "bunker": 1
       },
-      "battle": 15
+      "battle": 14
      },
      {
       "n": 2,
@@ -2570,12 +2487,12 @@
       "defender": "hivemind",
       "winner": "hivemind",
       "win_reason": "attackers_eliminated",
-      "ticks": 320,
+      "ticks": 276,
       "kills": {
-       "bunker": 2,
+       "bunker": 1,
        "hivemind": 5
       },
-      "battle": 16
+      "battle": 15
      }
     ],
     "score": {
@@ -2585,20 +2502,20 @@
     "winner": "hivemind",
     "loser": "bunker",
     "rating_before": {
-     "hivemind": 1969,
-     "bunker": 1416
+     "hivemind": 2000,
+     "bunker": 1392
     },
     "rating_after": {
-     "hivemind": 1970,
-     "bunker": 1414
+     "hivemind": 2001,
+     "bunker": 1391
     }
    },
    {
     "id": "m26",
     "stage": "regular",
     "matchday": 7,
-    "map_id": 6,
-    "map_name": "Carousel",
+    "map_id": 8,
+    "map_name": "Canal",
     "home": "blitz",
     "away": "tacticians",
     "featured": false,
@@ -2609,10 +2526,10 @@
       "attacker": "blitz",
       "defender": "tacticians",
       "winner": "tacticians",
-      "win_reason": "bomb_defused",
-      "ticks": 491,
+      "win_reason": "attackers_eliminated",
+      "ticks": 299,
       "kills": {
-       "blitz": 3,
+       "blitz": 0,
        "tacticians": 5
       }
      },
@@ -2623,9 +2540,9 @@
       "defender": "blitz",
       "winner": "blitz",
       "win_reason": "attackers_eliminated",
-      "ticks": 431,
+      "ticks": 305,
       "kills": {
-       "tacticians": 2,
+       "tacticians": 1,
        "blitz": 5
       }
      },
@@ -2635,8 +2552,8 @@
       "attacker": "tacticians",
       "defender": "blitz",
       "winner": "blitz",
-      "win_reason": "attackers_eliminated",
-      "ticks": 274,
+      "win_reason": "bomb_defused",
+      "ticks": 490,
       "kills": {
        "tacticians": 1,
        "blitz": 5
@@ -2650,20 +2567,20 @@
     "winner": "blitz",
     "loser": "tacticians",
     "rating_before": {
-     "blitz": 1400,
-     "tacticians": 1369
+     "blitz": 1440,
+     "tacticians": 1376
     },
     "rating_after": {
-     "blitz": 1414,
-     "tacticians": 1354
+     "blitz": 1453,
+     "tacticians": 1363
     }
    },
    {
     "id": "m27",
     "stage": "regular",
     "matchday": 7,
-    "map_id": 6,
-    "map_name": "Carousel",
+    "map_id": 8,
+    "map_name": "Canal",
     "home": "marksmen",
     "away": "ironclad",
     "featured": false,
@@ -2675,9 +2592,9 @@
       "defender": "ironclad",
       "winner": "ironclad",
       "win_reason": "attackers_eliminated",
-      "ticks": 267,
+      "ticks": 329,
       "kills": {
-       "marksmen": 2,
+       "marksmen": 0,
        "ironclad": 5
       }
      },
@@ -2686,49 +2603,36 @@
       "seed": 1002644,
       "attacker": "ironclad",
       "defender": "marksmen",
-      "winner": "marksmen",
-      "win_reason": "bomb_defused",
-      "ticks": 534,
-      "kills": {
-       "ironclad": 1,
-       "marksmen": 5
-      }
-     },
-     {
-      "n": 3,
-      "seed": 1002651,
-      "attacker": "marksmen",
-      "defender": "ironclad",
-      "winner": "marksmen",
+      "winner": "ironclad",
       "win_reason": "defenders_eliminated",
-      "ticks": 564,
+      "ticks": 544,
       "kills": {
-       "marksmen": 5,
-       "ironclad": 3
+       "ironclad": 5,
+       "marksmen": 3
       }
      }
     ],
     "score": {
-     "marksmen": 2,
-     "ironclad": 1
+     "marksmen": 0,
+     "ironclad": 2
     },
-    "winner": "marksmen",
-    "loser": "ironclad",
+    "winner": "ironclad",
+    "loser": "marksmen",
     "rating_before": {
-     "marksmen": 1587,
-     "ironclad": 1952
+     "marksmen": 1790,
+     "ironclad": 1946
     },
     "rating_after": {
-     "marksmen": 1615,
-     "ironclad": 1924
+     "marksmen": 1781,
+     "ironclad": 1955
     }
    },
    {
     "id": "m28",
     "stage": "regular",
     "matchday": 7,
-    "map_id": 6,
-    "map_name": "Carousel",
+    "map_id": 8,
+    "map_name": "Canal",
     "home": "spearhead",
     "away": "pathfinders",
     "featured": false,
@@ -2738,12 +2642,12 @@
       "seed": 1002738,
       "attacker": "spearhead",
       "defender": "pathfinders",
-      "winner": "pathfinders",
-      "win_reason": "bomb_defused",
-      "ticks": 645,
+      "winner": "spearhead",
+      "win_reason": "defenders_eliminated",
+      "ticks": 408,
       "kills": {
-       "spearhead": 3,
-       "pathfinders": 5
+       "spearhead": 5,
+       "pathfinders": 3
       }
      },
      {
@@ -2751,81 +2655,265 @@
       "seed": 1002745,
       "attacker": "pathfinders",
       "defender": "spearhead",
-      "winner": "pathfinders",
-      "win_reason": "site_detonated",
-      "ticks": 651,
+      "winner": "spearhead",
+      "win_reason": "attackers_eliminated",
+      "ticks": 239,
       "kills": {
-       "pathfinders": 4,
-       "spearhead": 3
+       "pathfinders": 2,
+       "spearhead": 5
       }
      }
     ],
     "score": {
-     "spearhead": 0,
-     "pathfinders": 2
+     "spearhead": 2,
+     "pathfinders": 0
     },
-    "winner": "pathfinders",
-    "loser": "spearhead",
+    "winner": "spearhead",
+    "loser": "pathfinders",
     "rating_before": {
-     "spearhead": 1840,
-     "pathfinders": 1806
+     "spearhead": 1956,
+     "pathfinders": 1880
     },
     "rating_after": {
-     "spearhead": 1823,
-     "pathfinders": 1824
+     "spearhead": 1969,
+     "pathfinders": 1867
     }
    },
    {
     "id": "m29",
     "stage": "semi",
     "matchday": 8,
-    "map_id": 7,
-    "map_name": "Switchyard",
+    "map_id": 16,
+    "map_name": "Vertigo Deck",
     "home": "hivemind",
-    "away": "ironclad",
+    "away": "pathfinders",
     "featured": true,
     "rounds": [
      {
       "n": 1,
       "seed": 1002839,
       "attacker": "hivemind",
-      "defender": "ironclad",
+      "defender": "pathfinders",
       "winner": "hivemind",
       "win_reason": "defenders_eliminated",
-      "ticks": 524,
+      "ticks": 618,
       "kills": {
        "hivemind": 5,
-       "ironclad": 2
+       "pathfinders": 2
       },
-      "battle": 17
+      "battle": 16
      },
      {
       "n": 2,
       "seed": 1002846,
-      "attacker": "ironclad",
+      "attacker": "pathfinders",
       "defender": "hivemind",
+      "winner": "hivemind",
+      "win_reason": "attackers_eliminated",
+      "ticks": 410,
+      "kills": {
+       "pathfinders": 2,
+       "hivemind": 5
+      },
+      "battle": 17
+     }
+    ],
+    "score": {
+     "hivemind": 2,
+     "pathfinders": 0
+    },
+    "winner": "hivemind",
+    "loser": "pathfinders",
+    "rating_before": {
+     "hivemind": 2001,
+     "pathfinders": 1867
+    },
+    "rating_after": {
+     "hivemind": 2011,
+     "pathfinders": 1857
+    }
+   },
+   {
+    "id": "m30",
+    "stage": "semi",
+    "matchday": 8,
+    "map_id": 16,
+    "map_name": "Vertigo Deck",
+    "home": "spearhead",
+    "away": "ironclad",
+    "featured": false,
+    "rounds": [
+     {
+      "n": 1,
+      "seed": 1002940,
+      "attacker": "spearhead",
+      "defender": "ironclad",
+      "winner": "spearhead",
+      "win_reason": "defenders_eliminated",
+      "ticks": 490,
+      "kills": {
+       "spearhead": 5,
+       "ironclad": 2
+      }
+     },
+     {
+      "n": 2,
+      "seed": 1002947,
+      "attacker": "ironclad",
+      "defender": "spearhead",
       "winner": "ironclad",
       "win_reason": "defenders_eliminated",
-      "ticks": 695,
+      "ticks": 450,
       "kills": {
        "ironclad": 5,
-       "hivemind": 3
+       "spearhead": 3
+      }
+     },
+     {
+      "n": 3,
+      "seed": 1002954,
+      "attacker": "ironclad",
+      "defender": "spearhead",
+      "winner": "ironclad",
+      "win_reason": "defenders_eliminated",
+      "ticks": 549,
+      "kills": {
+       "ironclad": 5,
+       "spearhead": 3
+      }
+     }
+    ],
+    "score": {
+     "spearhead": 1,
+     "ironclad": 2
+    },
+    "winner": "ironclad",
+    "loser": "spearhead",
+    "rating_before": {
+     "spearhead": 1969,
+     "ironclad": 1955
+    },
+    "rating_after": {
+     "spearhead": 1952,
+     "ironclad": 1972
+    }
+   },
+   {
+    "id": "m31",
+    "stage": "third",
+    "matchday": 9,
+    "map_id": 9,
+    "map_name": "Killhouse",
+    "home": "pathfinders",
+    "away": "spearhead",
+    "featured": false,
+    "rounds": [
+     {
+      "n": 1,
+      "seed": 1003041,
+      "attacker": "pathfinders",
+      "defender": "spearhead",
+      "winner": "pathfinders",
+      "win_reason": "site_detonated",
+      "ticks": 893,
+      "kills": {
+       "pathfinders": 4,
+       "spearhead": 5
+      }
+     },
+     {
+      "n": 2,
+      "seed": 1003048,
+      "attacker": "spearhead",
+      "defender": "pathfinders",
+      "winner": "spearhead",
+      "win_reason": "defenders_eliminated",
+      "ticks": 593,
+      "kills": {
+       "spearhead": 5,
+       "pathfinders": 3
+      }
+     },
+     {
+      "n": 3,
+      "seed": 1003055,
+      "attacker": "pathfinders",
+      "defender": "spearhead",
+      "winner": "spearhead",
+      "win_reason": "attackers_eliminated",
+      "ticks": 238,
+      "kills": {
+       "pathfinders": 2,
+       "spearhead": 5
+      }
+     }
+    ],
+    "score": {
+     "pathfinders": 1,
+     "spearhead": 2
+    },
+    "winner": "spearhead",
+    "loser": "pathfinders",
+    "rating_before": {
+     "pathfinders": 1857,
+     "spearhead": 1952
+    },
+    "rating_after": {
+     "pathfinders": 1845,
+     "spearhead": 1964
+    }
+   },
+   {
+    "id": "m32",
+    "stage": "final",
+    "matchday": 9,
+    "map_id": 10,
+    "map_name": "Bella Italia",
+    "home": "hivemind",
+    "away": "ironclad",
+    "featured": true,
+    "rounds": [
+     {
+      "n": 1,
+      "seed": 1003142,
+      "attacker": "hivemind",
+      "defender": "ironclad",
+      "winner": "ironclad",
+      "win_reason": "timeout",
+      "ticks": 701,
+      "kills": {
+       "hivemind": 3,
+       "ironclad": 3
       },
       "battle": 18
      },
      {
-      "n": 3,
-      "seed": 1002853,
-      "attacker": "hivemind",
-      "defender": "ironclad",
+      "n": 2,
+      "seed": 1003149,
+      "attacker": "ironclad",
+      "defender": "hivemind",
       "winner": "hivemind",
-      "win_reason": "defenders_eliminated",
-      "ticks": 359,
+      "win_reason": "timeout",
+      "ticks": 701,
       "kills": {
-       "hivemind": 5,
-       "ironclad": 2
+       "ironclad": 2,
+       "hivemind": 3
       },
       "battle": 19
+     },
+     {
+      "n": 3,
+      "seed": 1003156,
+      "attacker": "ironclad",
+      "defender": "hivemind",
+      "winner": "hivemind",
+      "win_reason": "timeout",
+      "ticks": 701,
+      "kills": {
+       "ironclad": 3,
+       "hivemind": 4
+      },
+      "battle": 20
      }
     ],
     "score": {
@@ -2835,197 +2923,12 @@
     "winner": "hivemind",
     "loser": "ironclad",
     "rating_before": {
-     "hivemind": 1970,
-     "ironclad": 1924
+     "hivemind": 2011,
+     "ironclad": 1972
     },
     "rating_after": {
-     "hivemind": 1984,
-     "ironclad": 1910
-    }
-   },
-   {
-    "id": "m30",
-    "stage": "semi",
-    "matchday": 8,
-    "map_id": 7,
-    "map_name": "Switchyard",
-    "home": "pathfinders",
-    "away": "marksmen",
-    "featured": false,
-    "rounds": [
-     {
-      "n": 1,
-      "seed": 1002940,
-      "attacker": "pathfinders",
-      "defender": "marksmen",
-      "winner": "pathfinders",
-      "win_reason": "site_detonated",
-      "ticks": 749,
-      "kills": {
-       "pathfinders": 4,
-       "marksmen": 4
-      }
-     },
-     {
-      "n": 2,
-      "seed": 1002947,
-      "attacker": "marksmen",
-      "defender": "pathfinders",
-      "winner": "pathfinders",
-      "win_reason": "attackers_eliminated",
-      "ticks": 609,
-      "kills": {
-       "marksmen": 3,
-       "pathfinders": 5
-      }
-     }
-    ],
-    "score": {
-     "pathfinders": 2,
-     "marksmen": 0
-    },
-    "winner": "pathfinders",
-    "loser": "marksmen",
-    "rating_before": {
-     "pathfinders": 1824,
-     "marksmen": 1615
-    },
-    "rating_after": {
-     "pathfinders": 1831,
-     "marksmen": 1608
-    }
-   },
-   {
-    "id": "m31",
-    "stage": "third",
-    "matchday": 9,
-    "map_id": 9,
-    "map_name": "Killhouse",
-    "home": "ironclad",
-    "away": "marksmen",
-    "featured": false,
-    "rounds": [
-     {
-      "n": 1,
-      "seed": 1003041,
-      "attacker": "ironclad",
-      "defender": "marksmen",
-      "winner": "marksmen",
-      "win_reason": "bomb_defused",
-      "ticks": 638,
-      "kills": {
-       "ironclad": 2,
-       "marksmen": 5
-      }
-     },
-     {
-      "n": 2,
-      "seed": 1003048,
-      "attacker": "marksmen",
-      "defender": "ironclad",
-      "winner": "ironclad",
-      "win_reason": "bomb_defused",
-      "ticks": 656,
-      "kills": {
-       "marksmen": 3,
-       "ironclad": 5
-      }
-     },
-     {
-      "n": 3,
-      "seed": 1003055,
-      "attacker": "ironclad",
-      "defender": "marksmen",
-      "winner": "marksmen",
-      "win_reason": "bomb_defused",
-      "ticks": 611,
-      "kills": {
-       "ironclad": 3,
-       "marksmen": 5
-      }
-     }
-    ],
-    "score": {
-     "ironclad": 1,
-     "marksmen": 2
-    },
-    "winner": "marksmen",
-    "loser": "ironclad",
-    "rating_before": {
-     "ironclad": 1910,
-     "marksmen": 1608
-    },
-    "rating_after": {
-     "ironclad": 1883,
-     "marksmen": 1635
-    }
-   },
-   {
-    "id": "m32",
-    "stage": "final",
-    "matchday": 9,
-    "map_id": 8,
-    "map_name": "Canal",
-    "home": "hivemind",
-    "away": "pathfinders",
-    "featured": true,
-    "rounds": [
-     {
-      "n": 1,
-      "seed": 1003142,
-      "attacker": "hivemind",
-      "defender": "pathfinders",
-      "winner": "pathfinders",
-      "win_reason": "timeout",
-      "ticks": 701,
-      "kills": {
-       "hivemind": 4,
-       "pathfinders": 4
-      },
-      "battle": 20
-     },
-     {
-      "n": 2,
-      "seed": 1003149,
-      "attacker": "pathfinders",
-      "defender": "hivemind",
-      "winner": "hivemind",
-      "win_reason": "attackers_eliminated",
-      "ticks": 304,
-      "kills": {
-       "pathfinders": 2,
-       "hivemind": 5
-      },
-      "battle": 21
-     },
-     {
-      "n": 3,
-      "seed": 1003156,
-      "attacker": "pathfinders",
-      "defender": "hivemind",
-      "winner": "pathfinders",
-      "win_reason": "defenders_eliminated",
-      "ticks": 408,
-      "kills": {
-       "pathfinders": 5,
-       "hivemind": 4
-      },
-      "battle": 22
-     }
-    ],
-    "score": {
-     "hivemind": 1,
-     "pathfinders": 2
-    },
-    "winner": "pathfinders",
-    "loser": "hivemind",
-    "rating_before": {
-     "hivemind": 1984,
-     "pathfinders": 1831
-    },
-    "rating_after": {
-     "hivemind": 1961,
-     "pathfinders": 1854
+     "hivemind": 2025,
+     "ironclad": 1957
     }
    }
   ],
@@ -3045,7 +2948,7 @@
       ],
       "position": 1,
       "round_diff": 2,
-      "rating": 1958
+      "rating": 1982
      },
      {
       "team": "ironclad",
@@ -3059,7 +2962,7 @@
       ],
       "position": 2,
       "round_diff": 2,
-      "rating": 1945
+      "rating": 1958
      },
      {
       "team": "spearhead",
@@ -3073,10 +2976,10 @@
       ],
       "position": 3,
       "round_diff": 2,
-      "rating": 1889
+      "rating": 1945
      },
      {
-      "team": "marksmen",
+      "team": "pathfinders",
       "played": 1,
       "won": 1,
       "lost": 0,
@@ -3087,10 +2990,10 @@
       ],
       "position": 4,
       "round_diff": 1,
-      "rating": 1568
+      "rating": 1900
      },
      {
-      "team": "pathfinders",
+      "team": "marksmen",
       "played": 1,
       "won": 0,
       "lost": 1,
@@ -3101,7 +3004,7 @@
       ],
       "position": 5,
       "round_diff": -1,
-      "rating": 1784
+      "rating": 1798
      },
      {
       "team": "blitz",
@@ -3143,7 +3046,7 @@
       ],
       "position": 8,
       "round_diff": -2,
-      "rating": 1398
+      "rating": 1399
      }
     ]
    },
@@ -3151,7 +3054,7 @@
     "matchday": 2,
     "rows": [
      {
-      "team": "spearhead",
+      "team": "hivemind",
       "played": 2,
       "won": 2,
       "lost": 0,
@@ -3163,25 +3066,25 @@
       ],
       "position": 1,
       "round_diff": 4,
-      "rating": 1891
+      "rating": 1997
      },
      {
-      "team": "ironclad",
+      "team": "spearhead",
       "played": 2,
       "won": 2,
       "lost": 0,
       "rounds_won": 4,
-      "rounds_lost": 1,
+      "rounds_lost": 0,
       "form": [
        "W",
        "W"
       ],
       "position": 2,
-      "round_diff": 3,
-      "rating": 1961
+      "round_diff": 4,
+      "rating": 1946
      },
      {
-      "team": "marksmen",
+      "team": "pathfinders",
       "played": 2,
       "won": 2,
       "lost": 0,
@@ -3193,25 +3096,10 @@
       ],
       "position": 3,
       "round_diff": 3,
-      "rating": 1577
+      "rating": 1902
      },
      {
-      "team": "hivemind",
-      "played": 2,
-      "won": 1,
-      "lost": 1,
-      "rounds_won": 3,
-      "rounds_lost": 2,
-      "form": [
-       "W",
-       "L"
-      ],
-      "position": 4,
-      "round_diff": 1,
-      "rating": 1941
-     },
-     {
-      "team": "pathfinders",
+      "team": "marksmen",
       "played": 2,
       "won": 1,
       "lost": 1,
@@ -3221,9 +3109,24 @@
        "L",
        "W"
       ],
-      "position": 5,
+      "position": 4,
       "round_diff": 1,
-      "rating": 1787
+      "rating": 1801
+     },
+     {
+      "team": "ironclad",
+      "played": 2,
+      "won": 1,
+      "lost": 1,
+      "rounds_won": 2,
+      "rounds_lost": 2,
+      "form": [
+       "W",
+       "L"
+      ],
+      "position": 5,
+      "round_diff": 0,
+      "rating": 1943
      },
      {
       "team": "blitz",
@@ -3238,7 +3141,7 @@
       ],
       "position": 6,
       "round_diff": -4,
-      "rating": 1397
+      "rating": 1398
      },
      {
       "team": "bunker",
@@ -3253,7 +3156,7 @@
       ],
       "position": 7,
       "round_diff": -4,
-      "rating": 1396
+      "rating": 1397
      },
      {
       "team": "tacticians",
@@ -3268,7 +3171,7 @@
       ],
       "position": 8,
       "round_diff": -4,
-      "rating": 1389
+      "rating": 1396
      }
     ]
    },
@@ -3276,6 +3179,22 @@
     "matchday": 3,
     "rows": [
      {
+      "team": "spearhead",
+      "played": 3,
+      "won": 3,
+      "lost": 0,
+      "rounds_won": 6,
+      "rounds_lost": 1,
+      "form": [
+       "W",
+       "W",
+       "W"
+      ],
+      "position": 1,
+      "round_diff": 5,
+      "rating": 1964
+     },
+     {
       "team": "hivemind",
       "played": 3,
       "won": 2,
@@ -3284,28 +3203,12 @@
       "rounds_lost": 2,
       "form": [
        "W",
-       "L",
-       "W"
-      ],
-      "position": 1,
-      "round_diff": 3,
-      "rating": 1955
-     },
-     {
-      "team": "pathfinders",
-      "played": 3,
-      "won": 2,
-      "lost": 1,
-      "rounds_won": 5,
-      "rounds_lost": 2,
-      "form": [
-       "L",
        "W",
-       "W"
+       "L"
       ],
       "position": 2,
       "round_diff": 3,
-      "rating": 1811
+      "rating": 1979
      },
      {
       "team": "marksmen",
@@ -3313,18 +3216,18 @@
       "won": 2,
       "lost": 1,
       "rounds_won": 5,
-      "rounds_lost": 3,
+      "rounds_lost": 2,
       "form": [
+       "L",
        "W",
-       "W",
-       "L"
+       "W"
       ],
       "position": 3,
-      "round_diff": 2,
-      "rating": 1553
+      "round_diff": 3,
+      "rating": 1804
      },
      {
-      "team": "spearhead",
+      "team": "ironclad",
       "played": 3,
       "won": 2,
       "lost": 1,
@@ -3332,15 +3235,15 @@
       "rounds_lost": 2,
       "form": [
        "W",
-       "W",
-       "L"
+       "L",
+       "W"
       ],
       "position": 4,
       "round_diff": 2,
-      "rating": 1877
+      "rating": 1957
      },
      {
-      "team": "ironclad",
+      "team": "pathfinders",
       "played": 3,
       "won": 2,
       "lost": 1,
@@ -3353,23 +3256,7 @@
       ],
       "position": 5,
       "round_diff": 1,
-      "rating": 1938
-     },
-     {
-      "team": "blitz",
-      "played": 3,
-      "won": 1,
-      "lost": 2,
-      "rounds_won": 2,
-      "rounds_lost": 5,
-      "form": [
-       "L",
-       "L",
-       "W"
-      ],
-      "position": 6,
-      "round_diff": -3,
-      "rating": 1421
+      "rating": 1888
      },
      {
       "team": "bunker",
@@ -3377,22 +3264,38 @@
       "won": 1,
       "lost": 2,
       "rounds_won": 2,
-      "rounds_lost": 5,
+      "rounds_lost": 4,
       "form": [
        "L",
        "L",
        "W"
       ],
+      "position": 6,
+      "round_diff": -2,
+      "rating": 1413
+     },
+     {
+      "team": "blitz",
+      "played": 3,
+      "won": 0,
+      "lost": 3,
+      "rounds_won": 0,
+      "rounds_lost": 6,
+      "form": [
+       "L",
+       "L",
+       "L"
+      ],
       "position": 7,
-      "round_diff": -3,
-      "rating": 1411
+      "round_diff": -6,
+      "rating": 1395
      },
      {
       "team": "tacticians",
       "played": 3,
       "won": 0,
       "lost": 3,
-      "rounds_won": 1,
+      "rounds_won": 0,
       "rounds_lost": 6,
       "form": [
        "L",
@@ -3400,14 +3303,30 @@
        "L"
       ],
       "position": 8,
-      "round_diff": -5,
-      "rating": 1374
+      "round_diff": -6,
+      "rating": 1380
      }
     ]
    },
    {
     "matchday": 4,
     "rows": [
+     {
+      "team": "spearhead",
+      "played": 4,
+      "won": 4,
+      "lost": 0,
+      "rounds_won": 8,
+      "rounds_lost": 2,
+      "form": [
+       "W",
+       "W",
+       "W"
+      ],
+      "position": 1,
+      "round_diff": 6,
+      "rating": 1973
+     },
      {
       "team": "hivemind",
       "played": 4,
@@ -3416,29 +3335,13 @@
       "rounds_won": 7,
       "rounds_lost": 3,
       "form": [
-       "L",
-       "W",
-       "W"
-      ],
-      "position": 1,
-      "round_diff": 4,
-      "rating": 1965
-     },
-     {
-      "team": "marksmen",
-      "played": 4,
-      "won": 3,
-      "lost": 1,
-      "rounds_won": 7,
-      "rounds_lost": 4,
-      "form": [
        "W",
        "L",
        "W"
       ],
       "position": 2,
-      "round_diff": 3,
-      "rating": 1581
+      "round_diff": 4,
+      "rating": 1991
      },
      {
       "team": "ironclad",
@@ -3448,16 +3351,16 @@
       "rounds_won": 6,
       "rounds_lost": 3,
       "form": [
-       "W",
        "L",
+       "W",
        "W"
       ],
       "position": 3,
       "round_diff": 3,
-      "rating": 1939
+      "rating": 1958
      },
      {
-      "team": "pathfinders",
+      "team": "marksmen",
       "played": 4,
       "won": 2,
       "lost": 2,
@@ -3470,47 +3373,47 @@
       ],
       "position": 4,
       "round_diff": 2,
-      "rating": 1801
+      "rating": 1795
      },
      {
-      "team": "spearhead",
+      "team": "pathfinders",
       "played": 4,
       "won": 2,
       "lost": 2,
       "rounds_won": 5,
-      "rounds_lost": 4,
+      "rounds_lost": 5,
       "form": [
        "W",
        "L",
        "L"
       ],
       "position": 5,
-      "round_diff": 1,
-      "rating": 1850
-     },
-     {
-      "team": "bunker",
-      "played": 4,
-      "won": 2,
-      "lost": 2,
-      "rounds_won": 4,
-      "rounds_lost": 6,
-      "form": [
-       "L",
-       "W",
-       "W"
-      ],
-      "position": 6,
-      "round_diff": -2,
-      "rating": 1428
+      "round_diff": 0,
+      "rating": 1876
      },
      {
       "team": "blitz",
       "played": 4,
       "won": 1,
       "lost": 3,
-      "rounds_won": 3,
-      "rounds_lost": 7,
+      "rounds_won": 2,
+      "rounds_lost": 6,
+      "form": [
+       "L",
+       "L",
+       "W"
+      ],
+      "position": 6,
+      "round_diff": -4,
+      "rating": 1412
+     },
+     {
+      "team": "bunker",
+      "played": 4,
+      "won": 1,
+      "lost": 3,
+      "rounds_won": 2,
+      "rounds_lost": 6,
       "form": [
        "L",
        "W",
@@ -3518,7 +3421,7 @@
       ],
       "position": 7,
       "round_diff": -4,
-      "rating": 1404
+      "rating": 1396
      },
      {
       "team": "tacticians",
@@ -3534,7 +3437,7 @@
       ],
       "position": 8,
       "round_diff": -7,
-      "rating": 1373
+      "rating": 1379
      }
     ]
    },
@@ -3542,27 +3445,27 @@
     "matchday": 5,
     "rows": [
      {
-      "team": "hivemind",
+      "team": "spearhead",
       "played": 5,
-      "won": 4,
-      "lost": 1,
-      "rounds_won": 9,
-      "rounds_lost": 4,
+      "won": 5,
+      "lost": 0,
+      "rounds_won": 10,
+      "rounds_lost": 3,
       "form": [
        "W",
        "W",
        "W"
       ],
       "position": 1,
-      "round_diff": 5,
-      "rating": 1968
+      "round_diff": 7,
+      "rating": 1974
      },
      {
-      "team": "ironclad",
+      "team": "hivemind",
       "played": 5,
       "won": 4,
       "lost": 1,
-      "rounds_won": 8,
+      "rounds_won": 9,
       "rounds_lost": 3,
       "form": [
        "L",
@@ -3570,43 +3473,11 @@
        "W"
       ],
       "position": 2,
-      "round_diff": 5,
-      "rating": 1940
+      "round_diff": 6,
+      "rating": 1999
      },
      {
       "team": "pathfinders",
-      "played": 5,
-      "won": 3,
-      "lost": 2,
-      "rounds_won": 8,
-      "rounds_lost": 4,
-      "form": [
-       "W",
-       "L",
-       "W"
-      ],
-      "position": 3,
-      "round_diff": 4,
-      "rating": 1804
-     },
-     {
-      "team": "marksmen",
-      "played": 5,
-      "won": 3,
-      "lost": 2,
-      "rounds_won": 8,
-      "rounds_lost": 6,
-      "form": [
-       "L",
-       "W",
-       "L"
-      ],
-      "position": 4,
-      "round_diff": 2,
-      "rating": 1578
-     },
-     {
-      "team": "spearhead",
       "played": 5,
       "won": 3,
       "lost": 2,
@@ -3617,41 +3488,73 @@
        "L",
        "W"
       ],
-      "position": 5,
+      "position": 3,
       "round_diff": 2,
-      "rating": 1852
+      "rating": 1877
      },
      {
-      "team": "bunker",
+      "team": "ironclad",
       "played": 5,
-      "won": 2,
-      "lost": 3,
-      "rounds_won": 5,
-      "rounds_lost": 8,
+      "won": 3,
+      "lost": 2,
+      "rounds_won": 6,
+      "rounds_lost": 5,
       "form": [
        "W",
        "W",
        "L"
       ],
-      "position": 6,
-      "round_diff": -3,
-      "rating": 1425
+      "position": 4,
+      "round_diff": 1,
+      "rating": 1928
+     },
+     {
+      "team": "marksmen",
+      "played": 5,
+      "won": 2,
+      "lost": 3,
+      "rounds_won": 6,
+      "rounds_lost": 6,
+      "form": [
+       "W",
+       "L",
+       "L"
+      ],
+      "position": 5,
+      "round_diff": 0,
+      "rating": 1787
      },
      {
       "team": "blitz",
       "played": 5,
+      "won": 2,
+      "lost": 3,
+      "rounds_won": 4,
+      "rounds_lost": 6,
+      "form": [
+       "L",
+       "W",
+       "W"
+      ],
+      "position": 6,
+      "round_diff": -2,
+      "rating": 1442
+     },
+     {
+      "team": "bunker",
+      "played": 5,
       "won": 1,
       "lost": 4,
       "rounds_won": 3,
-      "rounds_lost": 9,
+      "rounds_lost": 8,
       "form": [
        "W",
        "L",
        "L"
       ],
       "position": 7,
-      "round_diff": -6,
-      "rating": 1403
+      "round_diff": -5,
+      "rating": 1395
      },
      {
       "team": "tacticians",
@@ -3667,7 +3570,7 @@
       ],
       "position": 8,
       "round_diff": -9,
-      "rating": 1370
+      "rating": 1377
      }
     ]
    },
@@ -3680,54 +3583,54 @@
       "won": 5,
       "lost": 1,
       "rounds_won": 11,
-      "rounds_lost": 4,
+      "rounds_lost": 3,
       "form": [
        "W",
        "W",
        "W"
       ],
       "position": 1,
-      "round_diff": 7,
-      "rating": 1969
+      "round_diff": 8,
+      "rating": 2000
      },
      {
-      "team": "ironclad",
+      "team": "spearhead",
       "played": 6,
       "won": 5,
       "lost": 1,
-      "rounds_won": 10,
-      "rounds_lost": 4,
+      "rounds_won": 11,
+      "rounds_lost": 5,
       "form": [
        "W",
        "W",
-       "W"
+       "L"
       ],
       "position": 2,
       "round_diff": 6,
-      "rating": 1952
+      "rating": 1956
      },
      {
       "team": "pathfinders",
       "played": 6,
       "won": 4,
       "lost": 2,
-      "rounds_won": 10,
-      "rounds_lost": 4,
+      "rounds_won": 9,
+      "rounds_lost": 5,
       "form": [
        "L",
        "W",
        "W"
       ],
       "position": 3,
-      "round_diff": 6,
-      "rating": 1806
+      "round_diff": 4,
+      "rating": 1880
      },
      {
-      "team": "marksmen",
+      "team": "ironclad",
       "played": 6,
       "won": 4,
       "lost": 2,
-      "rounds_won": 10,
+      "rounds_won": 8,
       "rounds_lost": 6,
       "form": [
        "W",
@@ -3735,56 +3638,56 @@
        "W"
       ],
       "position": 4,
-      "round_diff": 4,
-      "rating": 1587
+      "round_diff": 2,
+      "rating": 1946
      },
      {
-      "team": "spearhead",
+      "team": "marksmen",
       "played": 6,
       "won": 3,
       "lost": 3,
       "rounds_won": 8,
-      "rounds_lost": 7,
+      "rounds_lost": 6,
       "form": [
        "L",
-       "W",
-       "L"
+       "L",
+       "W"
       ],
       "position": 5,
-      "round_diff": 1,
-      "rating": 1840
-     },
-     {
-      "team": "bunker",
-      "played": 6,
-      "won": 2,
-      "lost": 4,
-      "rounds_won": 5,
-      "rounds_lost": 10,
-      "form": [
-       "W",
-       "L",
-       "L"
-      ],
-      "position": 6,
-      "round_diff": -5,
-      "rating": 1416
+      "round_diff": 2,
+      "rating": 1790
      },
      {
       "team": "blitz",
       "played": 6,
+      "won": 2,
+      "lost": 4,
+      "rounds_won": 4,
+      "rounds_lost": 8,
+      "form": [
+       "W",
+       "W",
+       "L"
+      ],
+      "position": 6,
+      "round_diff": -4,
+      "rating": 1440
+     },
+     {
+      "team": "bunker",
+      "played": 6,
       "won": 1,
       "lost": 5,
       "rounds_won": 3,
-      "rounds_lost": 11,
+      "rounds_lost": 10,
       "form": [
        "L",
        "L",
        "L"
       ],
       "position": 7,
-      "round_diff": -8,
-      "rating": 1400
+      "round_diff": -7,
+      "rating": 1392
      },
      {
       "team": "tacticians",
@@ -3800,7 +3703,7 @@
       ],
       "position": 8,
       "round_diff": -11,
-      "rating": 1369
+      "rating": 1376
      }
     ]
    },
@@ -3813,102 +3716,102 @@
       "won": 6,
       "lost": 1,
       "rounds_won": 13,
-      "rounds_lost": 4,
+      "rounds_lost": 3,
       "form": [
        "W",
        "W",
        "W"
       ],
       "position": 1,
-      "round_diff": 9,
-      "rating": 1970
+      "round_diff": 10,
+      "rating": 2001
      },
      {
-      "team": "pathfinders",
+      "team": "spearhead",
       "played": 7,
-      "won": 5,
-      "lost": 2,
-      "rounds_won": 12,
-      "rounds_lost": 4,
+      "won": 6,
+      "lost": 1,
+      "rounds_won": 13,
+      "rounds_lost": 5,
       "form": [
        "W",
-       "W",
+       "L",
        "W"
       ],
       "position": 2,
       "round_diff": 8,
-      "rating": 1824
-     },
-     {
-      "team": "marksmen",
-      "played": 7,
-      "won": 5,
-      "lost": 2,
-      "rounds_won": 12,
-      "rounds_lost": 7,
-      "form": [
-       "L",
-       "W",
-       "W"
-      ],
-      "position": 3,
-      "round_diff": 5,
-      "rating": 1615
+      "rating": 1969
      },
      {
       "team": "ironclad",
       "played": 7,
       "won": 5,
       "lost": 2,
-      "rounds_won": 11,
+      "rounds_won": 10,
       "rounds_lost": 6,
+      "form": [
+       "L",
+       "W",
+       "W"
+      ],
+      "position": 3,
+      "round_diff": 4,
+      "rating": 1955
+     },
+     {
+      "team": "pathfinders",
+      "played": 7,
+      "won": 4,
+      "lost": 3,
+      "rounds_won": 9,
+      "rounds_lost": 7,
       "form": [
        "W",
        "W",
        "L"
       ],
       "position": 4,
-      "round_diff": 5,
-      "rating": 1924
+      "round_diff": 2,
+      "rating": 1867
      },
      {
-      "team": "spearhead",
+      "team": "marksmen",
       "played": 7,
       "won": 3,
       "lost": 4,
       "rounds_won": 8,
-      "rounds_lost": 9,
+      "rounds_lost": 8,
       "form": [
-       "W",
        "L",
+       "W",
        "L"
       ],
       "position": 5,
-      "round_diff": -1,
-      "rating": 1823
+      "round_diff": 0,
+      "rating": 1781
      },
      {
       "team": "blitz",
       "played": 7,
-      "won": 2,
-      "lost": 5,
-      "rounds_won": 5,
-      "rounds_lost": 12,
+      "won": 3,
+      "lost": 4,
+      "rounds_won": 6,
+      "rounds_lost": 9,
       "form": [
-       "L",
+       "W",
        "L",
        "W"
       ],
       "position": 6,
-      "round_diff": -7,
-      "rating": 1414
+      "round_diff": -3,
+      "rating": 1453
      },
      {
       "team": "bunker",
       "played": 7,
-      "won": 2,
-      "lost": 5,
-      "rounds_won": 5,
+      "won": 1,
+      "lost": 6,
+      "rounds_won": 3,
       "rounds_lost": 12,
       "form": [
        "L",
@@ -3916,8 +3819,8 @@
        "L"
       ],
       "position": 7,
-      "round_diff": -7,
-      "rating": 1414
+      "round_diff": -9,
+      "rating": 1391
      },
      {
       "team": "tacticians",
@@ -3933,23 +3836,23 @@
       ],
       "position": 8,
       "round_diff": -12,
-      "rating": 1354
+      "rating": 1363
      }
     ]
    }
   ],
   "final_ratings": {
-   "hivemind": 1961,
-   "ironclad": 1883,
-   "spearhead": 1823,
-   "pathfinders": 1854,
-   "marksmen": 1635,
-   "tacticians": 1354,
-   "bunker": 1414,
-   "blitz": 1414
+   "hivemind": 2025,
+   "ironclad": 1957,
+   "spearhead": 1964,
+   "pathfinders": 1845,
+   "marksmen": 1781,
+   "tacticians": 1363,
+   "bunker": 1391,
+   "blitz": 1453
   },
-  "champion": "pathfinders",
-  "recorded_on": "2026-12-20"
+  "champion": "hivemind",
+  "recorded_on": "2026-12-21"
  },
  "record_workers": 4,
  "mc_win_prob": {
@@ -3959,61 +3862,53 @@
   "interval_ticks": 20,
   "ema_alpha": 0.4,
   "workers": 4,
-  "snapshots": 96,
-  "wall_time_s": 964.612
+  "snapshots": 126,
+  "wall_time_s": 1278.722
  },
  "top_plays": [
   {
    "battle": 0,
-   "t": 20.4,
-   "title": "ACE",
-   "tier": 3,
+   "t": 12.85,
+   "title": "QUAD",
+   "tier": 2,
    "match": "m01",
    "round": 1
   },
   {
-   "battle": 18,
-   "t": 34.7,
-   "title": "QUAD",
+   "battle": 7,
+   "t": 47.4,
+   "title": "COMEBACK",
+   "tier": 2,
+   "match": "m13",
+   "round": 1
+  },
+  {
+   "battle": 5,
+   "t": 12.05,
+   "title": "UNTOUCHABLE",
+   "tier": 2,
+   "match": "m09",
+   "round": 2
+  },
+  {
+   "battle": 17,
+   "t": 20.45,
+   "title": "UNTOUCHABLE",
    "tier": 2,
    "match": "m29",
    "round": 2
   },
   {
-   "battle": 20,
-   "t": 31.8,
-   "title": "QUAD",
+   "battle": 1,
+   "t": 9.3,
+   "title": "TRIPLE",
    "tier": 2,
-   "match": "m32",
-   "round": 1
-  },
-  {
-   "battle": 12,
-   "t": 10.5,
-   "title": "UNTOUCHABLE",
-   "tier": 2,
-   "match": "m17",
-   "round": 3
-  },
-  {
-   "battle": 21,
-   "t": 15.15,
-   "title": "UNTOUCHABLE",
-   "tier": 2,
-   "match": "m32",
+   "match": "m01",
    "round": 2
   },
   {
-   "battle": 22,
-   "t": 20.35,
-   "title": "COMEBACK",
-   "tier": 2,
-   "match": "m32",
-   "round": 3
-  },
-  {
    "battle": 2,
-   "t": 17.9,
+   "t": 19.85,
    "title": "TRIPLE",
    "tier": 2,
    "match": "m05",
@@ -4021,10 +3916,18 @@
   },
   {
    "battle": 4,
-   "t": 23.45,
+   "t": 19.25,
    "title": "TRIPLE",
    "tier": 2,
-   "match": "m05",
+   "match": "m09",
+   "round": 1
+  },
+  {
+   "battle": 6,
+   "t": 21.95,
+   "title": "TRIPLE",
+   "tier": 2,
+   "match": "m09",
    "round": 3
   }
  ]

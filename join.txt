@@ -44,7 +44,7 @@ Ask/inform before installing packages or starting long jobs:
   nothing uploads or publishes automatically.
 - Disk footprint: `uv sync --python 3.12` on Linux downloads CUDA PyTorch
   wheels automatically (`pyproject.toml` has no separate CPU-only extra),
-  creating a ~5.3 GB `.venv`. Native `sim/libtactiswarm.so` is ~385 KB
+  creating a ~5.5 GB `.venv`. Native `sim/libtactiswarm.so` is ~500 KB
   (requires `gcc`, `make`, OpenMP `-fopenmp`).
 - Compute honesty: RTX 3090 runs 5M steps in ~10-20 min (`--amp`). CPU is for
   smoke tests, unit tests, and inference (< 5 ms squad step), not full RL
@@ -85,12 +85,15 @@ Report-grade:
 - `--preset confirm` = `seed=23, episodes=64` per seat per bot,
   `sections=bots,mask,jepa,critic,nano`.
 
-Fast CPU smoke eval:
-  uv run python -m src.eval_v2 runs/smoke_cpu/latest.pt \
-    --seed 23 --episodes 16 --sections bots --device cpu \
+Fast CPU smoke eval (~25-30s on CPU):
+  OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+    uv run python -m src.eval_v2 runs/smoke_cpu/latest.pt \
+    --seed 23 --episodes 2 --sections bots --device cpu \
     --out runs/smoke_cpu/eval_s23.json
+- Pin `OMP/MKL/OPENBLAS` to 1 thread on CPU to avoid OpenMP thread thrashing.
 - `--map-pool classic` evaluates Map 0 (Outpost) only — pass `--map-pool all`
-  for all 10 maps. `--he-grenades` defaults ON.
+  for all 20 maps (`--map-pool small` for the 10 small maps). `--he-grenades`
+  defaults ON.
 - Bare `--seed 23` without `--preset confirm` or `--sections` runs slower
   radio/voice/preset probes too.
 

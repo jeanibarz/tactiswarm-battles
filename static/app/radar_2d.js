@@ -61,9 +61,11 @@ export function createRadar2D(deps) {
   } = deps;
 
   function render2DCanvas(now, displayFrame, agents, blueAgents, redAgents, humanAgentId, isPiP) {
+    const mapW = Number(deps.mapData && (deps.mapData.w ?? deps.mapData.width)) || MAP_W;
+    const mapH = Number(deps.mapData && (deps.mapData.h ?? deps.mapData.height)) || MAP_H;
     const w = canvas.width;
     const h = canvas.height;
-    const tile = w / MAP_W;
+    const tile = w / mapW;
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = "#070c14";
@@ -106,9 +108,9 @@ export function createRadar2D(deps) {
       ctx.strokeStyle = `rgba(253, 186, 116, ${(pulse + 0.3).toFixed(3)})`;
       ctx.lineWidth = Math.max(1, deps.dpr * 0.8);
       const tiles = deps.mapData.tiles;
-      for (let y = 0; y < MAP_H; y++) {
-        for (let x = 0; x < MAP_W; x++) {
-          if (tiles[y * MAP_W + x] === TILE_THIN_COVER) {
+      for (let y = 0; y < mapH; y++) {
+        for (let x = 0; x < mapW; x++) {
+          if (tiles[y * mapW + x] === TILE_THIN_COVER) {
             ctx.fillRect(x * tile, y * tile, tile, tile);
             ctx.strokeRect(x * tile + 0.5, y * tile + 0.5, tile - 1, tile - 1);
           }
@@ -209,17 +211,17 @@ export function createRadar2D(deps) {
           if (b) {
             const zoom = b.zoom ?? 1.0;
             const minX = b.minX ?? b.x0 ?? 0;
-            const maxX = b.maxX ?? b.x1 ?? MAP_W;
+            const maxX = b.maxX ?? b.x1 ?? mapW;
             const minY = b.minY ?? b.minZ ?? b.y0 ?? 0;
-            const maxY = b.maxY ?? b.maxZ ?? b.y1 ?? MAP_H;
+            const maxY = b.maxY ?? b.maxZ ?? b.y1 ?? mapH;
             const cx = (minX + maxX) * 0.5;
             const cy = (minY + maxY) * 0.5;
-            const isPanned = Math.hypot(cx - MAP_W * 0.5, cy - MAP_H * 0.5) > 1.2;
+            const isPanned = Math.hypot(cx - mapW * 0.5, cy - mapH * 0.5) > 1.2;
             const isFollowing = deps.followAgentId !== null || (b.followAgentId !== null && b.followAgentId !== undefined);
-            const rx0 = clamp(minX, 0.2, MAP_W - 0.2) * tile;
-            const ry0 = clamp(minY, 0.2, MAP_H - 0.2) * tile;
-            const rx1 = clamp(maxX, 0.2, MAP_W - 0.2) * tile;
-            const ry1 = clamp(maxY, 0.2, MAP_H - 0.2) * tile;
+            const rx0 = clamp(minX, 0.2, mapW - 0.2) * tile;
+            const ry0 = clamp(minY, 0.2, mapH - 0.2) * tile;
+            const rx1 = clamp(maxX, 0.2, mapW - 0.2) * tile;
+            const ry1 = clamp(maxY, 0.2, mapH - 0.2) * tile;
             const rw = rx1 - rx0;
             const rh = ry1 - ry0;
             if ((zoom > 1.04 || isPanned || isFollowing || rw < w - 4 * deps.dpr || rh < h - 4 * deps.dpr) && rw > 2 && rh > 2) {

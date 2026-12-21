@@ -510,6 +510,7 @@ export function createDiorama3D(canvas, opts = {}) {
     halfZBase: BASE_HALF_EXTENT / SIN_PITCH,
     curHonestTeam: -1,
     isVisibleInView: null,
+    mapScale: 1.0,
   };
   function resetAutoCamState() {
     autoCamDirector.reset(curMapW, curMapH);
@@ -560,15 +561,15 @@ export function createDiorama3D(canvas, opts = {}) {
       camVelZoom = _autoCamVel[2];
     } else if (!following && autoCamActive) {
       camTargetX = springTowardCapped(
-        camTargetX, goalTargetX, camVelX, CAM_SMOOTH_AUTOCAM, AUTOCAM_CONFIG.maxPanSpeed, dt, _autoCamVel, 0,
+        camTargetX, goalTargetX, camVelX, CAM_SMOOTH_AUTOCAM, AUTOCAM_CONFIG.maxPanSpeed * mapScale, dt, _autoCamVel, 0,
       );
       camVelX = _autoCamVel[0];
       camTargetZ = springTowardCapped(
-        camTargetZ, goalTargetZ, camVelZ, CAM_SMOOTH_AUTOCAM, AUTOCAM_CONFIG.maxPanSpeed, dt, _autoCamVel, 1,
+        camTargetZ, goalTargetZ, camVelZ, CAM_SMOOTH_AUTOCAM, AUTOCAM_CONFIG.maxPanSpeed * mapScale, dt, _autoCamVel, 1,
       );
       camVelZ = _autoCamVel[1];
       camZoom = springTowardCapped(
-        camZoom, goalZoom, camVelZoom, CAM_SMOOTH_AUTOCAM_ZOOM, AUTOCAM_CONFIG.maxZoomSpeed, dt, _autoCamVel, 2,
+        camZoom, goalZoom, camVelZoom, CAM_SMOOTH_AUTOCAM_ZOOM, AUTOCAM_CONFIG.maxZoomSpeed * mapScale, dt, _autoCamVel, 2,
       );
       camVelZoom = _autoCamVel[2];
     } else {
@@ -588,16 +589,28 @@ export function createDiorama3D(canvas, opts = {}) {
 
   let curMapW = MAP_DEFAULT_W;
   let curMapH = MAP_DEFAULT_H;
+  let mapScale = 1.0;
   let prevTiles = null;
   let wasHumanActive = false;
 
+  function curBaseHalfExtent() {
+    return BASE_HALF_EXTENT * mapScale;
+  }
+  function curCamDist() {
+    return CAM_DIST + (mapScale - 1.0) * 52;
+  }
+  function curMaxZoom() {
+    return 3.5 * mapScale;
+  }
+
   const _baseExtents = { halfW: BASE_HALF_EXTENT, halfH: BASE_HALF_EXTENT };
   function computeBaseHalfExtents(aspect) {
+    const baseHalf = curBaseHalfExtent();
     if (aspect >= 1) {
-      _baseExtents.halfH = BASE_HALF_EXTENT;
-      _baseExtents.halfW = BASE_HALF_EXTENT * aspect;
+      _baseExtents.halfH = baseHalf;
+      _baseExtents.halfW = baseHalf * aspect;
     } else {
-      _baseExtents.halfW = Math.max(BASE_HALF_EXTENT, curMapW * 0.5 + 2.4);
+      _baseExtents.halfW = Math.max(baseHalf, curMapW * 0.5 + 2.4);
       _baseExtents.halfH = _baseExtents.halfW / Math.max(0.2, aspect);
     }
     return _baseExtents;
@@ -612,11 +625,13 @@ export function createDiorama3D(canvas, opts = {}) {
     camera.right = halfW;
     camera.top = halfH;
     camera.bottom = -halfH;
+    camera.far = 220 + (mapScale - 1.0) * 160;
     camera.updateProjectionMatrix();
 
+    const dist = curCamDist();
     const tx = camTargetX + (shakeX || 0);
     const tz = camTargetZ + (shakeY || 0);
-    camera.position.set(tx, CAM_DIST * SIN_PITCH, tz + CAM_DIST * COS_PITCH);
+    camera.position.set(tx, dist * SIN_PITCH, tz + dist * COS_PITCH);
     camera.up.set(0, 1, 0);
     camera.lookAt(tx, 0, tz);
     camera.updateMatrixWorld();
@@ -923,12 +938,21 @@ export function createDiorama3D(canvas, opts = {}) {
 
     curMapW = mapW;
     curMapH = mapH;
+    mapScale = Math.max(1.0, Math.max(curMapW, curMapH) / 64);
     resetAutoCamState();
     arenaClipPlanes[1].constant = curMapW;
     arenaClipPlanes[3].constant = curMapH;
     if (followAgentId === null) {
       goalTargetX = curMapW * 0.5;
       goalTargetZ = curMapH * 0.5;
+      camTargetX = goalTargetX;
+      camTargetZ = goalTargetZ;
+      goalZoom = 1.0;
+      camZoom = 1.0;
+      camVelX = 0;
+      camVelZ = 0;
+      camVelZoom = 0;
+      updateCameraTransform(0, 0);
     }
     prevTiles = new Uint8Array(tiles.length);
     for (let i = 0; i < tiles.length; i++) prevTiles[i] = tiles[i];
@@ -1055,7 +1079,7 @@ export function createDiorama3D(canvas, opts = {}) {
       autoCamActive = false;
     } else if (wantAutoCam) {
       if (!autoCamActive) {
-        autoCamDirector.syncFromCamera(camTargetX, camTargetZ, camZoom);
+        autoCamDirector.syncFromCamera(camTargetX, camTargetZ, camZoom, curMaxZoom());
       }
       autoCamActive = true;
     }
@@ -1090,6 +1114,7 @@ export function createDiorama3D(canvas, opts = {}) {
       _autoCamCtx.halfZBase = base.halfH / SIN_PITCH;
       _autoCamCtx.curHonestTeam = curHonestTeam;
       _autoCamCtx.isVisibleInView = isVisibleInView;
+      _autoCamCtx.mapScale = mapScale;
       const directed = autoCamDirector.update(_autoCamCtx);
       goalTargetX = directed.goalX;
       goalTargetZ = directed.goalZ;
@@ -1352,7 +1377,7 @@ export function createDiorama3D(canvas, opts = {}) {
     const clamped = clamp(Number(deltaY) || 0, -240, 240);
     const factor = Math.exp(-clamped * 0.0014);
     const prevZoom = goalZoom;
-    goalZoom = clamp(goalZoom * factor, 0.85, 3.5);
+    goalZoom = clamp(goalZoom * factor, 0.85, curMaxZoom());
     if (followAgentId !== null || goalZoom === prevZoom) return;
     // Zoom to cursor: keep the ground point under the pointer fixed on screen.
     // A point at NDC (nx, ny) sits at target + (nx * halfW, -ny * halfH / sin(pitch)) / zoom.
@@ -1410,7 +1435,7 @@ export function createDiorama3D(canvas, opts = {}) {
     replayLockActive = true;
     goalTargetX = clamp(x, padX, curMapW - padX);
     goalTargetZ = clamp(z, padZ, curMapH - padZ);
-    goalZoom = clamp(zoom, 0.85, 3.5);
+    goalZoom = clamp(zoom, 0.85, curMaxZoom());
     if (instant) {
       camTargetX = goalTargetX;
       camTargetZ = goalTargetZ;
@@ -1445,7 +1470,7 @@ export function createDiorama3D(canvas, opts = {}) {
     }
     followAgentId = numId;
     if (goalZoom < 1.25) {
-      goalZoom = clamp(Number(zoomOpt) || 1.45, 1.0, 3.5);
+      goalZoom = clamp(Number(zoomOpt) || 1.45, 1.0, curMaxZoom());
     }
   }
 

@@ -462,11 +462,22 @@ export function createDropinInput(deps) {
     if (humanState.active) sendHumanInput(null, true);
   });
 
+  function getCurMapW() {
+    const raw = Number(deps.mapData && (deps.mapData.w ?? deps.mapData.width));
+    return Number.isFinite(raw) && raw > 0 ? raw : MAP_W;
+  }
+  function getCurMapH() {
+    const raw = Number(deps.mapData && (deps.mapData.h ?? deps.mapData.height));
+    return Number.isFinite(raw) && raw > 0 ? raw : MAP_H;
+  }
+
   function updateMouseWorld(e) {
     const rect = canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    humanState.mouseX = clamp(((e.clientX - rect.left) / rect.width) * MAP_W, 0, MAP_W);
-    humanState.mouseY = clamp(((e.clientY - rect.top) / rect.height) * MAP_H, 0, MAP_H);
+    const mw = getCurMapW();
+    const mh = getCurMapH();
+    humanState.mouseX = clamp(((e.clientX - rect.left) / rect.width) * mw, 0, mw);
+    humanState.mouseY = clamp(((e.clientY - rect.top) / rect.height) * mh, 0, mh);
     humanState.hasMouse = true;
   }
 
@@ -475,8 +486,10 @@ export function createDropinInput(deps) {
     try {
       const pt = deps.diorama.screenToWorld(e.clientX, e.clientY);
       if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
-        humanState.mouseX = clamp(pt.x, 0, MAP_W);
-        humanState.mouseY = clamp(pt.y, 0, MAP_H);
+        const mw = getCurMapW();
+        const mh = getCurMapH();
+        humanState.mouseX = clamp(pt.x, 0, mw);
+        humanState.mouseY = clamp(pt.y, 0, mh);
         humanState.hasMouse = true;
       }
     } catch (_) {}
@@ -516,8 +529,8 @@ export function createDropinInput(deps) {
       // Spectator click-to-follow on 2D arena canvas (2.0m hit radius)
       const rect = canvas.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        const wx = ((e.clientX - rect.left) / rect.width) * MAP_W;
-        const wy = ((e.clientY - rect.top) / rect.height) * MAP_H;
+        const wx = ((e.clientX - rect.left) / rect.width) * getCurMapW();
+        const wy = ((e.clientY - rect.top) / rect.height) * getCurMapH();
         const hit = hitTestOperatorAtWorld(wx, wy, 2.0);
         if (hit) {
           e.preventDefault();

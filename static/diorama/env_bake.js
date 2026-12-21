@@ -38,6 +38,38 @@ function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+export function parseHexInt(val, fallbackInt) {
+  if (typeof val === 'number' && Number.isFinite(val)) return val & 0xffffff;
+  if (typeof val === 'string') {
+    const m = val.trim().match(/^#([0-9a-f]{6})$/i);
+    if (m) return parseInt(m[1], 16);
+  }
+  return fallbackInt;
+}
+
+export function resolveShadowTint(raw) {
+  if (Array.isArray(raw) && raw.length >= 3) {
+    const r = Number(raw[0]);
+    const g = Number(raw[1]);
+    const b = Number(raw[2]);
+    if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+      return [clamp(r, 0.12, 0.95), clamp(g, 0.12, 0.95), clamp(b, 0.12, 0.95)];
+    }
+  }
+  return SHADOW_TINT;
+}
+
+function rgbOfHex(hex) {
+  return [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
+}
+
+function scaledRgba(rgb, mult, alpha = 1) {
+  const r = clamp(Math.round(rgb[0] * mult), 0, 255);
+  const g = clamp(Math.round(rgb[1] * mult), 0, 255);
+  const b = clamp(Math.round(rgb[2] * mult), 0, 255);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
 export function cssHex(hex, alpha = 1) {
   const r = (hex >> 16) & 255;
   const g = (hex >> 8) & 255;
@@ -368,12 +400,13 @@ function boxBlur(src, w, h, radius, passes) {
  * Light map (sun shadow x ambient occlusion) as a canvas of `res` texels per side.
  * It is multiplied onto the albedo, upscaled with smoothing.
  */
-function bakeLightCanvas(field, sunVis, res) {
+function bakeLightCanvas(field, sunVis, res, shadowTint = SHADOW_TINT) {
   const { w, h, occH, tiles } = field;
   const perTile = res / w;
   const n = res * res;
   const vis = new Float32Array(n).fill(1);
   const occ = new Float32Array(n);
+  const st = resolveShadowTint(shadowTint);
 
   // Tiles that can possibly be in shadow: an occluder within reach toward the sun.
   const reach = 4;
@@ -426,9 +459,9 @@ function bakeLightCanvas(field, sunVis, res) {
   for (let i = 0; i < n; i++) {
     const ao = (1 - 0.62 * Math.min(1, contact[i] * 1.25)) * (1 - 0.42 * wide[i]);
     const v = vis[i];
-    img.data[i * 4] = 255 * ao * (SHADOW_TINT[0] + (1 - SHADOW_TINT[0]) * v);
-    img.data[i * 4 + 1] = 255 * ao * (SHADOW_TINT[1] + (1 - SHADOW_TINT[1]) * v);
-    img.data[i * 4 + 2] = 255 * ao * (SHADOW_TINT[2] + (1 - SHADOW_TINT[2]) * v);
+    img.data[i * 4] = 255 * ao * (st[0] + (1 - st[0]) * v);
+    img.data[i * 4 + 1] = 255 * ao * (st[1] + (1 - st[1]) * v);
+    img.data[i * 4 + 2] = 255 * ao * (st[2] + (1 - st[2]) * v);
     img.data[i * 4 + 3] = 255;
   }
   g.putImageData(img, 0, 0);
@@ -501,32 +534,309 @@ function placeCallouts(field, specs, measure, sunVis) {
   return placed;
 }
 
-/**
- * Floor bake v2. Draws the complete floor albedo (concrete, zoning, paint, baked
- * sun shadows and AO) into `canvas` and returns it.
- *
- * opts: { size: 2048 | 1024, lightRes: 1024 | 512 }
- */
-export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
-  const { w: mapW, h: mapH, tiles, indoor } = field;
-  const size = opts.size;
-  canvas.width = size;
-  canvas.height = size;
-  const g = canvas.getContext('2d');
-  const tp = size / mapW;
-  const rng = makeRng(((mapPayload.map_version || 1) * 2654435761) >>> 0);
+function roundedRectPath(ctx, x, y, w, h, r) {
+  const rad = Math.min(r, w * 0.5, h * 0.5);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
 
-  // 1. Outdoor slab concrete (with subtle per-map architectural wash if themed).
-  g.fillStyle = cssHex(PALETTE.floorOutdoor);
+function drawOutdoorStylePattern(g, style, size, mapW, mapH, tp, outRgb, rng, accentHex) {
+  // Base fill
+  g.fillStyle = scaledRgba(outRgb, 1.0, 1);
   g.fillRect(0, 0, size, size);
-  const mapTheme = mapPayload.theme || {};
-  if (mapTheme.accent) {
-    g.save();
-    g.globalAlpha = 0.045;
-    g.fillStyle = mapTheme.accent;
-    g.fillRect(0, 0, size, size);
-    g.restore();
+
+  if (style === 'cobble') {
+    // Interlocking staggered cobblestone pavers with mortar beds and warm/cool variation
+    const tileC = document.createElement('canvas');
+    const P = Math.max(64, Math.min(128, Math.round(tp * 2)));
+    tileC.width = P;
+    tileC.height = P;
+    const tg = tileC.getContext('2d');
+    // Recessed mortar bed
+    tg.fillStyle = scaledRgba(outRgb, 0.56, 1);
+    tg.fillRect(0, 0, P, P);
+    const rows = 4;
+    const cols = 4;
+    const rw = P / cols;
+    const rh = P / rows;
+    const gap = Math.max(1.2, P * 0.032);
+    for (let ry = 0; ry < rows; ry++) {
+      const off = (ry & 1) ? rw * 0.5 : 0;
+      for (let rx = -1; rx <= cols; rx++) {
+        const px = rx * rw + off + gap * 0.5;
+        const py = ry * rh + gap * 0.5;
+        const sw = rw - gap;
+        const sh = rh - gap;
+        const tone = 0.86 + rng() * 0.28;
+        const warmShift = (rng() - 0.5) * 14;
+        const r = clamp(Math.round(outRgb[0] * tone + warmShift), 0, 255);
+        const gr = clamp(Math.round(outRgb[1] * tone + warmShift * 0.4), 0, 255);
+        const b = clamp(Math.round(outRgb[2] * tone - warmShift * 0.6), 0, 255);
+        const rad = Math.min(sw, sh) * 0.24;
+        tg.fillStyle = `rgb(${r},${gr},${b})`;
+        roundedRectPath(tg, px, py, sw, sh, rad);
+        tg.fill();
+        // Top-left bevel catchlight
+        tg.strokeStyle = 'rgba(255,248,236,0.11)';
+        tg.lineWidth = Math.max(0.8, gap * 0.55);
+        roundedRectPath(tg, px + 0.5, py + 0.5, sw - 1, sh - 1, rad);
+        tg.stroke();
+      }
+    }
+    const pat = g.createPattern(tileC, 'repeat');
+    if (pat) {
+      g.fillStyle = pat;
+      g.fillRect(0, 0, size, size);
+    }
+    return;
   }
+
+  if (style === 'sandstone') {
+    // Dressed desert sandstone flagstones with windblown sand drift streaks
+    const SLAB = 2;
+    for (let sy = 0; sy < mapH; sy += SLAB) {
+      for (let sx = 0; sx < mapW; sx += SLAB) {
+        const shift = (sy & 2) ? 0.5 : 0;
+        const x0 = (sx + shift) * tp;
+        const y0 = sy * tp;
+        const r = rng();
+        const mult = 0.90 + r * 0.20;
+        g.fillStyle = scaledRgba(outRgb, mult, 1);
+        g.fillRect(x0 - (shift ? tp : 0), y0, (SLAB + (shift ? 1 : 0)) * tp, SLAB * tp);
+      }
+    }
+    // Subtle bevelled sandstone slab seams
+    g.strokeStyle = scaledRgba(outRgb, 0.58, 0.52);
+    g.lineWidth = Math.max(1, tp * 0.045);
+    g.beginPath();
+    for (let sy = 0; sy <= mapH; sy += 2) {
+      const y = sy * tp;
+      g.moveTo(0, y); g.lineTo(size, y);
+    }
+    for (let sy = 0; sy < mapH; sy += 2) {
+      const off = (sy & 2) ? tp : 0;
+      for (let sx = 0; sx <= mapW; sx += 2) {
+        const x = sx * tp + off;
+        g.moveTo(x, sy * tp); g.lineTo(x, (sy + 2) * tp);
+      }
+    }
+    g.stroke();
+    // Windblown sand drift streaks oriented NW->SE (matching sun/wind feel)
+    const nDrifts = Math.min(72, Math.round(28 * (mapW * mapH) / 4096));
+    for (let k = 0; k < nDrifts; k++) {
+      const cx = rng() * size;
+      const cy = rng() * size;
+      const len = (3 + rng() * 9) * tp;
+      const wid = (0.7 + rng() * 2.2) * tp;
+      g.save();
+      g.translate(cx, cy);
+      g.rotate(0.28 + (rng() - 0.5) * 0.22);
+      const sg = g.createRadialGradient(0, 0, wid * 0.05, 0, 0, len * 0.5);
+      sg.addColorStop(0, 'rgba(232, 204, 152, 0.10)');
+      sg.addColorStop(1, 'rgba(232, 204, 152, 0)');
+      g.scale(1, wid / len);
+      g.fillStyle = sg;
+      g.beginPath();
+      g.arc(0, 0, len * 0.5, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    }
+    return;
+  }
+
+  if (style === 'office') {
+    // Crisp polished travertine / architectural hall tile grid outdoors/corridors
+    const tileC = document.createElement('canvas');
+    const P = Math.max(64, Math.min(128, Math.round(tp * 2)));
+    tileC.width = P;
+    tileC.height = P;
+    const tg = tileC.getContext('2d');
+    const half = P * 0.5;
+    tg.fillStyle = scaledRgba(outRgb, 1.0, 1);
+    tg.fillRect(0, 0, P, P);
+    // Subtle checkerboard value shift
+    tg.fillStyle = scaledRgba(outRgb, 1.09, 1);
+    tg.fillRect(0, 0, half, half);
+    tg.fillRect(half, half, half, half);
+    tg.fillStyle = scaledRgba(outRgb, 0.94, 1);
+    tg.fillRect(half, 0, half, half);
+    tg.fillRect(0, half, half, half);
+    // Faint mineral sheen lines
+    tg.strokeStyle = 'rgba(255,255,255,0.035)';
+    tg.lineWidth = 1;
+    for (let k = 0; k < 8; k++) {
+      const y = (k / 8) * P;
+      tg.beginPath(); tg.moveTo(0, y); tg.lineTo(P, y + 6); tg.stroke();
+    }
+    // Crisp grout seams
+    tg.strokeStyle = scaledRgba(outRgb, 0.55, 0.58);
+    tg.lineWidth = Math.max(1, P * 0.018);
+    tg.strokeRect(0.5, 0.5, half - 1, half - 1);
+    tg.strokeRect(half + 0.5, 0.5, half - 1, half - 1);
+    tg.strokeRect(0.5, half + 0.5, half - 1, half - 1);
+    tg.strokeRect(half + 0.5, half + 0.5, half - 1, half - 1);
+    const pat = g.createPattern(tileC, 'repeat');
+    if (pat) {
+      g.fillStyle = pat;
+      g.fillRect(0, 0, size, size);
+    }
+    return;
+  }
+
+  if (style === 'marble') {
+    // Large dark-slate/charcoal veined marble slabs with champagne/brass hairline inlays
+    const SLAB = 4;
+    for (let sy = 0; sy < mapH; sy += SLAB) {
+      for (let sx = 0; sx < mapW; sx += SLAB) {
+        const mult = 0.90 + rng() * 0.18;
+        g.fillStyle = scaledRgba(outRgb, mult, 1);
+        g.fillRect(sx * tp, sy * tp, SLAB * tp, SLAB * tp);
+      }
+    }
+    // Subtle diagonal mineral veins
+    const nVeins = Math.min(110, Math.round(42 * (mapW * mapH) / 4096));
+    g.save();
+    for (let k = 0; k < nVeins; k++) {
+      let cx = rng() * size;
+      let cy = rng() * size;
+      let ang = 0.65 + (rng() - 0.5) * 0.7;
+      g.strokeStyle = rng() > 0.35 ? 'rgba(226, 224, 218, 0.065)' : 'rgba(202, 176, 128, 0.05)';
+      g.lineWidth = Math.max(0.8, tp * (0.025 + rng() * 0.06));
+      g.beginPath();
+      g.moveTo(cx, cy);
+      const segs = 4 + Math.floor(rng() * 5);
+      for (let s = 0; s < segs; s++) {
+        ang += (rng() - 0.5) * 0.6;
+        cx += Math.cos(ang) * tp * (0.7 + rng() * 1.4);
+        cy += Math.sin(ang) * tp * (0.7 + rng() * 1.4);
+        g.lineTo(cx, cy);
+      }
+      g.stroke();
+    }
+    g.restore();
+    // Hairline brass / champagne slab inlays
+    g.strokeStyle = 'rgba(204, 176, 118, 0.22)';
+    g.lineWidth = Math.max(1, tp * 0.032);
+    g.beginPath();
+    for (let sy = 0; sy <= mapH; sy += SLAB) {
+      const y = sy * tp + 0.5;
+      g.moveTo(0, y); g.lineTo(size, y);
+    }
+    for (let sx = 0; sx <= mapW; sx += SLAB) {
+      const x = sx * tp + 0.5;
+      g.moveTo(x, 0); g.lineTo(x, size);
+    }
+    g.stroke();
+    return;
+  }
+
+  if (style === 'steel') {
+    // Modular industrial steel deck plates with rivets and subtle grating cross-hatch
+    const tileC = document.createElement('canvas');
+    const P = Math.max(64, Math.min(128, Math.round(tp * 2)));
+    tileC.width = P;
+    tileC.height = P;
+    const tg = tileC.getContext('2d');
+    tg.fillStyle = scaledRgba(outRgb, 1.0, 1);
+    tg.fillRect(0, 0, P, P);
+    // Faint diamond-plate / grating ticks
+    tg.fillStyle = 'rgba(220,232,246,0.06)';
+    const step = P / 8;
+    for (let ry = 0; ry < 8; ry++) {
+      for (let rx = 0; rx < 8; rx++) {
+        const cx = (rx + 0.5) * step;
+        const cy = (ry + 0.5) * step;
+        tg.save();
+        tg.translate(cx, cy);
+        tg.rotate(((rx + ry) & 1) ? 0.785 : -0.785);
+        tg.fillRect(-step * 0.24, -Math.max(0.8, step * 0.08), step * 0.48, Math.max(1.2, step * 0.16));
+        tg.restore();
+      }
+    }
+    // Plate seam & bevel
+    tg.strokeStyle = 'rgba(0,0,0,0.48)';
+    tg.lineWidth = Math.max(1.2, P * 0.025);
+    tg.strokeRect(0.5, 0.5, P - 1, P - 1);
+    tg.strokeStyle = 'rgba(210,224,240,0.12)';
+    tg.lineWidth = 1;
+    tg.strokeRect(2.5, 2.5, P - 5, P - 5);
+    // Corner rivets
+    const rivOff = P * 0.09;
+    const rivR = Math.max(1.0, P * 0.022);
+    tg.fillStyle = 'rgba(218,228,242,0.28)';
+    for (const [rx, ry] of [[rivOff, rivOff], [P - rivOff, rivOff], [rivOff, P - rivOff], [P - rivOff, P - rivOff]]) {
+      tg.beginPath(); tg.arc(rx, ry, rivR, 0, Math.PI * 2); tg.fill();
+    }
+    const pat = g.createPattern(tileC, 'repeat');
+    if (pat) {
+      g.fillStyle = pat;
+      g.fillRect(0, 0, size, size);
+    }
+    // Subtle painted safety accent stripe border along 8m bays
+    if (accentHex !== undefined) {
+      g.strokeStyle = cssHex(accentHex, 0.08);
+      g.lineWidth = Math.max(1, tp * 0.06);
+      g.beginPath();
+      for (let sx = 8; sx < mapW; sx += 8) {
+        const x = sx * tp;
+        g.moveTo(x, 0); g.lineTo(x, size);
+      }
+      g.stroke();
+    }
+    return;
+  }
+
+  if (style === 'moss') {
+    // Ancient weathered limestone blocks with soft mossy mortar veins & lichen patches
+    const tileC = document.createElement('canvas');
+    const P = Math.max(64, Math.min(128, Math.round(tp * 2)));
+    tileC.width = P;
+    tileC.height = P;
+    const tg = tileC.getContext('2d');
+    // Mossy mortar base
+    tg.fillStyle = 'rgba(38, 56, 36, 1)';
+    tg.fillRect(0, 0, P, P);
+    const gap = Math.max(1.6, P * 0.042);
+    const blocks = [
+      [0, 0, 0.56, 0.48], [0.56, 0, 0.44, 0.48],
+      [0, 0.48, 0.38, 0.52], [0.38, 0.48, 0.62, 0.52],
+    ];
+    for (const [bx, by, bw, bh] of blocks) {
+      const tone = 0.88 + rng() * 0.24;
+      tg.fillStyle = scaledRgba(outRgb, tone, 1);
+      roundedRectPath(tg, bx * P + gap * 0.5, by * P + gap * 0.5, bw * P - gap, bh * P - gap, gap * 0.9);
+      tg.fill();
+      // Subtle top edge lichen tint
+      tg.strokeStyle = 'rgba(130, 168, 118, 0.14)';
+      tg.lineWidth = Math.max(1, gap * 0.45);
+      tg.stroke();
+    }
+    const pat = g.createPattern(tileC, 'repeat');
+    if (pat) {
+      g.fillStyle = pat;
+      g.fillRect(0, 0, size, size);
+    }
+    // Organic moss/lichen patches across the yard
+    const nMoss = Math.min(90, Math.round(34 * (mapW * mapH) / 4096));
+    for (let k = 0; k < nMoss; k++) {
+      const cx = rng() * size;
+      const cy = rng() * size;
+      const rad = (0.7 + rng() * 2.1) * tp;
+      const mg = g.createRadialGradient(cx, cy, rad * 0.1, cx, cy, rad);
+      mg.addColorStop(0, 'rgba(54, 88, 52, 0.22)');
+      mg.addColorStop(1, 'rgba(54, 88, 52, 0)');
+      g.fillStyle = mg;
+      g.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+    }
+    return;
+  }
+
+  // Default: 'asphalt' — classic poured concrete slab variation
   const SLAB = 4;
   for (let sy = 0; sy < mapH; sy += SLAB) {
     for (let sx = 0; sx < mapW; sx += SLAB) {
@@ -535,20 +845,166 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
       g.fillRect(sx * tp, sy * tp, SLAB * tp, SLAB * tp);
     }
   }
+}
+
+function createIndoorPattern(style, tp, inRgb) {
+  if (style === 'asphalt' || style === 'steel') return null;
+  const P = Math.max(48, Math.min(96, Math.round(tp * 2)));
+  const c = document.createElement('canvas');
+  c.width = P;
+  c.height = P;
+  const tg = c.getContext('2d');
+  tg.fillStyle = scaledRgba(inRgb, 1.0, 1);
+  tg.fillRect(0, 0, P, P);
+
+  if (style === 'cobble') {
+    // Warm terracotta / herringbone flagstone tiles
+    const half = P * 0.5;
+    tg.fillStyle = scaledRgba(inRgb, 1.08, 1);
+    tg.fillRect(0, 0, half, half * 0.5);
+    tg.fillRect(half, half * 0.5, half, half * 0.5);
+    tg.fillStyle = scaledRgba(inRgb, 0.90, 1);
+    tg.fillRect(0, half, half * 0.5, half);
+    tg.fillRect(half, half, half * 0.5, half);
+    tg.strokeStyle = scaledRgba(inRgb, 0.50, 0.55);
+    tg.lineWidth = Math.max(1, P * 0.024);
+    tg.beginPath();
+    tg.moveTo(0, half); tg.lineTo(P, half);
+    tg.moveTo(half, 0); tg.lineTo(half, P);
+    tg.moveTo(0, half * 0.5); tg.lineTo(half, half * 0.5);
+    tg.moveTo(half, half * 1.5); tg.lineTo(P, half * 1.5);
+    tg.stroke();
+    return c;
+  }
+  if (style === 'sandstone') {
+    // Warm lime-plaster courtyard tiles
+    const half = P * 0.5;
+    tg.strokeStyle = scaledRgba(inRgb, 0.62, 0.45);
+    tg.lineWidth = Math.max(1, P * 0.022);
+    tg.strokeRect(1, 1, half - 2, half - 2);
+    tg.strokeRect(half + 1, 1, half - 2, half - 2);
+    tg.strokeRect(1, half + 1, half - 2, half - 2);
+    tg.strokeRect(half + 1, half + 1, half - 2, half - 2);
+    return c;
+  }
+  if (style === 'office') {
+    // Crisp woven carpet-tile checkerboard
+    const half = P * 0.5;
+    tg.fillStyle = scaledRgba(inRgb, 1.12, 1);
+    tg.fillRect(0, 0, half, half);
+    tg.fillRect(half, half, half, half);
+    tg.fillStyle = scaledRgba(inRgb, 0.92, 1);
+    tg.fillRect(half, 0, half, half);
+    tg.fillRect(0, half, half, half);
+    // Alternating weave lines
+    tg.fillStyle = 'rgba(255,255,255,0.04)';
+    for (let k = 2; k < half; k += 4) {
+      tg.fillRect(0, k, half, 1);
+      tg.fillRect(half + k, 0, 1, half);
+      tg.fillRect(k, half, 1, half);
+      tg.fillRect(half, half + k, half, 1);
+    }
+    tg.strokeStyle = 'rgba(0,0,0,0.22)';
+    tg.lineWidth = 1;
+    tg.beginPath();
+    tg.moveTo(0, half); tg.lineTo(P, half);
+    tg.moveTo(half, 0); tg.lineTo(half, P);
+    tg.stroke();
+    return c;
+  }
+  if (style === 'marble') {
+    // High-contrast dark inlaid gallery marble with subtle brass corner diamond
+    const half = P * 0.5;
+    tg.strokeStyle = 'rgba(204, 176, 118, 0.28)';
+    tg.lineWidth = 1.2;
+    tg.strokeRect(0.5, 0.5, P - 1, P - 1);
+    tg.fillStyle = 'rgba(204, 176, 118, 0.28)';
+    tg.beginPath();
+    tg.moveTo(half, half - 4); tg.lineTo(half + 4, half);
+    tg.lineTo(half, half + 4); tg.lineTo(half - 4, half);
+    tg.closePath();
+    tg.fill();
+    return c;
+  }
+  if (style === 'moss') {
+    // Aged interior flagstone with subtle damp grout
+    const half = P * 0.5;
+    tg.strokeStyle = 'rgba(42, 62, 40, 0.45)';
+    tg.lineWidth = Math.max(1.2, P * 0.025);
+    tg.strokeRect(1, 1, P - 2, half - 2);
+    tg.strokeRect(1, half + 1, half - 2, half - 2);
+    tg.strokeRect(half + 1, half + 1, half - 2, half - 2);
+    return c;
+  }
+  return null;
+}
+
+/**
+ * Floor bake v2. Draws the complete floor albedo (themed procedural surface, zoning,
+ * paint, baked sun shadows and AO) into `canvas` and returns it.
+ *
+ * opts: { size: 2048 | 1024 | 3072, lightRes: 1024 | 512 }
+ */
+export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
+  const { w: mapW, h: mapH, tiles, indoor } = field;
+  const size = opts.size;
+  canvas.width = size;
+  canvas.height = size;
+  const g = canvas.getContext('2d');
+  const tp = size / mapW;
+  const areaScale = clamp((mapW * mapH) / (64 * 64), 1, 4);
+  const rng = makeRng(((mapPayload.map_version || 1) * 2654435761) >>> 0);
+
+  const mapTheme = mapPayload.theme || {};
+  const style = typeof mapTheme.style === 'string' ? mapTheme.style : 'asphalt';
+  const outdoorHex = parseHexInt(mapTheme.floor, PALETTE.floorOutdoor);
+  const indoorHex = parseHexInt(mapTheme.floorIndoor, PALETTE.floorIndoor);
+  const accentHex = mapTheme.accent ? parseHexInt(mapTheme.accent, undefined) : undefined;
+  const shadowTint = resolveShadowTint(mapTheme.shadowTint);
+  const outRgb = rgbOfHex(outdoorHex);
+  const inRgb = rgbOfHex(indoorHex);
+
+  // 1. Outdoor floor base + per-style procedural architectural surface.
+  drawOutdoorStylePattern(g, style, size, mapW, mapH, tp, outRgb, rng, accentHex);
+  if (style === 'asphalt' && mapTheme.accent) {
+    g.save();
+    g.globalAlpha = 0.045;
+    g.fillStyle = mapTheme.accent;
+    g.fillRect(0, 0, size, size);
+    g.restore();
+  }
+  const SLAB = 4;
 
   const isWall = (tx, ty) => tx >= 0 && ty >= 0 && tx < mapW && ty < mapH && tiles[ty * mapW + tx] === TILE_WALL;
   const doorPairs = findDoorPairs(tiles, mapW, mapH);
 
-  // 2. Indoor screed: warmer epoxy concrete, clearly readable from outdoor slab.
-  for (let ty = 0; ty < mapH; ty++) {
-    for (let tx = 0; tx < mapW; tx++) {
-      const i = ty * mapW + tx;
-      if (indoor[i]) {
-        g.fillStyle = cssHex(PALETTE.floorIndoor);
-        g.fillRect(tx * tp, ty * tp, tp + 0.5, tp + 0.5);
-        // Subtle warm epoxy sheen tint so interior rooms read cleanly from above.
-        g.fillStyle = 'rgba(248, 224, 196, 0.032)';
-        g.fillRect(tx * tp, ty * tp, tp + 0.5, tp + 0.5);
+  // 2. Indoor finish: themed surface pattern when available, warm epoxy screed for default.
+  const indoorPatCanvas = createIndoorPattern(style, tp, inRgb);
+  const indoorPat = indoorPatCanvas ? g.createPattern(indoorPatCanvas, 'repeat') : null;
+  if (indoorPat) {
+    g.save();
+    g.beginPath();
+    for (let ty = 0; ty < mapH; ty++) {
+      for (let tx = 0; tx < mapW; tx++) {
+        if (indoor[ty * mapW + tx]) {
+          g.rect(tx * tp, ty * tp, tp + 0.5, tp + 0.5);
+        }
+      }
+    }
+    g.fillStyle = indoorPat;
+    g.fill();
+    g.restore();
+  } else {
+    for (let ty = 0; ty < mapH; ty++) {
+      for (let tx = 0; tx < mapW; tx++) {
+        const i = ty * mapW + tx;
+        if (indoor[i]) {
+          g.fillStyle = cssHex(indoorHex);
+          g.fillRect(tx * tp, ty * tp, tp + 0.5, tp + 0.5);
+          // Subtle warm epoxy sheen tint so interior rooms read cleanly from above.
+          g.fillStyle = 'rgba(248, 224, 196, 0.032)';
+          g.fillRect(tx * tp, ty * tp, tp + 0.5, tp + 0.5);
+        }
       }
     }
   }
@@ -669,36 +1125,37 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
     }
   }
 
-  // 3. Mottling (large soft tone variation) and fine speckle.
+  // 3. Mottling (large soft tone variation) and fine speckle (subtle on marble/office).
+  const isCleanStyle = style === 'marble' || style === 'office';
   g.save();
   g.imageSmoothingEnabled = true;
   g.imageSmoothingQuality = 'high';
   g.globalCompositeOperation = 'overlay';
-  g.globalAlpha = 0.5;
+  g.globalAlpha = isCleanStyle ? 0.24 : 0.46;
   g.drawImage(valueNoiseCanvas(256, 5, rng, 4, 70, 186), 0, 0, size, size);
-  g.globalAlpha = 0.3;
+  g.globalAlpha = isCleanStyle ? 0.14 : 0.28;
   g.drawImage(valueNoiseCanvas(512, 40, rng, 3, 60, 196), 0, 0, size, size);
   const speck = speckleCanvas(256, rng, 80);
-  g.globalAlpha = 0.34;
+  g.globalAlpha = isCleanStyle ? 0.12 : 0.30;
   g.fillStyle = g.createPattern(speck, 'repeat');
   g.fillRect(0, 0, size, size);
   g.restore();
 
-  // 4. Stains: a few soft dark patches and tyre-rubbed lighter ones.
-  for (let k = 0; k < 46; k++) {
+  // 4. Stains: soft dark patches and rubbed lighter ones (scaled by map area).
+  const nStains = isCleanStyle ? Math.min(48, Math.round(16 * areaScale)) : Math.min(180, Math.round(46 * areaScale));
+  for (let k = 0; k < nStains; k++) {
     const cx = rng() * size;
     const cy = rng() * size;
     const rad = (0.8 + rng() * 2.6) * tp;
     const dark = rng() > 0.3;
     const grad = g.createRadialGradient(cx, cy, rad * 0.1, cx, cy, rad);
-    grad.addColorStop(0, dark ? 'rgba(0,0,0,0.20)' : 'rgba(255,255,255,0.035)');
+    grad.addColorStop(0, dark ? (isCleanStyle ? 'rgba(0,0,0,0.09)' : 'rgba(0,0,0,0.20)') : 'rgba(255,255,255,0.035)');
     grad.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = grad;
     g.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
   }
 
-  // 5. Slab joints: 4 m expansion joints outside, 2 m panel joints inside. Only
-  //    the joint lines are drawn, so no 1 m grid appears anywhere.
+  // 5. Slab joints: full expansion joints on concrete/asphalt, subtle on patterned styles.
   const jointW = Math.max(1, tp * 0.05);
   const drawJoints = (period, wantIndoor, alpha) => {
     g.fillStyle = `rgba(0,0,0,${alpha})`;
@@ -722,26 +1179,34 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
       }
     }
   };
-  drawJoints(SLAB, false, 0.42);
-  drawJoints(2, true, 0.3);
+  if (style === 'asphalt') {
+    drawJoints(SLAB, false, 0.42);
+    drawJoints(2, true, 0.3);
+  } else if (style === 'steel') {
+    drawJoints(SLAB, false, 0.28);
+    drawJoints(2, true, 0.22);
+  }
 
-  // Hairline cracks.
-  g.strokeStyle = 'rgba(0,0,0,0.28)';
-  g.lineWidth = Math.max(0.8, tp * 0.025);
-  for (let k = 0; k < 16; k++) {
-    let cx = rng() * size;
-    let cy = rng() * size;
-    let ang = rng() * Math.PI * 2;
-    g.beginPath();
-    g.moveTo(cx, cy);
-    const segs = 5 + Math.floor(rng() * 7);
-    for (let s = 0; s < segs; s++) {
-      ang += (rng() - 0.5) * 1.1;
-      cx += Math.cos(ang) * tp * (0.25 + rng() * 0.5);
-      cy += Math.sin(ang) * tp * (0.25 + rng() * 0.5);
-      g.lineTo(cx, cy);
+  // Hairline cracks (scaled by map area; skipped on crisp office/marble).
+  const nCracks = isCleanStyle ? 0 : Math.min(64, Math.round(16 * areaScale));
+  if (nCracks > 0) {
+    g.strokeStyle = 'rgba(0,0,0,0.26)';
+    g.lineWidth = Math.max(0.8, tp * 0.025);
+    for (let k = 0; k < nCracks; k++) {
+      let cx = rng() * size;
+      let cy = rng() * size;
+      let ang = rng() * Math.PI * 2;
+      g.beginPath();
+      g.moveTo(cx, cy);
+      const segs = 5 + Math.floor(rng() * 7);
+      for (let s = 0; s < segs; s++) {
+        ang += (rng() - 0.5) * 1.1;
+        cx += Math.cos(ang) * tp * (0.25 + rng() * 0.5);
+        cy += Math.sin(ang) * tp * (0.25 + rng() * 0.5);
+        g.lineTo(cx, cy);
+      }
+      g.stroke();
     }
-    g.stroke();
   }
 
   // 5b. Interior room floor details: rubberized wall baseboards & recessed iron drain grates.
@@ -798,7 +1263,8 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
     drainCandidates[j] = tmp;
   }
   const drains = [];
-  for (let i = 0; i < drainCandidates.length && drains.length < 8; i++) {
+  const maxDrains = Math.min(24, Math.round(8 * areaScale));
+  for (let i = 0; i < drainCandidates.length && drains.length < maxDrains; i++) {
     const [tx, ty] = drainCandidates[i];
     let ok = true;
     for (let j = 0; j < drains.length; j++) {
@@ -858,8 +1324,8 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
       else if (t === TILE_SITE_B) { sumBx += tx + 0.5; sumBy += ty + 0.5; cntB++; }
     }
   }
-  const sa = mapPayload.site_a || (cntA > 0 ? [sumAx / cntA, sumAy / cntA, 4.5] : [48, 16, 4.5]);
-  const sb = mapPayload.site_b || (cntB > 0 ? [sumBx / cntB, sumBy / cntB, 4.5] : [48, 48, 4.5]);
+  const sa = mapPayload.site_a || (cntA > 0 ? [sumAx / cntA, sumAy / cntA, 4.5] : [mapW * 0.75, mapH * 0.25, 4.5]);
+  const sb = mapPayload.site_b || (cntB > 0 ? [sumBx / cntB, sumBy / cntB, 4.5] : [mapW * 0.75, mapH * 0.75, 4.5]);
   const amber = PALETTE.objective;
   const drawSite = (site, letter) => {
     const cx = site[0] * tp;
@@ -1059,9 +1525,9 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
         { label: 'A SITE', x: clamp(sa[0], 9, mapW - 9), y: clamp(sa[1] + (sa[1] < mapH / 2 ? 1 : -1) * ((sa[2] || 4.5) + 2.2), 6, mapH - 6) },
         { label: 'B WAREHOUSE', x: clamp(sb[0], 11, mapW - 11), y: clamp(sb[1] + (sb[1] > mapH / 2 ? -1 : 1) * ((sb[2] || 4.5) + 2.2), 6, mapH - 6) },
         { label: 'MID COURT', x: mapW / 2, y: mapH / 2 },
-        { label: 'A LONG', x: clamp((10 + sa[0]) * 0.48, 14, mapW - 14), y: clamp(sa[1] * 0.72, 7, 22) },
-        { label: 'B TUNNEL', x: clamp((10 + sb[0]) * 0.48, 14, mapW - 14), y: clamp(sb[1] + (mapH - sb[1]) * 0.22, 42, mapH - 7) },
-        { label: 'CONNECTOR', x: clamp((32 + (sa[0] + sb[0]) * 0.5) * 0.52, 22, mapW - 12), y: mapH / 2 },
+        { label: 'A LONG', x: clamp((mapW * 0.156 + sa[0]) * 0.48, 14, mapW - 14), y: clamp(sa[1] * 0.72, 7, mapH * 0.34) },
+        { label: 'B TUNNEL', x: clamp((mapW * 0.156 + sb[0]) * 0.48, 14, mapW - 14), y: clamp(sb[1] + (mapH - sb[1]) * 0.22, mapH * 0.66, mapH - 7) },
+        { label: 'CONNECTOR', x: clamp((mapW * 0.5 + (sa[0] + sb[0]) * 0.5) * 0.52, mapW * 0.34, mapW - 12), y: mapH / 2 },
       ];
   const placed = placeCallouts(field, specs, (label) => p.measureText(label).width / tp, sunVis);
   const calloutRuleH = Math.max(1.5, tp * 0.09);
@@ -1207,7 +1673,7 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
   g.drawImage(paint, 0, 0);
 
   // 7. Baked light: one sun (soft shadows) x soft AO, multiplied over everything.
-  const light = bakeLightCanvas(field, sunVis, opts.lightRes);
+  const light = bakeLightCanvas(field, sunVis, opts.lightRes, shadowTint);
   g.save();
   g.imageSmoothingEnabled = true;
   g.imageSmoothingQuality = 'high';

@@ -192,7 +192,8 @@ export function lowCoverOccludesDir(tiles, mapW, mapH, x0, y0, z0, x1, y1, z1) {
   }
 
   let tIn = 0;
-  for (let iter = 0; iter < 140; iter++) {
+  const maxIter = Math.max(140, mapW + mapH + 16);
+  for (let iter = 0; iter < maxIter; iter++) {
     const tOut = Math.min(Math.min(sideX, sideY), dist);
     if (
       mapX >= 0 &&
@@ -282,7 +283,8 @@ function lowCoverMinZDir(
 
   let zMin = zMinInit;
   let tIn = 0;
-  for (let iter = 0; iter < 140; iter++) {
+  const maxIter = Math.max(140, mapW + mapH + 16);
+  for (let iter = 0; iter < maxIter; iter++) {
     const tOut = Math.min(Math.min(sideX, sideY), dist);
     if (
       mapX >= 0 &&

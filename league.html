@@ -121,6 +121,9 @@ label.toggle{display:flex;align-items:center;gap:10px;font-size:14px;cursor:poin
 .train-status.copied{color:var(--win);font-weight:600}
 .train-meta{display:flex;flex-wrap:wrap;gap:8px}
 .train-links{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+footer.site-foot{max-width:1360px;margin:0 auto;padding:18px 32px 48px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px 18px;font-size:13px;color:var(--muted)}
+.site-foot-links{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.site-foot-links a{display:inline-flex;align-items:center;font-weight:600}
 #exhibitionSec{display:flex;flex-direction:column;gap:12px;scroll-margin-top:20px}
 #exhibitionSec[hidden]{display:none}
 .exh-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
@@ -142,7 +145,8 @@ label.toggle{display:flex;align-items:center;gap:10px;font-size:14px;cursor:poin
   .exh-grid{grid-template-columns:minmax(0,1fr)}
   .train-steps{grid-template-columns:minmax(0,1fr)}.promptbar .btn{width:100%;justify-content:center}
   .vs{grid-template-columns:minmax(0,1fr);gap:8px;text-align:center}.vs .col,.vs .r{align-items:center;text-align:center}
-  .vs .name{font-size:22px}.vs .score{font-size:30px}.rounds{grid-template-columns:minmax(0,1fr)}h1{font-size:24px}}
+  .vs .name{font-size:22px}.vs .score{font-size:30px}.rounds{grid-template-columns:minmax(0,1fr)}h1{font-size:24px}
+  footer.site-foot{padding:16px 16px 40px}.site-foot-links a{min-height:44px}}
 </style>
 <link rel="canonical" href="https://www.jean-ibarz.com/tactiswarm/league.html">
 <meta property="og:type" content="website">
@@ -206,7 +210,7 @@ label.toggle{display:flex;align-items:center;gap:10px;font-size:14px;cursor:poin
     <div class="train-steps">
       <div class="train-step">
         <span class="kicker">1 · Check your setup</span>
-        <span class="txt">Clone the repo and run a quick CPU check. Linux installs a ~5.3 GB CUDA .venv; sim builds cleanly with gcc and make.</span>
+        <span class="txt">Clone the repo and run a quick CPU check. Linux installs a ~5.5 GB CUDA .venv; sim builds cleanly with gcc and make.</span>
       </div>
       <div class="train-step">
         <span class="kicker">2 · Train a squad</span>
@@ -235,6 +239,15 @@ label.toggle{display:flex;align-items:center;gap:10px;font-size:14px;cursor:poin
     <p class="small muted">Nothing uploads automatically. Never load untrusted .pt checkpoints (pickle deserialization).</p>
   </section>
 </main>
+<footer class="site-foot" aria-label="Site footer">
+  <span>TactiSwarm — no ads, no cookies, no tracking popups.</span>
+  <div class="site-foot-links">
+    <a href="https://github.com/jeanibarz/tactiswarm-train" target="_blank" rel="noopener noreferrer" data-support-link aria-label="Support TactiSwarm on GitHub (opens in a new tab)">Support on GitHub ↗</a>
+    <a href="./mechanics.html">Game guide</a>
+    <a href="./join.txt">join.txt</a>
+  </div>
+</footer>
+<script src="./static/ui/analytics.js" defer></script>
 <script src="./static/league/league_common.js"></script>
 <script src="./static/league/league_hub.js"></script>
 </body>

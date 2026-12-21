@@ -20,13 +20,13 @@ import { PALETTE, SUN_DIR, HDR, setOverlay, makeRng } from './common.js?v=25';
 import {
   TILE_DOOR, THIN_H, LOW_H, WALL_H,
   buildTileField, makeSunSampler, bakeFloor, createFloorDetailMaps,
-  valueNoiseCanvas, cssHex,
+  valueNoiseCanvas, cssHex, parseHexInt,
 } from './env_bake.js?v=26';
 import {
   GeoBuilder, buildWallGeometry, buildThinCoverGeometry, buildLowCoverGeometry, doorIsHorizontal,
   findDoorPairs, PAIRED_DOOR_LEAF_SX, PAIRED_DOOR_LEAF_SHIFT,
   createBoardConcreteTexture, createPlainConcreteTexture, createPlywoodTexture, createDoorLeafTexture,
-  createDoorLeafGeometry,
+  createDoorLeafGeometry, createStyleTextures,
 } from './env_walls.js?v=28';
 
 const POLICY_HZ = 20;
@@ -518,6 +518,15 @@ export function createEnvironment(opts) {
   const plainTex = keep(createPlainConcreteTexture(renderer, texRng));
   const plyTex = keep(createPlywoodTexture(renderer, texRng));
   const doorTex = keep(createDoorLeafTexture(renderer));
+  const styleTexCache = new Map();
+
+  function getStyleTexBundle(style) {
+    if (!style || style === 'asphalt' || style === 'steel') return null;
+    if (styleTexCache.has(style)) return styleTexCache.get(style);
+    const bundle = createStyleTextures(renderer, style, makeRng(0x5711e ^ style.length));
+    styleTexCache.set(style, bundle);
+    return bundle;
+  }
 
   const wallSideMat = keep(new THREE.MeshStandardMaterial({
     color: 0xffffff, map: boardTex, vertexColors: true, roughness: 0.93, metalness: 0.0,
@@ -715,9 +724,10 @@ export function createEnvironment(opts) {
     addStatic(mesh, { receive: false });
   }
 
-  function buildTable(mapW, mapH) {
+  function buildTable(mapW, mapH, tableTopHex = null) {
     // The table is unlit and fades to transparent, so whatever the background is
     // (clear colour today, a graded backdrop after post) it has no visible edge.
+    const tableCol = tableTopHex ? parseHexInt(tableTopHex, PALETTE.tableTop) : PALETTE.tableTop;
     const span = Math.max(mapW, mapH) * 3.4;
     const size = 1024;
     const ppm = size / span;
@@ -732,8 +742,8 @@ export function createEnvironment(opts) {
     const grad = g.createRadialGradient(cx, cy, mapW * 0.28 * ppm, cx, cy, size * 0.5);
     grad.addColorStop(0, 'rgba(72,78,90,1)');
     grad.addColorStop(0.32, 'rgba(28,33,44,1)');
-    grad.addColorStop(0.62, cssHex(PALETTE.tableTop, 0.62));
-    grad.addColorStop(1, cssHex(PALETTE.tableTop, 0));
+    grad.addColorStop(0.62, cssHex(tableCol, 0.62));
+    grad.addColorStop(1, cssHex(tableCol, 0));
     g.fillStyle = grad;
     g.fillRect(0, 0, size, size);
     g.save();
@@ -775,7 +785,7 @@ export function createEnvironment(opts) {
     addStatic(mesh, { receive: false });
   }
 
-  function buildProps(field, sunVis) {
+  function buildProps(field, sunVis, theme = null) {
     const { w, h, tiles } = field;
     let nDoor = 0;
     for (let ty = 0; ty < h; ty++) {
@@ -784,12 +794,12 @@ export function createEnvironment(opts) {
       }
     }
     // Penetrable thin cover: one cluster-merged static mesh reusing thinCoverMat (+0 DC, fewer tris).
-    const thinBuilt = buildThinCoverGeometry(field, sunVis, THIN_H);
+    const thinBuilt = buildThinCoverGeometry(field, sunVis, THIN_H, theme);
     if (thinBuilt.geometry) {
       addStatic(new THREE.Mesh(thinBuilt.geometry, thinCoverMat));
     }
     // Waist-high low cover: one run/cluster-merged static mesh reusing lowCoverMat (-1 DC on maps with lone crates, +0 elsewhere, fewer tris).
-    const lowBuilt = buildLowCoverGeometry(field, sunVis, LOW_H);
+    const lowBuilt = buildLowCoverGeometry(field, sunVis, LOW_H, theme);
     if (lowBuilt.geometry) {
       addStatic(new THREE.Mesh(lowBuilt.geometry, lowCoverMat));
     }
@@ -918,15 +928,21 @@ export function createEnvironment(opts) {
     const field = buildTileField(tiles, mapW, mapH);
     const sunVis = makeSunSampler(field);
 
-    // ---- Floor (re-baked only when the map itself changes, not on every round).
-    let key = `${quality}|m${mapPayload.map_id ?? 0}|${mapW}x${mapH}|${(mapPayload.site_a || []).join(',')}|${(mapPayload.site_b || []).join(',')}|`;
+    const mapTheme = mapPayload.theme || {};
+    const style = typeof mapTheme.style === 'string' ? mapTheme.style : 'asphalt';
+    const maxDim = Math.max(mapW, mapH);
+
+    // ---- Floor (re-baked only when map layout or theme changes).
+    let key = `${quality}|m${mapPayload.map_id ?? 0}|${mapW}x${mapH}|${style}|${mapTheme.floor || ''}|${mapTheme.floorIndoor || ''}|${mapTheme.accent || ''}|${Array.isArray(mapTheme.shadowTint) ? mapTheme.shadowTint.join(',') : ''}|${(mapPayload.site_a || []).join(',')}|${(mapPayload.site_b || []).join(',')}|`;
     let hsh = 2166136261;
     for (let i = 0; i < tiles.length; i++) hsh = Math.imul(hsh ^ tiles[i], 16777619);
     key += (hsh >>> 0).toString(16);
     if (key !== floorKey || !floorTex) {
+      const floorSize = lowTier ? 1024 : (highTier && maxDim >= 96 ? 3072 : 2048);
+      const lightRes = lowTier ? 512 : 1024;
       bakeFloor(floorCanvas, mapPayload, field, sunVis, {
-        size: lowTier ? 1024 : 2048,
-        lightRes: lowTier ? 512 : 1024,
+        size: floorSize,
+        lightRes,
       });
       if (floorTex) floorTex.dispose();
       floorTex = new THREE.CanvasTexture(floorCanvas);
@@ -936,39 +952,78 @@ export function createEnvironment(opts) {
       floorTex.minFilter = THREE.LinearMipmapLinearFilter;
       floorKey = key;
     }
-    floorMat = new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.92, metalness: 0.0 });
+    const floorRough = style === 'marble' ? 0.56 : style === 'office' ? 0.72 : style === 'steel' ? 0.68 : 0.92;
+    const floorMetal = style === 'steel' ? 0.22 : 0.0;
+    floorMat = new THREE.MeshStandardMaterial({ map: floorTex, roughness: floorRough, metalness: floorMetal });
     if (floorDetail) {
-      const rep = Math.max(mapW, mapH) / 4;
+      const rep = maxDim / 4;
       floorDetail.normalMap.repeat.set(rep, rep);
       floorDetail.roughnessMap.repeat.set(rep, rep);
       floorMat.normalMap = floorDetail.normalMap;
-      floorMat.normalScale = new THREE.Vector2(0.35, 0.35);
-      floorMat.roughnessMap = floorDetail.roughnessMap;
-      floorMat.roughness = 1.0;
+      const nScale = style === 'marble' || style === 'office' ? 0.16 : 0.35;
+      floorMat.normalScale = new THREE.Vector2(nScale, nScale);
+      if (style === 'asphalt' || style === 'moss' || style === 'cobble' || style === 'sandstone') {
+        floorMat.roughnessMap = floorDetail.roughnessMap;
+        floorMat.roughness = 1.0;
+      }
     }
     floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(mapW, mapH), floorMat);
     floorMesh.rotation.x = -Math.PI / 2;
     floorMesh.position.set(mapW * 0.5, 0, mapH * 0.5);
     addStatic(floorMesh);
 
-    // ---- Walls: two merged meshes (board-formed sides, trowelled tops).
-    const mapTheme = mapPayload.theme || {};
+    // ---- Style-cached wall & cover textures (default concrete/plywood for asphalt/steel)
+    const bundle = getStyleTexBundle(style);
+    const nextSideMap = bundle ? bundle.side : boardTex;
+    const nextTopMap = bundle ? bundle.top : plainTex;
+    const nextWoodMap = bundle ? bundle.wood : plyTex;
+    if (wallSideMat.map !== nextSideMap) { wallSideMat.map = nextSideMap; wallSideMat.needsUpdate = true; }
+    if (wallTopMat.map !== nextTopMap) { wallTopMat.map = nextTopMap; wallTopMat.needsUpdate = true; }
+    if (lowCoverMat.map !== nextTopMap) { lowCoverMat.map = nextTopMap; lowCoverMat.needsUpdate = true; }
+    if (thinCoverMat.map !== nextWoodMap) { thinCoverMat.map = nextWoodMap; thinCoverMat.needsUpdate = true; }
+    wallSideMat.roughness = style === 'marble' ? 0.54 : style === 'steel' ? 0.62 : 0.93;
+    wallSideMat.metalness = style === 'steel' ? 0.32 : style === 'marble' ? 0.08 : 0.0;
+    wallTopMat.roughness = style === 'marble' ? 0.5 : style === 'office' ? 0.78 : 0.86;
+    wallTopMat.metalness = style === 'steel' ? 0.25 : 0.0;
+
+    // ---- Walls: two merged meshes (sides, tops).
+    // Vertex colors carry theme.wallSide / theme.wallTop; keep material color white
+    // (only apply gentle accent tint if explicit wallSide/wallTop aren't provided).
     wallTopMat.color.setHex(0xffffff);
     wallSideMat.color.setHex(0xffffff);
-    if (mapTheme.accent) {
-      const accent = new THREE.Color(mapTheme.accent);
-      wallTopMat.color.lerp(accent, 0.14);
-      wallSideMat.color.lerp(accent, 0.08);
+    if (!mapTheme.wallTop && mapTheme.accent) {
+      wallTopMat.color.lerp(new THREE.Color(mapTheme.accent), 0.14);
     }
-    const wallGeo = buildWallGeometry(field);
+    if (!mapTheme.wallSide && mapTheme.accent) {
+      wallSideMat.color.lerp(new THREE.Color(mapTheme.accent), 0.08);
+    }
+    // Gentle door leaf tint from theme.door (white when absent keeps exact default)
+    if (mapTheme.door) {
+      doorMat.color.setHex(0xffffff).lerp(new THREE.Color(mapTheme.door), 0.55);
+    } else {
+      doorMat.color.setHex(0xffffff);
+    }
+
+    const wallGeo = buildWallGeometry(field, mapTheme);
     addStatic(new THREE.Mesh(wallGeo.sides, wallSideMat));
     addStatic(new THREE.Mesh(wallGeo.tops, wallTopMat));
 
-    buildProps(field, sunVis);
+    // ---- Per-map lighting rig (warm/cool sun, sky fill, ground bounce)
+    keyLight.color.setHex(parseHexInt(mapTheme.keyLight, PALETTE.keyLight));
+    hemiLight.color.setHex(parseHexInt(mapTheme.skyFill, PALETTE.skyFill));
+    hemiLight.groundColor.setHex(parseHexInt(mapTheme.groundBounce, PALETTE.groundBounce));
+
+    buildProps(field, sunVis, mapTheme);
     buildFrame(mapW, mapH, mapPayload.map_name || '');
-    buildTable(mapW, mapH);
+    buildTable(mapW, mapH, mapTheme.tableTop || null);
     placeLights(mapW, mapH);
-    if (motes) motes.material.uniforms.uBounds.value.set(mapW, 3.4, mapH);
+    if (motes) {
+      motes.material.uniforms.uBounds.value.set(mapW, 3.4, mapH);
+      motes.material.uniforms.uColor.value.copy(keyLight.color);
+      const areaScale = clamp((mapW * mapH) / (64 * 64), 1, 2);
+      const targetMotes = Math.min(moteMaxCount, Math.round(moteBaseCount * areaScale));
+      motes.geometry.setDrawRange(0, targetMotes);
+    }
     // Doors already breached at this moment lie fallen, with no animation or breach callback.
     if (baseTiles) syncDoors(mapPayload.tiles, null, false);
     lastBakeMs = performance.now() - t0;
@@ -1408,8 +1463,10 @@ export function createEnvironment(opts) {
 
   // ================= ATMOSPHERE: dust motes in the key light (one draw call) =====
   let motes = null;
+  const moteBaseCount = highTier ? 260 : 130;
+  const moteMaxCount = moteBaseCount * 2;
   if (!lowTier) {
-    const count = highTier ? 260 : 130;
+    const count = moteMaxCount;
     const pos = new Float32Array(count * 3);
     const seed = new Float32Array(count * 3);
     const rng = makeRng(0xd057);
@@ -1424,6 +1481,7 @@ export function createEnvironment(opts) {
     const geom = keep(new THREE.BufferGeometry());
     geom.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geom.setAttribute('aSeed', new THREE.BufferAttribute(seed, 3));
+    geom.setDrawRange(0, moteBaseCount);
     const mat = keep(new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
@@ -1509,6 +1567,13 @@ export function createEnvironment(opts) {
     if (floorTex) floorTex.dispose();
     floorTex = null;
     floorKey = '';
+    for (const bundle of styleTexCache.values()) {
+      if (!bundle) continue;
+      try { if (bundle.side) bundle.side.dispose(); } catch (_) {}
+      try { if (bundle.top) bundle.top.dispose(); } catch (_) {}
+      try { if (bundle.wood) bundle.wood.dispose(); } catch (_) {}
+    }
+    styleTexCache.clear();
     for (let i = 0; i < sites.length; i++) scene.remove(sites[i].group);
     if (motes) scene.remove(motes);
     for (let i = 0; i < persistent.length; i++) {

@@ -804,31 +804,63 @@ export function createHudStateController(deps) {
 
     // Populate Tactical Map Selector Cards (DOM-safe, zero innerHTML injection)
     if (st.maps && ui.mapGrid) {
+      let nSmall = 0;
+      let nLarge = 0;
+      for (let i = 0; i < st.maps.length; i++) {
+        const mm = st.maps[i];
+        const mw = Number(mm.width || mm.w || 64);
+        const mh = Number(mm.height || mm.h || 64);
+        if (mm.pool === "large" || mw > 64 || mh > 64) nLarge++;
+        else nSmall++;
+      }
       if (ui.mapPoolBadge) {
-        ui.mapPoolBadge.textContent = `· ${st.maps.length} SMALL`;
+        if (nSmall > 0 && nLarge > 0) {
+          ui.mapPoolBadge.textContent = `· ${nSmall} SMALL · ${nLarge} LARGE`;
+        } else if (nLarge > 0) {
+          ui.mapPoolBadge.textContent = `· ${nLarge} LARGE`;
+        } else {
+          ui.mapPoolBadge.textContent = `· ${st.maps.length} SMALL`;
+        }
       }
       const activeMapId = st.map_id ?? 0;
       const frag = document.createDocumentFragment();
       for (let i = 0; i < st.maps.length; i++) {
         const m = st.maps[i];
+        const mw = Number(m.width || m.w || 64);
+        const mh = Number(m.height || m.h || 64);
+        const isLarge = m.pool === "large" || mw > 64 || mh > 64;
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "map-card" + (m.map_id === activeMapId ? " active" : "");
+        btn.className = "map-card" + (isLarge ? " map-card-large" : "") + (m.map_id === activeMapId ? " active" : "");
         btn.dataset.map = String(m.map_id);
-        btn.title = `${m.inspiration || ""}${m.inspiration && m.desc ? ": " : ""}${m.desc || ""}`;
+        if (m.theme && m.theme.accent) {
+          btn.style.borderLeftColor = String(m.theme.accent);
+          btn.style.borderLeftWidth = "2px";
+        }
+        const sizeLabel = isLarge ? ` · ${mw}×${mh}` : "";
+        btn.title = `${m.inspiration || ""}${sizeLabel}${m.inspiration && m.desc ? ": " : ""}${m.desc || ""}`;
         const top = document.createElement("div");
         top.className = "map-card-top";
         const nameEl = document.createElement("span");
         nameEl.className = "map-card-name";
         nameEl.textContent = String(m.name || "");
-        const dirEl = document.createElement("span");
-        dirEl.className = "map-card-dir";
-        dirEl.textContent = String(m.orientation || "");
         top.appendChild(nameEl);
-        top.appendChild(dirEl);
+        if (isLarge) {
+          const sizeEl = document.createElement("span");
+          sizeEl.className = "map-card-size";
+          sizeEl.textContent = `${mw}×${mh}`;
+          top.appendChild(sizeEl);
+        } else {
+          const dirEl = document.createElement("span");
+          dirEl.className = "map-card-dir";
+          dirEl.textContent = String(m.orientation || "");
+          top.appendChild(dirEl);
+        }
         const subEl = document.createElement("div");
         subEl.className = "map-card-sub";
-        subEl.textContent = String(m.inspiration || m.spotlight || "");
+        subEl.textContent = isLarge
+          ? `${m.orientation ? `${m.orientation} · ` : ""}${m.inspiration || m.spotlight || "LARGE"}`
+          : String(m.inspiration || m.spotlight || "");
         btn.appendChild(top);
         btn.appendChild(subEl);
         frag.appendChild(btn);

@@ -6,6 +6,34 @@
 <title>TactiSwarm League — a season of AI teams</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1322'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='bold' font-size='14' fill='%2338bdf8'%3ETS%3C/text%3E%3C/svg%3E" />
 <link rel="stylesheet" href="./static/ui/viewer.css" />
+<style>
+  /* Compact scrollable grid for 20-map pool (small + large) */
+  #mapGrid.map-grid {
+    max-height: 276px;
+    overflow-y: auto;
+    padding-right: 2px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+  }
+  .map-card-size {
+    font-family: var(--mono);
+    font-size: 7.5px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    color: #fbbf24;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.34);
+    border-radius: 3px;
+    padding: 0 3px;
+    line-height: 1.35;
+    flex-shrink: 0;
+  }
+  .map-card.active .map-card-size {
+    color: #fef08a;
+    border-color: rgba(253, 224, 71, 0.55);
+  }
+</style>
+<script src="./static/ui/analytics.js" defer></script>
 <meta name="description" content="One recorded season of a 5v5 tactical league between self-play reinforcement-learning teams and scripted bots, one map per matchday, replayed in the real browser viewer.">
 <link rel="canonical" href="https://www.jean-ibarz.com/tactiswarm/">
 <meta property="og:type" content="website">
@@ -616,6 +644,7 @@
           <div class="shim-links">
             <a href="./mechanics.html" target="_blank" rel="noopener noreferrer">Game guide</a>
             <a href="https://github.com/jeanibarz/tactiswarm-train" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+            <a href="https://github.com/jeanibarz/tactiswarm-train" target="_blank" rel="noopener noreferrer" data-support-link aria-label="Support TactiSwarm on GitHub (opens in a new tab)">Support ↗</a>
           </div>
           <div class="shim-credits">
             Sounds from freesound.org, CC0 except the smoke grenade by pfranzen and the bomb
@@ -736,7 +765,7 @@
         <!-- Tactical Maps -->
         <div class="section" id="mapSection" data-live-only>
           <div class="section-head">
-            <span>Tactical Maps <span id="mapPoolBadge" style="color:var(--blue);font-weight:700">· 10 SMALL</span></span>
+            <span>Tactical Maps <span id="mapPoolBadge" style="color:var(--blue);font-weight:700">· 20 MAPS</span></span>
             <button type="button" class="mini-icon-btn" id="randomMapBtn" title="Switch to a random tactical map"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2.2"/><circle cx="5.4" cy="5.4" r="0.9" fill="currentColor" stroke="none"/><circle cx="10.6" cy="5.4" r="0.9" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="0.9" fill="currentColor" stroke="none"/><circle cx="5.4" cy="10.6" r="0.9" fill="currentColor" stroke="none"/><circle cx="10.6" cy="10.6" r="0.9" fill="currentColor" stroke="none"/></svg><span>Random</span></button>
           </div>
           <div class="map-grid" id="mapGrid"></div>
@@ -3480,7 +3509,9 @@ import { createDropinInput } from "./static/app/dropin_input.js";
     }
     const r = canvas.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return null;
-    return { w, h, proj: (x, y) => [r.left - left + (x / MAP_W) * r.width, r.top - top + (y / MAP_H) * r.height] };
+    const mw = (mapData && (mapData.w ?? mapData.width)) || MAP_W;
+    const mh = (mapData && (mapData.h ?? mapData.height)) || MAP_H;
+    return { w, h, proj: (x, y) => [r.left - left + (x / mw) * r.width, r.top - top + (y / mh) * r.height] };
   }
 
   // SVG path through the projected ground points of an arc (radius m, angles a0..a1) around (cx, cy)
@@ -4086,6 +4117,7 @@ import { createDropinInput } from "./static/app/dropin_input.js";
         // Ignore storage errors (e.g., private browsing / disabled storage).
       }
     }
+    introBar.dataset.introReady = "1";
     if (introDismissBtn) {
       introDismissBtn.addEventListener("click", (e) => {
         e.stopPropagation();

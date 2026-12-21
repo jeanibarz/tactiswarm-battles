@@ -176,7 +176,7 @@ export function createAutoCamDirector() {
     out.mode = 'overview';
   }
 
-  function syncFromCamera(x, z, zoom) {
+  function syncFromCamera(x, z, zoom, maxZoom = AUTOCAM_CONFIG.maxZoomClutch) {
     // Drop stale combat heat and kill ghosts accumulated before Auto-Cam was paused/disabled
     // so resuming never pulls the frame toward old death locations.
     heat.fill(0);
@@ -185,7 +185,7 @@ export function createAutoCamDirector() {
     ghostCount = 0;
     filtX = x;
     filtZ = z;
-    filtZoom = clamp(zoom, AUTOCAM_CONFIG.minZoom, AUTOCAM_CONFIG.maxZoomClutch);
+    filtZoom = clamp(zoom, AUTOCAM_CONFIG.minZoom, maxZoom);
     shotX = x;
     shotZ = z;
     shotZoom = filtZoom;
@@ -245,7 +245,19 @@ export function createAutoCamDirector() {
       halfZBase,
       curHonestTeam,
       isVisibleInView,
+      mapScale: rawMapScale,
     } = ctx;
+
+    const mapScale = (Number.isFinite(rawMapScale) && rawMapScale > 0)
+      ? rawMapScale
+      : Math.max(1, Math.max(mapW || 64, mapH || 64) / 64);
+    const maxZoomDefault = AUTOCAM_CONFIG.maxZoomDefault * mapScale;
+    const maxZoomClutch = AUTOCAM_CONFIG.maxZoomClutch * mapScale;
+    const maxZoomMulti = AUTOCAM_CONFIG.maxZoomMulti * mapScale;
+    const maxZoomApproach = AUTOCAM_CONFIG.maxZoomApproach * mapScale;
+    const clusterRadius = AUTOCAM_CONFIG.clusterRadius * (1 + (mapScale - 1) * 0.5);
+    const multiFrontSep = AUTOCAM_CONFIG.multiFrontSep * (1 + (mapScale - 1) * 0.55);
+    const majorSwitchDist = AUTOCAM_CONFIG.majorSwitchDist * (1 + (mapScale - 1) * 0.5);
 
     if (paused) {
       out.goalX = shotX;
@@ -416,7 +428,7 @@ export function createAutoCamDirector() {
           const pz = ptZ[i];
           const pw = ptW[i];
           let bestC = -1;
-          let bestD = AUTOCAM_CONFIG.clusterRadius;
+          let bestD = clusterRadius;
           for (let c = 0; c < clCount; c++) {
             const invW = 1 / clW[c];
             const d = Math.hypot(px - clWX[c] * invW, pz - clWZ[c] * invW);
@@ -457,7 +469,7 @@ export function createAutoCamDirector() {
         if (secondIdx >= 0 && clW[secondIdx] >= AUTOCAM_CONFIG.multiFrontRatio * topW) {
           const secX = clWX[secondIdx] / clW[secondIdx];
           const secZ = clWZ[secondIdx] / clW[secondIdx];
-          if (Math.hypot(topX - secX, topZ - secZ) > AUTOCAM_CONFIG.multiFrontSep) {
+          if (Math.hypot(topX - secX, topZ - secZ) > multiFrontSep) {
             multiFront = true;
           }
         }
@@ -498,7 +510,7 @@ export function createAutoCamDirector() {
           desiredZoom = clamp(
             Math.min(halfWBase / reqW, halfZBase / reqZ),
             AUTOCAM_CONFIG.minZoom,
-            AUTOCAM_CONFIG.maxZoomMulti,
+            maxZoomMulti,
           );
         } else {
           // Single dominant engagement / objective clutch
@@ -541,8 +553,8 @@ export function createAutoCamDirector() {
           const padX = 8.5;
           const padZ = 9.2; // extra vertical margin for HUD bars & 48 deg camera pitch
           const maxZ = (objWeight >= 2.0 || visCount <= 5)
-            ? AUTOCAM_CONFIG.maxZoomClutch
-            : AUTOCAM_CONFIG.maxZoomDefault;
+            ? maxZoomClutch
+            : maxZoomDefault;
           const reqW = Math.max(10.0, spanX + padX);
           const reqZ = Math.max(10.0, spanZ + padZ);
           desiredZoom = clamp(
@@ -577,7 +589,7 @@ export function createAutoCamDirector() {
         desiredZoom = clamp(
           Math.min(halfWBase / reqW, halfZBase / reqZ),
           AUTOCAM_CONFIG.minZoom,
-          AUTOCAM_CONFIG.maxZoomApproach,
+          maxZoomApproach,
         );
         desiredX = cx;
         desiredZ = cz;
@@ -604,12 +616,12 @@ export function createAutoCamDirector() {
         focusAnchorX = desiredX;
         focusAnchorZ = desiredZ;
         hasFocusAnchor = true;
-        if (jumpFromShot > AUTOCAM_CONFIG.majorSwitchDist) {
+        if (jumpFromShot > majorSwitchDist) {
           lastMajorSwitchSec = nowSec;
         }
       } else {
         const shiftFromAnchor = Math.hypot(desiredX - focusAnchorX, desiredZ - focusAnchorZ);
-        if (shiftFromAnchor > AUTOCAM_CONFIG.majorSwitchDist) {
+        if (shiftFromAnchor > majorSwitchDist) {
           if ((nowSec - lastMajorSwitchSec) >= AUTOCAM_CONFIG.majorSwitchDwell) {
             focusAnchorX = desiredX;
             focusAnchorZ = desiredZ;
@@ -660,7 +672,7 @@ export function createAutoCamDirector() {
         shotZoom += dzoom * (1 - Math.exp(-dt / 0.50));
       }
     }
-    shotZoom = clamp(shotZoom, AUTOCAM_CONFIG.minZoom, AUTOCAM_CONFIG.maxZoomClutch);
+    shotZoom = clamp(shotZoom, AUTOCAM_CONFIG.minZoom, maxZoomClutch);
 
     // Recompute allowed pan bounds at committed shotZoom
     const maxOffXs = computeMaxPanOff(mapW, halfWBase, shotZoom);
@@ -670,7 +682,7 @@ export function createAutoCamDirector() {
 
     // 6. Tight spatial Schmitt deadzone around shot center (zero micro-drift & centers action)
     const minHalf = halfWBase < halfZBase ? halfWBase : halfZBase;
-    const deadzone = isDone ? 0 : clamp((minHalf / shotZoom) * 0.09, 1.8, 3.0);
+    const deadzone = isDone ? 0 : clamp((minHalf / shotZoom) * 0.09, 1.8, 3.0 * mapScale);
     const dxShot = clampedFiltX - shotX;
     const dzShot = clampedFiltZ - shotZ;
     const distShot = Math.hypot(dxShot, dzShot);

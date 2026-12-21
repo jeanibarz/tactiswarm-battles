@@ -695,11 +695,16 @@ export function createReplayEngine(deps) {
     const hasBreach = evs.some((ev) => ev && ev.kind === "door_breach")
       || Boolean(base && Number.isFinite(mv) && Number.isFinite(base.map_version) && mv > base.map_version);
     return {
-      w: (base && base.w) || (typeof MAP_W === "number" ? MAP_W : 64),
-      h: (base && base.h) || (typeof MAP_H === "number" ? MAP_H : 64),
+      w: (base && (base.w ?? base.width)) || (typeof MAP_W === "number" ? MAP_W : 64),
+      h: (base && (base.h ?? base.height)) || (typeof MAP_H === "number" ? MAP_H : 64),
       map_version: mv ?? (base ? base.map_version : null),
       map_id: base ? (base.map_id ?? null) : null,
       map_seed: base ? (base.map_seed ?? null) : null,
+      map_name: base ? (base.map_name ?? null) : null,
+      theme: base ? (base.theme ?? null) : null,
+      callouts: base ? (base.callouts ?? null) : null,
+      site_a: base ? (base.site_a ?? null) : null,
+      site_b: base ? (base.site_b ?? null) : null,
       tiles,
       reason: hasBreach ? "door_breach" : "",
     };

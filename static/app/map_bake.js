@@ -21,33 +21,114 @@ export function createMapBaker(deps) {
     if (!deps.mapData || !deps.mapData.tiles) return;
     deps.bakedMapVersion = deps.mapData.map_version;
 
+    const mapW = Number(deps.mapData.w ?? deps.mapData.width ?? MAP_W) || MAP_W;
+    const mapH = Number(deps.mapData.h ?? deps.mapData.height ?? MAP_H) || MAP_H;
+    const midX = mapW * 0.5;
+    const midY = mapH * 0.5;
+
     const w = mapCanvas.width;
     const h = mapCanvas.height;
-    const tile = w / MAP_W;
+    const tile = w / mapW;
     const tiles = deps.mapData.tiles;
 
-    mapCtx.setTransform(1, 0, 0, 1, 0, 0);
-    // Per-map concrete floor base tint (subtle architectural identity)
+    // Color helpers for theme-aware 2D radar styling with clean fallbacks
+    const parseHexRgb = (hex, fb) => {
+      if (typeof hex !== "string") return fb;
+      const m = hex.trim().match(/^#([0-9a-f]{6})$/i);
+      if (!m) return fb;
+      const n = parseInt(m[1], 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    };
+    const scaleHex = (hex, mult, fb) => {
+      const rgb = parseHexRgb(hex, null);
+      if (!rgb) return fb;
+      const r = clamp(Math.round(rgb[0] * mult), 0, 255);
+      const g = clamp(Math.round(rgb[1] * mult), 0, 255);
+      const b = clamp(Math.round(rgb[2] * mult), 0, 255);
+      return `rgb(${r},${g},${b})`;
+    };
+    const rgbStr = (hex, fb) => {
+      const rgb = parseHexRgb(hex, fb);
+      return `${rgb[0]}, ${rgb[1]}, ${rgb[2]}`;
+    };
+
     const mapTheme = deps.mapData.theme || {};
+    const accentRgb = rgbStr(mapTheme.accent, [56, 189, 248]);
+    const wallTopColor = mapTheme.wall || mapTheme.wallTop || "#1e2d44";
+    const wallSideColor = mapTheme.wallSide || scaleHex(wallTopColor, 0.58, "#111b2b");
+    const coverWoodColor = mapTheme.coverWood || "#6d5235";
+    const coverWoodInner = scaleHex(coverWoodColor, 0.68, "#4b3723");
+    const coverStoneColor = mapTheme.coverStone || "#5c6650";
+    const coverStoneDark = scaleHex(coverStoneColor, 0.65, "#3c4636");
+    const coverStoneHi = scaleHex(coverStoneColor, 1.3, "#7a856b");
+    const doorColor = mapTheme.door || "#6b5b4e";
+    const doorHi = scaleHex(doorColor, 1.22, "#847365");
+
+    mapCtx.setTransform(1, 0, 0, 1, 0, 0);
+    // Per-map outdoor floor base tint (subtle architectural identity)
     mapCtx.fillStyle = mapTheme.floor || "#090f1a";
     mapCtx.fillRect(0, 0, w, h);
+
+    // Optional indoor room tint via fast flood fill (largest open region = outdoor)
+    if (mapTheme.floorIndoor) {
+      const nCells = mapW * mapH;
+      const lbl = new Int32Array(nCells).fill(-1);
+      const sizes = [];
+      const stack = [];
+      for (let s = 0; s < nCells; s++) {
+        const ts = tiles[s];
+        if (lbl[s] !== -1 || ts === TILE_WALL || ts === TILE_DOOR) continue;
+        const id = sizes.length;
+        let cnt = 0;
+        lbl[s] = id;
+        stack.push(s);
+        while (stack.length) {
+          const c = stack.pop();
+          cnt++;
+          const cx = c % mapW;
+          const cy = (c / mapW) | 0;
+          if (cx + 1 < mapW) { const ni = c + 1; if (lbl[ni] === -1 && tiles[ni] !== TILE_WALL && tiles[ni] !== TILE_DOOR) { lbl[ni] = id; stack.push(ni); } }
+          if (cx - 1 >= 0) { const ni = c - 1; if (lbl[ni] === -1 && tiles[ni] !== TILE_WALL && tiles[ni] !== TILE_DOOR) { lbl[ni] = id; stack.push(ni); } }
+          if (cy + 1 < mapH) { const ni = c + mapW; if (lbl[ni] === -1 && tiles[ni] !== TILE_WALL && tiles[ni] !== TILE_DOOR) { lbl[ni] = id; stack.push(ni); } }
+          if (cy - 1 >= 0) { const ni = c - mapW; if (lbl[ni] === -1 && tiles[ni] !== TILE_WALL && tiles[ni] !== TILE_DOOR) { lbl[ni] = id; stack.push(ni); } }
+        }
+        sizes.push(cnt);
+      }
+      let outside = 0;
+      for (let i = 1; i < sizes.length; i++) if (sizes[i] > sizes[outside]) outside = i;
+      mapCtx.fillStyle = mapTheme.floorIndoor;
+      for (let ty = 0; ty < mapH; ty++) {
+        for (let tx = 0; tx < mapW; tx++) {
+          const id = lbl[ty * mapW + tx];
+          if (id >= 0 && id !== outside) {
+            mapCtx.fillRect(tx * tile, ty * tile, tile + 0.5, tile + 0.5);
+          }
+        }
+      }
+    }
 
     // Subtle tile micro-grid + 8x8 tactical sector lines
     mapCtx.lineWidth = Math.max(1, deps.dpr * 0.5);
     mapCtx.strokeStyle = mapTheme.grid || "rgba(56, 189, 248, 0.032)";
     mapCtx.beginPath();
-    for (let i = 1; i < MAP_W; i++) {
+    for (let i = 1; i < mapW; i++) {
       const p = Math.round(i * tile) + 0.5;
       mapCtx.moveTo(p, 0); mapCtx.lineTo(p, h);
+    }
+    for (let i = 1; i < mapH; i++) {
+      const p = Math.round(i * tile) + 0.5;
       mapCtx.moveTo(0, p); mapCtx.lineTo(w, p);
     }
     mapCtx.stroke();
 
-    mapCtx.strokeStyle = "rgba(56, 189, 248, 0.08)";
+    mapCtx.strokeStyle = `rgba(${accentRgb}, 0.11)`;
     mapCtx.beginPath();
-    for (let i = 8; i < MAP_W; i += 8) {
+    for (let i = 8; i < mapW; i += 8) {
       const p = Math.round(i * tile) + 0.5;
       mapCtx.moveTo(p, 0); mapCtx.lineTo(p, h);
+    }
+    for (let i = 8; i < mapH; i += 8) {
+      const p = Math.round(i * tile) + 0.5;
       mapCtx.moveTo(0, p); mapCtx.lineTo(w, p);
     }
     mapCtx.stroke();
@@ -57,13 +138,13 @@ export function createMapBaker(deps) {
 
     // Tactical Spawn Pads & Site floor pads
     const drawSpawnPad2D = (tileType, rgb, tag) => {
-      let minX = MAP_W, minY = MAP_H, maxX = -1, maxY = -1;
+      let minX = mapW, minY = mapH, maxX = -1, maxY = -1;
       let any = false;
       mapCtx.save();
       mapCtx.beginPath();
-      for (let ty = 0; ty < MAP_H; ty++) {
-        for (let tx = 0; tx < MAP_W; tx++) {
-          if (tiles[ty * MAP_W + tx] === tileType) {
+      for (let ty = 0; ty < mapH; ty++) {
+        for (let tx = 0; tx < mapW; tx++) {
+          if (tiles[ty * mapW + tx] === tileType) {
             mapCtx.rect(tx * tile, ty * tile, tile + 0.5, tile + 0.5);
             if (tx < minX) minX = tx;
             if (tx > maxX) maxX = tx;
@@ -99,7 +180,7 @@ export function createMapBaker(deps) {
 
       // Perimeter trim on outer exposed spawn edges
       const trimW = Math.max(1.1, tile * 0.12);
-      const isSame = (tx, ty) => tx >= 0 && ty >= 0 && tx < MAP_W && ty < MAP_H && tiles[ty * MAP_W + tx] === tileType;
+      const isSame = (tx, ty) => tx >= 0 && ty >= 0 && tx < mapW && ty < mapH && tiles[ty * mapW + tx] === tileType;
       mapCtx.fillStyle = `rgba(${rgb}, 0.56)`;
       for (let ty = minY; ty <= maxY; ty++) {
         for (let tx = minX; tx <= maxX; tx++) {
@@ -139,9 +220,9 @@ export function createMapBaker(deps) {
     drawSpawnPad2D(TILE_SPAWN_BLUE, "244, 63, 94", "T · INSERT");
     drawSpawnPad2D(TILE_SPAWN_RED, "56, 189, 248", "CT · DEPLOY");
 
-    for (let y = 0; y < MAP_H; y++) {
-      for (let x = 0; x < MAP_W; x++) {
-        const t = tiles[y * MAP_W + x];
+    for (let y = 0; y < mapH; y++) {
+      for (let x = 0; x < mapW; x++) {
+        const t = tiles[y * mapW + x];
         if (t === TILE_SITE_A || t === TILE_SITE_B) {
           mapCtx.fillStyle = "rgba(245, 158, 11, 0.09)";
           mapCtx.fillRect(x * tile, y * tile, tile + 0.5, tile + 0.5);
@@ -151,32 +232,32 @@ export function createMapBaker(deps) {
 
     // Tactical Floor Callout Stamps (skip on compact 210px PiP radar)
     if (!isPiPMap) {
-    const sa = deps.mapData.site_a || [48, 16, 4.5];
-    const sb = deps.mapData.site_b || [48, 48, 4.5];
+    const sa = deps.mapData.site_a || [mapW * 0.75, mapH * 0.25, 4.5];
+    const sb = deps.mapData.site_b || [mapW * 0.75, mapH * 0.75, 4.5];
     const calloutAnchors = (Array.isArray(deps.mapData.callouts) && deps.mapData.callouts.length > 0)
       ? deps.mapData.callouts.map((c) => ({
           label: String(c.label || "").toUpperCase().replace(/-/g, " "),
-          x: clamp(Number(c.x) || 32, 6, MAP_W - 6),
-          y: clamp(Number(c.y) || 32, 6, MAP_H - 6),
+          x: clamp(Number(c.x) || midX, 6, mapW - 6),
+          y: clamp(Number(c.y) || midY, 6, mapH - 6),
         }))
       : [
-          { label: "A SITE", x: clamp(sa[0], 9, MAP_W - 9), y: clamp(sa[1] + (sa[1] < 32 ? 6.0 : -6.0), 6, MAP_H - 6) },
-          { label: "B WAREHOUSE", x: clamp(sb[0], 11, MAP_W - 11), y: clamp(sb[1] + (sb[1] > 32 ? -6.0 : 6.0), 6, MAP_H - 6) },
-          { label: "MID COURT", x: 32, y: 32 },
-          { label: "A LONG", x: clamp((10 + sa[0]) * 0.48, 12, MAP_W - 12), y: clamp(sa[1] * 0.72, 6, 22) },
-          { label: "B TUNNEL", x: clamp((10 + sb[0]) * 0.48, 12, MAP_W - 12), y: clamp(sb[1] + (MAP_H - sb[1]) * 0.22, 42, MAP_H - 6) },
-          { label: "CONNECTOR", x: clamp((32 + (sa[0] + sb[0]) * 0.5) * 0.52, 20, MAP_W - 10), y: 32 },
+          { label: "A SITE", x: clamp(sa[0], 9, mapW - 9), y: clamp(sa[1] + (sa[1] < midY ? 6.0 : -6.0), 6, mapH - 6) },
+          { label: "B WAREHOUSE", x: clamp(sb[0], 11, mapW - 11), y: clamp(sb[1] + (sb[1] > midY ? -6.0 : 6.0), 6, mapH - 6) },
+          { label: "MID COURT", x: midX, y: midY },
+          { label: "A LONG", x: clamp((mapW * 0.156 + sa[0]) * 0.48, 12, mapW - 12), y: clamp(sa[1] * 0.72, 6, mapH * 0.34) },
+          { label: "B TUNNEL", x: clamp((mapW * 0.156 + sb[0]) * 0.48, 12, mapW - 12), y: clamp(sb[1] + (mapH - sb[1]) * 0.22, mapH * 0.66, mapH - 6) },
+          { label: "CONNECTOR", x: clamp((midX + (sa[0] + sb[0]) * 0.5) * 0.52, mapW * 0.31, mapW - 10), y: midY },
         ];
 
     const isOpenFloorTile = (gx, gy) => {
-      if (gx < 1 || gx >= MAP_W - 1 || gy < 1 || gy >= MAP_H - 1) return false;
-      const t = tiles[gy * MAP_W + gx];
+      if (gx < 1 || gx >= mapW - 1 || gy < 1 || gy >= mapH - 1) return false;
+      const t = tiles[gy * mapW + gx];
       return t !== TILE_WALL && t !== TILE_THIN_COVER && t !== TILE_LOW_COVER && t !== TILE_DOOR;
     };
 
     const isPocketClear = (cx, cy, halfW, heightTiles) => {
-      if (cx - halfW < 2 || cx + halfW > MAP_W - 3) return false;
-      if (cy < 3 || cy + heightTiles > MAP_H - 3) return false;
+      if (cx - halfW < 2 || cx + halfW > mapW - 3) return false;
+      if (cy < 3 || cy + heightTiles > mapH - 3) return false;
       for (let dy = 0; dy < heightTiles; dy++) {
         for (let dx = -halfW; dx <= halfW; dx++) {
           if (!isOpenFloorTile(cx + dx, cy + dy)) return false;
@@ -290,9 +371,9 @@ export function createMapBaker(deps) {
     const shY = tile * 0.34;
     const lowShX = tile * 0.14;
     const lowShY = tile * 0.17;
-    for (let y = 0; y < MAP_H; y++) {
-      for (let x = 0; x < MAP_W; x++) {
-        const t = tiles[y * MAP_W + x];
+    for (let y = 0; y < mapH; y++) {
+      for (let x = 0; x < mapW; x++) {
+        const t = tiles[y * mapW + x];
         if (t === TILE_WALL || t === TILE_THIN_COVER || t === TILE_DOOR) {
           mapCtx.fillStyle = t === TILE_DOOR ? "rgba(2, 4, 9, 0.50)" : "rgba(2, 4, 9, 0.62)";
           mapCtx.fillRect(x * tile + shX, y * tile + shY, tile + 0.6, tile + 0.6);
@@ -305,23 +386,23 @@ export function createMapBaker(deps) {
 
     // Pass 2: 2.5D Extruded Walls & Hatched Orange-Steel Thin Cover
     const ext = Math.max(1.5, tile * 0.18);
-    for (let y = 0; y < MAP_H; y++) {
-      for (let x = 0; x < MAP_W; x++) {
-        const t = tiles[y * MAP_W + x];
+    for (let y = 0; y < mapH; y++) {
+      for (let x = 0; x < mapW; x++) {
+        const t = tiles[y * mapW + x];
         const px = x * tile;
         const py = y * tile;
         if (t === TILE_WALL) {
           // Extruded dark south/east skirt
-          mapCtx.fillStyle = "#111b2b";
+          mapCtx.fillStyle = wallSideColor;
           mapCtx.fillRect(px, py, tile + 0.6, tile + ext);
-          // Raised architectural slate cap
-          mapCtx.fillStyle = "#1e2d44";
+          // Raised architectural cap
+          mapCtx.fillStyle = wallTopColor;
           mapCtx.fillRect(px, py - ext * 0.35, tile + 0.5, tile + 0.5);
           // Top-left bevel highlight on exposed edges
-          const upWall = y > 0 && tiles[(y - 1) * MAP_W + x] === TILE_WALL;
-          const leftWall = x > 0 && tiles[y * MAP_W + (x - 1)] === TILE_WALL;
-          const downWall = y < MAP_H - 1 && tiles[(y + 1) * MAP_W + x] === TILE_WALL;
-          const rightWall = x < MAP_W - 1 && tiles[y * MAP_W + (x + 1)] === TILE_WALL;
+          const upWall = y > 0 && tiles[(y - 1) * mapW + x] === TILE_WALL;
+          const leftWall = x > 0 && tiles[y * mapW + (x - 1)] === TILE_WALL;
+          const downWall = y < mapH - 1 && tiles[(y + 1) * mapW + x] === TILE_WALL;
+          const rightWall = x < mapW - 1 && tiles[y * mapW + (x + 1)] === TILE_WALL;
           mapCtx.fillStyle = "rgba(148, 163, 184, 0.28)";
           if (!upWall) mapCtx.fillRect(px, py - ext * 0.35, tile + 0.5, Math.max(1, deps.dpr * 0.9));
           if (!leftWall) mapCtx.fillRect(px, py - ext * 0.35, Math.max(1, deps.dpr * 0.9), tile + 0.5);
@@ -330,11 +411,11 @@ export function createMapBaker(deps) {
           if (!rightWall) mapCtx.fillRect(px + tile - 1, py - ext * 0.35, Math.max(1, deps.dpr * 0.9), tile + 0.5);
         } else if (t === TILE_THIN_COVER) {
           // 2.5D-matched tactical timber crate: beveled rim, recessed plank panel, penetration stripe, gunmetal cleats
-          mapCtx.fillStyle = "#6d5235";
+          mapCtx.fillStyle = coverWoodColor;
           mapCtx.fillRect(px, py, tile + 0.5, tile + 0.5);
           const inset = tile * 0.14;
           const innerSize = tile - inset * 2;
-          mapCtx.fillStyle = "#4b3723";
+          mapCtx.fillStyle = coverWoodInner;
           mapCtx.fillRect(px + inset, py + inset, innerSize, innerSize);
           // 2 subtle dark plank seams
           mapCtx.strokeStyle = "rgba(20, 14, 9, 0.55)";
@@ -375,29 +456,29 @@ export function createMapBaker(deps) {
           mapCtx.fillRect(px, py + tile - cleat, cleat, cleat);
           mapCtx.fillRect(px + tile - cleat, py + tile - cleat, cleat, cleat);
         } else if (t === TILE_LOW_COVER) {
-          // Waist-high tactical concrete/sandbag Jersey barrier (muted steel-olive/khaki)
+          // Waist-high tactical concrete/sandbag Jersey barrier
           const pad = Math.max(0.8, tile * 0.08);
           const bw = tile - pad * 2;
           const bh = tile - pad * 2;
-          // Dark olive-slate skirt base
-          mapCtx.fillStyle = "#3c4636";
+          // Dark skirt base
+          mapCtx.fillStyle = coverStoneDark;
           mapCtx.fillRect(px + pad * 0.4, py + pad * 0.4, tile - pad * 0.8, tile - pad * 0.8);
-          // Main muted khaki-olive Jersey barrier body
-          mapCtx.fillStyle = "#5c6650";
+          // Main Jersey barrier body
+          mapCtx.fillStyle = coverStoneColor;
           mapCtx.fillRect(px + pad, py + pad, bw, bh);
           // Raised top ridge (classic Jersey barrier bevel)
           const ridgePad = Math.max(1.2, tile * 0.2);
-          mapCtx.fillStyle = "#7a856b";
+          mapCtx.fillStyle = coverStoneHi;
           mapCtx.fillRect(px + ridgePad, py + ridgePad, tile - ridgePad * 2, tile - ridgePad * 2);
-          // Subtle top-left khaki highlight
+          // Subtle top-left highlight
           mapCtx.fillStyle = "rgba(214, 222, 192, 0.42)";
           mapCtx.fillRect(px + pad, py + pad, bw, Math.max(1, deps.dpr * 0.75));
           mapCtx.fillRect(px + pad, py + pad, Math.max(1, deps.dpr * 0.75), bh);
           // Segmented sandbag / Jersey block seam lines
-          const leftLow = x > 0 && tiles[y * MAP_W + (x - 1)] === TILE_LOW_COVER;
-          const rightLow = x < MAP_W - 1 && tiles[y * MAP_W + (x + 1)] === TILE_LOW_COVER;
-          const upLow = y > 0 && tiles[(y - 1) * MAP_W + x] === TILE_LOW_COVER;
-          const downLow = y < MAP_H - 1 && tiles[(y + 1) * MAP_W + x] === TILE_LOW_COVER;
+          const leftLow = x > 0 && tiles[y * mapW + (x - 1)] === TILE_LOW_COVER;
+          const rightLow = x < mapW - 1 && tiles[y * mapW + (x + 1)] === TILE_LOW_COVER;
+          const upLow = y > 0 && tiles[(y - 1) * mapW + x] === TILE_LOW_COVER;
+          const downLow = y < mapH - 1 && tiles[(y + 1) * mapW + x] === TILE_LOW_COVER;
           const horizRun = (leftLow || rightLow) && !(upLow || downLow);
           mapCtx.strokeStyle = "rgba(24, 30, 22, 0.65)";
           mapCtx.lineWidth = Math.max(0.9, deps.dpr * 0.75);
@@ -412,16 +493,16 @@ export function createMapBaker(deps) {
             mapCtx.lineTo(px + tile - pad, my);
           }
           mapCtx.stroke();
-          // Crisp olive-khaki perimeter outline
+          // Crisp perimeter outline
           mapCtx.strokeStyle = "rgba(180, 194, 156, 0.52)";
           mapCtx.lineWidth = Math.max(0.9, deps.dpr * 0.65);
           mapCtx.strokeRect(px + pad + 0.3, py + pad + 0.3, bw - 0.6, bh - 0.6);
         } else if (t === TILE_DOOR) {
-          // Breachable Tactical Door: brushed-steel jambs + muted slate-walnut leaf + silver push-bar
-          const leftSolid = x > 0 && (tiles[y * MAP_W + (x - 1)] === TILE_WALL || tiles[y * MAP_W + (x - 1)] === TILE_DOOR);
-          const rightSolid = x < MAP_W - 1 && (tiles[y * MAP_W + (x + 1)] === TILE_WALL || tiles[y * MAP_W + (x + 1)] === TILE_DOOR);
-          const upSolid = y > 0 && (tiles[(y - 1) * MAP_W + x] === TILE_WALL || tiles[(y - 1) * MAP_W + x] === TILE_DOOR);
-          const downSolid = y < MAP_H - 1 && (tiles[(y + 1) * MAP_W + x] === TILE_WALL || tiles[(y + 1) * MAP_W + x] === TILE_DOOR);
+          // Breachable Tactical Door: brushed-steel jambs + themed door leaf + silver push-bar
+          const leftSolid = x > 0 && (tiles[y * mapW + (x - 1)] === TILE_WALL || tiles[y * mapW + (x - 1)] === TILE_DOOR);
+          const rightSolid = x < mapW - 1 && (tiles[y * mapW + (x + 1)] === TILE_WALL || tiles[y * mapW + (x + 1)] === TILE_DOOR);
+          const upSolid = y > 0 && (tiles[(y - 1) * mapW + x] === TILE_WALL || tiles[(y - 1) * mapW + x] === TILE_DOOR);
+          const downSolid = y < mapH - 1 && (tiles[(y + 1) * mapW + x] === TILE_WALL || tiles[(y + 1) * mapW + x] === TILE_DOOR);
           const horizDoor = (leftSolid || rightSolid) && !(upSolid && downSolid);
 
           // Cool steel doorway threshold recess
@@ -434,13 +515,13 @@ export function createMapBaker(deps) {
             mapCtx.fillStyle = "#475569";
             mapCtx.fillRect(px, py + tile * 0.08, jambW, tile * 0.84);
             mapCtx.fillRect(px + tile - jambW, py + tile * 0.08, jambW, tile * 0.84);
-            // Muted slate-walnut door leaf
+            // Door leaf
             const slabY = py + tile * 0.22;
             const slabH = tile * 0.56;
-            mapCtx.fillStyle = "#6b5b4e";
+            mapCtx.fillStyle = doorColor;
             mapCtx.fillRect(px + jambW * 0.6, slabY, tile - jambW * 1.2, slabH);
-            // Subtle cool bevel highlight
-            mapCtx.fillStyle = "#847365";
+            // Subtle bevel highlight
+            mapCtx.fillStyle = doorHi;
             mapCtx.fillRect(px + jambW * 0.8, slabY + 0.5, tile - jambW * 1.6, slabH * 0.32);
             // Center panel seam
             mapCtx.strokeStyle = "rgba(15, 23, 42, 0.68)";
@@ -463,12 +544,12 @@ export function createMapBaker(deps) {
             mapCtx.fillStyle = "#475569";
             mapCtx.fillRect(px + tile * 0.08, py, tile * 0.84, jambW);
             mapCtx.fillRect(px + tile * 0.08, py + tile - jambW, tile * 0.84, jambW);
-            // Muted slate-walnut door leaf
+            // Door leaf
             const slabX = px + tile * 0.22;
             const slabW = tile * 0.56;
-            mapCtx.fillStyle = "#6b5b4e";
+            mapCtx.fillStyle = doorColor;
             mapCtx.fillRect(slabX, py + jambW * 0.6, slabW, tile - jambW * 1.2);
-            mapCtx.fillStyle = "#847365";
+            mapCtx.fillStyle = doorHi;
             mapCtx.fillRect(slabX + 0.5, py + jambW * 0.8, slabW * 0.32, tile - jambW * 1.6);
             mapCtx.strokeStyle = "rgba(15, 23, 42, 0.68)";
             mapCtx.lineWidth = Math.max(0.8, deps.dpr * 0.65);
@@ -494,7 +575,7 @@ export function createMapBaker(deps) {
       }
     }
 
-    // Pass 3 (2D Full Radar only): Tactical Perimeter Coordinate Ruler (A–H / 1–8)
+    // Pass 3 (2D Full Radar only): Dynamic Tactical Perimeter Coordinate Ruler (A–P / 1–16)
     if (!isPiPMap) {
       mapCtx.save();
       // Darkened bezel overlay on the 1-tile outer perimeter wall
@@ -504,21 +585,24 @@ export function createMapBaker(deps) {
       mapCtx.fillRect(0, tile, tile, Math.max(0, h - tile * 2));
       mapCtx.fillRect(w - tile, tile, tile, Math.max(0, h - tile * 2));
 
-      // Crisp 1px inner cyan hairline framing the playable arena
-      mapCtx.strokeStyle = "rgba(56, 189, 248, 0.16)";
+      // Crisp 1px inner hairline framing the playable arena
+      mapCtx.strokeStyle = `rgba(${accentRgb}, 0.22)`;
       mapCtx.lineWidth = Math.max(1, deps.dpr * 0.75);
       mapCtx.strokeRect(tile + 0.5, tile + 0.5, w - tile * 2 - 1, h - tile * 2 - 1);
 
-      // Major sector ticks (i = 8..56 step 8) & minor half-sector ticks (i = 4..60 step 8)
+      // Major sector ticks (step 8) & minor half-sector ticks (offset 4, step 8)
       const majorTick = tile * 0.56;
       const minorTick = tile * 0.28;
-      mapCtx.strokeStyle = "rgba(56, 189, 248, 0.44)";
+      mapCtx.strokeStyle = `rgba(${accentRgb}, 0.48)`;
       mapCtx.lineWidth = Math.max(1, deps.dpr * 0.8);
       mapCtx.beginPath();
-      for (let i = 8; i <= 56; i += 8) {
+      for (let i = 8; i < mapW; i += 8) {
         const p = Math.round(i * tile) + 0.5;
         mapCtx.moveTo(p, tile); mapCtx.lineTo(p, tile - majorTick);
         mapCtx.moveTo(p, h - tile); mapCtx.lineTo(p, h - tile + majorTick);
+      }
+      for (let i = 8; i < mapH; i += 8) {
+        const p = Math.round(i * tile) + 0.5;
         mapCtx.moveTo(tile, p); mapCtx.lineTo(tile - majorTick, p);
         mapCtx.moveTo(w - tile, p); mapCtx.lineTo(w - tile + majorTick, p);
       }
@@ -527,29 +611,38 @@ export function createMapBaker(deps) {
       mapCtx.strokeStyle = "rgba(148, 163, 184, 0.24)";
       mapCtx.lineWidth = Math.max(0.8, deps.dpr * 0.65);
       mapCtx.beginPath();
-      for (let i = 4; i <= 60; i += 8) {
+      for (let i = 4; i < mapW; i += 8) {
         const p = Math.round(i * tile) + 0.5;
         mapCtx.moveTo(p, tile); mapCtx.lineTo(p, tile - minorTick);
         mapCtx.moveTo(p, h - tile); mapCtx.lineTo(p, h - tile + minorTick);
+      }
+      for (let i = 4; i < mapH; i += 8) {
+        const p = Math.round(i * tile) + 0.5;
         mapCtx.moveTo(tile, p); mapCtx.lineTo(tile - minorTick, p);
         mapCtx.moveTo(w - tile, p); mapCtx.lineTo(w - tile + minorTick, p);
       }
       mapCtx.stroke();
 
-      // Centered sector labels A–H (top bezel) and 1–8 (left bezel)
-      const rulerFontPx = Math.max(7, Math.min(Math.round(tile * 0.76), Math.round(10.5 * deps.dpr)));
-      mapCtx.fillStyle = "rgba(186, 212, 238, 0.70)";
+      // Centered sector labels A–P (top bezel) and 1–16 (left bezel)
+      const rulerFontPx = Math.max(6, Math.min(Math.round(tile * 0.85), Math.round(10.5 * deps.dpr)));
+      mapCtx.fillStyle = "rgba(186, 212, 238, 0.72)";
       mapCtx.font = `800 ${rulerFontPx}px ui-monospace, "JetBrains Mono", monospace`;
       mapCtx.textAlign = "center";
       mapCtx.textBaseline = "middle";
-      for (let s = 0; s < 8; s++) {
-        const colChar = String.fromCharCode(65 + s);
-        mapCtx.fillText(colChar, (s * 8 + 4) * tile, tile * 0.52);
-        mapCtx.fillText(String(s + 1), tile * 0.50, (s * 8 + 4) * tile);
+      const nCols = Math.ceil(mapW / 8);
+      const nRows = Math.ceil(mapH / 8);
+      for (let s = 0; s < nCols; s++) {
+        const colChar = String.fromCharCode(65 + (s % 26));
+        const cx = Math.min(mapW - 1, s * 8 + 4) * tile;
+        mapCtx.fillText(colChar, cx, tile * 0.52);
+      }
+      for (let s = 0; s < nRows; s++) {
+        const cy = Math.min(mapH - 1, s * 8 + 4) * tile;
+        mapCtx.fillText(String(s + 1), tile * 0.50, cy);
       }
 
       // Small origin reticle dot at top-left bezel corner
-      mapCtx.fillStyle = "rgba(56, 189, 248, 0.55)";
+      mapCtx.fillStyle = `rgba(${accentRgb}, 0.62)`;
       mapCtx.beginPath();
       mapCtx.arc(tile * 0.50, tile * 0.52, Math.max(1.4, tile * 0.14), 0, Math.PI * 2);
       mapCtx.fill();
