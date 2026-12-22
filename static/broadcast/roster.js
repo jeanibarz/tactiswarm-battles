@@ -9,7 +9,7 @@
  */
 
 import { MAX_SEATS_PER_TEAM, ROLE_NAMES, ROLE_SHORTS, normalizeTeam } from "./callsigns.js";
-import { resolveOperatorIdentity } from "./nameplates.js";
+import { resolveOperatorIdentity } from "./nameplates.js?v=1";
 
 export const ROSTER_ROLE_GLYPHS = Object.freeze(["B", "S", "R"]); // Breacher, Smoker, Scout (Recon)
 export const ROSTER_WEAPON_SHORTS = Object.freeze(["SG", "AR", "DMR"]);

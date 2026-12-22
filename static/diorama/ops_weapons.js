@@ -5,10 +5,10 @@
 import * as THREE from '../vendor/three.module.min.js';
 import {
   TAU, MID_KEVLAR, MID_TITANIUM, MID_GUNMETAL, MID_STEEL, MID_WOOD, MID_POLYMER, MID_OPTIC, MID_RUBBER, MID_LEATHER, MID_CORDURA, MID_CANVAS, MID_PATCH, COL, MAT_WOOD, MAT_RUBBER, MAT_LEATHER, MAT_FDE, MAT_ARMOR, MAT_ALTYN, MAT_KEVLAR, MAT_GUN, MAT_GUN_PARK, MAT_GUN_ANOD, MAT_GUN_POLY, MAT_STEEL, MAT_OPTIC, MAT_FATIGUE, THROW_FLASH, THROW_HE,
-} from './ops_constants.js';
+} from './ops_constants.js?v=1';
 import {
   part, limb, chamferBox, extrudeXY, extrudeXYHole, tubeArc, latheY, bake, makeConcaveLinerLathe, solidArc, domeBand,
-} from './ops_gear.js';
+} from './ops_gear.js?v=1';
 
 // Shared Makarov PM slide finish (keeps static/dropped and rigged slide bit-for-bit identical)
 const MAKAROV_SLIDE_BODY_COL = 0x3b4450;

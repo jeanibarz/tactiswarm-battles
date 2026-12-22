@@ -49,7 +49,7 @@
   nav a:hover { color: var(--text); border-color: var(--blue); background: var(--card); }
   nav a.back { color: var(--blue); border-color: #0284c7; background: rgba(56, 189, 248, 0.09); }
 
-  main { max-width: 1340px; margin: 0 auto; padding: 22px 18px 64px; display: flex; flex-direction: column; gap: 26px; }
+  main { max-width: 1340px; margin: 0 auto; padding: 22px 18px 36px; display: flex; flex-direction: column; gap: 26px; }
   .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
   .tab-btn {
     padding: 9px 16px; border-radius: 9px; border: 1px solid var(--border-hi);
@@ -119,6 +119,19 @@
   .callout { padding: 11px 14px; border-radius: 8px; font-size: 12.8px; border-left: 3px solid var(--blue); background: rgba(56,189,248,0.07); }
   .callout.emerald { border-left-color: var(--emerald); background: rgba(52,211,153,0.07); }
   .callout.purple { border-left-color: var(--purple); background: rgba(167,139,250,0.08); }
+  footer.site-foot {
+    max-width: 1340px; margin: 0 auto; padding: 16px 18px 40px;
+    border-top: 1px solid var(--border);
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 18px;
+    font-size: 12.5px; color: var(--muted);
+  }
+  .site-foot-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+  .site-foot-links a { color: var(--blue); text-decoration: none; font-weight: 600; }
+  .site-foot-links a:hover { color: var(--text); text-decoration: underline; }
+  @media (max-width: 640px) {
+    footer.site-foot { padding: 14px 16px 36px; }
+    .site-foot-links a { display: inline-flex; align-items: center; min-height: 44px; }
+  }
 </style>
 <link rel="canonical" href="https://www.jean-ibarz.com/tactiswarm/mechanics.html">
 <meta property="og:type" content="website">
@@ -322,10 +335,10 @@
         <div class="card">
           <h3>AI Agent Honest-View Observation &amp; Action Space</h3>
           <ul>
-            <li><strong>Self Obs (<code>69</code> floats, ABI v5):</strong> Pos, vel, aim <code>(cos, sin)</code>, HP, stamina, alive, team, role one-hot, utility &amp; cooldowns, Site A/B vectors &amp; progress, armed/fuse/time, ammo/reload/spread/suppression, crouch/vault/armor/helmet/blind/medkit/weapon/drop, shield HP &amp; raised state, plus <code>so[50..55]</code> (<code>is_pistol</code>, <code>is_knife</code>, <code>primary_total_frac</code>, <code>pistol_total_frac</code>, <code>draw_cd</code>, <code>in_smoke</code> under <code>TS_RULE_AMMO_CQB</code>), <code>so[56..61]</code> (<code>evade_ticks</code>, <code>evade_cd</code>, <code>gun_ready_cd</code>, <code>steady_focus</code>, posture, <code>evade_kind</code> under opt-in <code>TS_RULE_DYNAMIC_MOVEMENT</code>), and <code>so[62..68]</code> (Team Communication RFC v7 under opt-in <code>TS_RULE_TEAM_COMMS</code>: <code>so[62]</code> net busy, <code>so[63]</code> own voice status, <code>so[64]</code> last call outcome, <code>so[65]</code> caller flag, <code>so[66]</code> comms active, <code>so[67]</code> ticks since delivered call, <code>so[68]</code> bomb armed somewhere, and defender K6 gating on <code>so[19, 22, 23, 24]</code>).</li>
+            <li><strong>Self Obs (<code>69</code> floats, ABI v5):</strong> Pos, vel, aim <code>(cos, sin)</code>, HP, stamina, alive, team, role one-hot, utility &amp; cooldowns, Site A/B vectors &amp; progress, armed/fuse/time, ammo/reload/spread/suppression, crouch/vault/armor/helmet/blind/medkit/weapon/drop, shield HP &amp; raised state, plus <code>so[50..55]</code> (<code>is_pistol</code>, <code>is_knife</code>, <code>primary_total_frac</code>, <code>pistol_total_frac</code>, <code>draw_cd</code>, <code>in_smoke</code> under <code>TS_RULE_AMMO_CQB</code>), <code>so[56..61]</code> (<code>evade_ticks</code>, <code>evade_cd</code>, <code>gun_ready_cd</code>, <code>steady_focus</code>, posture, <code>evade_kind</code> under opt-in <code>TS_RULE_DYNAMIC_MOVEMENT</code>), and <code>so[62..68]</code> (Team Communication RFC v7 under <code>TS_RULE_TEAM_COMMS</code>: <code>so[62]</code> net busy, <code>so[63]</code> own voice status, <code>so[64]</code> last call outcome, <code>so[65]</code> caller flag, <code>so[66]</code> comms active, <code>so[67]</code> ticks since delivered call, <code>so[68]</code> bomb armed somewhere, and defender K6 gating on <code>so[19, 22, 23, 24]</code>).</li>
             <li><strong>Vision Rays (<code>24 × 2</code>):</strong> 24 DDA rays across FOV returning <code>[dist_norm, hit_type]</code> (<code>WALL</code>, <code>THIN_COVER</code>, <code>DOOR</code>, <code>SMOKE</code>, <code>ALLY</code>, <code>ENEMY</code>).</li>
-            <li><strong>Entity Tokens (<code>≤ 32 × 24</code>):</strong> Permutation-invariant set of allies (direct or 10-tick delayed radio), visible enemies, decayed last-seen memory (<code>200 t</code>), smokes, heard sounds (including K6 <code>TS_SOUND_BOMB_BEEP</code>, <code>kind = 13</code>, every <code>20 t</code> at <code>15 m</code> and K4 <code>TS_SOUND_VOICE</code>, <code>kind = 14</code>, at <code>6 m</code> in reserved slots, with <code>0.7×</code> hearing dulling during voice traffic), team pings (<code>f11 = 1.0</code>), and received voice callouts (<code>TOK_PING</code> slot with <code>f11 = 0.5</code>, call kind in <code>f12</code>) emitted in the explicit 10-tier priority order. Under opt-in <code>TS_RULE_TEAM_COMMS</code>, K2 fills <code>ENEMY_MEM</code> <code>f12</code>/<code>f13</code>/<code>f16</code> (HP, own/teammate source, speed; disabled under <code>TS_RULE_COMMS_VOICE_ONLY</code>), and K3 fills <code>ALLY</code> radio <code>f14</code> (facing) plus <code>f16..f23</code> (reloading, flashed, smoke/flash/HE, low ammo, channeling, medic role).</li>
-            <li><strong>Nav Features (<code>32</code> floats per agent, <code>nav_obs</code>):</strong> 8-direction move clearance over <code>8.0 m</code> (swept <code>0.65 m</code> body + visible live doors under <code>TS_RULE_LIVE_SWEPT_NAV</code>), 8-direction obstacle type within <code>4.0 m</code>, Site A/B geodesic distance &amp; direction, own posture, and <code>nav[28..31]</code> (K6 bomb-site knowledge <code>[A_state, A_age, B_state, B_age]</code> under opt-in <code>TS_RULE_TEAM_COMMS</code>, zeroed otherwise). Own view only.</li>
+            <li><strong>Entity Tokens (<code>≤ 32 × 24</code>):</strong> Permutation-invariant set of allies (direct or 10-tick delayed radio), visible enemies, decayed last-seen memory (<code>200 t</code>), smokes, heard sounds (including K6 <code>TS_SOUND_BOMB_BEEP</code>, <code>kind = 13</code>, every <code>20 t</code> at <code>15 m</code> and K4 <code>TS_SOUND_VOICE</code>, <code>kind = 14</code>, at <code>6 m</code> in reserved slots, with <code>0.7×</code> hearing dulling during voice traffic), team pings (<code>f11 = 1.0</code>), and received voice callouts (<code>TOK_PING</code> slot with <code>f11 = 0.5</code>, call kind in <code>f12</code>) emitted in the explicit 10-tier priority order. Under <code>TS_RULE_TEAM_COMMS</code>, K2 fills <code>ENEMY_MEM</code> <code>f12</code>/<code>f13</code>/<code>f16</code> (HP, own/teammate source, speed; disabled under <code>TS_RULE_COMMS_VOICE_ONLY</code>), and K3 fills <code>ALLY</code> radio <code>f14</code> (facing) plus <code>f16..f23</code> (reloading, flashed, smoke/flash/HE, low ammo, channeling, medic role).</li>
+            <li><strong>Nav Features (<code>32</code> floats per agent, <code>nav_obs</code>):</strong> 8-direction move clearance over <code>8.0 m</code> (swept <code>0.65 m</code> body + visible live doors under <code>TS_RULE_LIVE_SWEPT_NAV</code>), 8-direction obstacle type within <code>4.0 m</code>, Site A/B geodesic distance &amp; direction, own posture, and <code>nav[28..31]</code> (K6 bomb-site knowledge <code>[A_state, A_age, B_state, B_age]</code> under <code>TS_RULE_TEAM_COMMS</code>, zeroed otherwise). Own view only.</li>
             <li><strong>Rule Card (<code>16</code> floats per match):</strong> <code>8</code> mutator scalars (speed, HP, flank, FOV, sound, friction, spread, action delay) and rule bits <code>0–7</code> only; all zeros when the preset hides it (presets <code>4</code>, <code>5</code>).</li>
             <li><strong>Factored Actions (<code>9 × 7 × 5</code> base; <code>× 11</code> aim under <code>TS_RULE_FINE_AIM</code>; <code>× 7</code> stance under <code>TS_RULE_AMMO_CQB</code>, <code>× 8</code> under <code>TS_RULE_DYNAMIC_MOVEMENT</code>; optional 4th <code>callout</code> head of <code>20</code> values for Team Communication RFC v7; optional vectorized <code>postures</code> channel of <code>4</code> values in <code>TSAction.aux[1:0]</code>):</strong> <code>move_dir</code> (idle + 8 dirs; heading-relative for a team with <code>TS_RULE_EGO_MOVE_TEAM0</code> / <code>TS_RULE_EGO_MOVE_TEAM1</code>), <code>aim_delta</code> (<code>{-45°, -15°, -5°, 0°, +5°, +15°, +45°}</code>, plus fine bins <code>{-2.0°, -0.5°, +0.5°, +2.0°}</code> under <code>TS_RULE_FINE_AIM</code>; <code>0.5°</code> Human codes <code>64..244</code> under <code>TS_RULE_HUMAN_CONT_AIM</code>), <code>stance_act</code> (<code>walk, sprint, fire, utility, ping</code>; plus <code>5=melee, 6=switch_sidearm</code> under <code>TS_RULE_AMMO_CQB</code>, <code>7=evade</code> under <code>TS_RULE_DYNAMIC_MOVEMENT</code>), optional <code>callout</code> (<code>0=silent</code> + <code>19</code> tactical calls, packed in <code>TSRP3[20:16]</code> replays with <code>TSRP1</code>/<code>TSRP2</code> backward compatibility; masked to silent until team comms rules are active), and optional <code>postures</code> (<code>0=KEEP, 1=STAND, 2=CROUCH, 3=PRONE</code>, obeying <code>action_delay_ticks</code> on CPU &amp; CUDA and packed in <code>TSRP3[22:21]</code>).</li>
           </ul>
@@ -336,7 +349,7 @@
     <section class="block" id="rule-flags">
       <div class="sec-head">
         <h2>5. Rule Flags Reference <span class="pill live">LIVE IN ENGINE</span></h2>
-        <span class="pill">DEFAULT_RULE_FLAGS = Era-3 Stack (8 bits ON)</span>
+        <span class="pill">DEFAULT_RULE_FLAGS = Era-4 Stack (9 bits ON)</span>
       </div>
       <div class="card">
         <p>Every <code>TS_RULE_*</code> bit in <code>sim/tactiswarm_core.h</code>. <strong>ON</strong> is set by default, <strong>Opt-in</strong> must be requested, <strong>Opt-out</strong> restores older behavior when set. For loaded checkpoints, the viewer enables trained opt-in rules and clears default-ON rules the checkpoint was not trained with.</p>
@@ -369,7 +382,7 @@
               <tr><td><code>22</code></td><td><code>TS_RULE_AMMO_CQB</code></td><td>ON</td><td>Finite reserves, Pistol sidearm, Quick-Knife and scavenging.</td></tr>
               <tr><td><code>23</code></td><td><code>TS_RULE_HE_GRENADES</code></td><td>ON</td><td>Scout carries 1 HE frag grenade instead of a smoke.</td></tr>
               <tr><td><code>24</code></td><td><code>TS_RULE_DYNAMIC_MOVEMENT</code></td><td>Opt-in</td><td>Move-vs-shoot fire discipline and Context Evade.</td></tr>
-              <tr><td><code>26</code></td><td><code>TS_RULE_TEAM_COMMS</code></td><td>Opt-in</td><td>Team communication (RFC v7): K2 10-tick shared contacts &amp; observed deaths, K3 ally status tokens, K4/K5 half-duplex voice net (5-tick key-up, <code>4+5w</code> air time, 10-tick lockout, 60-tick repeat cd, covered rule, <code>6 m + LOS</code> direct voice, <code>0.7×</code> hearing dulling) &amp; 19 honest tactical callouts, K6 honest bomb-site knowledge &amp; reserved 15 m bomb beep, and VQ-Radio gating (bit 25 reserved; bit 27 reserved).</td></tr>
+              <tr><td><code>26</code></td><td><code>TS_RULE_TEAM_COMMS</code></td><td>ON</td><td>Team communication (RFC v7): K2 10-tick shared contacts &amp; observed deaths, K3 ally status tokens, K4/K5 half-duplex voice net (5-tick key-up, <code>4+5w</code> air time, 10-tick lockout, 60-tick repeat cd, covered rule, <code>6 m + LOS</code> direct voice, <code>0.7×</code> hearing dulling) &amp; 19 honest tactical callouts, K6 honest bomb-site knowledge &amp; reserved 15 m bomb beep, and VQ-Radio gating (bit 25 reserved; bit 27 reserved).</td></tr>
               <tr><td><code>28</code></td><td><code>TS_RULE_COMMS_VOICE_ONLY</code></td><td>Opt-in</td><td>Voice-only comms preset (RFC v7 §8 Q1): disables automatic K2 contact sharing when combined with <code>TS_RULE_TEAM_COMMS</code> so all contact sharing flows through spoken <code>CONTACT</code> callouts.</td></tr>
               <tr><td><code>29</code></td><td><code>TS_RULE_LEGACY_ACOUSTICS</code></td><td>Opt-out</td><td>Restores unoccluded omnidirectional hearing through walls and closed doors.</td></tr>
               <tr><td><code>30</code></td><td><code>TS_RULE_LEGACY_FLASH</code></td><td>Opt-out</td><td>Restores legacy flat <code>40</code>-tick (<code>&plusmn;80&deg;</code> / <code>14.0 m</code>) / <code>18</code>-tick (<code>5.0 m</code>) flashbangs and binary <code>3.0 m</code> vision clamp.</td></tr>
@@ -467,6 +480,13 @@
 
   </div>
 </main>
+
+<footer class="site-foot" aria-label="Site footer">
+  <span>TactiSwarm — no ads, no cookies, no tracking popups.</span>
+  <div class="site-foot-links">
+    <a href="https://github.com/jeanibarz/tactiswarm-train" target="_blank" rel="noopener noreferrer" data-support-link aria-label="Support TactiSwarm on GitHub (opens in a new tab)">Support on GitHub ↗</a>
+  </div>
+</footer>
 
 <script>
 function switchTab(name) {

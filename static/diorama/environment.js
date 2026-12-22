@@ -21,7 +21,7 @@ import {
   TILE_DOOR, THIN_H, LOW_H, WALL_H,
   buildTileField, makeSunSampler, bakeFloor, createFloorDetailMaps,
   valueNoiseCanvas, cssHex, parseHexInt,
-} from './env_bake.js?v=26';
+} from './env_bake.js?v=27';
 import {
   GeoBuilder, buildWallGeometry, buildThinCoverGeometry, buildLowCoverGeometry, doorIsHorizontal,
   findDoorPairs, PAIRED_DOOR_LEAF_SX, PAIRED_DOOR_LEAF_SHIFT,

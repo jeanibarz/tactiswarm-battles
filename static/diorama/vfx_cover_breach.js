@@ -2,10 +2,10 @@
  * Waist-high cover stop & door crossing classifiers, door-breach plank
  * geometry and shared rigid-body debris pool stepper.
  */
-import { TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR } from './env_bake.js?v=26';
+import { TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR } from './env_bake.js?v=27';
 import {
   _magDummy, clamp, vfxChamferBox, mergePropParts, vfxExtrudeXY,
-} from './vfx_ballistics.js';
+} from './vfx_ballistics.js?v=1';
 
 // ---------- Rounds stopped by waist-high cover ----------
 // The sim reports three different stops as hit kind 2 ("thin cover"): a penetrable wall, a door,

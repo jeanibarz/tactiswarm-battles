@@ -10,8 +10,8 @@ import {
   B_THIGH_R, B_SHIN_R, B_FOOT_R, B_UARM_L, B_FARM_L, B_UARM_R, B_FARM_R,
   ROLE_FOOT_HALF_W, ROLE_FOOT_STAGGER,
   clamp, lerp, smooth01, idHash,
-} from './ops_constants.js';
-import { _m4, _p } from './ops_gear.js';
+} from './ops_constants.js?v=1';
+import { _m4, _p } from './ops_gear.js?v=1';
 
 export const _qEv = new THREE.Quaternion();
 export const _qYaw = new THREE.Quaternion();
@@ -54,6 +54,68 @@ export function pushContactPoint(xs, gs, i, cY, sY, cT, sT, pad, px, py, pz) {
   return i + 1;
 }
 export const _agById = new Array(32).fill(null);
+
+// Edge-triggered shoulder-PTT radio-key gesture (matches baked PTT box in ops_gear.js:689).
+export const PTT_DUR = 0.56;
+export const PTT_COOLDOWN = 1.2;
+export const PTT_LOCAL_X = 0.165;
+export const PTT_LOCAL_Y = 0.264;
+export const PTT_LOCAL_Z = -0.145;
+export const _pttEntry = new Array(32).fill(null);
+export const _pttSeen = new Uint8Array(32);
+
+// Smooth envelope (0..1): raise 0..0.14 s, hold 0.14..0.38 s, return 0.38..0.56 s.
+export function evalPttEnvelope(pttT) {
+  if (!(pttT >= 0) || pttT >= PTT_DUR) return 0;
+  if (pttT < 0.14) return smooth01(pttT / 0.14);
+  if (pttT <= 0.38) return 1;
+  return 1 - smooth01((pttT - 0.38) / (PTT_DUR - 0.38));
+}
+
+// Keep the highest positive-ttl radio callout per valid integer agent id (0..31).
+export function collectPttCallouts(frame, out) {
+  out.fill(null);
+  const callouts = frame && frame.radio_callouts;
+  if (!Array.isArray(callouts)) return;
+  for (let i = 0; i < callouts.length; i++) {
+    const co = callouts[i];
+    if (!co) continue;
+    const ttl = Number(co.ttl);
+    if (!(ttl > 0)) continue;
+    const rawId = co.agent_id;
+    if (typeof rawId !== 'number' || !Number.isInteger(rawId) || rawId < 0 || rawId >= 32) continue;
+    const prev = out[rawId];
+    if (!prev || ttl > Number(prev.ttl)) out[rawId] = co;
+  }
+}
+
+// Edge-trigger on new (code, label) onset or ttl jumping up; always updates seen snapshot so
+// changes arriving during cooldown cannot fire late while decaying.
+export function stepPttState(m, co, allowTrigger) {
+  if (!co) {
+    // Clearing the seen callout leaves m.pttT (and m.pttCd) untouched so an active gesture
+    // finishes its 0.56 s envelope smoothly if the callout expires or drops out mid-play.
+    m.pttHas = false;
+    m.pttCode = -1;
+    m.pttLabel = '';
+    m.pttTtl = 0;
+    return false;
+  }
+  const code = (co.code === undefined || co.code === null) ? -1 : (co.code | 0);
+  const label = (co.label === undefined || co.label === null) ? '' : String(co.label);
+  const ttl = Number(co.ttl);
+  const isFresh = !m.pttHas || code !== m.pttCode || label !== m.pttLabel || ttl > m.pttTtl;
+  m.pttHas = true;
+  m.pttCode = code;
+  m.pttLabel = label;
+  m.pttTtl = ttl;
+  if (allowTrigger && isFresh && m.pttCd <= 0) {
+    m.pttT = 0;
+    m.pttCd = PTT_COOLDOWN;
+    return true;
+  }
+  return false;
+}
 
 export function setBoneYX(obj, px, py, pz, yx, yy, yz, hx, hy, hz) {
   _vy.set(yx, yy, yz).normalize();

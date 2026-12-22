@@ -30,12 +30,44 @@ export const DEFAULT_VOICE_VOLUME = 1.0;
 export const VOICE_TARGET_ACTIVE_RMS_DB = -20.5;
 export const VOICE_LEVEL_MAX_DB = 4.0;
 export const VOICE_LEVEL_GATE_DB = -45.0;
+// Defensive ceiling against Qwen3-TTS 12.5 Hz runaway loops (e.g. 30.64 s for a 6-word line).
+export const VOICE_DURATION_CAP_MIN_S = 4.5;
+export const VOICE_DURATION_CAP_PER_WORD_S = 0.55;
+export const VOICE_DURATION_CAP_PAD_S = 1.8;
+export const VOICE_DURATION_CAP_FALLBACK_S = 12.0;
+export const VOICE_CAP_FADE_S = 0.08;
 
 const SAFE_AUDIO_FILE_RE = /^[A-Za-z0-9._-]+\.(?:mp3|ogg)$/;
 const MAX_HISTORY_ENTRIES = 120;
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+function countWords(text) {
+  if (typeof text !== "string") return 0;
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
+}
+
+/**
+ * Compute the maximum plausible spoken duration (seconds) for a commentary line.
+ *
+ * Uses word count when line text is available (`max(4.5, words * 0.55 + 1.8)`)
+ * and falls back to `VOICE_DURATION_CAP_FALLBACK_S` (12.0 s) when text is absent.
+ *
+ * @param {unknown} text
+ * @returns {number}
+ */
+export function computeMaxCueDurationS(text) {
+  const words = countWords(text);
+  if (words <= 0) return VOICE_DURATION_CAP_FALLBACK_S;
+  const raw = Math.max(
+    VOICE_DURATION_CAP_MIN_S,
+    words * VOICE_DURATION_CAP_PER_WORD_S + VOICE_DURATION_CAP_PAD_S
+  );
+  return Math.round(raw * 1000) / 1000;
 }
 
 /**
@@ -203,7 +235,7 @@ export function mergeVoiceDurationsIntoCommentary(commentaryDoc, voiceDoc) {
       const id = typeof line.id === "string" ? line.id.trim() : "";
       const dur = id ? durById.get(id) : undefined;
       if (dur === undefined) return line;
-      return { ...line, duration_s: dur };
+      return { ...line, duration_s: Math.min(dur, computeMaxCueDurationS(line.text)) };
     }),
   };
 }
@@ -257,8 +289,9 @@ export function normalizeVoiceCues(voiceDoc, commentaryTimeline = null) {
   const lineById = new Map();
   if (commentaryTimeline && Array.isArray(commentaryTimeline.lines)) {
     for (const line of commentaryTimeline.lines) {
-      if (line && typeof line.id === "string" && line.id) {
-        lineById.set(line.id, line);
+      const lineId = line && typeof line.id === "string" ? line.id.trim() : "";
+      if (lineId) {
+        lineById.set(lineId, line);
       }
     }
   }
@@ -289,12 +322,14 @@ export function normalizeVoiceCues(voiceDoc, commentaryTimeline = null) {
     if (!Number.isFinite(tStartRaw) || tStartRaw < 0) continue;
 
     const durRaw = Number(raw.duration_s);
-    const durationS =
+    const maxDurationS = computeMaxCueDurationS(matchedLine && matchedLine.text);
+    const uncappedDurationS =
       Number.isFinite(durRaw) && durRaw > 0
         ? Math.round(durRaw * 1000) / 1000
         : matchedLine && Number.isFinite(Number(matchedLine.duration_s)) && matchedLine.duration_s > 0
           ? Math.round(Number(matchedLine.duration_s) * 1000) / 1000
           : 2.5;
+    const durationS = Math.min(uncappedDurationS, maxDurationS);
 
     seen.add(id);
     const tStart = Math.round(tStartRaw * 1000) / 1000;
@@ -398,6 +433,8 @@ export function createVoiceScheduler({
   const buffers = new Map();
   /** @type {Map<string, number>} */
   const clipGains = new Map();
+  /** @type {Map<string, number>} */
+  const cueMaxDurs = new Map();
   /** @type {Map<string, Promise<AudioBuffer | null>>} */
   const pendingFetches = new Map();
   /** @type {Map<string, string>} */
@@ -407,7 +444,7 @@ export function createVoiceScheduler({
   /** @type {Array<object>} */
   const history = [];
 
-  /** @type {{ cue: object, source: AudioBufferSourceNode, clipGain: GainNode, startedAtAcTime: number, startedAtSimTime: number, clipOffsetS: number, playbackRate: number, ac: AudioContext } | null} */
+  /** @type {{ cue: object, source: AudioBufferSourceNode, clipGain: GainNode, resolvedClipGain: number, startedAtAcTime: number, startedAtSimTime: number, clipOffsetS: number, playbackRate: number, ac: AudioContext, isCapped: boolean, capClipDurS: number, stopAtAc: number | null } | null} */
   let active = null;
   /** @type {{ cue: object, offsetS: number, pausedAtSimTime: number } | null} */
   let pausedClip = null;
@@ -593,14 +630,71 @@ export function createVoiceScheduler({
     return p;
   }
 
+  function scheduleCapFade(entry, anchorAc, remainingWallS, { reschedule = false } = {}) {
+    if (!entry || !entry.isCapped || !entry.clipGain || !entry.clipGain.gain) return;
+    const gainParam = entry.clipGain.gain;
+    const stopAtAc = anchorAc + remainingWallS;
+    const fadeS = Math.min(VOICE_CAP_FADE_S, remainingWallS * 0.5);
+    const fadeStartAc = Math.max(anchorAc, stopAtAc - fadeS);
+    try {
+      if (reschedule) {
+        if (remainingWallS <= VOICE_CAP_FADE_S && typeof gainParam.cancelAndHoldAtTime === "function") {
+          gainParam.cancelAndHoldAtTime(anchorAc);
+        } else {
+          if (typeof gainParam.cancelScheduledValues === "function") {
+            gainParam.cancelScheduledValues(anchorAc);
+          }
+          if (typeof gainParam.setValueAtTime === "function") {
+            gainParam.setValueAtTime(
+              entry.resolvedClipGain,
+              remainingWallS <= VOICE_CAP_FADE_S ? anchorAc : fadeStartAc
+            );
+          }
+        }
+      } else if (typeof gainParam.setValueAtTime === "function") {
+        gainParam.setValueAtTime(entry.resolvedClipGain, fadeStartAc);
+      }
+      if (typeof gainParam.linearRampToValueAtTime === "function") {
+        gainParam.linearRampToValueAtTime(0.0001, stopAtAc);
+      }
+    } catch (_) {
+      // Never let gain automation errors break playback capping.
+    }
+  }
+
+  function expireActiveIfPastCap(nowAc) {
+    if (!active || !active.isCapped || !Number.isFinite(active.stopAtAc)) return false;
+    if (!(nowAc + 1e-6 >= active.stopAtAc)) return false;
+    const cur = active;
+    active = null;
+    try {
+      cur.source.onended = null;
+    } catch (_) {}
+    handled.set(cur.cue.id, "played");
+    setDuck(false);
+    recordEvent({
+      type: "ended",
+      id: cur.cue.id,
+      capped: true,
+      simTimeS: lastSimTimeS,
+      acTime: nowAc,
+    });
+    onStateChange(getDebugState());
+    return true;
+  }
+
   function startCuePlayback(cue, buffer, { simTimeS, speed, offsetS = 0, delayWallS = 0, resumed = false }) {
     const ac = getAudioContext();
     if (!ac || ac.state === "closed") return false;
     const bus = ensureVoiceBus(ac);
     if (!bus) return false;
 
-    const clipDur =
+    const rawBufDur =
       Number.isFinite(buffer.duration) && buffer.duration > 0 ? buffer.duration : cue.duration_s;
+    const maxClipDurS = cueMaxDurs.has(cue.id) ? cueMaxDurs.get(cue.id) : VOICE_DURATION_CAP_FALLBACK_S;
+    const isCapped = rawBufDur > maxClipDurS + 1e-6;
+    const capClipDurS = isCapped ? Math.min(cue.duration_s, maxClipDurS) : rawBufDur;
+    const clipDur = capClipDurS;
     const safeOffset = clamp(offsetS, 0, Math.max(0, clipDur - 0.05));
     if (clipDur - safeOffset < 0.05) {
       handled.set(cue.id, "played");
@@ -630,16 +724,22 @@ export function createVoiceScheduler({
 
     const nowAc = Number(ac.currentTime) || 0;
     const startAtAc = nowAc + Math.max(0, delayWallS);
+    const remainingWallS = isCapped ? Math.max(0.05, capClipDurS - safeOffset) / rate : null;
+    const stopAtAc = isCapped ? startAtAc + remainingWallS : null;
 
     const entry = {
       cue,
       source,
       clipGain,
+      resolvedClipGain,
       startedAtAcTime: startAtAc,
       startedAtSimTime: simTimeS,
       clipOffsetS: safeOffset,
       playbackRate: rate,
       ac,
+      isCapped,
+      capClipDurS,
+      stopAtAc,
     };
     active = entry;
     handled.set(cue.id, "scheduled");
@@ -653,6 +753,7 @@ export function createVoiceScheduler({
       recordEvent({
         type: "ended",
         id: cue.id,
+        ...(entry.isCapped ? { capped: true } : {}),
         simTimeS: lastSimTimeS,
         acTime: Number(ac.currentTime) || 0,
       });
@@ -660,8 +761,17 @@ export function createVoiceScheduler({
     };
 
     try {
+      if (isCapped) {
+        scheduleCapFade(entry, startAtAc, remainingWallS);
+      }
       source.start(startAtAc, safeOffset);
+      if (isCapped) {
+        source.stop(stopAtAc);
+      }
     } catch (err) {
+      try {
+        source.stop();
+      } catch (_) {}
       if (active === entry) {
         active = null;
         setDuck(false);
@@ -685,6 +795,7 @@ export function createVoiceScheduler({
       offsetS: Math.round(safeOffset * 1000) / 1000,
       playbackRate: rate,
       speed,
+      ...(isCapped ? { cappedDurationS: capClipDurS } : {}),
     });
     onStateChange(getDebugState());
     return true;
@@ -696,6 +807,7 @@ export function createVoiceScheduler({
     pausedClip = null;
     buffers.clear();
     clipGains.clear();
+    cueMaxDurs.clear();
     pendingFetches.clear();
     handled.clear();
     deferredBehindActive.clear();
@@ -704,6 +816,14 @@ export function createVoiceScheduler({
     highestStartedIdx = -1;
     rewindAccumS = 0;
     lastClipGain = 1.0;
+    if (commentaryTimeline && Array.isArray(commentaryTimeline.lines)) {
+      for (const line of commentaryTimeline.lines) {
+        const lineId = line && typeof line.id === "string" ? line.id.trim() : "";
+        if (lineId) {
+          cueMaxDurs.set(lineId, computeMaxCueDurationS(line.text));
+        }
+      }
+    }
     cues = normalizeVoiceCues(voiceDoc, commentaryTimeline);
     onStateChange(getDebugState());
     return cues.length;
@@ -740,10 +860,11 @@ export function createVoiceScheduler({
     if (!active) return null;
     const ac = active.ac || getAudioContext();
     const nowAc = ac && Number.isFinite(ac.currentTime) ? ac.currentTime : active.startedAtAcTime;
+    if (expireActiveIfPastCap(nowAc)) return null;
     const elapsedWall = Math.max(0, nowAc - active.startedAtAcTime);
     const clipPos = active.clipOffsetS + elapsedWall * active.playbackRate;
     const dur = Math.max(0.1, active.cue.duration_s);
-    // Keep caption lock intact while `active` is still playing (until onended/stop releases duck).
+    // Keep caption lock intact while an uncapped `active` cue is still playing (until onended/stop releases duck).
     return {
       id: active.cue.id,
       cue: active.cue,
@@ -757,6 +878,12 @@ export function createVoiceScheduler({
     if (!cues.length || typeof simTimeS !== "number" || !Number.isFinite(simTimeS) || simTimeS < 0) {
       if (active) stopActiveSource({ fadeOutS: 0 });
       return;
+    }
+
+    if (active) {
+      const ac = active.ac || getAudioContext();
+      const nowAc = ac && Number.isFinite(ac.currentTime) ? ac.currentTime : active.startedAtAcTime;
+      expireActiveIfPastCap(nowAc);
     }
 
     const effSpeed = Number.isFinite(speed) && speed > 0 ? speed : 1.0;
@@ -883,6 +1010,19 @@ export function createVoiceScheduler({
             }
           }
         } catch (_) {}
+        if (active.isCapped) {
+          const anchorAc = Math.max(nowAc, active.startedAtAcTime);
+          const remainingWallS = Math.max(0, active.capClipDurS - active.clipOffsetS) / desiredRate;
+          if (remainingWallS <= 1e-4) {
+            expireActiveIfPastCap(active.stopAtAc);
+          } else {
+            active.stopAtAc = anchorAc + remainingWallS;
+            scheduleCapFade(active, anchorAc, remainingWallS, { reschedule: true });
+            try {
+              active.source.stop(active.stopAtAc);
+            } catch (_) {}
+          }
+        }
       }
     }
 

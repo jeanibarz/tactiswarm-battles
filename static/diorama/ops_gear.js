@@ -5,7 +5,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import {
   TAU, BODY_SCALE, THIGH, SHIN, ANKLE_H, HIP_W, SPINE, SHOULDER_Y, SHOULDER_W, NECK_Y, HEAD_C, HEAD_TOP, UARM, FARM, B_PELVIS, B_CHEST, B_HEAD, B_THIGH_L, B_SHIN_L, B_FOOT_L, B_THIGH_R, B_SHIN_R, B_FOOT_R, B_UARM_L, B_FARM_L, B_UARM_R, B_FARM_R, MID_RIPSTOP, MID_CORDURA, MID_KEVLAR, MID_TITANIUM, MID_SKIN, MID_KNIT, MID_SHEMAGH, MID_LEATHER, MID_RUBBER, MID_GUNMETAL, MID_STEEL, MID_WOOD, MID_POLYMER, MID_OPTIC, MID_CANVAS, MID_PATCH, COL, MAT_FATIGUE, MAT_SKIN, MAT_WOOD, MAT_RUBBER, MAT_LEATHER, MAT_FDE, MAT_ARMOR, MAT_ALTYN, MAT_KEVLAR, MAT_GUN, MAT_GUN_PARK, MAT_GUN_ANOD, MAT_GUN_POLY, MAT_STEEL, MAT_OPTIC, clamp, PALETTE, lerp, smooth01,
-} from './ops_constants.js';
+} from './ops_constants.js?v=1';
 
 // ---------------- Geometry baking (merged, vertex coloured, skinned, `pbr` attribute) ----------------
 export const _m4 = new THREE.Matrix4();

@@ -1504,14 +1504,33 @@ html.is-fullscreen #fullscreenBtn .icon-fs-exit { display: inline; }
   background: rgba(245, 158, 11, 0.25);
   color: #fde047;
 }
+.comms-log-section {
+  flex: 0 1 112px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.comms-log-section[hidden] {
+  display: none;
+}
 .comms-log {
-  max-height: 150px;
+  flex: 1;
+  min-height: 0;
+  max-height: 120px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 3px;
   font-family: var(--mono, ui-monospace, monospace);
   font-size: 10px;
+}
+@media (max-height: 760px) {
+  .comms-log-section {
+    flex: 0 1 78px;
+  }
+  .comms-log {
+    max-height: 60px;
+  }
 }
 .comms-log-row {
   display: flex;

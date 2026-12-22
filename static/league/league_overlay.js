@@ -752,6 +752,62 @@
     if (first) first.focus({ preventScroll: true });
   }
 
+  function selectTopPlay(manifest, pos) {
+    const plays = manifest && Array.isArray(manifest.top_plays) ? manifest.top_plays : [];
+    if (!plays.length || !idx || !L() || !Array.isArray(idx.league.standings_after)) return null;
+    const rev = L().revealed(idx, L().loadProgress(idx.league));
+    const regularDays = idx.league.standings_after.length;
+    const regularDone = rev.all || (regularDays > 0 && rev.day >= regularDays);
+    const current = Number.isInteger(pos) ? idx.battleOf.get(pos) : null;
+    const knockoutOpen = regularDone || Boolean(current && current.match.stage !== "regular");
+    for (const p of plays) {
+      if (!p || !Number.isInteger(p.battle) || typeof p.title !== "string" || !p.title.trim() || !Number.isFinite(p.t) || p.t < 0) continue;
+      const at = idx.battleOf.get(p.battle);
+      if (!at || !at.match || !at.round) continue;
+      const m = at.match;
+      if (m.stage !== "regular" && (!knockoutOpen || L().sidesHidden(idx, m, rev))) continue;
+      const shown = rev.shown.has(m.id);
+      if (!shown && !(Number.isInteger(at.round.n) && at.round.n >= 1 && at.round.n <= 2)) continue;
+      const leadT = Math.max(0, Math.floor(p.t - PLAY_LEAD_S));
+      const href = `./?${shown ? `battle=${p.battle}` : `match=${encodeURIComponent(m.id)}&round=${at.round.n}`}&t=${leadT}`;
+      const stage = L().stageLabel(m);
+      const cleanTitle = p.title.trim();
+      const tooltip = shown
+        ? `${cleanTitle} · ${stage} · Round ${at.round.n} (opens ${PLAY_LEAD_S}s early)`
+        : `${cleanTitle} · ${stage} (opens ${PLAY_LEAD_S}s early)`;
+      const ariaLabel = shown
+        ? `Jump to Top Play: ${cleanTitle}, ${stage}, Round ${at.round.n}`
+        : `Jump to Top Play: ${cleanTitle}, ${stage}`;
+      return { battle: p.battle, matchId: m.id, round: at.round.n, t: leadT, title: cleanTitle, shown, href, tooltip, ariaLabel };
+    }
+    return null;
+  }
+
+  function selectExhibitionJump(manifest) {
+    const exhList = exhibitionPositions(manifest);
+    if (!exhList.length) return null;
+    const battles = manifest.battles;
+    const preferred = exhList.find((i) => battles[i] && battles[i].preset_key === "swarm_8v8");
+    const battle = preferred !== undefined ? preferred : exhList[0];
+    const meta = battles[battle] || {};
+    const pm = exhibitionPresetMeta(meta);
+    const knownKey = meta.preset_key === "swarm_8v8" || meta.preset_key === "ricochet_arena" || meta.preset_key === "total_blackout";
+    const presetName = (typeof meta.preset_name === "string" && meta.preset_name.trim()) || "Chaos Exhibition";
+    const seasonLabel = idx && idx.league && idx.league.season != null ? `Season ${idx.league.season}` : "the season";
+    const fullLabel = pm.shortLabel === "8v8"
+      ? "Chaos 8v8"
+      : (knownKey ? `Chaos ${pm.shortLabel}` : "Chaos");
+    const compactLabel = knownKey ? pm.shortLabel : "Chaos";
+    return {
+      battle,
+      href: `./?battle=${battle}`,
+      fullLabel,
+      compactLabel,
+      ariaLabel: `${fullLabel}: ${presetName} exhibition`,
+      tooltip: `${presetName} — bonus exhibition match outside ${seasonLabel}`,
+    };
+  }
+
   function install(manifest) {
     if (!manifest || !manifest.league || !L()) return;
     idx = L().index(manifest);
@@ -786,6 +842,42 @@
       while (anchor && anchor.parentNode && anchor.parentNode !== introLinks) {
         anchor = anchor.parentNode;
       }
+      const quickJumps = [];
+      const curPos = window.TactiSwarmShowcase && typeof window.TactiSwarmShowcase.pos === "function"
+        ? window.TactiSwarmShowcase.pos()
+        : null;
+      const topPlay = selectTopPlay(manifest, curPos);
+      if (topPlay) {
+        quickJumps.push(el(
+          "a",
+          {
+            class: "sib-link sib-jump sib-top-play",
+            href: topPlay.href,
+            "data-lg-intro": "1",
+            "data-lg-quickjump": "top-play",
+            title: topPlay.tooltip,
+            "aria-label": topPlay.ariaLabel,
+          },
+          el("span", { class: "sib-full" }, "Top Play"),
+          el("span", { class: "sib-compact" }, "Top Play"),
+        ));
+      }
+      const exhJump = selectExhibitionJump(manifest);
+      if (exhJump) {
+        quickJumps.push(el(
+          "a",
+          {
+            class: "sib-link sib-jump sib-chaos",
+            href: exhJump.href,
+            "data-lg-intro": "1",
+            "data-lg-quickjump": "chaos",
+            title: exhJump.tooltip,
+            "aria-label": exhJump.ariaLabel,
+          },
+          el("span", { class: "sib-full" }, exhJump.fullLabel),
+          el("span", { class: "sib-compact" }, exhJump.compactLabel),
+        ));
+      }
       const seasonLink = el(
         "a",
         { class: "sib-link sib-season", href: "league.html", "data-lg-intro": "1", "aria-label": "Season table and results" },
@@ -797,11 +889,11 @@
         el("span", { class: "sib-full" }, "Train your own AI →"),
         el("span", { class: "sib-compact" }, "Train"),
       );
+      const nodes = [...quickJumps, seasonLink, trainLink];
       if (anchor && anchor.parentNode === introLinks) {
-        introLinks.insertBefore(seasonLink, anchor);
-        introLinks.insertBefore(trainLink, anchor);
+        for (const node of nodes) introLinks.insertBefore(node, anchor);
       } else {
-        introLinks.append(seasonLink, trainLink);
+        introLinks.append(...nodes);
       }
     }
     const sheetLinks = document.getElementById("sheetLinks");

@@ -819,6 +819,8 @@ export function createSettingsController(deps) {
   deps.lastCommsEnabled = false;
   deps.lastCommsCaller = false;
   deps.lastCommsCallerOptin = false;
+  deps.lastCommsFilterTeam = undefined;
+  deps.lastCommsLogEnabled = false;
   const commsAudio = createCommsAudio({
     getAudioContext: () => deps.SFX.getAudioContext(),
     getDestination: () => deps.SFX.getMasterNode(),
@@ -913,21 +915,30 @@ export function createSettingsController(deps) {
     const freshEvents = commsState.ingest(comms, f ? f.tick : 0, roundKey);
 
     const isHumanDropIn = Boolean(humanState.active || (f && typeof f.human_seat === "number" && f.human_seat >= 0));
-    // Play operator radio audio on newly observed comms events (skip rapid scrubbing/replay jumps).
-    if (enabled && freshEvents.length > 0 && !f.paused) {
-      const teamFilter = isHumanDropIn && comms.human ? comms.human.team : null;
-      const spd = Number(f.speed || 1.0);
+    // Honest-view team scope for radio audio, standing command, net-busy badge, and comms log:
+    // team 1 = Blue (CT), team 0 = Red (T), null = X-Ray (both teams).
+    const focusedTeam = (isHumanDropIn && comms && comms.human)
+      ? Number(comms.human.team)
+      : (deps.viewMode === "blue" ? 1 : (deps.viewMode === "red" ? 0 : null));
+    const isReplayPaused = Boolean(replayState && replayState.active && !replayState.playing);
+    // Play operator radio audio on newly observed comms events (skip paused playback & rapid scrubbing).
+    if (enabled && freshEvents.length > 0 && !f.paused && !isReplayPaused) {
+      const spd = Number(
+        (replayState && replayState.active && replayState.speedOverride)
+          ? replayState.speedOverride
+          : (f.speed || 1.0)
+      );
       for (let i = 0; i < freshEvents.length; i++) {
-        commsAudio.playCommsEvent(freshEvents[i], { teamFilter, speed: spd });
+        commsAudio.playCommsEvent(freshEvents[i], { teamFilter: focusedTeam, speed: spd });
       }
     }
 
-    // Standing command banner (prefer human's team in drop-in; otherwise team 1/0 active command).
+    // Standing command banner (scoped strictly to focused team in drop-in or honest view).
     if (ui.standingCmdPill && ui.standingCmdText) {
       let sc = null;
       if (enabled) {
-        if (isHumanDropIn && comms.human) {
-          sc = commsState.getStanding(comms.human.team);
+        if (focusedTeam !== null) {
+          sc = commsState.getStanding(focusedTeam);
         } else {
           sc = commsState.getStanding(1) || commsState.getStanding(0);
         }
@@ -983,15 +994,21 @@ export function createSettingsController(deps) {
     // Inspector Team Comms Radio Log panel.
     if (ui.commsLogSection) {
       ui.commsLogSection.hidden = !enabled;
+      const filterChanged = deps.lastCommsFilterTeam !== focusedTeam || deps.lastCommsLogEnabled !== enabled;
       if (enabled && ui.commsLogNetBadge) {
         const n0 = comms.nets && comms.nets["0"];
         const n1 = comms.nets && comms.nets["1"];
-        const anyBusy = Boolean((n0 && n0.net_busy) || (n1 && n1.net_busy));
+        const anyBusy = focusedTeam === 1
+          ? Boolean(n1 && n1.net_busy)
+          : (focusedTeam === 0
+            ? Boolean(n0 && n0.net_busy)
+            : Boolean((n0 && n0.net_busy) || (n1 && n1.net_busy)));
         ui.commsLogNetBadge.textContent = anyBusy ? "TX BUSY" : "CLEAR";
         ui.commsLogNetBadge.classList.toggle("busy", anyBusy);
       }
-      if (enabled && ui.commsLog && freshEvents.length > 0) {
-        const entries = commsState.getLog().slice(0, 18);
+      if (enabled && ui.commsLog && (freshEvents.length > 0 || filterChanged)) {
+        const allEntries = commsState.getLog();
+        const entries = (focusedTeam === null ? allEntries : allEntries.filter((ev) => ev.team === focusedTeam)).slice(0, 18);
         const frag = document.createDocumentFragment();
         for (let i = 0; i < entries.length; i++) {
           const ev = entries[i];
@@ -1015,6 +1032,8 @@ export function createSettingsController(deps) {
       } else if (enabled && ui.commsLog && commsState.getLog().length === 0 && ui.commsLog.childElementCount > 0) {
         ui.commsLog.replaceChildren();
       }
+      deps.lastCommsFilterTeam = focusedTeam;
+      deps.lastCommsLogEnabled = enabled;
     }
   }
 

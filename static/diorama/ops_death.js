@@ -6,14 +6,14 @@
 import * as THREE from '../vendor/three.module.min.js';
 import {
   BODY_SCALE, TAU, THIGH, SHIN, ANKLE_H, HIP_W, SPINE, SHOULDER_Y, SHOULDER_W, NECK_Y, HEAD_C, UARM, FARM, H_STAND, H_KNEEL, H_PRONE, B_PELVIS, B_CHEST, B_HEAD, B_THIGH_L, B_SHIN_L, B_FOOT_L, B_THIGH_R, B_SHIN_R, B_FOOT_R, B_UARM_L, B_FARM_L, B_UARM_R, B_FARM_R, FALL_WALL_OFFSETS, DC_STD, DC_SG, DC_DMR, DC_MELEE, DC_HEADSHOT, DC_HE, DC_PRONE, DC_FLANK, DC_NAMES, EV_PRONE_ROLL, EV_SLIDE, EV_DIVE, corpseSeed, clamp, lerp, smooth01, wrapPi, HEAD_TOP, N_BONES, PRONE_X,
-} from './ops_constants.js';
-import { _yAxis } from './ops_gear.js';
-import { DECAL_VS, STAIN_FS } from './ops_materials.js';
+} from './ops_constants.js?v=1';
+import { _yAxis } from './ops_gear.js?v=1';
+import { DECAL_VS, STAIN_FS } from './ops_materials.js?v=1';
 import {
   _vx, _vy, _vz, _hit, _killEv, _corpsePalms, _corpseToes,
   _cLowX, _cLowG, _cUpX, _cUpG, pushContactPoint,
   frame, ik2, makePose, solveTorso, applyPose, _frPelvis, _frChest, _frHead,
-} from './ops_pose_ik.js';
+} from './ops_pose_ik.js?v=1';
 
 export function createCorpseSystem(ctx) {
   const {

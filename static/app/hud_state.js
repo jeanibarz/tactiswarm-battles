@@ -806,21 +806,21 @@ export function createHudStateController(deps) {
     if (st.maps && ui.mapGrid) {
       let nSmall = 0;
       let nLarge = 0;
+      let nCustom = 0;
       for (let i = 0; i < st.maps.length; i++) {
         const mm = st.maps[i];
         const mw = Number(mm.width || mm.w || 64);
         const mh = Number(mm.height || mm.h || 64);
-        if (mm.pool === "large" || mw > 64 || mh > 64) nLarge++;
+        if (mm.pool === "custom") nCustom++;
+        else if (mm.pool === "large" || mw > 64 || mh > 64) nLarge++;
         else nSmall++;
       }
       if (ui.mapPoolBadge) {
-        if (nSmall > 0 && nLarge > 0) {
-          ui.mapPoolBadge.textContent = `· ${nSmall} SMALL · ${nLarge} LARGE`;
-        } else if (nLarge > 0) {
-          ui.mapPoolBadge.textContent = `· ${nLarge} LARGE`;
-        } else {
-          ui.mapPoolBadge.textContent = `· ${st.maps.length} SMALL`;
-        }
+        const parts = [];
+        if (nSmall > 0) parts.push(`${nSmall} SMALL`);
+        if (nLarge > 0) parts.push(`${nLarge} LARGE`);
+        if (nCustom > 0) parts.push(`${nCustom} CUSTOM`);
+        ui.mapPoolBadge.textContent = parts.length > 0 ? `· ${parts.join(" · ")}` : `· ${st.maps.length} MAPS`;
       }
       const activeMapId = st.map_id ?? 0;
       const frag = document.createDocumentFragment();
@@ -828,16 +828,17 @@ export function createHudStateController(deps) {
         const m = st.maps[i];
         const mw = Number(m.width || m.w || 64);
         const mh = Number(m.height || m.h || 64);
-        const isLarge = m.pool === "large" || mw > 64 || mh > 64;
+        const isCustom = m.pool === "custom";
+        const isLarge = !isCustom && (m.pool === "large" || mw > 64 || mh > 64);
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "map-card" + (isLarge ? " map-card-large" : "") + (m.map_id === activeMapId ? " active" : "");
+        btn.className = "map-card" + (isLarge ? " map-card-large" : "") + (isCustom ? " map-card-custom" : "") + (m.map_id === activeMapId ? " active" : "");
         btn.dataset.map = String(m.map_id);
         if (m.theme && m.theme.accent) {
           btn.style.borderLeftColor = String(m.theme.accent);
           btn.style.borderLeftWidth = "2px";
         }
-        const sizeLabel = isLarge ? ` · ${mw}×${mh}` : "";
+        const sizeLabel = (isLarge || isCustom) ? ` · ${mw}×${mh}` : "";
         btn.title = `${m.inspiration || ""}${sizeLabel}${m.inspiration && m.desc ? ": " : ""}${m.desc || ""}`;
         const top = document.createElement("div");
         top.className = "map-card-top";
@@ -850,6 +851,11 @@ export function createHudStateController(deps) {
           sizeEl.className = "map-card-size";
           sizeEl.textContent = `${mw}×${mh}`;
           top.appendChild(sizeEl);
+        } else if (isCustom) {
+          const sizeEl = document.createElement("span");
+          sizeEl.className = "map-card-size";
+          sizeEl.textContent = "CUSTOM";
+          top.appendChild(sizeEl);
         } else {
           const dirEl = document.createElement("span");
           dirEl.className = "map-card-dir";
@@ -860,7 +866,7 @@ export function createHudStateController(deps) {
         subEl.className = "map-card-sub";
         subEl.textContent = isLarge
           ? `${m.orientation ? `${m.orientation} · ` : ""}${m.inspiration || m.spotlight || "LARGE"}`
-          : String(m.inspiration || m.spotlight || "");
+          : String(m.inspiration || m.spotlight || (isCustom ? "CUSTOM" : ""));
         btn.appendChild(top);
         btn.appendChild(subEl);
         frag.appendChild(btn);

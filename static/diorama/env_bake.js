@@ -469,7 +469,7 @@ function bakeLightCanvas(field, sunVis, res, shadowTint = SHADOW_TINT) {
 }
 
 // ---- Callout placement (open floor, no overlap with walls or each other) -----
-function placeCallouts(field, specs, measure, sunVis) {
+function placeCallouts(field, specs, measure, sunVis, maxRadius = Infinity) {
   const { w: mapW, h: mapH, tiles } = field;
   const isBlockedTile = (tx, ty) => {
     if (tx < 2 || ty < 2 || tx >= mapW - 2 || ty >= mapH - 2) return true;
@@ -497,6 +497,7 @@ function placeCallouts(field, specs, measure, sunVis) {
     let validCount = 0;
     for (let step = 0; step < 120 && validCount < 16; step++) {
       const r = step === 0 ? 0 : 0.55 + step * 0.12;
+      if (r > maxRadius) break;
       const ang = step * 0.85;
       const cx = clamp(co.x + Math.cos(ang) * r, halfW + 2, mapW - halfW - 2);
       const cy = clamp(co.y + Math.sin(ang) * r, halfH + 2, mapH - halfH - 2);
@@ -1529,7 +1530,8 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
         { label: 'B TUNNEL', x: clamp((mapW * 0.156 + sb[0]) * 0.48, 14, mapW - 14), y: clamp(sb[1] + (mapH - sb[1]) * 0.22, mapH * 0.66, mapH - 7) },
         { label: 'CONNECTOR', x: clamp((mapW * 0.5 + (sa[0] + sb[0]) * 0.5) * 0.52, mapW * 0.34, mapW - 12), y: mapH / 2 },
       ];
-  const placed = placeCallouts(field, specs, (label) => p.measureText(label).width / tp, sunVis);
+  const calloutMaxR = Number(mapPayload.map_id) >= 20 ? 5.5 : Infinity;
+  const placed = placeCallouts(field, specs, (label) => p.measureText(label).width / tp, sunVis, calloutMaxR);
   const calloutRuleH = Math.max(1.5, tp * 0.09);
   for (let i = 0; i < placed.length; i++) {
     const c = placed[i];

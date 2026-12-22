@@ -50,20 +50,21 @@ import {
   clamp, lerp, smooth01, wrapPi, approachAngle, flEnv, idHash, evalCalmIdle,
   EV_RUSH, EV_VAULT, EV_PRONE_ROLL, EV_SLIDE, EV_CROUCH_ROLL, EV_DIVE, EV_DUR,
   SH_SCALE, SH_HX, SH_HY, SH_HZ, _shEul, _shOff, _vMag, _qMagInv,
-} from './ops_constants.js';
-import { _yAxis, buildBodyGeometry, buildVisorGeometry } from './ops_gear.js';
+} from './ops_constants.js?v=1';
+import { _yAxis, buildBodyGeometry, buildVisorGeometry } from './ops_gear.js?v=1';
 import {
   buildWeaponGeometry, buildAkBoltHandleGeometry, buildPistolSlideGeometry,
   buildHolsteredPistolGeometry, buildSheathedKnifeGeometry, buildThrowCanisterGeometry,
   buildPumpForendGeometry, buildMagGeometry, buildPoppedHelmetGeometry, buildShieldChassisGeometry,
-} from './ops_weapons.js';
+} from './ops_weapons.js?v=1';
 import {
   OPS_ENV_FALLBACK_GLSL, disposeFallbackDataTex, makeRigMaterial, makeVisorMaterial, makePropMaterial, SIL_VS, SIL_FS, HUD_VS, HUD_FS, CONE_VS, CONE_FS, DECAL_VS, DECAL_FS,
-} from './ops_materials.js';
+} from './ops_materials.js?v=1';
 import {
   _qEv, _qYaw, _evAxis, _evAnchor, bodyToWorld, _vx, _vy, _vz, _agById, _frPelvis, _frChest, _frHead, _farmHint, makePose, solveTorso, applyPose, plantFeet, stepGait, _evPiv, _hit, setBoneXY,
-} from './ops_pose_ik.js';
-import { createCorpseSystem } from './ops_death.js';
+  PTT_DUR, PTT_COOLDOWN, PTT_LOCAL_X, PTT_LOCAL_Y, PTT_LOCAL_Z, _pttEntry, _pttSeen, evalPttEnvelope, collectPttCallouts, stepPttState,
+} from './ops_pose_ik.js?v=1';
+import { createCorpseSystem } from './ops_death.js?v=1';
 
 export {
   FLINCH_NONE, FLINCH_ARMOR_GRAZE, FLINCH_ARMOR_BREAK, FLINCH_FLESH_HEAVY, FLINCH_SHIELD_SHATTER,
@@ -232,6 +233,7 @@ export function createOperators(o) {
       evKind: 0, evU: 0, evDur: 7, evPrevT: 0, evDir: 0,
       hurtK: 0, healK: 0, healPh: 0, healedK: 0, healDx: 1, healDy: -0.35, healDz: 0, suppK: 0, covK: 0, exhK: 0, idleK: 0, breathPh: 0,
       pistolK: 0, knifeK: 0, drawK: 0, slashK: 0, slashU: 0, slashTargetPrev: -1,
+      pttT: 9, pttCd: 0, pttHas: false, pttCode: -1, pttLabel: '', pttTtl: 0,
       prevDispW: -1, prevWIdx: -1, magOut: false, backShield: false,
       hpLag: 1, armorLag: 1, lagHold: 0, hpPrev: -1, armorPrev: -1, alivePrev: false,
       team: 0, role: 1, weapon: 1, helmet: false, aim: 0,
@@ -312,6 +314,12 @@ export function createOperators(o) {
     m.slashK = 0;
     m.slashU = 0;
     m.slashTargetPrev = -1;
+    m.pttT = 9;
+    m.pttCd = 0;
+    m.pttHas = false;
+    m.pttCode = -1;
+    m.pttLabel = '';
+    m.pttTtl = 0;
     m.prevDispW = -1;
     m.prevWIdx = -1;
     m.magOut = false;
@@ -593,7 +601,7 @@ export function createOperators(o) {
     m.recoilW = w;
     m.recoilAmp = RECOIL_AMP[w] * (1 + BURST_AMP[w] * m.burstK);
   }
-  function processTick(frame, agents, nAgents) {
+  function processTick(frame, agents, nAgents, tickSpan = 0) {
     shotThisTick.fill(0);
     let usedEvents = false;
     const evs = frame.events;
@@ -879,6 +887,30 @@ export function createOperators(o) {
         }
       }
     }
+    // Edge-triggered shoulder-PTT radio-key onset on active radio_callouts (never held across ttl decay).
+    // Decay cooldown on sim ticks for all slots so fog-hidden operators do not stall cooldown recovery.
+    if (tickSpan > 0) {
+      for (let aid = 0; aid < 32; aid++) {
+        const m = motion[aid];
+        if (m.pttCd > 0) {
+          const nextCd = m.pttCd - tickSpan;
+          m.pttCd = nextCd > 1e-6 ? nextCd : 0;
+        }
+      }
+    }
+    collectPttCallouts(frame, _pttEntry);
+    _pttSeen.fill(0);
+    for (let i = 0; i < nAgents; i++) {
+      const ag = agents[i];
+      if (!ag || !ag.alive || ag.downed) continue;
+      const aid = ag.id ?? i;
+      if (aid < 0 || aid >= 32) continue;
+      _pttSeen[aid] = 1;
+      stepPttState(motion[aid], _pttEntry[aid], true);
+    }
+    for (let aid = 0; aid < 32; aid++) {
+      if (!_pttSeen[aid] && motion[aid].pttHas) stepPttState(motion[aid], null, false);
+    }
   }
 
   /**
@@ -914,6 +946,14 @@ export function createOperators(o) {
         clock.corpseTickWall = nowSec;
         if (!isForwardJump) clearEventHints();
         resetAllMotion();
+        collectPttCallouts(frame, _pttEntry);
+        for (let i = 0; i < nAgents; i++) {
+          const ag = agents[i];
+          if (!ag || !ag.alive || ag.downed) continue;
+          const aid = ag.id ?? i;
+          if (aid < 0 || aid >= 32) continue;
+          stepPttState(motion[aid], _pttEntry[aid], false);
+        }
         const flsInit = frame && frame.flashes;
         if (Array.isArray(flsInit)) {
           let initPop = 0;
@@ -924,8 +964,8 @@ export function createOperators(o) {
         }
       } else {
         const step = tick - clock.lastTick;
+        const tickSpan = step > 0 ? step / 20 : 0;
         if (step > 0) {
-          const tickSpan = step / 20;
           if (clock.corpseTickWall >= 0) {
             const wallGap = nowSec - clock.corpseTickWall;
             clock.corpseRate = (wallGap > 1e-3 && wallGap < 0.65)
@@ -937,7 +977,7 @@ export function createOperators(o) {
           clock.corpseTickWall = nowSec;
           clock.corpseBudget = Math.min(0.25, clock.corpseBudget + tickSpan);
         }
-        processTick(frame, agents, nAgents);
+        processTick(frame, agents, nAgents, tickSpan);
       }
     }
     for (let i = 0; i < MAX_DOWNED; i++) {
@@ -1314,6 +1354,8 @@ export function createOperators(o) {
         m.slashK = slashTargetK;
         m.slashU = meleeAnim > 0 ? slashTargetU : 0;
         m.slashTargetPrev = meleeAnim > 0 ? slashTargetU : -1;
+        // Preserve a gesture just triggered on this tick (e.g., fog reveal on the exact onset tick).
+        if (!(m.pttT === 0 && m.pttCd >= PTT_COOLDOWN)) m.pttT = 9;
         m.breathPh = (nowSec * 1.9 + aid * 1.7) % TAU;
         m.gph = (aid * 0.37) % 1; m.crawlPh = 0;
         m.froll[0] = 0; m.froll[1] = 0; m.fsw[0] = 0; m.fsw[1] = 0; m.fswW[0] = 0; m.fswW[1] = 0; m.pelDrop = 0;
@@ -1599,6 +1641,7 @@ export function createOperators(o) {
       m.shieldHitT += fxStep;
       m.landT += fxStep;
       m.dinkT += fxStep;
+      if (m.pttT < 9) m.pttT += fxStep;
       const idleTarget = (
         !crouch && !wantProne && !ag.prone && !ag.vaulting
         && m.crouchK < 0.05 && m.proneK < 0.05 && m.vaultP < 0.05 && m.landT > 0.3
@@ -2088,6 +2131,33 @@ export function createOperators(o) {
         P.cYaw += sTwist * slashW * (1 - 0.55 * pe);
         P.cPitch += sPitch * slashW * (1 - 0.65 * pe);
         P.cRoll += sRoll * slashW * (1 - 0.70 * pe);
+      }
+      // Edge-triggered shoulder-PTT radio-key gesture: only calm/moving upright states, immediate yield otherwise
+      const pttBusy = (
+        m.recoilT <= 0.3
+        || reloading || m.reloadK > 0.05
+        || shieldUp || m.shieldK > 0.05
+        || m.throwT < THROW_DUR
+        || isHealing || m.healK > 0.05 || isHealed
+        || inSiteChan || m.workK > 0.05
+        || evT > 0 || m.evKind > 0
+        || ag.prone || wantProne || pk > 0.05
+        || ag.vaulting || m.vaultP > 0.05
+        || meleeAnim > 0 || m.slashK > 0.05
+        || drawCd > 0 || m.drawK > 0.05
+        || blind || m.blindK > 0.05 || bSnap > 0.05
+        || dCheck > 0.05 || flRibW > 0.05 || flFlingW > 0.05 || bf > 0.05
+      );
+      if (pttBusy && m.pttT < PTT_DUR) m.pttT = 9;
+      const pttW = (!pttBusy && m.pttT < PTT_DUR)
+        ? evalPttEnvelope(m.pttT) * fireGate * (1 - m.reloadK) * (1 - m.shieldK)
+          * (1 - wk) * (1 - tk) * (1 - hk) * (1 - patientW) * (1 - slashW) * (1 - m.drawK)
+          * (1 - shieldEyeW) * (1 - dCheck) * (1 - braceW) * (1 - flRibW) * (1 - flFlingW)
+          * (1 - bf) * (1 - spr) * up * vGate
+        : 0;
+      if (pttW > 0.001) {
+        P.hPitch += 0.05 * pttW;
+        P.hRoll -= 0.07 * pttW;
       }
       solveTorso(P);
 
@@ -3255,10 +3325,36 @@ export function createOperators(o) {
         ly = lerp(ly, P.neck[1] + 0.23, blastArmW);
         lz = lerp(lz, P.neck[2] + 0.04, blastArmW);
       }
+      if (pttW > 0.001) {
+        const pttBulk = role === 0 ? 1.09 : role === 2 ? 0.94 : 1.0;
+        const pttZ = PTT_LOCAL_Z * pttBulk;
+        const cf = _frChest;
+        let ptx = C[0] + cf[0] * PTT_LOCAL_X + cf[3] * PTT_LOCAL_Y + cf[6] * pttZ;
+        let pty = C[1] + cf[1] * PTT_LOCAL_X + cf[4] * PTT_LOCAL_Y + cf[7] * pttZ;
+        let ptz = C[2] + cf[2] * PTT_LOCAL_X + cf[5] * PTT_LOCAL_Y + cf[8] * pttZ;
+        const pdx = ptx - S[0];
+        const pdy = pty - S[1];
+        const pdz = ptz - S[2];
+        const pd = Math.hypot(pdx, pdy, pdz);
+        if (pd > ARM_IK_MAX) {
+          const sc = ARM_IK_MAX / pd;
+          ptx = S[0] + pdx * sc;
+          pty = S[1] + pdy * sc;
+          ptz = S[2] + pdz * sc;
+        }
+        lx = lerp(lx, ptx, pttW);
+        ly = lerp(ly, pty, pttW);
+        lz = lerp(lz, ptz, pttW);
+      }
       H[0] = lx; H[1] = ly; H[2] = lz;
       H[3] = lerp(0.05, 0.28 + 0.16 * Math.max(0, ccr), pe);
       H[4] = lerp(lerp(lerp(lerp(-0.9, -0.10, pe), -0.15, shieldEyeW), -0.18, dCheck), -0.22, blastArmW);
       H[5] = lerp(lerp(-0.42, -1.0, pe) + 0.14 * spW - 0.24 * Math.max(0, ccr) * pe, -0.85, shieldEyeW);
+      if (pttW > 0.001) {
+        H[3] = lerp(H[3], 0.14, pttW);
+        H[4] = lerp(H[4], -0.45, pttW);
+        H[5] = lerp(H[5], -0.88, pttW);
+      }
       H[6] = rx; H[7] = ry; H[8] = rz;
       H[9] = lerp(-0.25, 0.1 + 0.16 * Math.max(0, -ccr), pe);
       H[10] = lerp(-0.75, -0.25, pe);
@@ -3312,7 +3408,7 @@ export function createOperators(o) {
         H[11] = lerp(H[11], pz, slashW * up);
       }
       const wArmR = (1 - wSpr) * (1 - tk) * (1 - wk) * (1 - slashW) * (1 - m.blindK);
-      const wArmL = wArmR * (1 - rk) * (1 - wShHand) * (1 - hk) * (1 - dCheck) * (1 - braceW) * (1 - shieldEyeW) * (1 - m.knifeK);
+      const wArmL = wArmR * (1 - rk) * (1 - wShHand) * (1 - hk) * (1 - dCheck) * (1 - braceW) * (1 - shieldEyeW) * (1 - m.knifeK) * (1 - pttW);
       _farmHint[4] = fx; _farmHint[5] = fy; _farmHint[6] = fz; _farmHint[7] = 0.70 * wArmR;
       if (wIdx < 3) {
         _farmHint[0] = fx - 0.45 * ux; _farmHint[1] = fy - 0.45 * uy; _farmHint[2] = fz - 0.45 * uz;

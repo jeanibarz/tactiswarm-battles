@@ -6,7 +6,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import {
   RIM_GAIN, CONE_Y, HDR,
-} from './ops_constants.js';
+} from './ops_constants.js?v=1';
 
 // ---------------- Materials ----------------
 export const OPS_ENV_FALLBACK_GLSL = [

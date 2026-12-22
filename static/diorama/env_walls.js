@@ -14,7 +14,7 @@ import {
   TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR, WALL_H, THIN_H, LOW_H,
   shadowTintFor, valueNoiseCanvas, speckleCanvas,
   doorIsHorizontal, findDoorPairs, parseHexInt,
-} from './env_bake.js?v=26';
+} from './env_bake.js?v=27';
 
 export { doorIsHorizontal, findDoorPairs };
 

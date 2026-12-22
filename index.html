@@ -7,7 +7,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1322'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='bold' font-size='14' fill='%2338bdf8'%3ETS%3C/text%3E%3C/svg%3E" />
 <link rel="stylesheet" href="./static/ui/viewer.css" />
 <style>
-  /* Compact scrollable grid for 20-map pool (small + large) */
+  /* Compact scrollable grid for tactical map pool (small + large + custom) */
   #mapGrid.map-grid {
     max-height: 276px;
     overflow-y: auto;
@@ -765,7 +765,7 @@
         <!-- Tactical Maps -->
         <div class="section" id="mapSection" data-live-only>
           <div class="section-head">
-            <span>Tactical Maps <span id="mapPoolBadge" style="color:var(--blue);font-weight:700">· 20 MAPS</span></span>
+            <span>Tactical Maps <span id="mapPoolBadge" style="color:var(--blue);font-weight:700">· 21 MAPS</span></span>
             <button type="button" class="mini-icon-btn" id="randomMapBtn" title="Switch to a random tactical map"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2.2"/><circle cx="5.4" cy="5.4" r="0.9" fill="currentColor" stroke="none"/><circle cx="10.6" cy="5.4" r="0.9" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="0.9" fill="currentColor" stroke="none"/><circle cx="5.4" cy="10.6" r="0.9" fill="currentColor" stroke="none"/><circle cx="10.6" cy="10.6" r="0.9" fill="currentColor" stroke="none"/></svg><span>Random</span></button>
           </div>
           <div class="map-grid" id="mapGrid"></div>
@@ -1033,7 +1033,7 @@ import {
   resolveNameplateLayout,
   resolveLabelTier,
   planQuietLabel,
-} from "./static/broadcast/nameplates.js";
+} from "./static/broadcast/nameplates.js?v=1";
 import {
   extractStateSummary,
   loadWinProbModel,

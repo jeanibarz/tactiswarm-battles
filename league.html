@@ -24,31 +24,37 @@ nav.top{display:flex;flex-wrap:wrap;gap:8px}
 .btn.primary{background:var(--accent);color:#06111c;border-color:var(--accent)}
 .btn.nav-cta{border-color:var(--accent);color:var(--accent)}
 .btn.nav-cta:hover{background:#0d2a3d;color:#7dd3fc}
-.btn.big{font-size:16px;font-weight:800;padding:14px 22px;border-radius:12px}
-main{max-width:1360px;margin:0 auto;padding:28px 32px 64px;display:flex;flex-direction:column;gap:32px}
-h1{margin:0;font-size:30px;line-height:1.2;font-weight:800}
+.btn.big{font-size:15px;font-weight:800;padding:11px 18px;border-radius:12px;min-height:44px}
+main{max-width:1360px;margin:0 auto;padding:16px 32px 56px;display:flex;flex-direction:column;gap:16px}
+h1{margin:0;font-size:26px;line-height:1.15;font-weight:800}
 h2{margin:0;font-size:22px}h3{margin:0;font-size:16px}
 p{margin:0}
-.lead{font-size:16px;color:var(--soft);max-width:1040px}
-.row{display:flex;flex-wrap:wrap;gap:24px}
-.cards{display:flex;flex-wrap:wrap;gap:12px}
-.card{flex:1 1 260px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:6px}
+.lead{font-size:14.5px;line-height:1.4;color:var(--soft);max-width:none}
+.intro{display:flex;flex-direction:column;gap:12px;min-width:0}
+.intro-head{display:flex;flex-direction:column;gap:6px;min-width:0}
+.row{display:flex;flex-wrap:wrap;gap:20px}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.card{min-width:0;background:rgba(12,18,30,.72);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:5px}
 .kicker{font:700 12px var(--mono);letter-spacing:.08em;color:var(--muted);text-transform:uppercase}
-.card .txt{font-size:14px;color:var(--soft)}
-.hero{flex:2 1 620px;min-width:0;background:var(--panel);border:1px solid var(--line2);border-radius:16px;padding:26px;display:flex;flex-direction:column;gap:18px}
-.side{flex:1 1 340px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:26px;display:flex;flex-direction:column;gap:14px}
+.card .txt{font-size:13.5px;color:var(--soft);line-height:1.4}
+.hero{flex:2 1 620px;min-width:0;background:var(--panel);border:1px solid var(--line2);border-radius:16px;padding:18px 22px;display:flex;flex-direction:column;gap:13px}
+.hero-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.exh-pill{display:inline-flex;align-items:center;gap:6px;text-decoration:none;min-height:44px;max-width:100%;font:700 13px/1.2 var(--mono);color:var(--focus);background:rgba(245,158,11,.08);border:1px dashed rgba(245,158,11,.55);border-radius:999px;padding:10px 15px;white-space:normal;transition:border-color .15s,background-color .15s,color .15s}
+.exh-pill:hover{border-style:solid;border-color:var(--focus);background:rgba(245,158,11,.16);color:#fde68a}
+.exh-pill-dot{font-size:12px;line-height:1}
+.side{flex:1 1 340px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px 22px;display:flex;flex-direction:column;gap:12px}
 .tag{font:800 11px var(--mono);letter-spacing:.1em;color:#06111c;background:#fb7185;border-radius:6px;padding:5px 8px}
-.vs{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:18px}
-.vs .name{font-size:30px;font-weight:800;overflow-wrap:break-word;line-height:1.15}
+.vs{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:16px}
+.vs .name{font-size:26px;font-weight:800;overflow-wrap:break-word;line-height:1.15}
 .vs .sub{font:500 12px var(--mono);color:var(--muted)}
 .vs .r{text-align:right;align-items:flex-end}
-.vs .col{display:flex;flex-direction:column;gap:6px}
-.vs .score{font:800 42px var(--mono);letter-spacing:.04em;text-align:center}
+.vs .col{display:flex;flex-direction:column;gap:4px}
+.vs .score{font:800 36px var(--mono);letter-spacing:.04em;text-align:center}
 .vs .score span{color:#5c718f}
 .bar{height:8px;border-radius:99px;background:#475569;overflow:hidden;display:flex}
 .bar div{height:100%}
-.rounds{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
-.round{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:4px}
+.rounds{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.round{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:3px}
 .round.now{border-color:var(--accent)}.round.later{border-style:dashed;border-color:var(--line2)}
 .round .k{font:700 11px var(--mono);color:var(--muted);text-transform:uppercase}
 .stats3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
@@ -56,10 +62,35 @@ p{margin:0}
 .stats3 span{font-size:12px;color:var(--muted)}
 .muted{color:var(--muted)}.small{font-size:13px}
 .chip{display:inline-block;font-weight:700;font-size:12px;color:var(--text);background:#1a2335;border:1px solid #475569;border-radius:999px;padding:2px 8px}
-#topPlays{display:flex;flex-direction:column;gap:10px}#topPlays[hidden]{display:none}
-.plays{display:flex;gap:12px;overflow-x:auto;padding-bottom:4px;scroll-snap-type:x proximity}
-.play{flex:0 0 176px;scroll-snap-align:start;color:var(--text);text-decoration:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
-a.play:hover{border-color:var(--accent)}.play .title{font:800 16px var(--mono);letter-spacing:.04em;color:var(--focus)}.play[data-tier="3"]{border-color:var(--focus)}
+#topPlays{display:flex;flex-direction:column;gap:8px;min-width:0}#topPlays[hidden]{display:none}
+.top-plays-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;min-width:0}
+.top-plays-lead{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;min-width:0}
+#bestPlay{padding:8px 14px;font-size:13px;border-radius:9px}
+.plays{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;min-width:0}
+.plays[data-count="1"]{grid-template-columns:minmax(0,420px)}
+.plays[data-count="2"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+.plays[data-count="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}
+.plays[data-count="4"]{grid-template-columns:repeat(4,minmax(0,1fr))}
+.plays[data-count="5"]{grid-template-columns:repeat(5,minmax(0,1fr))}
+.plays[data-count="6"]{grid-template-columns:repeat(3,minmax(0,1fr))}
+.plays[data-count="7"],.plays[data-count="8"]{grid-template-columns:repeat(4,minmax(0,1fr))}
+.play{min-width:0;min-height:92px;color:var(--text);text-decoration:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px;display:flex;flex-direction:column;gap:4px;transition:border-color .15s,background-color .15s,transform .15s}
+.play-head,.play-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.play .title{font:800 15px/1.2 var(--mono);letter-spacing:.04em;color:var(--focus);overflow-wrap:anywhere}
+.play .kicker{font-size:11px;line-height:1.25}
+.play-tier{font:800 9.5px/1 var(--mono);letter-spacing:.06em;color:#06111c;background:var(--focus);border-radius:4px;padding:3px 5px;flex-shrink:0}
+.play-meta{display:flex;flex-wrap:wrap;gap:2px 8px;font-size:12.5px;line-height:1.3;color:var(--soft);min-width:0}
+.play-map{overflow-wrap:anywhere}
+.play-teams{color:var(--muted);overflow-wrap:anywhere}
+.play-foot{margin-top:auto;padding-top:4px}
+.play-cta{margin-left:auto;font:700 12px/1.2 Inter,system-ui,sans-serif;color:#7dd3fc}
+.play[data-tier="2"]{border-color:var(--line2);background:linear-gradient(135deg,rgba(56,189,248,.07),var(--panel) 62%)}
+.play[data-tier="3"]{border-color:rgba(245,158,11,.78);background:linear-gradient(135deg,rgba(245,158,11,.12),var(--panel) 62%);box-shadow:inset 0 1px 0 rgba(245,158,11,.28)}
+a.play:hover{border-color:var(--accent);background:#0e1726;transform:translateY(-1px)}
+a.play[data-tier="3"]:hover{border-color:#fbbf24;background:linear-gradient(135deg,rgba(245,158,11,.18),#0e1726 65%)}
+@media (max-width:1080px){
+  .plays[data-count="4"],.plays[data-count="5"],.plays[data-count="7"],.plays[data-count="8"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px}
 .tile{color:var(--text);text-decoration:none;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:6px;min-height:156px}
 .tile.next{border:2px solid var(--accent)}.tile.later{border-style:dashed;border-color:#5b7699}
@@ -136,12 +167,18 @@ footer.site-foot{max-width:1360px;margin:0 auto;padding:18px 32px 48px;border-to
 .exh-desc{font-size:13.5px;color:var(--soft);line-height:1.4}
 .exh-meta{font:600 12px var(--mono);color:var(--muted);overflow-wrap:anywhere}
 .exh-cta{margin-top:auto;padding-top:6px;font-size:13px;font-weight:700;color:#7dd3fc;min-height:28px;display:inline-flex;align-items:center}
-@media (prefers-reduced-motion:reduce){.train,.promptbar,.exh-card{transition:none}}
+@media (prefers-reduced-motion:reduce){.train,.promptbar,.exh-card,.play,.exh-pill{transition:none}a.play:hover{transform:none}}
 #error{display:none;padding:24px;border:1px solid #fb7185;border-radius:12px}
 @media (max-width:760px){header.top{padding:12px 16px;gap:10px}
   nav.top{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
   nav.top .btn{min-height:44px;justify-content:center;text-align:center;padding:8px 10px;font-size:13px;line-height:1.15}
-  main{padding:20px 16px 48px}.hero,.side{padding:18px}.train{padding:18px}
+  main{padding:16px 16px 48px;gap:18px}.hero,.side{padding:18px}.train{padding:18px}
+  .cards{grid-template-columns:minmax(0,1fr)}
+  #bestPlay{min-height:44px}
+  .plays,.plays[data-count]{display:flex;gap:10px;overflow-x:auto;padding:6px 6px 12px;margin:-6px -6px -6px;scroll-snap-type:x mandatory;scroll-padding-inline:6px;-webkit-overflow-scrolling:touch;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+  .plays::-webkit-scrollbar{height:5px}
+  .plays::-webkit-scrollbar-thumb{background:var(--line2);border-radius:999px}
+  .play{flex:0 0 min(244px,74vw);scroll-snap-align:start}
   .exh-grid{grid-template-columns:minmax(0,1fr)}
   .train-steps{grid-template-columns:minmax(0,1fr)}.promptbar .btn{width:100%;justify-content:center}
   .vs{grid-template-columns:minmax(0,1fr);gap:8px;text-align:center}.vs .col,.vs .r{align-items:center;text-align:center}
@@ -180,20 +217,23 @@ footer.site-foot{max-width:1360px;margin:0 auto;padding:18px 32px 48px;border-to
   </nav>
 </header>
 <main id="app" aria-busy="true">
-  <section style="display:flex;flex-direction:column;gap:16px">
-    <div style="display:flex;flex-direction:column;gap:8px">
+  <section class="intro">
+    <div class="intro-head">
       <h1>AI teams that taught themselves to fight, playing a full season</h1>
       <p class="lead">Every team here is an AI. Two teams of 5 take turns attacking and defending a bomb site. Pick a match and watch it play out, round by round.</p>
     </div>
     <div id="topPlays" hidden></div>
+  </section>
+  <div id="error" role="alert">The season could not be loaded. <a href="./">Watch the recorded battles</a> instead.</div>
+  <section class="row" id="heroRow"></section>
+  <section aria-labelledby="howTitle">
+    <h2 id="howTitle" class="sr-only">How the league works</h2>
     <div class="cards" id="how">
       <div class="card"><span class="kicker">The teams</span><span class="txt" id="howTeams">8 teams. Most learned by playing against themselves; 3 follow fixed scripts.</span></div>
       <div class="card"><span class="kicker">A round</span><span class="txt">One side attacks and tries to set off a bomb. The other defends. Either side also wins by wiping out the other.</span></div>
       <div class="card"><span class="kicker">A match</span><span class="txt">Played on one map, with the teams swapping sides each round. The first team to win 2 rounds wins the match. Each matchday uses a different map.</span></div>
     </div>
   </section>
-  <div id="error" role="alert">The season could not be loaded. <a href="./">Watch the recorded battles</a> instead.</div>
-  <section class="row" id="heroRow"></section>
   <section id="exhibitionSec" aria-labelledby="exhibitionTitle" hidden></section>
   <section id="seasonSec" style="display:flex;flex-direction:column;gap:16px"></section>
   <section id="treeSec" aria-labelledby="treeTitle" style="display:flex;flex-direction:column;gap:14px"></section>

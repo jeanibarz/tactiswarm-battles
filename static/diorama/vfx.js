@@ -19,8 +19,8 @@
  */
 import * as THREE from '../vendor/three.module.min.js';
 import { PALETTE, SUN_DIR, HDR, setOverlay } from './common.js?v=25';
-import { buildVisibleNameplates, resolveNameplateLayout, resolveLabelTier, planQuietLabel } from '../broadcast/nameplates.js';
-import { TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR } from './env_bake.js?v=26';
+import { buildVisibleNameplates, resolveNameplateLayout, resolveLabelTier, planQuietLabel } from '../broadcast/nameplates.js?v=1';
+import { TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR } from './env_bake.js?v=27';
 import {
   agentBoreZ,
   computeBodyHitY,
@@ -36,22 +36,22 @@ import {
   computeUtilityVfxPlan, computeSmokeVentJet, computeBlindDazeState,
   computeObjectiveVfxPlan, computeHealTriagePlan,
   buildCanisterGeometry, makeCanisterMaterial,
-} from './vfx_canisters.js';
+} from './vfx_canisters.js?v=1';
 import {
   COVER_STOP_REACH, JERSEY_FACE_HALF, CRATE_FACE_HALF,
   classifyCoverStop, findDoorCrossing,
   buildDoorPlankGeometry, makeDebrisState, stepDebrisPool,
-} from './vfx_cover_breach.js';
+} from './vfx_cover_breach.js?v=1';
 import {
   WEAPON_EJECT_SPEC, computeEjectionPort, shouldDropSpentMag, K_GLOW, K_SPARK, K_STAR, K_CHIP, K_RING, K_PUFF, K_BEAM, K_POOL, K_CONE, K_ARC, STRIDE, FLOOR_Y, TRACER_Y, SMOKE_TTL_TICKS, TICKS_PER_SEC, LEGACY_FUSE_TICKS, MAX_SMOKES, MAX_FLASH_CANISTERS, MAX_MAGS, MAX_HULLS, MAX_PLANKS, MAX_HEAL_TETHERS, MAX_DROPS, MAX_GHOSTS, MAX_FRAME_RINGS, MAX_SOUND_RINGS, MAX_NAMEPLATES, MAX_DECALS, MAX_GIB_HEAD, MAX_GIB_ARM, MAX_GIB_LEG, MAX_GIB_TORSO, MAX_GIB_FLESH, RADIO_COS_PITCH, RADIO_SIN_PITCH, NAMEPLATE_CANVAS_W, NAMEPLATE_CANVAS_H, PARTICLE_VERT, PARTICLE_FRAG, GHOST_HOLO_VERT, GHOST_HOLO_FRAG, HEAL_TETHER_VERT, HEAL_TETHER_FRAG, _col, _magDummy, lin, clamp, rnd, hash01, soundVisualRadius, traceRoundedRect, hexCss, createUnitCircleLineGeometry, createCornerBracketGeometry, mergePropParts, buildSpentMagGeometry, buildShotgunHullGeometry, buildBrassCasingGeometry, buildDropCradleGeometry, buildGhostGeometry, createWeaponTagTexture, _bakeCol, vfxLatheY,
-} from './vfx_ballistics.js';
+} from './vfx_ballistics.js?v=1';
 import {
   smooth01, bloodHash01, fallbackDismemberMask, eventHasDeathFlag, validWeaponId,
   classifyDeathKill, classifyBallisticHit, findBackSpatterWall,
   DECAL_VERT, DECAL_FRAG,
   buildGibHeadGeometry, buildGibArmGeometry, buildGibLegGeometry, buildGibTorsoGeometry, buildGibFleshGeometry,
-} from './vfx_blood_decals.js';
-import { createSmokeSystem } from './vfx_smoke.js';
+} from './vfx_blood_decals.js?v=1';
+import { createSmokeSystem } from './vfx_smoke.js?v=1';
 
 export {
   CANISTER_FUSE_TICKS, CANISTER_REST_Y, CANISTER_RELEASE_Y, canisterLandTick, canisterHeight, createCanisterTracker,
@@ -60,6 +60,197 @@ export {
   classifyDeathKill, classifyBallisticHit, findBackSpatterWall,
   computeUtilityVfxPlan, computeSmokeVentJet, computeBlindDazeState, computeObjectiveVfxPlan, computeHealTriagePlan,
 };
+
+export const DROP_TAG_WORLD_Y = 1.05;
+export const DROP_TAG_OCCLUDED_ALPHA = 0.28;
+export const DROP_TAG_OCCLUDE_INNER_DIST = 0.85;
+export const DROP_TAG_OCCLUDE_OUTER_DIST = 1.75;
+export const DROP_TAG_FADE_RATE = 8.0;
+// Match viewer/diorama/operators.js & ops_materials.js HUD quad constants (CSS px).
+export const HUD_OFFSET_X_PX = -1.0;
+export const HUD_OFFSET_Y_PX = 9.0;
+export const HUD_WIDTH_PX = 33.0;
+export const HUD_HEIGHT_PX = 13.0;
+export const HUD_DEFAULT_WORLD_Y = 1.88;
+
+/**
+ * Pure helper: match `operators.js` `uHudScale` from viewport CSS height and camera aspect.
+ */
+export function computeHudScale(viewH, camera) {
+  const safeH = Math.max(1, Number.isFinite(viewH) ? viewH : 1);
+  const camW = camera && Number.isFinite(camera.right) && Number.isFinite(camera.left) ? (camera.right - camera.left) : 0;
+  const camH = camera && Number.isFinite(camera.top) && Number.isFinite(camera.bottom) ? (camera.top - camera.bottom) : 0;
+  const aspect = (camW > 0 && camH > 0)
+    ? (camW / camH)
+    : (camera && Number.isFinite(camera.aspect) && camera.aspect > 0 ? camera.aspect : 1);
+  return clamp((safeH * aspect) / 900, 0.62, 1.0);
+}
+
+/**
+ * Pure helper: project a visible living operator's overhead HP-bar, armor-bar,
+ * role-glyph, and smoke-pip quad into an obstacle AABB in 2.5D orthographic
+ * screen-Y space (`padPx` guards HUD_VS half-pixel snapping).
+ */
+export function projectOperatorHudObstacle(x, y, hudY, uPx, hudScale = 1, padPx = 0.5, out = null) {
+  const ob = out || { x: 0, y: 0, halfW: 0, halfH: 0 };
+  const safeHudY = Number.isFinite(hudY) ? hudY : HUD_DEFAULT_WORLD_Y;
+  const safeScale = Number.isFinite(hudScale) ? hudScale : 1;
+  const s = safeScale * uPx;
+  const pad = Math.max(0, padPx) * uPx;
+  const anchorSy = safeHudY * RADIO_COS_PITCH - y * RADIO_SIN_PITCH;
+  ob.x = x + HUD_OFFSET_X_PX * s;
+  ob.y = anchorSy + HUD_OFFSET_Y_PX * s;
+  ob.halfW = HUD_WIDTH_PX * 0.5 * s + pad;
+  ob.halfH = HUD_HEIGHT_PX * 0.5 * s + pad;
+  return ob;
+}
+
+/**
+ * Pure helper: project a visible dropped-weapon tag sprite into an obstacle AABB
+ * for `resolveNameplateLayout` in 2.5D orthographic screen-Y space.
+ */
+export function projectDropTagObstacle(x, y, tagW, tagH, out = null) {
+  const ob = out || { x: 0, y: 0, halfW: 0, halfH: 0 };
+  ob.x = x;
+  ob.y = DROP_TAG_WORLD_Y * RADIO_COS_PITCH - y * RADIO_SIN_PITCH;
+  ob.halfW = tagW * 0.5;
+  ob.halfH = tagH * 0.5;
+  return ob;
+}
+
+/**
+ * Pure helper: deterministically shift a dropped-weapon tag AABB (in 2.5D
+ * orthographic screen-Y space) clear of living visible operator HUD/body boxes,
+ * bomb-site chips, and previously placed drop tags. Returns the original center
+ * unchanged when clear.
+ */
+export function resolveDropTagLayout(anchorX, anchorY, halfW, halfH, padX, padY, obstacles, bounds = null, out = null) {
+  const res = out || { x: anchorX, y: anchorY, nudged: false };
+  // Leave off-screen drops untouched at their anchor (never pin tags to the viewport border).
+  if (bounds) {
+    if (
+      (Number.isFinite(bounds.minX) && anchorX + halfW < bounds.minX)
+      || (Number.isFinite(bounds.maxX) && anchorX - halfW > bounds.maxX)
+      || (Number.isFinite(bounds.minY) && anchorY + halfH < bounds.minY)
+      || (Number.isFinite(bounds.maxY) && anchorY - halfH > bounds.maxY)
+    ) {
+      res.x = anchorX;
+      res.y = anchorY;
+      res.nudged = false;
+      return res;
+    }
+  }
+  const minX = bounds && Number.isFinite(bounds.minX) ? bounds.minX + halfW : -Infinity;
+  const maxX = bounds && Number.isFinite(bounds.maxX) ? bounds.maxX - halfW : Infinity;
+  const minY = bounds && Number.isFinite(bounds.minY) ? bounds.minY + halfH : -Infinity;
+  const maxY = bounds && Number.isFinite(bounds.maxY) ? bounds.maxY - halfH : Infinity;
+  const clampX = (x) => (minX > maxX ? (minX + maxX) * 0.5 : clamp(x, minX, maxX));
+  const clampY = (y) => (minY > maxY ? (minY + maxY) * 0.5 : clamp(y, minY, maxY));
+
+  const hitsAny = (cx, cy) => {
+    if (!Array.isArray(obstacles)) return false;
+    for (let i = 0; i < obstacles.length; i++) {
+      const ob = obstacles[i];
+      if (!ob) continue;
+      if (Math.abs(cx - ob.x) < halfW + ob.halfW && Math.abs(cy - ob.y) < halfH + ob.halfH) {
+        return true;
+      }
+    }
+    return false;
+  };
+  if (!hitsAny(anchorX, anchorY)) {
+    res.x = anchorX;
+    res.y = anchorY;
+    res.nudged = false;
+    return res;
+  }
+
+  const bx = anchorX;
+  const by = anchorY;
+  let bestX = bx;
+  let bestY = by;
+  let bestCost = Infinity;
+  const consider = (rx, ry) => {
+    const cx = clampX(rx);
+    const cy = clampY(ry);
+    if (hitsAny(cx, cy)) return;
+    const dx = cx - bx;
+    const dy = cy - by;
+    // Slight preference against pushing downward across operator silhouettes/rings.
+    const cost = Math.hypot(dx, dy) + (dy < -1e-4 ? Math.abs(dy) * 0.35 : 0);
+    if (cost < bestCost) {
+      bestCost = cost;
+      bestX = cx;
+      bestY = cy;
+    }
+  };
+
+  // 1. Tight edge-hug candidates around every colliding obstacle keep shifts minimal.
+  for (let i = 0; i < obstacles.length; i++) {
+    const ob = obstacles[i];
+    if (!ob) continue;
+    if (Math.abs(bx - ob.x) >= halfW + ob.halfW || Math.abs(by - ob.y) >= halfH + ob.halfH) continue;
+    const leftX = ob.x - (ob.halfW + halfW + padX);
+    const rightX = ob.x + (ob.halfW + halfW + padX);
+    const upY = ob.y + (ob.halfH + halfH + padY);
+    const downY = ob.y - (ob.halfH + halfH + padY);
+    consider(bx, upY);
+    consider(leftX, by);
+    consider(rightX, by);
+    consider(bx, downY);
+    consider(leftX, upY);
+    consider(rightX, upY);
+    consider(leftX, downY);
+    consider(rightX, downY);
+  }
+
+  // 2. Radial ring fallback when tightly sandwiched by multiple obstacles.
+  if (!Number.isFinite(bestCost)) {
+    const stepX = halfW + padX;
+    const stepY = halfH + padY;
+    for (let ring = 1; ring <= 6 && !Number.isFinite(bestCost); ring++) {
+      for (let gx = -ring; gx <= ring; gx++) {
+        for (let gy = -ring; gy <= ring; gy++) {
+          if (Math.max(Math.abs(gx), Math.abs(gy)) !== ring) continue;
+          consider(bx + gx * stepX, by + gy * stepY);
+        }
+      }
+    }
+  }
+
+  res.x = bestX;
+  res.y = bestY;
+  res.nudged = Math.abs(bestX - anchorX) > 1e-4 || Math.abs(bestY - anchorY) > 1e-4;
+  return res;
+}
+
+/**
+ * Pure helper: compute target opacity for a dropped-weapon tag given nearby
+ * living visible operators. Checks distance before `isVisibleInView` and never
+ * lets hidden/fog-of-war enemies fade a visible tag.
+ */
+export function computeDropTagTargetAlpha(drX, drY, agents, isVisibleInView) {
+  if (!Array.isArray(agents) || typeof isVisibleInView !== 'function') return 1;
+  if (!Number.isFinite(drX) || !Number.isFinite(drY)) return 1;
+  let target = 1;
+  const outerSq = DROP_TAG_OCCLUDE_OUTER_DIST * DROP_TAG_OCCLUDE_OUTER_DIST;
+  const span = DROP_TAG_OCCLUDE_OUTER_DIST - DROP_TAG_OCCLUDE_INNER_DIST;
+  for (let i = 0; i < agents.length; i++) {
+    const ag = agents[i];
+    if (!ag || !ag.alive || ag.downed) continue;
+    if (!Number.isFinite(ag.x) || !Number.isFinite(ag.y)) continue;
+    const dx = ag.x - drX;
+    const dy = ag.y - drY;
+    const dSq = dx * dx + dy * dy;
+    if (dSq >= outerSq) continue;
+    if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
+    const d = Math.sqrt(dSq);
+    const t = smooth01((d - DROP_TAG_OCCLUDE_INNER_DIST) / span);
+    const a = DROP_TAG_OCCLUDED_ALPHA + (1 - DROP_TAG_OCCLUDED_ALPHA) * t;
+    if (a < target) target = a;
+  }
+  return target;
+}
 
 /**
  * @param {object} deps
@@ -2287,6 +2478,26 @@ export function createVfx(deps) {
   const dropCenterX = useDetailedDrops ? [-0.18, -0.22, -0.34] : [0, 0, 0];
   const dropScale = useDetailedDrops ? 0.95 : 1.0;
   const dropPool = [];
+  const dropTagObsPool = [];
+  const dropTagOcc = [];
+  const dropTagMeta = [];
+  const dropTagSortIdx = [];
+  const dropTagResTmp = { x: 0, y: 0, nudged: false };
+  const dropTagBoundsTmp = { minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity };
+  const opBodyObsPool = [];
+  const opHudObsPool = [];
+  const siteObsPool = [{ x: 0, y: 0, halfW: 0, halfH: 0 }, { x: 0, y: 0, halfW: 0, halfH: 0 }];
+  const sharedObstacles = [];
+  const cmpDropTagIdx = (ia, ib) => {
+    const a = dropTagMeta[ia];
+    const b = dropTagMeta[ib];
+    if (Math.abs(a.ay - b.ay) > 1e-6) return a.ay - b.ay;
+    if (Math.abs(a.ax - b.ax) > 1e-6) return a.ax - b.ax;
+    if (a.id !== b.id) return a.id - b.id;
+    if (a.qx !== b.qx) return a.qx - b.qx;
+    if (a.qy !== b.qy) return a.qy - b.qy;
+    return a.w - b.w;
+  };
   for (let i = 0; i < MAX_DROPS; i++) {
     const root = new THREE.Group();
     root.visible = false;
@@ -2302,13 +2513,45 @@ export function createVfx(deps) {
     root.add(wHolder);
     const tagMat = tm(new THREE.SpriteMaterial({ map: dropTagTex[1], transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
     const tag = new THREE.Sprite(tagMat);
-    tag.position.set(0, 1.05, 0);
+    tag.position.set(0, DROP_TAG_WORLD_Y, 0);
     tag.scale.set(1.25, 0.625, 1);
     tag.renderOrder = 18;
     setOverlay(tag);
     root.add(tag);
     scene.add(root);
     dropPool.push({ root, wHolder, meshes, tag, tagMat });
+    dropTagObsPool.push({ x: 0, y: 0, halfW: 0, halfH: 0 });
+    dropTagOcc.push({ active: false, dropId: -1, qx: 0, qy: 0, w: 0, alpha: 1, isNew: true, seen: false });
+    dropTagMeta.push({ id: -1, qx: 0, qy: 0, w: 0, ax: 0, ay: 0 });
+    dropTagSortIdx.push(i);
+  }
+  function getDropTagOccSlot(id, qx, qy, w) {
+    for (let i = 0; i < MAX_DROPS; i++) {
+      const s = dropTagOcc[i];
+      if (s.active && !s.seen && s.dropId === id && s.qx === qx && s.qy === qy && s.w === w) {
+        s.seen = true;
+        return s;
+      }
+    }
+    let free = null;
+    for (let i = 0; i < MAX_DROPS; i++) {
+      if (!dropTagOcc[i].active) { free = dropTagOcc[i]; break; }
+    }
+    if (!free) {
+      for (let i = 0; i < MAX_DROPS; i++) {
+        if (!dropTagOcc[i].seen) { free = dropTagOcc[i]; break; }
+      }
+    }
+    if (!free) free = dropTagOcc[0];
+    free.active = true;
+    free.dropId = id;
+    free.qx = qx;
+    free.qy = qy;
+    free.w = w;
+    free.alpha = 1;
+    free.isNew = true;
+    free.seen = true;
+    return free;
   }
 
   // Pickable primary drop clatter-in arrival table (fixed MAX_DROPS slots, 0 allocs).
@@ -2872,6 +3115,10 @@ export function createVfx(deps) {
     poppedHelmetCursor = 0;
     for (let i = 0; i < MAX_DROPS; i++) {
       dropArrivals[i].active = false;
+      dropTagOcc[i].active = false;
+      dropTagOcc[i].alpha = 1;
+      dropTagOcc[i].isNew = true;
+      dropTagOcc[i].seen = false;
     }
     dropArrivalCursor = 0;
     dropTeamByKey.clear();
@@ -4258,8 +4505,12 @@ export function createVfx(deps) {
         curDropCount++;
       }
     }
+    const fadeDt = vfxPaused ? 0 : clamp(Number.isFinite(gibDt) ? gibDt : 0, 0, 0.25);
+    const fadeBlend = fadeDt > 0 ? (1 - Math.exp(-DROP_TAG_FADE_RATE * fadeDt)) : 0;
+    for (let i = 0; i < MAX_DROPS; i++) dropTagOcc[i].seen = false;
     for (let i = 0; i < drops.length && dropUsed < MAX_DROPS; i++) {
       const dr = drops[i];
+      if (!dr || !Number.isFinite(dr.x) || !Number.isFinite(dr.y)) continue;
       // team -1 never matches the honest team, so honest views only show drops in sight
       if (!isVisibleInView(dr.x, dr.y, -1)) continue;
       const dIdx = dropUsed++;
@@ -4277,6 +4528,15 @@ export function createVfx(deps) {
       const drQx = normDropQx(dr);
       const drQy = normDropQy(dr);
       const drW = normDropW(dr);
+      const occSlot = getDropTagOccSlot(drId, drQx, drQy, drW);
+      const targetOcc = computeDropTagTargetAlpha(dr.x, dr.y, agents, isVisibleInView);
+      if (occSlot.isNew) {
+        occSlot.alpha = vfxPaused ? targetOcc : 1;
+        occSlot.isNew = false;
+      } else if (fadeBlend > 0) {
+        occSlot.alpha += (targetOcc - occSlot.alpha) * fadeBlend;
+        if (Math.abs(occSlot.alpha - targetOcc) < 0.005) occSlot.alpha = targetOcc;
+      }
       const arr = findDropArrival(drId, drQx, drQy, drW);
       if (useTeamDrops) {
         const storedT = dropTeamByKey.get(dropKeyOf(drId, drQx, drQy, drW));
@@ -4285,6 +4545,7 @@ export function createVfx(deps) {
         if (slot.meshes[wIdx].geometry !== wantG) slot.meshes[wIdx].geometry = wantG;
       }
       let cScale = 0.96 + 0.07 * pulse;
+      let arrivalAlpha = 1;
       if (arr && arr.age < arr.settleT) {
         const restY = CLATTER_FLOOR_Y[wIdx];
         const t0 = clamp(arr.age / arr.landT, 0, 1);
@@ -4325,13 +4586,13 @@ export function createVfx(deps) {
           slot.wHolder.rotation.z = hoverRz * blend;
         }
         cScale *= smooth01((arr.age - 0.28) / 0.24);
-        slot.tagMat.opacity = smooth01((arr.age - 0.32) / 0.24);
+        arrivalAlpha = smooth01((arr.age - 0.32) / 0.24);
       } else {
         if (arr) arr.active = false;
         slot.wHolder.position.set(0, hoverY, 0);
         slot.wHolder.rotation.set(hoverRx, hoverRy, hoverRz);
-        slot.tagMat.opacity = 1;
       }
+      slot.tagMat.opacity = arrivalAlpha * occSlot.alpha;
 
       _magDummy.position.set(dr.x, 0.055, dr.y);
       _magDummy.rotation.set(0, -ctx.nowSec * 0.35 + i * 0.7, 0);
@@ -4345,8 +4606,26 @@ export function createVfx(deps) {
       slot.meshes[2].visible = wIdx === 2;
       slot.tagMat.map = dropTagTex[wIdx];
       slot.tag.scale.set(dropTagW, dropTagH, 1);
+      slot.tag.position.set(0, DROP_TAG_WORLD_Y, 0);
+      const dm = dropTagMeta[dIdx];
+      dm.id = drId;
+      dm.qx = drQx;
+      dm.qy = drQy;
+      dm.w = drW;
+      dm.ax = dr.x;
+      dm.ay = DROP_TAG_WORLD_Y * RADIO_COS_PITCH - dr.y * RADIO_SIN_PITCH;
     }
-    for (let i = dropUsed; i < MAX_DROPS; i++) dropPool[i].root.visible = false;
+    for (let i = 0; i < MAX_DROPS; i++) {
+      if (!dropTagOcc[i].seen) {
+        dropTagOcc[i].active = false;
+        dropTagOcc[i].alpha = 1;
+        dropTagOcc[i].isNew = true;
+      }
+    }
+    for (let i = dropUsed; i < MAX_DROPS; i++) {
+      dropPool[i].root.visible = false;
+      dropPool[i].tag.position.set(0, DROP_TAG_WORLD_Y, 0);
+    }
     dropCradleInst.count = dropUsed;
     dropCradleInst.visible = dropUsed > 0;
     if (dropUsed > 0) {
@@ -4469,10 +4748,101 @@ export function createVfx(deps) {
     }
     for (let i = ghostUsed; i < MAX_GHOSTS; i++) ghostPool[i].root.visible = false;
 
-    // ---- Unified Operator Nameplates + Radio Status Tags (strictly Honest-View gated) ----
+    // ---- Shared keep-out obstacles (strictly Honest-View gated) ----
+    // Visible living operators contribute both their body silhouette and their
+    // exact constant-pixel overhead HUD quad (HP bar, armor bar, role glyph,
+    // smoke pips) so neither dropped-weapon tags nor nudged nameplates cover them.
     const showNameplates = ctx.showNameplates !== false;
     const showRadio = ctx.showRadio !== false;
     const showDeathMarkers = ctx.showDeathMarkers !== false;
+    const hasBounds = Number.isFinite(ctx.camTargetX) && Number.isFinite(ctx.camTargetZ)
+      && Number.isFinite(ctx.camHalfW) && Number.isFinite(ctx.camHalfH)
+      && ctx.camHalfW > 0 && ctx.camHalfH > 0;
+    const padMargin = Math.max(0.4, 8 * uPx.value);
+    const minBX = hasBounds ? (ctx.camTargetX - ctx.camHalfW + padMargin) : -Infinity;
+    const maxBX = hasBounds ? (ctx.camTargetX + ctx.camHalfW - padMargin) : Infinity;
+    const minBY = hasBounds ? (-ctx.camTargetZ * RADIO_SIN_PITCH - ctx.camHalfH + padMargin) : -Infinity;
+    const maxBY = hasBounds ? (-ctx.camTargetZ * RADIO_SIN_PITCH + ctx.camHalfH - padMargin) : Infinity;
+    sharedObstacles.length = 0;
+    if (dropUsed > 0 || showNameplates || showRadio) {
+      const hudScale = computeHudScale(viewH, camera);
+      const opsList = ctx.agents || [];
+      let opObsUsed = 0;
+      for (let i = 0; i < opsList.length; i++) {
+        const ag = opsList[i];
+        if (!ag || !ag.alive || ag.downed) continue;
+        if (!Number.isFinite(ag.x) || !Number.isFinite(ag.y)) continue;
+        if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
+        if (opObsUsed >= opBodyObsPool.length) {
+          opBodyObsPool.push({ x: 0, y: 0, halfW: 0, halfH: 0 });
+          opHudObsPool.push({ x: 0, y: 0, halfW: 0, halfH: 0 });
+        }
+        const bodyOb = opBodyObsPool[opObsUsed];
+        bodyOb.x = ag.x;
+        bodyOb.y = 0.88 * RADIO_COS_PITCH - ag.y * RADIO_SIN_PITCH;
+        bodyOb.halfW = Math.max(0.75, 11 * uPx.value);
+        bodyOb.halfH = Math.max(0.78 * RADIO_COS_PITCH, 13 * uPx.value);
+        sharedObstacles.push(bodyOb);
+
+        const aid = Number.isInteger(ag.id) && ag.id >= 0 ? ag.id : i;
+        const rawHudY = typeof deps.getBubbleBaseY === 'function' ? deps.getBubbleBaseY(aid) : HUD_DEFAULT_WORLD_Y;
+        const hudOb = projectOperatorHudObstacle(ag.x, ag.y, rawHudY, uPx.value, hudScale, 0.5, opHudObsPool[opObsUsed]);
+        sharedObstacles.push(hudOb);
+        opObsUsed++;
+      }
+      for (let i = 0; i < 2; i++) {
+        const sc = i === 0 ? frame.site_a : frame.site_b;
+        if (!Array.isArray(sc) || sc.length < 2) continue;
+        const sOb = siteObsPool[i];
+        sOb.x = sc[0];
+        sOb.y = 2.95 * RADIO_COS_PITCH - sc[1] * RADIO_SIN_PITCH;
+        sOb.halfW = Math.max(1.25, 15 * uPx.value);
+        sOb.halfH = Math.max(0.72, 11 * uPx.value);
+        sharedObstacles.push(sOb);
+      }
+    }
+
+    // De-collide active visible dropped-weapon tags against visible operator
+    // bodies/HUD quads, site chips, and one another in deterministic order.
+    if (dropUsed > 0) {
+      const halfDropW = dropTagW * 0.5;
+      const halfDropH = dropTagH * 0.5;
+      const dropPadX = Math.max(0.12, 2 * uPx.value);
+      const dropPadY = Math.max(0.10, 2 * uPx.value);
+      dropTagBoundsTmp.minX = minBX;
+      dropTagBoundsTmp.maxX = maxBX;
+      dropTagBoundsTmp.minY = minBY;
+      dropTagBoundsTmp.maxY = maxBY;
+      dropTagSortIdx.length = dropUsed;
+      for (let i = 0; i < dropUsed; i++) dropTagSortIdx[i] = i;
+      dropTagSortIdx.sort(cmpDropTagIdx);
+      for (let k = 0; k < dropUsed; k++) {
+        const dIdx = dropTagSortIdx[k];
+        const slot = dropPool[dIdx];
+        const rootPos = slot.root.position;
+        const dm = dropTagMeta[dIdx];
+        const placed = resolveDropTagLayout(
+          dm.ax, dm.ay, halfDropW, halfDropH, dropPadX, dropPadY,
+          sharedObstacles, hasBounds ? dropTagBoundsTmp : null, dropTagResTmp,
+        );
+        const ob = dropTagObsPool[dIdx];
+        ob.x = placed.x;
+        ob.y = placed.y;
+        ob.halfW = halfDropW;
+        ob.halfH = halfDropH;
+        const localY = (placed.y + rootPos.z * RADIO_SIN_PITCH) / RADIO_COS_PITCH;
+        slot.tag.position.set(placed.x - rootPos.x, localY, 0);
+        if (
+          !hasBounds
+          || (placed.x + halfDropW >= minBX && placed.x - halfDropW <= maxBX
+            && placed.y + halfDropH >= minBY && placed.y - halfDropH <= maxBY)
+        ) {
+          sharedObstacles.push(ob);
+        }
+      }
+    }
+
+    // ---- Unified Operator Nameplates + Radio Status Tags (strictly Honest-View gated) ----
     let plateUsed = 0;
     let leaderSegs = 0;
     if (showNameplates || showRadio) {
@@ -4511,34 +4881,7 @@ export function createVfx(deps) {
         const bh = clamp(24 * uPx.value * zBoost, 0.48, 2.25);
         const bw = bh * (NAMEPLATE_CANVAS_W / NAMEPLATE_CANVAS_H);
         const pillHWorld = bh * (46 / NAMEPLATE_CANVAS_H);
-
-        // Keep-out obstacles for visible living operator bodies + Site A/B chips
-        // so nudged plates never cover operators or bomb-site badges
-        const obstacles = [];
-        const opsList = ctx.agents || [];
-        for (let i = 0; i < opsList.length; i++) {
-          const ag = opsList[i];
-          if (!ag || !ag.alive || ag.downed) continue;
-          if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
-          const bodySy = 0.88 * RADIO_COS_PITCH - ag.y * RADIO_SIN_PITCH;
-          obstacles.push({
-            x: ag.x,
-            y: bodySy,
-            halfW: Math.max(0.75, 11 * uPx.value),
-            halfH: Math.max(0.78 * RADIO_COS_PITCH, 13 * uPx.value),
-          });
-        }
-        const siteChips = [frame.site_a, frame.site_b];
-        for (let i = 0; i < siteChips.length; i++) {
-          const sc = siteChips[i];
-          if (!Array.isArray(sc) || sc.length < 2) continue;
-          obstacles.push({
-            x: sc[0],
-            y: 2.95 * RADIO_COS_PITCH - sc[1] * RADIO_SIN_PITCH,
-            halfW: Math.max(1.25, 15 * uPx.value),
-            halfH: Math.max(0.72, 11 * uPx.value),
-          });
-        }
+        const obstacles = sharedObstacles;
 
         const layoutInputs = new Array(nPlates);
         const anchorYWorlds = new Float32Array(nPlates);
@@ -4567,16 +4910,14 @@ export function createVfx(deps) {
           };
         }
 
-        const hasBounds = Number.isFinite(ctx.camHalfW) && Number.isFinite(ctx.camHalfH) && ctx.camHalfW > 0 && ctx.camHalfH > 0;
-        const padMargin = Math.max(0.4, 8 * uPx.value);
         const placed = resolveNameplateLayout(layoutInputs, {
           upDir: 1,
           padX: Math.max(0.28, 5 * uPx.value),
           padY: Math.max(0.20, 4 * uPx.value),
-          minX: hasBounds ? (ctx.camTargetX - ctx.camHalfW + padMargin) : -Infinity,
-          maxX: hasBounds ? (ctx.camTargetX + ctx.camHalfW - padMargin) : Infinity,
-          minY: hasBounds ? (-ctx.camTargetZ * RADIO_SIN_PITCH - ctx.camHalfH + padMargin) : -Infinity,
-          maxY: hasBounds ? (-ctx.camTargetZ * RADIO_SIN_PITCH + ctx.camHalfH - padMargin) : Infinity,
+          minX: minBX,
+          maxX: maxBX,
+          minY: minBY,
+          maxY: maxBY,
           obstacles,
         });
 

@@ -5,7 +5,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import {
   mergePropParts, vfxLatheY, SMOKE_TTL_TICKS, TICKS_PER_SEC, bloodHash01, clamp, hash01, vfxExtrudeXY,
-} from './vfx_ballistics.js';
+} from './vfx_ballistics.js?v=1';
 
 // ---------- Thrown canisters follow their real flight ----------
 // The sim moves a thrown flashbang, smoke or HE canister on the floor plane only: frame.flashes

@@ -550,6 +550,7 @@
         href: `./?${shown ? `battle=${p.battle}` : `match=${encodeURIComponent(m.id)}&round=${at.round.n}`}`
           + `&t=${Math.max(0, Math.floor(p.t - PLAY_LEAD_S))}`,
         label: shown ? `${L.stageLabel(m)} · Round ${at.round.n}` : L.stageLabel(m),
+        mapName: typeof m.map_name === "string" ? m.map_name.trim() : "",
         match: shown ? m : null,
       });
     }
@@ -566,14 +567,24 @@
       return;
     }
     box.replaceChildren(
-      h("div", { style: "display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px" },
-        h("h2", { id: "topPlaysTitle" }, "Top Plays of the Season"),
+      h("div", { class: "top-plays-head" },
+        h("div", { class: "top-plays-lead" },
+          h("h2", { id: "topPlaysTitle" }, "Top Plays of the Season"),
+          h("span", { class: "small muted" }, "Opens a few seconds early · unwatched matches show no team names.")),
         h("a", { class: "btn primary", id: "bestPlay", href: cards[0].href }, "▶ Watch the best play")),
-      h("div", { class: "plays" }, cards.map((c) => h("a", { class: "play", href: c.href, "data-tier": String(c.tier) },
-        h("span", { class: "title" }, c.title),
-        h("span", { class: "kicker" }, c.label),
-        c.match ? h("span", { class: "small", style: "color:var(--soft)" }, `${name(c.match.home)} vs ${name(c.match.away)}`) : null))),
-      h("div", { class: "small muted" }, "Each one opens the replay a few seconds before the play. Unwatched matches show no team names."));
+      h("div", { class: "plays", "data-count": String(cards.length) }, cards.map((c) => {
+        const meta = [];
+        if (c.mapName) meta.push(h("span", { class: "play-map" }, `on ${c.mapName}`));
+        if (c.match) meta.push(h("span", { class: "play-teams" }, `${name(c.match.home)} vs ${name(c.match.away)}`));
+        return h("a", { class: "play", href: c.href, "data-tier": String(c.tier) },
+          h("div", { class: "play-head" },
+            h("span", { class: "title" }, c.title),
+            c.tier >= 3 ? h("span", { class: "play-tier" }, "TOP PLAY") : null),
+          h("span", { class: "kicker" }, c.label),
+          meta.length ? h("div", { class: "play-meta" }, meta) : null,
+          h("div", { class: "play-foot" },
+            h("span", { class: "play-cta" }, "Watch play →")));
+      })));
     box.hidden = false;
   }
 
@@ -769,7 +780,13 @@
             h("div", { style: `flex:1;background:${m.away === focus ? FOCUS : "#475569"}` }))),
         hidden ? null : pickRow(idx, m, rev, nm),
         h("div", { class: "rounds" }, tiles),
-        h("a", { class: "btn primary big", style: "align-self:flex-start", href: watchHref(nextBattle) }, started ? "Continue the match" : "Watch the match")));
+        h("div", { class: "hero-actions" },
+          h("a", { class: "btn primary big", href: watchHref(nextBattle) }, started ? "Continue the match" : "Watch the match"),
+          exhCount > 0
+            ? h("a", { class: "exh-pill", href: "#exhibitionSec", "data-exhibition-anchor": "" },
+                h("span", { class: "exh-pill-dot", "aria-hidden": "true" }, "✦ "),
+                `Chaos Exhibition · ${exhCount} mode${exhCount === 1 ? "" : "s"} ↓`)
+            : null)));
     } else {
       const fin = league.matches.find((m) => m.stage === "final");
       const heroActions = [];

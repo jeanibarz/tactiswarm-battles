@@ -28,6 +28,7 @@ export function createDropinInput(deps) {
     refreshBroadcastGauges,
     refreshMomentBanner,
     refreshReplayTicks,
+    refreshTeamCommsUI,
     replayState,
     setCommsWheelOpen,
     setDisplayMode,
@@ -143,6 +144,7 @@ export function createDropinInput(deps) {
     if (df) {
       updateSquadRoster(df);
       refreshBroadcastGauges(df);
+      if (typeof refreshTeamCommsUI === "function") refreshTeamCommsUI(df);
       refreshBattleTitlesUi(null, df);
       refreshMomentBanner(df, performance.now());
     }
