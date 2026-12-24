@@ -66,9 +66,9 @@ import {
 import {
   _qEv, _qYaw, _evAxis, _evAnchor, bodyToWorld, _vx, _vy, _vz, _agById, _frPelvis, _frChest, _frHead, _farmHint, makePose, solveTorso, applyPose, plantFeet, stepGait, _evPiv, _hit, setBoneXY,
   PTT_DUR, PTT_COOLDOWN, PTT_LOCAL_X, PTT_LOCAL_Y, PTT_LOCAL_Z, _pttEntry, _pttSeen, evalPttEnvelope, collectPttCallouts, stepPttState,
-} from './ops_pose_ik.js?v=7';
+} from './ops_pose_ik.js?v=8';
 import { runSway, runWeight } from './motion_run.js?v=1';
-import { createCorpseSystem } from './ops_death.js?v=9';
+import { createCorpseSystem } from './ops_death.js?v=10';
 
 export {
   FLINCH_NONE, FLINCH_ARMOR_GRAZE, FLINCH_ARMOR_BREAK, FLINCH_FLESH_HEAVY, FLINCH_SHIELD_SHATTER,
@@ -91,7 +91,18 @@ function modelled(key, build) {
   return g;
 }
 
+// The sway in motion_run.js was delayed by 0.05 of a cycle, for feet that stayed down longer than they do now: SWAY_LEAD
+// takes that back. Its rise and fall is trimmed: with the lift of the legs, the hips rise and fall by 7.7 cm in a 4.5 m/s run, as the
+// bodies of 860 runners did on average at their own pace (Malisoux and others 2023, doi 10.1177/23259671231204629).
+const SWAY_LEAD = 0.05;
+const SWAY_RISE = 0.5;
 const _sway = new Float64Array(9); // this frame's run sway, see motion_run.js
+// When a running soldier keeps the gun up: an enemy within this distance (m) and angle (rad) of the aim, and for so many
+// simulation steps after seeing one or after firing.
+const ALERT_RANGE = 34;
+const ALERT_ANGLE = 1.2;
+const ALERT_TICKS = 16;
+const ALERT_AFTER_SHOT = 30;
 
 export function createOperators(o) {
   const { scene, renderer, camera, trackGeom, trackMat, pbrTextures = null } = o;
@@ -241,14 +252,15 @@ export function createOperators(o) {
     motion.push({
       init: false, x: 0, y: 0, vx: 0, vz: 0, vxS: 0, vzS: 0, vxL: 0, vzL: 0, speed: 0,
       torsoYaw: 0, legYaw: 0, turnRate: 0, strideSign: 1, backW: 0,
-      crouchK: 0, proneK: 0, proneDir: 0, moveK: 0, runK: 0, sprintK: 0, leanK: 0,
+      crouchK: 0, proneK: 0, proneDir: 0, moveK: 0, runK: 0, runLean: 0, sprintK: 0, carryK: 0, readyK: 0, alertUntil: 0, lookedAt: -1, leanK: 0,
       brakeK: 0, brakeFwd: 1, brakeLat: 0, aFwdS: 0, aLatS: 0,
       tickX: 0, tickY: 0, tickLast: -1, tickAge: 0, tvx: 0, tvz: 0, tvxL: 0, tvzL: 0,
       vaultP: 0, reloadK: 0, shieldK: 0, blindK: 0,
       // gait: cycle phase, duty factor, crawl phase and the two feet (0 = left, 1 = right)
       gph: 0, gduty: 0.6, crawlPh: 0,
       ftx: new Float64Array(2), ftz: new Float64Array(2), fty: new Float64Array(2), // ankle ground point (world) + lift
-      fvx: new Float64Array(2), fvz: new Float64Array(2), // and its speed, m/s
+      fvx: new Float64Array(2), fvy: new Float64Array(2), fvz: new Float64Array(2), // and its speed, m/s
+      kneeAt: new Float64Array(6), kneeV: new Float64Array(6), // both knees in the world, and their speed: a fall starts with it
       fsx: new Float64Array(2), fsz: new Float64Array(2), fs0: new Float64Array(2), // swing start
       fmode: new Uint8Array(2), // 0 planted, 1 gait swing, 2 settling step
       froll: new Float64Array(2), fsw: new Float64Array(2), fswW: new Float64Array(2), pelDrop: 0,
@@ -1209,6 +1221,23 @@ export function createOperators(o) {
     // radio bubble: centre at +1.25 world, 1.35 world units tall (screen-facing sprite)
     const hudLiftWorld = Math.max(0, (HUD_TOP_PX * uHudScale.value + 2 + 0.6 * pxPerUnit) / Math.max(1e-3, pxPerUnitY) - 1.25);
 
+    // Is there an enemy this soldier could shoot soon: near, roughly ahead, no wall between, and shown in this view?
+    const facesEnemy = (ag, aim) => {
+      for (let j = 0; j < nAgents; j++) {
+        const e = agents[j];
+        if (!e || !e.alive || e.downed || e.team === ag.team) continue;
+        const dx = e.x - ag.x;
+        const dz = e.y - ag.y;
+        const d = Math.hypot(dx, dz);
+        if (d > ALERT_RANGE || (d > 2 && Math.abs(wrapPi(Math.atan2(dz, dx) - aim)) > ALERT_ANGLE)) continue;
+        if (!isVisibleInView(e.x, e.y, e.team, e)) continue;
+        let clear = true;
+        for (let s = 0.4; s < d && clear; s += 0.4) clear = !isSolidTile(ag.x + (dx * s) / d, ag.y + (dz * s) / d);
+        if (clear) return true;
+      }
+      return false;
+    };
+
     let humanAgent = null;
     let coneUsed = 0;
     let wedgeCount = 0;
@@ -1234,6 +1263,8 @@ export function createOperators(o) {
     const kSlow = 1 - Math.exp(-7 * rigDt);
     const kRollUp = 1 - Math.exp(-50 * rigDt);
     const kDropDn = 1 - Math.exp(-42 * rigDt);
+    const kGunUp = 1 - Math.exp(-14 * rigDt);
+    const kGunDown = 1 - Math.exp(-5 * rigDt);
     const kSwingIn = 1 - Math.exp(-90 * rigDt);
     const kDraw = 1 - Math.exp(-24 * rigDt);
     const kSlash = 1 - Math.exp(-26 * rigDt);
@@ -1350,14 +1381,14 @@ export function createOperators(o) {
       if (fresh) {
         m.init = true;
         m.x = ag.x; m.y = ag.y; m.vx = 0; m.vz = 0; m.vxS = 0; m.vzS = 0; m.vxL = 0; m.vzL = 0; m.speed = 0;
-        m.fvx.fill(0); m.fvz.fill(0);
+        m.fvx.fill(0); m.fvy.fill(0); m.fvz.fill(0);
         m.torsoYaw = aim; m.legYaw = aim; m.turnRate = 0;
         m.crouchK = ag.crouched ? 1 : 0;
         // Start from the posture the operator is in, not the one it is shifting to, so one first
         // seen mid-dive or mid-get-up (fog reveal, replay seek) still plays the rest of the move.
         m.proneK = ag.prone ? 1 : 0;
         m.proneDir = (wantProne && !ag.vaulting) ? 1 : (ag.prone ? -1 : 0);
-        m.moveK = 0; m.sprintK = 0; m.runK = 0;
+        m.moveK = 0; m.sprintK = 0; m.runK = 0; m.runLean = 0; m.carryK = 0; m.readyK = 0; m.lookedAt = -1;
         m.leanK = clamp(ag.lean || 0, -1, 1);
         m.brakeK = 0; m.brakeFwd = 1; m.brakeLat = 0; m.aFwdS = 0; m.aLatS = 0;
         m.tickX = ag.x; m.tickY = ag.y; m.tickLast = (frame.tick | 0); m.tickAge = 0;
@@ -1521,6 +1552,21 @@ export function createOperators(o) {
       else m.proneK = Math.max(0, m.proneK - rigDt / PRONE_UP_S);
       m.moveK += (clamp((sp - 0.25) / 0.8, 0, 1) - m.moveK) * kMed;
       m.sprintK += (((ag.last_act === 1 && sp > 3.2) ? 1 : 0) - m.sprintK) * kMed;
+      // With no enemy about, a running soldier carries the gun low across the body, and brings it up when one shows.
+      const nowTick = frame.tick | 0;
+      if (m.lookedAt !== nowTick) {
+        if (m.lookedAt < 0 || m.alertUntil > nowTick + ALERT_AFTER_SHOT) m.alertUntil = nowTick; // first seen, or the replay went back
+        m.lookedAt = nowTick;
+        if (sp > 1.5 && (ag.suppression || 0) > 0.15) m.alertUntil = Math.max(m.alertUntil, nowTick + ALERT_TICKS);
+        else if (sp > 1.5 && facesEnemy(ag, aim)) m.alertUntil = Math.max(m.alertUntil, nowTick + ALERT_TICKS);
+      }
+      if (m.recoilT < 0.05) m.alertUntil = Math.max(m.alertUntil, nowTick + ALERT_AFTER_SHOT);
+      const carryTgt = isHuman || sp < 1.5 ? 0
+        : smooth01((sp - 2.2) / 0.9) * smooth01(((m.vx * Math.cos(aim) + m.vz * Math.sin(aim)) / sp - 0.1) / 0.5);
+      m.carryK += (carryTgt - m.carryK) * (carryTgt < m.carryK ? kGunUp : kGunDown);
+      if (m.recoilT === 0) m.carryK = 0; // the shot leaves a gun that is up
+      m.readyK += m.alertUntil > nowTick ? (1 - m.readyK) * kGunUp : -m.readyK * kGunDown;
+      const gunDown = 1 - smooth01(m.readyK);
       const leanTarget = (!ag.vaulting && !ag.prone && !ag.posture_shift && !shieldUp) ? clamp(ag.lean || 0, -1, 1) : 0;
       m.leanK += (leanTarget - m.leanK) * kFast;
       if (ag.vaulting) m.vaultP = Math.min(1, m.vaultP + rigDt * 3.2);
@@ -1826,10 +1872,11 @@ export function createOperators(o) {
       const sneak = cK * mvK * up * (1 - vs);
 
       if (fresh) plantFeet(m, kneel, ag.x, ag.y, absLat, role, aid, le, crouchW, brake);
-      const fx0 = m.ftx[0], fx1 = m.ftx[1], fz0 = m.ftz[0], fz1 = m.ftz[1];
+      const fx0 = m.ftx[0], fx1 = m.ftx[1], fy0 = m.fty[0], fy1 = m.fty[1], fz0 = m.ftz[0], fz1 = m.ftz[1];
       stepGait(m, kneel, ag.x, ag.y, gaitDt, kGaitFast, absLat, role, aid, le, crouchW, brake);
       if (gaitDt > 1e-4) {
         m.fvx[0] = (m.ftx[0] - fx0) / gaitDt; m.fvx[1] = (m.ftx[1] - fx1) / gaitDt;
+        m.fvy[0] = (BODY_SCALE * (m.fty[0] - fy0)) / gaitDt; m.fvy[1] = (BODY_SCALE * (m.fty[1] - fy1)) / gaitDt; // fty is in body units
         m.fvz[0] = (m.ftz[0] - fz0) / gaitDt; m.fvz[1] = (m.ftz[1] - fz1) / gaitDt;
       }
       if (pk > 0.5) m.crawlPh = (m.crawlPh + (sp * gaitDt) / 0.95) % 1;
@@ -2035,9 +2082,12 @@ export function createOperators(o) {
       m.runK += (runWeight(sp, fwd, lat) - m.runK) * kMed;
       const runW = (m.runK > 1e-3 ? m.runK : 0) * mvK * up * (1 - cK) * (1 - m.shieldK) * (1 - vs);
       const sgW = sg * (1 - runW);
+      // People lean into a run from the hips: a runner who stays upright looks as if pulled along on a string.
+      m.runLean += (smooth01((sp - 1.8) / 2.7) * Math.max(0, fwd) - m.runLean) * kMed; // eased for the same reason as runK
+      const runLean = m.runLean * mvK * up * (1 - cK) * (1 - m.shieldK) * (1 - spr) * (1 - vs);
       // Vertical bob: walks crest near mid-stance (inverted pendulum), runs dip near mid-stance (spring-mass)
       const bobSign = clamp((m.gduty - 0.42) / 0.12, -1, 1);
-      const bob = (1 - runW) * bobSign * (0.012 + 0.008 * Math.min(sp, 7.2)) * mvK * up * (1 - vs) * (1 - 0.55 * sneak) * Math.cos(2 * gp - m.gduty * Math.PI);
+      const bob = (1 - runW) * bobSign * (0.012 + 0.008 * Math.min(sp, 2.4)) * (1 - 0.5 * m.shieldK) * mvK * up * (1 - vs) * (1 - 0.55 * sneak) * Math.cos(2 * gp - m.gduty * Math.PI);
       const hUp = H_STAND - 0.035 * run - 0.055 * spr + 0.004 * breath * (1 - mvK);
       const hLow = lerp(H_KNEEL, lerp(0.525, 0.565, crouchSp), mvK);
       const piv = (m.fmode[0] === 2 ? Math.sin(Math.PI * m.fs0[0]) : 0) - (m.fmode[1] === 2 ? Math.sin(Math.PI * m.fs0[1]) : 0);
@@ -2063,7 +2113,7 @@ export function createOperators(o) {
         + _blReact.sway * 0.065 * blindGate + blindLz * 0.055 * bSnap + 0.045 * strafe
         + (roleW > 0 ? idHipBias * ROLE_HIP_SHIFT[role] * roleW : 0) + (ikB > 0 ? _idle[0] * ikB : 0);
       P.pYaw = (relLeg * 0.55 - 0.13 * sgW * mvK) * up - 0.09 * sg * sneak - 0.1 * scr + 0.16 * strafe + (ikB > 0 ? _idle[2] * ikB : 0);
-      P.pPitch = lerp(lerp(0.03 + 0.05 * run * fwd + 0.1 * spr, lerp(0.05, lerp(0.32, 0.38, crouchSp), mvK), cK) + 0.3 * vs, 1.47, peP)
+      P.pPitch = lerp(lerp(0.03 + 0.05 * run * fwd + 0.08 * runLean + 0.14 * spr, lerp(0.05, lerp(0.32, 0.38, crouchSp), mvK), cK) + 0.3 * vs, 1.47, peP)
         + 0.14 * lk + 0.11 * aFwd - 0.22 * bFwd * brake + 0.05 * m.backW * mvK * up * (1 - cK) + 0.08 * rk * up * (1 - cK);
       P.pRoll = (0.04 * sgW * mvK + 0.055 * piv) * up + 0.035 * sg * sneak + 0.13 * le - 0.11 * fav * limp + 0.08 * aLat + 0.065 * strafe
         - 0.10 * bLat * brake - 0.06 * downBraceW - 0.08 * upBraceW
@@ -2075,9 +2125,12 @@ export function createOperators(o) {
       if (medicDropW > 0.001) P.py = lerp(P.py, H_KNEEL, medicDropW);
       const rollBase = clamp(m.turnRate * 0.045, -0.16, 0.16) + _blReact.tremor * 0.15 + 0.13 * aLat;
       const roll = rollBase + flR;
+      const wSpr = slashW > 0 ? spr * gunDown * (1 - m.shieldK) * (1 - slashW) : spr * gunDown * (1 - m.shieldK);
+      const carryW = smooth01(m.carryK) * gunDown * up * (1 - cK) * (1 - m.shieldK) * (1 - rk) * (1 - tk) * (1 - wk) * (1 - hk) * (1 - slashW)
+        * (1 - m.pistolK) * (1 - m.knifeK) * (1 - m.blindK) * (1 - m.drawK) * (1 - vs) * (1 - wSpr) * (1 - brake);
       // bladed firing stance: support shoulder forward (squared more when crouching for SCBA/kit clearance & during shield-break stumble; more bladed when prone for shoulder weld & DMR reach)
       let blade = (lerp(lerp(0.56, 0.42, cK), 0.65, pe) + (roleW > 0 ? (ROLE_BLADE_DELTA[role] + (idHash(aid, 3) - 0.5) * 0.06) * roleW : 0))
-        * (1 - m.sprintK * (1 - 0.85 * brake)) * (1 - m.shieldK) * (1 - 0.65 * flFlingW);
+        * (1 - m.sprintK * (1 - 0.85 * brake)) * (1 - m.shieldK) * (1 - 0.65 * flFlingW) * (1 - 0.6 * carryW);
       if (m.pistolK > 0.001) blade *= (1 - 0.55 * m.pistolK);
       if (m.knifeK > 0.001) blade += 0.16 * m.knifeK * (1 - m.sprintK * (1 - 0.85 * brake)) * (1 - m.shieldK) * (1 - 0.4 * pe);
       P.cYaw = blade + (0.11 + 0.14 * spr) * sgW * mvK * up - 0.06 * sg * sneak + 0.07 * sneak * (1 - m.shieldK) + 0.09 * rk * up * (1 - m.shieldK)
@@ -2086,7 +2139,7 @@ export function createOperators(o) {
         + 0.12 * covW + 0.14 * aimErr * up - 0.12 * strafe - 0.16 * shPeek + (ikB > 0 ? _idle[4] * ikB : 0);
       if (kick > 0) P.cYaw += 0.05 * kick * up;
       if (rRack > 0 && wIdx === 2) P.cYaw -= 0.06 * rRack * rk;
-      P.cPitch = lerp(lerp(0.05 + 0.09 * run * fwd + 0.27 * spr + 0.012 * (1 + 1.8 * m.hurtK + 1.6 * m.exhK) * breath, lerp(0.2, 0.50, mvK), cK) + 0.3 * vs, 1.2, peC)
+      P.cPitch = lerp(lerp(0.05 + 0.09 * run * fwd + (0.12 + 0.05 * carryW) * runLean + 0.27 * spr + 0.012 * (1 + 1.8 * m.hurtK + 1.6 * m.exhK) * breath, lerp(0.2, 0.50, mvK), cK) + 0.3 * vs, 1.2, peC)
         + flP * (1 - 0.55 * pe) + 0.26 * bf - kick * 0.05 - burstClimb * 0.45 + 0.14 * wSh - 0.12 * sf + 0.16 * lk + (0.09 * m.hurtK + 0.10 * m.exhK) * up - 0.075 * ds
         + 0.22 * spW + 0.12 * covW + 0.24 * bk + 0.26 * bSnap + 0.14 * aFwd - 0.24 * bFwd * brake + 0.05 * absLe * (1 - 0.6 * cK) + 0.08 * rk * up * (1 - cK)
         - 0.04 * m.backW * mvK * up * (1 - cK)
@@ -2097,7 +2150,8 @@ export function createOperators(o) {
         + 0.08 * prKick - 0.06 * ccr + 0.16 * dd * dWhip
         - (roleW > 0 ? idHipBias * (role === 1 ? 0.032 : 0.018) * roleW : 0) + (ikB > 0 ? _idle[5] * ikB : 0);
       if (runW > 0) {
-        runSway(m.gph, fwd, lat, _sway);
+        runSway((m.gph + SWAY_LEAD) % 1, fwd, lat, _sway);
+        _sway[1] *= SWAY_RISE;
         P.px += (_sway[0] * runW) / BODY_SCALE;
         P.py += (_sway[1] * runW) / BODY_SCALE;
         P.pz += (_sway[2] * runW) / BODY_SCALE;
@@ -2517,7 +2571,6 @@ export function createOperators(o) {
       // ---- weapon: blend of the aimed, sprint (high port), shield (outboard-right), prone, sling, throw, draw & slash holds
       const S = P.shoulder;
       const C = P.chest;
-      const wSpr = slashW > 0 ? spr * (1 - m.shieldK) * (1 - slashW) : spr * (1 - m.shieldK);
       const aimBob = 0.012 * (1 - 0.65 * cK) * mvK * Math.sin(2 * gp + 0.6) + 0.005 * breath;
       let gx = S[3] + 0.285;
       let gy = S[4] - 0.052 + aimBob - 0.045 * lk;
@@ -2548,11 +2601,22 @@ export function createOperators(o) {
         gz = lerp(gz, C[2] + 0.030, pistolW);
       }
       if (wSpr > 0.001) {
+        // across the chest, muzzle low on the left, clear of the knees; it swings with the shoulders
         gx = lerp(gx, C[0] + 0.17 + 0.03 * sg, wSpr);
-        gy = lerp(gy, C[1] + 0.1 + 0.03 * Math.sin(2 * gp), wSpr);
-        gz = lerp(gz, C[2] + 0.13, wSpr);
-        wYaw = lerp(wYaw, -0.95 + 0.08 * sg, wSpr);
-        wPitch = lerp(wPitch, 0.4, wSpr);
+        gy = lerp(gy, C[1] + 0.07 + 0.02 * Math.sin(2 * gp), wSpr);
+        gz = lerp(gz, C[2] + 0.17, wSpr);
+        wYaw = lerp(wYaw, -0.95 + 0.12 * sg, wSpr);
+        wPitch = lerp(wPitch, -0.24, wSpr);
+        wRoll = lerp(wRoll, -0.25, wSpr);
+      }
+      if (carryW > 0.001) {
+        // high enough to stay clear of the legs, and near enough to the facing to show it from above
+        gx = lerp(gx, C[0] + 0.23 + 0.02 * sg, carryW);
+        gy = lerp(gy, C[1] + 0.09, carryW);
+        gz = lerp(gz, C[2] + 0.12, carryW);
+        wYaw = lerp(wYaw, -0.26 + 0.06 * sg, carryW);
+        wPitch = lerp(wPitch, -0.30, carryW);
+        wRoll = lerp(wRoll, -0.12, carryW);
       }
       const wShGun = wSh * (1 - 0.88 * shPeek);
       if (wShGun > 0.001) {
@@ -3792,6 +3856,7 @@ export function createOperators(o) {
         if ((ag.gun_ready_cd | 0) > 0 || (ag.evade_ticks | 0) > 0) vGain *= 0.3;
         else vGain = Math.min(1, vGain * (1 + 1.2 * clamp(ag.steady_focus || 0, 0, 1)));
         if (m.evKind === EV_CROUCH_ROLL) vGain *= (1 - evBell2);
+        vGain *= 1 - 0.5 * carryW;
         wedgeBatchCol[o9] = vGain; wedgeBatchCol[o9 + 1] = vGain; wedgeBatchCol[o9 + 2] = vGain;
         wedgeBatchCol[o9 + 3] = vGain; wedgeBatchCol[o9 + 4] = vGain; wedgeBatchCol[o9 + 5] = vGain;
         wedgeBatchCol[o9 + 6] = vGain; wedgeBatchCol[o9 + 7] = vGain; wedgeBatchCol[o9 + 8] = vGain;
@@ -3826,9 +3891,19 @@ export function createOperators(o) {
       const htxHud = P.neck[0] + _frHead[3] * HEAD_TOP;
       const htyHud = P.neck[1] + _frHead[4] * HEAD_TOP;
       const htzHud = P.neck[2] + _frHead[5] * HEAD_TOP;
+      for (let s = 0; s < 2; s++) {
+        const k = rig.bones[s ? B_SHIN_R : B_SHIN_L].position;
+        bodyToWorld(rig, k.x, k.y, k.z, ag.x, ag.y, _evAnchor);
+        for (let c = 0; c < 3; c++) {
+          const n = s * 3 + c;
+          if (fresh) m.kneeV[n] = 0;
+          else if (gaitDt > 1e-4) m.kneeV[n] = (_evAnchor[c] - m.kneeAt[n]) / gaitDt;
+          m.kneeAt[n] = _evAnchor[c];
+        }
+      }
       bodyToWorld(rig, htxHud, htyHud, htzHud, ag.x, ag.y, _evAnchor);
       // ... but they follow only a part of a run's bounce: they must stay readable
-      const hudSway = runW > 0 ? _sway[1] * runW : 0;
+      const hudSway = (runW > 0 ? _sway[1] * runW : 0) + 0.6 * BODY_SCALE * (bob - m.pelDrop);
       rig.hud.position.y = Math.max(P.headTop * BODY_SCALE + lift, _evAnchor[1]) + 0.16 - hudSway;
       rig.hudSprite.position.y = rig.hud.position.y + hudLiftWorld;
 

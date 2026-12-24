@@ -331,12 +331,33 @@ export function plantFeet(m, kneel, wx, wz, absLat = 0, role = 1, aid = 0, leanW
   }
   m.pelDrop = 0;
 }
+// How people move, by speed in m/s: gait cycles (two steps) a second, and the metres one foot stays on the ground under the
+// body. From 2.5 to 3.6 m/s these are the means of 115 runners (Front. Physiol. 2022, 1044363: 279, 250 and 228 ms on the
+// ground, 92, 111 and 122 ms in the air); 4.5 continues that trend (2.9 steps a second, 200 ms on the ground, 145 in the air;
+// the formulas of Malisoux and others 2023 give 3.0, 182 to 195 and 133 to 146).
+// Near a sprint, field players take 4 steps a second (J. Hum. Kinet. 49, 65). The leg reaches STANCE_REACH in a walk.
+const WALK_CONTACT = STANCE_REACH * BODY_SCALE;
+const GAIT = [
+  [0.3, 0.62, WALK_CONTACT], [0.8, 0.80, WALK_CONTACT], [1.5, 1.0, WALK_CONTACT], [2.5, 1.35, 0.70], [3.06, 1.385, 0.765],
+  [3.6, 1.43, 0.82], [4.5, 1.45, 0.90], [5.5, 1.62, 0.90], [6.5, 1.87, WALK_CONTACT], [7.2, 2.0, WALK_CONTACT], [10, 2.3, WALK_CONTACT],
+];
+function gaitAt(speed, column) {
+  for (let i = 1; i < GAIT.length; i++) {
+    const a = GAIT[i - 1], b = GAIT[i];
+    if (speed <= b[0]) return lerp(a[column], b[column], clamp((speed - a[0]) / (b[0] - a[0]), 0, 1));
+  }
+  return GAIT[GAIT.length - 1][column];
+}
+export const gaitCadence = (speed) => gaitAt(speed, 1);
+const DUTY_MIN = 0.19; // least share of the cycle one foot is on the ground
 export function stepGait(m, kneel, wx, wz, dt, kFast, absLat = 0, role = 1, aid = 0, leanW = 0, crouchW = 0, brakeW = 0) {
   const sp = m.speed;
   const moving = sp > 0.3;
-  const cyc = Math.min(2.8, 0.60 + 0.40 * Math.min(sp, 9)) * lerp(1, 1.06, m.backW); // gait cycles per second
+  // Shorter, quicker steps when crouched, going backward or sideways, and behind a shield
+  const quick = 1 + 0.35 * m.backW + 0.35 * absLat * (1 - m.backW) * (1 - crouchW) + 0.42 * crouchW + 0.14 * m.shieldK;
+  const cyc = gaitCadence(sp) * quick;
   const stride = sp / cyc;
-  const duty = clamp((STANCE_REACH * BODY_SCALE) / Math.max(stride, 1e-3), 0.28, 0.62);
+  const duty = clamp(gaitAt(sp, 2) / Math.max(stride, 1e-3), DUTY_MIN, 0.62);
   m.gduty = duty;
   let vxn = 0;
   let vzn = 0;
@@ -360,18 +381,24 @@ export function stepGait(m, kneel, wx, wz, dt, kFast, absLat = 0, role = 1, aid 
         m.fsw[s] = sw;
         if (mode !== 1) {
           mode = 1;
-          m.fsx[s] = m.ftx[s];
-          m.fsz[s] = m.ftz[s];
+          m.fsx[s] = m.ftx[s] - wx; // a gait swing starts from here, seen from the body: the leg travels with it
+          m.fsz[s] = m.ftz[s] - wz;
           m.fs0[s] = Math.min(sw, 0.8);
         }
         const u = clamp((sw - m.fs0[s]) / (1 - m.fs0[s]), 0, 1);
-        // touch down a little ahead of the hip, where the body will be by then
-        const tRem = ((1 - sw) * (1 - duty)) / cyc;
+        // Touch down a little ahead of the hip. A cubic path: the foot first falls behind the body, so it does
+        // not snap forward, and reaches only a little past its landing spot (further out, the leg would be too short to come down).
         const lead = ((sp * duty) / cyc) * 0.42;
-        const e = smooth01(u);
-        m.ftx[s] = lerp(m.fsx[s], _rest[0] + m.vx * tRem + vxn * lead, e);
-        m.ftz[s] = lerp(m.fsz[s], _rest[1] + m.vz * tRem + vzn * lead, e);
-        m.fty[s] = (0.06 + 0.038 * Math.min(sp, 7.5) + 0.028 * absLat) * (1 - 0.45 * crouchW) * Math.sin(Math.PI * sw) * smooth01(u * 4);
+        const air = (1 - duty) / cyc;
+        const u2 = u * u, u3 = u2 * u;
+        const h0 = 2 * u3 - 3 * u2 + 1, h1 = 1 - h0;
+        const push = ((u3 - 2 * u2 + u) * 0.3 + (u3 - u2) * lerp(0.8, 0.1, clamp((sp - 1.5) / 1.5, 0, 1))) * air;
+        m.ftx[s] = wx + m.fsx[s] * h0 + (_rest[0] - wx + vxn * lead) * h1 - m.vx * push;
+        m.ftz[s] = wz + m.fsz[s] * h0 + (_rest[1] - wz + vzn * lead) * h1 - m.vz * push;
+        // The heel comes up behind first and is highest before the foot passes the hip; then the shin swings out low to land.
+        const peak = lerp(0.5, 0.36, clamp((sp - 1.5) / 2.5, 0, 1));
+        const arc = sw < peak ? Math.sin((Math.PI / 2) * (sw / peak)) : 0.5 + 0.5 * Math.cos(Math.PI * ((sw - peak) / (1 - peak)));
+        m.fty[s] = (0.05 + 0.056 * Math.min(sp, 7) * (1 - 0.35 * m.backW) + 0.028 * absLat) * (1 - 0.45 * crouchW) * arc * smooth01(u * 4);
       } else {
         mode = 0;
         m.fsw[s] = 0;

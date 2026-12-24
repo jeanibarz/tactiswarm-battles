@@ -7,8 +7,8 @@ import {
   BODY_SCALE, SPINE, SHOULDER_Y, NECK_Y, ANKLE_H, HIP_W, H_STAND, H_KNEEL, B_PELVIS, B_CHEST, B_HEAD, B_THIGH_L, B_SHIN_L, B_FOOT_L, B_THIGH_R, B_SHIN_R, B_FOOT_R, B_UARM_L, B_FARM_L, B_UARM_R, B_FARM_R, DC_STD, DC_SG, DC_DMR, DC_MELEE, DC_HEADSHOT, DC_HE, DC_PRONE, DC_FLANK, DC_NAMES, corpseSeed, clamp, lerp, wrapPi, N_BONES,
 } from './ops_constants.js?v=4';
 import { DECAL_VS, STAIN_FS } from './ops_materials.js?v=6';
-import { _hit, _killEv, solveTorso, applyPose } from './ops_pose_ik.js?v=7';
-import { makeRagdoll, startFrom, keepRoll, push, advance, poseBones, PT } from './ops_ragdoll.js?v=1';
+import { _hit, _killEv, solveTorso, applyPose } from './ops_pose_ik.js?v=8';
+import { makeRagdoll, startFrom, keepRoll, push, advance, poseBones, PT } from './ops_ragdoll.js?v=2';
 
 export function createCorpseSystem(ctx) {
   const {
@@ -535,11 +535,14 @@ export function createCorpseSystem(ctx) {
       for (let s = 0; s < 2; s++) {
         const fx = m.fvx[s] * rate;
         const fz = m.fvz[s] * rate;
-        const c = Math.min(1, 12 / (Math.hypot(fx, fz) || 1));
+        const fy = m.fvy[s] * rate;
+        const c = Math.min(1, 12 / (Math.hypot(fx, fy, fz) || 1));
         const knee = s ? PT.KR : PT.KL;
-        push(r, knee, (m.vx * k + fx * c) / 2, 0, (m.vz * k + fz * c) / 2);
-        push(r, knee + 1, fx * c, 0, fz * c);
-        push(r, knee + 2, fx * c, 0, fz * c);
+        const kx = m.kneeV[s * 3] * rate, ky = m.kneeV[s * 3 + 1] * rate, kz = m.kneeV[s * 3 + 2] * rate;
+        const ck = Math.min(1, 12 / (Math.hypot(kx, ky, kz) || 1));
+        push(r, knee, kx * ck, ky * ck, kz * ck);
+        push(r, knee + 1, fx * c, fy * c, fz * c);
+        push(r, knee + 2, fx * c, fy * c, fz * c);
       }
     }
     poseBones(r, slot.bones);
