@@ -9,7 +9,7 @@
  * and browser environments.
  */
 
-import { MAX_SEATS_PER_TEAM, ROLE_NAMES, ROLE_SHORTS, normalizeTeam } from "./callsigns.js";
+import { MAX_SEATS_PER_TEAM, ROLE_NAMES, ROLE_SHORTS, normalizeTeam } from "./callsigns.js?v=1";
 
 export const POLICY_HZ = 20;
 export const DEFAULT_DEATH_PLATE_TTL_TICKS = 70; // 3.5 s at 20 Hz

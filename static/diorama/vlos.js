@@ -10,7 +10,15 @@
  * waist-high `TILE_LOW_COVER` (0.90 m sandbags).
  */
 
+export const TILE_WALL = 1;
+export const TILE_THIN_COVER = 2;
 export const TILE_LOW_COVER = 7;
+export const TILE_DOOR = 8;
+export const SMOKE_CQB_VIS_RANGE = 2.20;
+export const SMOKE_INTERIOR_VIS_RANGE = 2.50;
+const _SM_MAX = 16;
+const _smIn = new Float64Array(_SM_MAX);
+const _smOut = new Float64Array(_SM_MAX);
 export const LOW_COVER_HEIGHT_M = 0.90;
 export const SIGHT_Z_EPS = 1e-3;
 export const LOW_COVER_H = LOW_COVER_HEIGHT_M - SIGHT_Z_EPS;
@@ -33,19 +41,23 @@ export const PRONE_MUZZLE_FLASH_Z = 1.05;
 export const FLASH_BURST_Z = 1.00;
 export const LEAN_OFFSET = 0.35;
 export const PRONE_CONCEAL_RANGE_MULT = 0.45;
+export const DEFAULT_VISION_RANGE = 200.0;
 export const BLIND_VISION_RANGE = 3.0;
 export const BLIND_RECOVER_TICKS = 12;
+export const BLIND_RECOVER_MAX_VR = 26.0;
 
 /**
  * Vision range (m) while flash-blinded, mirroring `ts_blind_vision_range` in
- * `sim/tactiswarm_core.c`: clamped at 3.0 m under `legacyFlash` or `blindTicks >= 12`,
- * quadratic recovery back toward `baseVr` during the final 12 ticks.
+ * `sim/core_los_acoustics.inc`: clamped at 3.0 m under `legacyFlash` or `blindTicks >= 12`,
+ * quadratic recovery back toward `min(baseVr, 26.0)` during the final 12 ticks.
  */
 export function blindVisionRange(blindTicks, baseVr, legacyFlash = false) {
   if (!(blindTicks > 0) || baseVr <= BLIND_VISION_RANGE) return baseVr;
   if (legacyFlash || blindTicks >= BLIND_RECOVER_TICKS) return BLIND_VISION_RANGE;
+  const capVr = Math.min(baseVr, BLIND_RECOVER_MAX_VR);
+  if (capVr <= BLIND_VISION_RANGE) return capVr;
   const t = (BLIND_RECOVER_TICKS - blindTicks) / BLIND_RECOVER_TICKS;
-  return BLIND_VISION_RANGE + (baseVr - BLIND_VISION_RANGE) * (t * t);
+  return BLIND_VISION_RANGE + (capVr - BLIND_VISION_RANGE) * (t * t);
 }
 
 function clamp(v, lo, hi) {
@@ -127,7 +139,7 @@ export function isProneConcealedTarget(observer, target) {
 /**
  * Honest-view fog-of-war gate for displaying a `CONCEALED` (`prone_concealed`) badge.
  * `humanActive` always locks Honest View to Red (team 0), even when `viewMode === 'xray'`,
- * so a spotted Blue enemy (`< 11.7 m`) never leaks its cooldown/speed state during Drop-In.
+ * so a spotted Blue enemy never leaks its cooldown/speed state during Drop-In.
  */
 export function canShowConcealTag(viewMode, team, humanActive = false) {
   if (humanActive) return team === 0;
@@ -141,11 +153,27 @@ export function canShowConcealTag(viewMode, team, humanActive = false) {
  * `ts_target_spot_range` in `sim/tactiswarm_core.c` (`0.45x` against a stationary,
  * non-firing enemy prone silhouette).
  */
-export function targetSpotRange(observer, target, visRange, legacyFlash = false) {
+export function targetSpotRange(
+  observer,
+  target,
+  visRange,
+  legacyFlash = false,
+  smokeCqbLos = false,
+  tacticalRealism = true,
+) {
   let effVr = visRange;
-  if (observer && observer.blind_ticks > 0) {
+  const inSmoke = Boolean(tacticalRealism && observer && observer.in_smoke);
+  if (inSmoke) {
+    const smkCap = smokeCqbLos ? SMOKE_CQB_VIS_RANGE : SMOKE_INTERIOR_VIS_RANGE;
+    if (smkCap < effVr) effVr = smkCap;
+  }
+  const blinded = Boolean(observer && observer.blind_ticks > 0);
+  if (blinded) {
     const bVr = blindVisionRange(observer.blind_ticks, visRange, legacyFlash);
     if (bVr < effVr) effVr = bVr;
+  }
+  if (visRange >= DEFAULT_VISION_RANGE && !blinded && !inSmoke) {
+    return effVr;
   }
   return isProneConcealedTarget(observer, target) ? effVr * PRONE_CONCEAL_RANGE_MULT : effVr;
 }
@@ -412,6 +440,143 @@ export function computeBodyHitY(
  *   - a finite number -> uses that explicit target height in metres (e.g. `FLASH_BURST_Z = 1.00`)
  *   - `null` / `undefined` -> height-free point query (skips `LOW_COVER` occlusion, e.g. bomb sites / tall smoke)
  */
+/**
+ * Exact 2D Amanatides & Woo DDA checking whether WALL, THIN_COVER, or closed DOOR
+ * blocks the sightline (x0, y0) -> (x1, y1), mirroring C99 `raycast_tiles_ex` in
+ * `has_los_tiles_z` (280 steps covers a full 128x128 diagonal).
+ */
+export function solidTileBlocksLos(tiles, mapW, mapH, x0, y0, x1, y1) {
+  if (!tiles || mapW <= 0 || mapH <= 0) return false;
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const dist = Math.hypot(dx, dy);
+  if (!(dist >= 1e-4)) return false;
+  const invD = 1 / dist;
+  const ux = dx * invD;
+  const uy = dy * invD;
+
+  let mapX = Math.floor(x0);
+  let mapY = Math.floor(y0);
+  const deltaX = Math.abs(ux) > 1e-7 ? Math.abs(1 / ux) : 1e30;
+  const deltaY = Math.abs(uy) > 1e-7 ? Math.abs(1 / uy) : 1e30;
+  let stepX;
+  let sideX;
+  let stepY;
+  let sideY;
+  if (ux < 0) {
+    stepX = -1;
+    sideX = (x0 - mapX) * deltaX;
+  } else {
+    stepX = 1;
+    sideX = (mapX + 1 - x0) * deltaX;
+  }
+  if (uy < 0) {
+    stepY = -1;
+    sideY = (y0 - mapY) * deltaY;
+  } else {
+    stepY = 1;
+    sideY = (mapY + 1 - y0) * deltaY;
+  }
+
+  const lim = dist - 1e-3;
+  const maxIter = Math.max(280, (mapW + mapH) * 2 + 16);
+  for (let iter = 0; iter < maxIter; iter++) {
+    let t;
+    if (sideX < sideY) {
+      t = sideX;
+      sideX += deltaX;
+      mapX += stepX;
+    } else {
+      t = sideY;
+      sideY += deltaY;
+      mapY += stepY;
+    }
+    if (t >= lim) return false;
+    if (mapX < 0 || mapX >= mapW || mapY < 0 || mapY >= mapH) return true;
+    const tile = tiles[mapY * mapW + mapX];
+    if (tile === TILE_WALL || tile === TILE_THIN_COVER || tile === TILE_DOOR) return true;
+  }
+  return false;
+}
+
+/**
+ * Exact smoke occlusion check mirroring `has_los_tiles_z` / `ts_ray_smoke_cutoff_list`:
+ * - When `smokeCqbLos` is true: merges overlapping smoke chords and blocks if total > 2.20 m.
+ * - Otherwise: legacy binary circle check (blocks if ray passes within `r` of any active smoke).
+ */
+export function smokeBlocksLos(smokes, x0, y0, x1, y1, smokeCqbLos = false) {
+  if (!smokes || smokes.length === 0) return false;
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const dist = Math.hypot(dx, dy);
+  if (!(dist >= 1e-4)) return false;
+  const invD = 1 / dist;
+  const ux = dx * invD;
+  const uy = dy * invD;
+
+  if (!smokeCqbLos) {
+    for (let s = 0; s < smokes.length; s++) {
+      const sm = smokes[s];
+      if (!sm || sm.active === false || sm.active === 0) continue;
+      const r = sm.r ?? sm.radius ?? 0;
+      if (!(r > 0)) continue;
+      const proj = clamp((sm.x - x0) * ux + (sm.y - y0) * uy, 0, dist);
+      const ex = x0 + proj * ux - sm.x;
+      const ey = y0 + proj * uy - sm.y;
+      if (ex * ex + ey * ey <= r * r) return true;
+    }
+    return false;
+  }
+
+  let m = 0;
+  for (let s = 0; s < smokes.length && m < _SM_MAX; s++) {
+    const sm = smokes[s];
+    if (!sm || sm.active === false || sm.active === 0) continue;
+    const r = sm.r ?? sm.radius ?? 0;
+    if (!(r > 0)) continue;
+    const cx = sm.x - x0;
+    const cy = sm.y - y0;
+    const perp = cx * uy - cy * ux;
+    const disc = r * r - perp * perp;
+    if (disc <= 0) continue;
+    const proj = cx * ux + cy * uy;
+    const half = Math.sqrt(disc);
+    const a = proj - half > 0 ? proj - half : 0;
+    const b = proj + half < dist ? proj + half : dist;
+    if (b > a) {
+      _smIn[m] = a;
+      _smOut[m] = b;
+      m++;
+    }
+  }
+  if (m === 0) return false;
+  if (m === 1) return (_smOut[0] - _smIn[0]) > SMOKE_CQB_VIS_RANGE;
+
+  for (let k = 1; k < m; k++) {
+    const ke = _smIn[k];
+    const kx = _smOut[k];
+    let j = k - 1;
+    while (j >= 0 && _smIn[j] > ke) {
+      _smIn[j + 1] = _smIn[j];
+      _smOut[j + 1] = _smOut[j];
+      j--;
+    }
+    _smIn[j + 1] = ke;
+    _smOut[j + 1] = kx;
+  }
+
+  let curEnd = 0;
+  let accum = 0;
+  for (let k = 0; k < m; k++) {
+    const effT0 = _smIn[k] > curEnd ? _smIn[k] : curEnd;
+    if (_smOut[k] <= effT0) continue;
+    accum += _smOut[k] - effT0;
+    if (accum > SMOKE_CQB_VIS_RANGE) return true;
+    curEnd = _smOut[k];
+  }
+  return false;
+}
+
 export function isPointVisibleToSquad(
   px,
   py,
@@ -424,6 +589,9 @@ export function isPointVisibleToSquad(
   mapH = 64,
   targetOrZ = null,
   legacyFlash = false,
+  smokes = null,
+  smokeCqbLos = false,
+  tacticalRealism = true,
 ) {
   let hasTargetZ = false;
   let targetZ = SIGHT_Z_STAND;
@@ -463,23 +631,42 @@ export function isPointVisibleToSquad(
     const dist = Math.hypot(dx, dy);
     const targetObj = targetOrZ && typeof targetOrZ === 'object' ? targetOrZ : null;
     const concealedEnemy = isProneConcealedTarget(ag, targetObj);
-    const spotRange = concealedEnemy ? targetSpotRange(ag, targetObj, visRange, legacyFlash) : visRange;
+    let maxVr = visRange;
+    if (tacticalRealism && ag.in_smoke) {
+      const smkCap = smokeCqbLos ? SMOKE_CQB_VIS_RANGE : SMOKE_INTERIOR_VIS_RANGE;
+      if (smkCap < maxVr) maxVr = smkCap;
+    }
+    if (ag.blind_ticks > 0) {
+      const bVr = blindVisionRange(ag.blind_ticks, visRange, legacyFlash);
+      if (bVr < maxVr) maxVr = bVr;
+    }
+    const spotRange = concealedEnemy
+      ? targetSpotRange(ag, targetObj, visRange, legacyFlash, smokeCqbLos, tacticalRealism)
+      : maxVr;
     if (dist < 0.85) {
-      if (concealedEnemy && dist > spotRange) continue;
+      if ((concealedEnemy || maxVr < visRange) && dist > spotRange) continue;
       if (!hasTargetZ || !lowCoverOccludesZ(tiles, mapW, mapH, ox, oy, agentSightZ(ag), tx, ty, targetZ)) {
         return true;
       }
       continue;
     }
-    if (dist > spotRange + (concealedEnemy ? 0 : 0.6)) continue;
+    if (dist > spotRange + ((concealedEnemy || maxVr < visRange) ? 0 : 0.6)) continue;
 
     const fov = baseFovDeg + (ag.role === 2 ? 20 : 0);
     const half = (fov * Math.PI) / 360;
     const rel = wrapPi(Math.atan2(dy, dx) - ag.aim);
     if (Math.abs(rel) > half + 0.05) continue;
 
+    if (tiles && mapW > 0 && mapH > 0) {
+      // Exact tile DDA eliminates 24-ray angular gaps at long range (e.g. 2x2 crates at 30m+).
+      if (solidTileBlocksLos(tiles, mapW, mapH, ox, oy, tx, ty)) continue;
+    }
+    if (smokes && smokes.length > 0 && smokeBlocksLos(smokes, ox, oy, tx, ty, smokeCqbLos)) {
+      continue;
+    }
+    // Keep 24-ray fan distance as an extra AND gate so observer eff_vr caps (e.g. slew blur)
+    // remain enforced without leaking behind narrow cover.
     const rays = ag.rays;
-    let clear2D = true;
     if (rays && rays.length > 0) {
       const frac = ((rel + half) / Math.max(1e-5, 2 * half)) * (rays.length - 1);
       const i0 = clamp(Math.floor(frac), 0, rays.length - 1);
@@ -488,9 +675,8 @@ export function isPointVisibleToSquad(
       const d0 = Math.hypot(rays[i0][0] - ox, rays[i0][1] - oy);
       const d1 = Math.hypot(rays[i1][0] - ox, rays[i1][1] - oy);
       const rDist = d0 * (1 - al) + d1 * al;
-      clear2D = dist <= rDist + 0.95;
+      if (dist > rDist + 0.95) continue;
     }
-    if (!clear2D) continue;
 
     if (hasTargetZ && lowCoverOccludesZ(tiles, mapW, mapH, ox, oy, agentSightZ(ag), tx, ty, targetZ)) {
       continue;

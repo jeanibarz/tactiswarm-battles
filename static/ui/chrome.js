@@ -17,7 +17,7 @@ import {
   LEGACY_PREFS_KEY,
   computeEffectiveDensity,
   migrateLegacyPrefs,
-} from "./display_modes.js";
+} from "./display_modes.js?v=1";
 
 const POPOVER_PAIRS = [
   ["fowBtn", "fowPopover"],

@@ -7,13 +7,13 @@
  * primitives via `createElementNS` (no HTML string sinks).
  */
 
-import { MAX_SEATS_PER_TEAM, ROLE_NAMES, ROLE_SHORTS, normalizeTeam } from "./callsigns.js";
-import { renderTitlesSummary } from "./moments.js";
+import { MAX_SEATS_PER_TEAM, ROLE_NAMES, ROLE_SHORTS, normalizeTeam } from "./callsigns.js?v=1";
+import { renderTitlesSummary } from "./moments.js?v=1";
 import {
   TICK_HZ,
   extractStateSummary,
   predictFrameWinProb,
-} from "./win_prob.js";
+} from "./win_prob.js?v=1";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 let _svgClipSeq = 0;

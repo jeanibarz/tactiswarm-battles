@@ -6,14 +6,14 @@
 import * as THREE from '../vendor/three.module.min.js';
 import {
   BODY_SCALE, TAU, THIGH, SHIN, ANKLE_H, HIP_W, SPINE, SHOULDER_Y, SHOULDER_W, NECK_Y, HEAD_C, UARM, FARM, H_STAND, H_KNEEL, H_PRONE, B_PELVIS, B_CHEST, B_HEAD, B_THIGH_L, B_SHIN_L, B_FOOT_L, B_THIGH_R, B_SHIN_R, B_FOOT_R, B_UARM_L, B_FARM_L, B_UARM_R, B_FARM_R, FALL_WALL_OFFSETS, DC_STD, DC_SG, DC_DMR, DC_MELEE, DC_HEADSHOT, DC_HE, DC_PRONE, DC_FLANK, DC_NAMES, EV_PRONE_ROLL, EV_SLIDE, EV_DIVE, corpseSeed, clamp, lerp, smooth01, wrapPi, HEAD_TOP, N_BONES, PRONE_X,
-} from './ops_constants.js?v=1';
-import { _yAxis } from './ops_gear.js?v=1';
-import { DECAL_VS, STAIN_FS } from './ops_materials.js?v=1';
+} from './ops_constants.js?v=4';
+import { _yAxis } from './ops_gear.js?v=8';
+import { DECAL_VS, STAIN_FS } from './ops_materials.js?v=5';
 import {
   _vx, _vy, _vz, _hit, _killEv, _corpsePalms, _corpseToes,
   _cLowX, _cLowG, _cUpX, _cUpG, pushContactPoint,
   frame, ik2, makePose, solveTorso, applyPose, _frPelvis, _frChest, _frHead,
-} from './ops_pose_ik.js?v=1';
+} from './ops_pose_ik.js?v=7';
 
 export function createCorpseSystem(ctx) {
   const {
@@ -65,7 +65,7 @@ export function createCorpseSystem(ctx) {
       const cap = new THREE.Mesh(stumpCapGeom, stumpCapMat);
       cap.renderOrder = ORDER_BODY;
       cap.visible = false;
-      if (ci === 0) cap.scale.set(1.14, 0.78, 1.14);
+      if (ci === 0) cap.scale.set(0.80, 0.68, 0.80); // flush with the slim neck gaiter
       else if (ci < 3) cap.scale.set(1.0, 0.90, 1.0);
       else cap.scale.set(1.08, 0.85, 1.08);
       bones[ci < 3 ? B_CHEST : B_PELVIS].add(cap);
@@ -1001,7 +1001,7 @@ export function createCorpseSystem(ctx) {
       if (dm & 1) {
         slot.bones[B_HEAD].position.set(P.neck[0], P.neck[1], P.neck[2]);
         slot.bones[B_HEAD].scale.setScalar(0);
-        if (showCaps) { caps[0].position.set(0.006, NECK_Y + 0.040, 0); caps[0].visible = true; }
+        if (showCaps) { caps[0].position.set(0.006, NECK_Y + 0.025, 0); caps[0].visible = true; }
       }
       if (dm & 2) {
         const role = slot.info ? (slot.info.role | 0) : 1;
@@ -1030,7 +1030,7 @@ export function createCorpseSystem(ctx) {
         slot.bones[B_THIGH_L].scale.setScalar(0);
         slot.bones[B_SHIN_L].scale.setScalar(0);
         slot.bones[B_FOOT_L].scale.setScalar(0);
-        if (showCaps) { caps[3].position.set(0, -0.092, -HIP_W); caps[3].visible = true; }
+        if (showCaps) { caps[3].position.set(0, -0.070, -HIP_W); caps[3].visible = true; }
       }
       if (dm & 16) {
         slot.bones[B_THIGH_R].position.set(P.hip[3], P.hip[4], P.hip[5]);
@@ -1039,7 +1039,7 @@ export function createCorpseSystem(ctx) {
         slot.bones[B_THIGH_R].scale.setScalar(0);
         slot.bones[B_SHIN_R].scale.setScalar(0);
         slot.bones[B_FOOT_R].scale.setScalar(0);
-        if (showCaps) { caps[4].position.set(0, -0.092, HIP_W); caps[4].visible = true; }
+        if (showCaps) { caps[4].position.set(0, -0.070, HIP_W); caps[4].visible = true; }
       }
     }
   }
@@ -1321,9 +1321,9 @@ export function createCorpseSystem(ctx) {
         }
         tp = b[B_CHEST].position; nu = pushContactPoint(ux, ug, nu, cY, sY, cT0, sT0, 0.155, tp.x, tp.y, tp.z);
         if ((dm & 1) === 0) {
-          tp = b[B_HEAD].position; nu = pushContactPoint(ux, ug, nu, cY, sY, cT0, sT0, 0.110, tp.x, tp.y, tp.z);
-          nu = pushContactPoint(ux, ug, nu, cY, sY, cT0, sT0, 0.165, P.neck[0] + _frHead[3] * HEAD_C, P.neck[1] + _frHead[4] * HEAD_C, P.neck[2] + _frHead[5] * HEAD_C);
-          nu = pushContactPoint(ux, ug, nu, cY, sY, cT0, sT0, 0.095, P.neck[0] + _frHead[3] * HEAD_TOP, P.neck[1] + _frHead[4] * HEAD_TOP, P.neck[2] + _frHead[5] * HEAD_TOP);
+          tp = b[B_HEAD].position; nu = pushContactPoint(ux, ug, nu, cY, sY, cT0, sT0, 0.079, tp.x, tp.y, tp.z);
+          nu = pushContactPoint(ux, ug, nu, cY, sY, cT0, sT0, 0.119, P.neck[0] + _frHead[3] * HEAD_C, P.neck[1] + _frHead[4] * HEAD_C, P.neck[2] + _frHead[5] * HEAD_C);
+          nu = pushContactPoint(ux, ug, nu, cY, sY, cT0, sT0, 0.068, P.neck[0] + _frHead[3] * HEAD_TOP, P.neck[1] + _frHead[4] * HEAD_TOP, P.neck[2] + _frHead[5] * HEAD_TOP);
         }
         if ((dm & 2) === 0) {
           tp = b[B_UARM_L].position; nu = pushContactPoint(ux, ug, nu, cY, sY, cT0, sT0, 0.100, tp.x, tp.y, tp.z);
@@ -1383,13 +1383,13 @@ export function createCorpseSystem(ctx) {
       maxDef = floorDeficit(maxDef, 0.155, basePivY, uBx, uBy, uBz, bp.x, bp.y, bp.z);
       if ((dm & 1) === 0) {
         bp = b[B_HEAD].position;
-        maxDef = floorDeficit(maxDef, 0.110, basePivY, uBx, uBy, uBz, bp.x, bp.y, bp.z);
+        maxDef = floorDeficit(maxDef, 0.079, basePivY, uBx, uBy, uBz, bp.x, bp.y, bp.z);
         maxDef = floorDeficit(
-          maxDef, 0.165, basePivY, uBx, uBy, uBz,
+          maxDef, 0.119, basePivY, uBx, uBy, uBz,
           P.neck[0] + _frHead[3] * HEAD_C, P.neck[1] + _frHead[4] * HEAD_C, P.neck[2] + _frHead[5] * HEAD_C,
         );
         maxDef = floorDeficit(
-          maxDef, 0.095, basePivY, uBx, uBy, uBz,
+          maxDef, 0.068, basePivY, uBx, uBy, uBz,
           P.neck[0] + _frHead[3] * HEAD_TOP, P.neck[1] + _frHead[4] * HEAD_TOP, P.neck[2] + _frHead[5] * HEAD_TOP,
         );
       }

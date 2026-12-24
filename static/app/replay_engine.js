@@ -870,6 +870,9 @@ export function createReplayEngine(deps) {
       deps.SFX.stopFlashRing();
       resetDropInCues();
       replayState.frozenBuf = deps.liveReplayBuf.slice();
+      if (deps.diorama && typeof deps.diorama.setReplayAutoCamSource === "function") {
+        deps.diorama.setReplayAutoCamSource(replayState.frozenBuf.length >= 2 ? replayState.frozenBuf : null);
+      }
       replayState.frozenMaps = new Map(mapTilesByVersion);
       replayState.frozenMarkers = deps.liveReplayMarkers.slice();
       replayState.frozenKillEvents = deps.liveKillEvents.slice();
@@ -925,6 +928,13 @@ export function createReplayEngine(deps) {
     replayState.playAccum = 0;
     replayState.lastShownIdx = -1;
     replayState.frozenBuf = [];
+    if (deps.diorama && typeof deps.diorama.setReplayAutoCamSource === "function") {
+      deps.diorama.setReplayAutoCamSource(
+        deps.showcasePrehydrated && Array.isArray(deps.liveReplayBuf) && deps.liveReplayBuf.length >= 2
+          ? deps.liveReplayBuf
+          : null,
+      );
+    }
     replayState.frozenMaps = new Map();
     replayState.frozenMarkers = [];
     replayState.frozenKillEvents = [];

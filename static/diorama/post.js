@@ -24,7 +24,7 @@
  * the canvas as before.
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, SUN_DIR } from './common.js?v=25';
+import { OVERLAY_LAYER, PALETTE, SUN_DIR } from './common.js?v=25';
 
 // ---- Tuning (linear scene units). Lit architecture sits below ~0.8.
 const BLOOM_THRESHOLD = 1.0; // linear value where bloom starts
@@ -67,6 +67,29 @@ export function probeRendererString() {
 export function maxPixelRatio(quality, isSwiftShader) {
   if (isSwiftShader) return 1;
   return quality === 'high' ? 2 : 1.5;
+}
+
+/**
+ * three.js looks up a material's shader program again whenever its inputs seem to have changed.
+ * Three patterns made it do so for 50-90 draws in every frame, several milliseconds of JavaScript:
+ *  - lights are layer-tested like meshes, so the overlay pass saw none and the light setup changed
+ *    twice per frame (overlay materials are unlit, so showing them the lights changes no pixel);
+ *  - a transparent double-sided material is drawn twice, back then front, and marked dirty each time
+ *    (built-in materials only: a ShaderMaterial is always drawn once);
+ *  - posed bodies, instanced debris and rigid weapons took turns on the one built-in shadow material.
+ * Call once, after every pooled object exists. Returns the shadow materials, for disposal.
+ */
+export function keepProgramsSettled(scene) {
+  const depthMat = () => new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  const skinnedDepthMat = depthMat();
+  const instancedDepthMat = depthMat();
+  scene.traverse((o) => {
+    if (o.isLight) o.layers.enable(OVERLAY_LAYER);
+    if (o.castShadow && o.isSkinnedMesh) o.customDepthMaterial = skinnedDepthMat;
+    if (o.castShadow && o.isInstancedMesh) o.customDepthMaterial = instancedDepthMat;
+    if (o.material && o.material.transparent && o.material.side === THREE.DoubleSide) o.material.forceSinglePass = true;
+  });
+  return [skinnedDepthMat, instancedDepthMat];
 }
 
 // ---------------------------------------------------------------- shaders

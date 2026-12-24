@@ -391,7 +391,7 @@ export function createHudStateController(deps) {
           ui.humanConcealPill.title = "Prone muzzle flash (1.05 m) briefly reveals position over low cover (0.20 s); 1.50 s cooldown before concealment re-engages";
         } else if (isHumanCncl) {
           ui.humanConcealPill.textContent = "CONCEALED";
-          ui.humanConcealPill.title = "Stationary non-firing prone: enemy spotting range cut to 0.45× (11.7 m default)";
+          ui.humanConcealPill.title = "Stationary non-firing prone (cuts enemy spotting range to 0.45× under reduced/bounded vision such as smoke or flash blindness; 0.90 m low cover blocks LOS at any distance)";
         }
       }
     }
@@ -459,7 +459,7 @@ export function createHudStateController(deps) {
     const siteA = f.site_a || (deps.mapData && deps.mapData.site_a);
     const siteB = f.site_b || (deps.mapData && deps.mapData.site_b);
     const fovDegHud = f.fov_deg || 100;
-    const visRangeHud = f.vision_range || 26;
+    const visRangeHud = f.vision_range || 200;
     const hudObservers = effectiveHonest === "blue" ? blues : (effectiveHonest === "red" ? reds : null);
     const siteAVis = !hudObservers || Boolean(siteA && siteA.length >= 2 && isPointVisibleToSquad(siteA[0], siteA[1], hudObservers, fovDegHud, visRangeHud));
     const siteBVis = !hudObservers || Boolean(siteB && siteB.length >= 2 && isPointVisibleToSquad(siteB[0], siteB[1], hudObservers, fovDegHud, visRangeHud));

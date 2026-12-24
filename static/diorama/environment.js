@@ -21,13 +21,16 @@ import {
   TILE_DOOR, THIN_H, LOW_H, WALL_H,
   buildTileField, makeSunSampler, bakeFloor, createFloorDetailMaps,
   valueNoiseCanvas, cssHex, parseHexInt,
-} from './env_bake.js?v=27';
+} from './env_bake.js?v=28';
 import {
   GeoBuilder, buildWallGeometry, buildThinCoverGeometry, buildLowCoverGeometry, doorIsHorizontal,
   findDoorPairs, PAIRED_DOOR_LEAF_SX, PAIRED_DOOR_LEAF_SHIFT,
   createBoardConcreteTexture, createPlainConcreteTexture, createPlywoodTexture, createDoorLeafTexture,
   createDoorLeafGeometry, createStyleTextures,
-} from './env_walls.js?v=28';
+} from './env_walls.js?v=31';
+import { createFacade } from './env_facade.js?v=1';
+import { bakeRoofCanvas, roofMaterial } from './env_roofs.js?v=2';
+import { createYardGrain, GROUNDS, paintYard } from './env_floor.js?v=3';
 
 const POLICY_HZ = 20;
 const FRAME_W = 1.6; // flat engraved rim around the map
@@ -534,6 +537,7 @@ export function createEnvironment(opts) {
   const wallTopMat = keep(new THREE.MeshStandardMaterial({
     color: 0xffffff, map: plainTex, vertexColors: true, roughness: 0.86, metalness: 0.0,
   }));
+  const roofMat = keep(roofMaterial(wallTopMat));
   // Handle kept by diorama3d.js: render() drives its emissive for the paper-walls rule.
   const thinCoverMat = keep(new THREE.MeshStandardMaterial({
     color: 0xffffff, map: plyTex, vertexColors: true, roughness: 0.8, metalness: 0.0,
@@ -552,6 +556,8 @@ export function createEnvironment(opts) {
 
   const doorLeafGeom = keep(createDoorLeafGeometry(WALL_H - 0.24));
 
+  const yardGrains = {}; // photographed ground by map style, each fetched by the first map that needs it
+  let yardGrain = null; // the current map's
   let floorDetail = null;
   if (highTier) {
     floorDetail = createFloorDetailMaps(texRng);
@@ -559,11 +565,15 @@ export function createEnvironment(opts) {
     keep(floorDetail.normalMap);
     keep(floorDetail.roughnessMap);
   }
+  const facade = highTier ? keep(createFacade(wallSideMat, wallTopMat, maxAniso)) : null; // photographed walls
 
   // ================= STATIC MAP =================
   const floorCanvas = document.createElement('canvas');
   let floorKey = '';
   let floorTex = null; // survives clear(): re-used when the same map comes back
+  const roofCanvas = document.createElement('canvas');
+  let roofTex = null; // as floorTex
+  let roofKey = '';
   let floorMat = null;
   let floorMesh = null;
   let rimTex = null;
@@ -931,6 +941,7 @@ export function createEnvironment(opts) {
     const mapTheme = mapPayload.theme || {};
     const style = typeof mapTheme.style === 'string' ? mapTheme.style : 'asphalt';
     const maxDim = Math.max(mapW, mapH);
+    const isYard = Object.hasOwn(GROUNDS, style);
 
     // ---- Floor (re-baked only when map layout or theme changes).
     let key = `${quality}|m${mapPayload.map_id ?? 0}|${mapW}x${mapH}|${style}|${mapTheme.floor || ''}|${mapTheme.floorIndoor || ''}|${mapTheme.accent || ''}|${Array.isArray(mapTheme.shadowTint) ? mapTheme.shadowTint.join(',') : ''}|${(mapPayload.site_a || []).join(',')}|${(mapPayload.site_b || []).join(',')}|`;
@@ -938,11 +949,12 @@ export function createEnvironment(opts) {
     for (let i = 0; i < tiles.length; i++) hsh = Math.imul(hsh ^ tiles[i], 16777619);
     key += (hsh >>> 0).toString(16);
     if (key !== floorKey || !floorTex) {
-      const floorSize = lowTier ? 1024 : (highTier && maxDim >= 96 ? 3072 : 2048);
+      const floorSize = lowTier ? 1024 : (highTier && (isYard || maxDim >= 96) ? 3072 : 2048);
       const lightRes = lowTier ? 512 : 1024;
       bakeFloor(floorCanvas, mapPayload, field, sunVis, {
         size: floorSize,
         lightRes,
+        paintYard: isYard ? (g, o) => paintYard(g, { ...o, style, speckle: !highTier }) : null,
       });
       if (floorTex) floorTex.dispose();
       floorTex = new THREE.CanvasTexture(floorCanvas);
@@ -952,9 +964,8 @@ export function createEnvironment(opts) {
       floorTex.minFilter = THREE.LinearMipmapLinearFilter;
       floorKey = key;
     }
-    const floorRough = style === 'marble' ? 0.56 : style === 'office' ? 0.72 : style === 'steel' ? 0.68 : 0.92;
-    const floorMetal = style === 'steel' ? 0.22 : 0.0;
-    floorMat = new THREE.MeshStandardMaterial({ map: floorTex, roughness: floorRough, metalness: floorMetal });
+    const floorRough = style === 'marble' ? 0.56 : style === 'office' ? 0.72 : 0.92;
+    floorMat = new THREE.MeshStandardMaterial({ map: floorTex, roughness: floorRough, metalness: 0 });
     if (floorDetail) {
       const rep = maxDim / 4;
       floorDetail.normalMap.repeat.set(rep, rep);
@@ -962,10 +973,12 @@ export function createEnvironment(opts) {
       floorMat.normalMap = floorDetail.normalMap;
       const nScale = style === 'marble' || style === 'office' ? 0.16 : 0.35;
       floorMat.normalScale = new THREE.Vector2(nScale, nScale);
-      if (style === 'asphalt' || style === 'moss' || style === 'cobble' || style === 'sandstone') {
+      if (isYard || style === 'moss') {
         floorMat.roughnessMap = floorDetail.roughnessMap;
         floorMat.roughness = 1.0;
       }
+      yardGrain = isYard ? (yardGrains[style] ??= createYardGrain(style, maxAniso)) : null;
+      yardGrain?.dress(floorMat, field);
     }
     floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(mapW, mapH), floorMat);
     floorMesh.rotation.x = -Math.PI / 2;
@@ -981,10 +994,13 @@ export function createEnvironment(opts) {
     if (wallTopMat.map !== nextTopMap) { wallTopMat.map = nextTopMap; wallTopMat.needsUpdate = true; }
     if (lowCoverMat.map !== nextTopMap) { lowCoverMat.map = nextTopMap; lowCoverMat.needsUpdate = true; }
     if (thinCoverMat.map !== nextWoodMap) { thinCoverMat.map = nextWoodMap; thinCoverMat.needsUpdate = true; }
-    wallSideMat.roughness = style === 'marble' ? 0.54 : style === 'steel' ? 0.62 : 0.93;
-    wallSideMat.metalness = style === 'steel' ? 0.32 : style === 'marble' ? 0.08 : 0.0;
+    wallSideMat.roughness = style === 'marble' ? 0.7 : style === 'steel' ? 0.68 : 0.93;
+    wallSideMat.metalness = 0; // painted sheet and stone: as metal they mirror the blue of the sky
+    facade?.use(style);
     wallTopMat.roughness = style === 'marble' ? 0.5 : style === 'office' ? 0.78 : 0.86;
     wallTopMat.metalness = style === 'steel' ? 0.25 : 0.0;
+    if (roofMat.map !== nextTopMap) { roofMat.map = nextTopMap; roofMat.needsUpdate = true; }
+    roofMat.roughness = 0.94; // felt, gravel and old tiles: no sheen
 
     // ---- Walls: two merged meshes (sides, tops).
     // Vertex colors carry theme.wallSide / theme.wallTop; keep material color white
@@ -1004,9 +1020,27 @@ export function createEnvironment(opts) {
       doorMat.color.setHex(0xffffff);
     }
 
+    roofMat.color.copy(wallTopMat.color);
+
     const wallGeo = buildWallGeometry(field, mapTheme);
     addStatic(new THREE.Mesh(wallGeo.sides, wallSideMat));
     addStatic(new THREE.Mesh(wallGeo.tops, wallTopMat));
+    const roofed = wallGeo.roofPlan.roofs.length > 0;
+    if (roofed && (key !== roofKey || !roofTex)) {
+      bakeRoofCanvas(roofCanvas, field, wallGeo.roofPlan, wallGeo.roofCasters, {
+        size: lowTier ? 1024 : !highTier ? 2048 : maxDim >= 96 ? 4096 : 3072,
+        style,
+        shadowTint: mapTheme.shadowTint,
+      });
+      if (roofTex) roofTex.dispose();
+      roofTex = new THREE.CanvasTexture(roofCanvas);
+      roofTex.colorSpace = THREE.SRGBColorSpace;
+      roofTex.anisotropy = maxAniso;
+      roofKey = key;
+    }
+    roofMat.userData.roof.tRoof.value = roofTex;
+    roofMat.userData.roof.uRoofSize.value.set(mapW, mapH);
+    if (roofed) addStatic(new THREE.Mesh(wallGeo.roofs, roofMat));
 
     // ---- Per-map lighting rig (warm/cool sun, sky fill, ground bounce)
     keyLight.color.setHex(parseHexInt(mapTheme.keyLight, PALETTE.keyLight));
@@ -1566,7 +1600,12 @@ export function createEnvironment(opts) {
     clear();
     if (floorTex) floorTex.dispose();
     floorTex = null;
+    for (const grain of Object.values(yardGrains)) grain.dispose();
+    yardGrain = null;
     floorKey = '';
+    if (roofTex) roofTex.dispose();
+    roofTex = null;
+    roofKey = '';
     for (const bundle of styleTexCache.values()) {
       if (!bundle) continue;
       try { if (bundle.side) bundle.side.dispose(); } catch (_) {}
@@ -1586,6 +1625,8 @@ export function createEnvironment(opts) {
     thinCoverMat, lowCoverMat,
     build, clear, syncDoors, updateSite, update, dispose,
     hasMap: () => floorMesh !== null,
+    /** Resolves when every picture the current map needs has arrived. */
+    whenReady: () => Promise.all([yardGrain?.ready, facade?.ready]),
     getStats: () => ({ lastBakeMs, mapW: curW, mapH: curH }),
   };
 }

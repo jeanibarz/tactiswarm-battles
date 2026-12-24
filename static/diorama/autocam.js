@@ -42,6 +42,446 @@ export const AUTOCAM_CONFIG = Object.freeze({
   zoomInHold: 1.6,        // seconds: pause before zooming back in after widening
 });
 
+/**
+ * Acausal replay director parameters derived from 46 blind A/B duels across
+ * Outpost (64x64), Reactor (64x64), and Vertigo Deck (96x96).
+ * Combines 100%-alive context with relaxed breathing room, 38% combat bias,
+ * and a +5.0s zero-phase spline (jerk ~0.1-0.2, zero chase lag).
+ */
+export const REPLAY_AUTOCAM_CONFIG = Object.freeze({
+  tickHz: 20,
+  padX: 5.4,              // world-unit horizontal margin (scaled by mapScale)
+  padZ: 5.7,              // world-unit ground-depth margin (scaled by mapScale)
+  minZoom: 1.0,
+  maxZoom: 2.45,          // scale-relative cap (halfBase already scales with mapScale)
+  combatBias: 0.38,       // blend toward weighted upcoming combat center
+  lookBackSec: 0.5,       // short tail behind current tick
+  lookAheadSec: 5.0,      // acausal lookahead horizon for calm anticipation
+  sigmaPosSec: 1.30,      // double zero-phase pan smoothing (slower opening drift)
+  sigmaZoomSec: 2.15,     // heavy double zero-phase zoom damping (zero breathing)
+  killHoldSec: 1.2,       // keep recent kill positions inside the envelope
+  safetySmoothZoomSec: 0.22,
+  safetySmoothPosSec: 0.18,
+  blendInSec: 0.45,       // one-shot ease when resuming Auto-Cam over a replay
+});
+
+function computeMaxPanOffShared(mapDim, halfBase, zoom) {
+  const panRange = clamp((zoom - 1.0) / 0.25, 0, 1);
+  const byRange = panRange * Math.max(0, mapDim * 0.5 - 10);
+  const byViewport = Math.max(0, mapDim * 0.5 + 4 - halfBase / Math.max(1e-3, zoom));
+  return byRange < byViewport ? byRange : byViewport;
+}
+
+function clampShotToBounds(x, z, zoom, mapW, mapH, halfWBase, halfZBase, minZoom, maxZoom) {
+  const zz = clamp(zoom, minZoom, maxZoom);
+  const maxOX = computeMaxPanOffShared(mapW, halfWBase, zz);
+  const maxOZ = computeMaxPanOffShared(mapH, halfZBase, zz);
+  return {
+    x: clamp(x, mapW * 0.5 - maxOX, mapW * 0.5 + maxOX),
+    z: clamp(z, mapH * 0.5 - maxOZ, mapH * 0.5 + maxOZ),
+    zoom: zz,
+  };
+}
+
+function smoothZeroPhase(arr, sigmaSec, rateHz) {
+  const n = arr.length;
+  if (n <= 1) return Float64Array.from(arr);
+  const sigma = Math.max(0.1, sigmaSec * rateHz);
+  const rad = Math.min(n - 1, Math.ceil(sigma * 3.0));
+  const kernel = new Float64Array(rad * 2 + 1);
+  for (let k = -rad; k <= rad; k++) {
+    kernel[k + rad] = Math.exp(-0.5 * (k / sigma) * (k / sigma));
+  }
+  const out = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    let acc = 0;
+    let wAcc = 0;
+    for (let k = -rad; k <= rad; k++) {
+      const j = i + k < 0 ? 0 : (i + k >= n ? n - 1 : i + k);
+      const w = kernel[k + rad];
+      acc += arr[j] * w;
+      wAcc += w;
+    }
+    out[i] = wAcc > 0 ? acc / wAcc : arr[i];
+  }
+  return out;
+}
+
+/**
+ * Sample a precomputed replay camera plan at continuous tick value `tickVal`.
+ * Writes `{ x, z, zoom, mode }` into `out` (zero allocations when `out` is supplied).
+ */
+export function sampleReplayAutoCamPlan(plan, tickVal, out = { x: 32, z: 32, zoom: 1, mode: 'overview' }) {
+  if (!plan || plan.n === 0) return out;
+  const n = plan.n;
+  if (n === 1 || !Number.isFinite(tickVal) || tickVal <= plan.ticks[0]) {
+    out.x = plan.x[0];
+    out.z = plan.z[0];
+    out.zoom = plan.zoom[0];
+    out.mode = plan.modes[0];
+    return out;
+  }
+  if (tickVal >= plan.ticks[n - 1]) {
+    const last = n - 1;
+    out.x = plan.x[last];
+    out.z = plan.z[last];
+    out.zoom = plan.zoom[last];
+    out.mode = plan.modes[last];
+    return out;
+  }
+  // Binary search for lower index i with ticks[i] <= tickVal <= ticks[i+1]
+  let lo = 0;
+  let hi = n - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (plan.ticks[mid] <= tickVal) lo = mid;
+    else hi = mid;
+  }
+  const t0 = plan.ticks[lo];
+  const t1 = plan.ticks[hi];
+  const alpha = t1 > t0 ? clamp((tickVal - t0) / (t1 - t0), 0, 1) : 0;
+  out.x = plan.x[lo] + (plan.x[hi] - plan.x[lo]) * alpha;
+  out.z = plan.z[lo] + (plan.z[hi] - plan.z[lo]) * alpha;
+  out.zoom = plan.zoom[lo] + (plan.zoom[hi] - plan.zoom[lo]) * alpha;
+  out.mode = alpha < 0.5 ? plan.modes[lo] : plan.modes[hi];
+  return out;
+}
+
+/**
+ * Precompute the acausal zero-phase broadcast camera trajectory for a recorded
+ * battle (array of `{ frame }` entries or raw frame objects). Intended strictly
+ * for full-visibility (X-Ray) replay views; callers in honest team FoW must use
+ * `createAutoCamDirector()` instead so hidden enemies never steer the frame.
+ */
+export function buildReplayAutoCamPlan(entries, opts = {}) {
+  const cfg = { ...REPLAY_AUTOCAM_CONFIG, ...(opts.config || {}) };
+  const mapW = Number.isFinite(opts.mapW) && opts.mapW > 0 ? opts.mapW : 64;
+  const mapH = Number.isFinite(opts.mapH) && opts.mapH > 0 ? opts.mapH : 64;
+  const mapScale = Number.isFinite(opts.mapScale) && opts.mapScale > 0
+    ? opts.mapScale
+    : Math.max(1, Math.max(mapW, mapH) / 64);
+  const halfWBase = Number.isFinite(opts.halfWBase) && opts.halfWBase > 0
+    ? opts.halfWBase
+    : 26.8 * mapScale * (16 / 9);
+  const halfZBase = Number.isFinite(opts.halfZBase) && opts.halfZBase > 0
+    ? opts.halfZBase
+    : (26.8 * mapScale) / Math.sin((48 * Math.PI) / 180);
+  const tickHz = cfg.tickHz;
+  const fallbackSiteA = Array.isArray(opts.siteA) && opts.siteA.length >= 2 ? opts.siteA : [mapW * 0.25, mapH * 0.25];
+  const fallbackSiteB = Array.isArray(opts.siteB) && opts.siteB.length >= 2 ? opts.siteB : [mapW * 0.75, mapH * 0.75];
+
+  const raw = Array.isArray(entries) ? entries : [];
+  // Deduplicate repeated/non-increasing ticks (first entry wins, matching
+  // showcaseTickToIdx). Exported battles append 32 identical final hold frames
+  // that would otherwise stretch smoothing past round-end and cause a cut on
+  // the winning tick.
+  const src = [];
+  let lastSeenTick = -Infinity;
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    const f = item && item.frame ? item.frame : (item || {});
+    const rawTick = Number.isFinite(f.tick) ? f.tick : i;
+    if (src.length === 0 || rawTick > lastSeenTick) {
+      src.push(item);
+      lastSeenTick = rawTick;
+    }
+  }
+  const n = src.length;
+  if (n === 0) {
+    return {
+      n: 0,
+      mapW,
+      mapH,
+      halfWBase,
+      halfZBase,
+      tickHz,
+      ticks: new Float64Array(0),
+      x: new Float64Array(0),
+      z: new Float64Array(0),
+      zoom: new Float64Array(0),
+      modes: [],
+      sampleAtTick: (tickVal, out) => sampleReplayAutoCamPlan(null, tickVal, out),
+    };
+  }
+
+  // First pass: extract per-tick alive/objective envelopes & weighted combat points.
+  const ticks = new Float64Array(n);
+  const envMinX = new Float64Array(n);
+  const envMaxX = new Float64Array(n);
+  const envMinZ = new Float64Array(n);
+  const envMaxZ = new Float64Array(n);
+  const envValid = new Uint8Array(n);
+  const aliveCounts = new Int16Array(n);
+  // Flat per-tick combat centroids (avoids storing thousands of tiny point objects)
+  const tickCW = new Float64Array(n);
+  const tickCWX = new Float64Array(n);
+  const tickCWZ = new Float64Array(n);
+  const kills = []; // { i, x, z }
+
+  const prevAlive = new Map();
+  const prevHp = new Map();
+
+  for (let i = 0; i < n; i++) {
+    const item = src[i];
+    const f = item && item.frame ? item.frame : (item || {});
+    ticks[i] = Number.isFinite(f.tick) ? f.tick : i;
+
+    const agents = Array.isArray(f.agents) ? f.agents : [];
+    const byId = new Map();
+    let mnX = Infinity;
+    let mxX = -Infinity;
+    let mnZ = Infinity;
+    let mxZ = -Infinity;
+    let aliveCount = 0;
+    let cw = 0;
+    let cwx = 0;
+    let cwz = 0;
+    const aliveList = [];
+
+    for (let j = 0; j < agents.length; j++) {
+      const ag = agents[j];
+      if (!ag || !Number.isFinite(ag.x) || !Number.isFinite(ag.y)) continue;
+      const aid = ag.id ?? j;
+      byId.set(aid, ag);
+      const alive = Boolean(ag.alive) && !Boolean(ag.downed);
+      const hp = Number(ag.hp) || 0;
+      if (alive) {
+        aliveCount++;
+        aliveList.push(ag);
+        if (ag.x < mnX) mnX = ag.x;
+        if (ag.x > mxX) mxX = ag.x;
+        if (ag.y < mnZ) mnZ = ag.y;
+        if (ag.y > mxZ) mxZ = ag.y;
+      }
+      if (prevAlive.has(aid) && prevAlive.get(aid) && !alive && i > 0) {
+        kills.push({ i, x: ag.x, z: ag.y });
+        cw += 6.0; cwx += ag.x * 6.0; cwz += ag.y * 6.0;
+      } else if (alive && prevHp.has(aid) && hp < prevHp.get(aid) - 1.5) {
+        const dmg = Math.min(80, prevHp.get(aid) - hp);
+        const w = 1.6 + dmg * 0.04;
+        cw += w; cwx += ag.x * w; cwz += ag.y * w;
+      }
+      prevAlive.set(aid, alive);
+      prevHp.set(aid, alive ? hp : 0);
+    }
+
+    const tracers = Array.isArray(f.tracers) ? f.tracers : [];
+    for (let j = 0; j < tracers.length; j++) {
+      const tr = tracers[j];
+      const owner = tr && typeof tr.owner === 'number' ? tr.owner : -1;
+      const ag = byId.get(owner);
+      const tx = ag && Number.isFinite(ag.x) ? ag.x : (Number.isFinite(tr && tr.x0) ? tr.x0 : NaN);
+      const tz = ag && Number.isFinite(ag.y) ? ag.y : (Number.isFinite(tr && tr.y0) ? tr.y0 : NaN);
+      if (Number.isFinite(tx) && Number.isFinite(tz)) {
+        cw += 0.9; cwx += tx * 0.9; cwz += tz * 0.9;
+      }
+    }
+
+    const events = Array.isArray(f.events) ? f.events : [];
+    for (let j = 0; j < events.length; j++) {
+      const ev = events[j];
+      const et = ev && (ev.type || ev.kind);
+      if (et === 'he_detonate' && Number.isFinite(ev.x) && Number.isFinite(ev.y)) {
+        cw += 3.5; cwx += ev.x * 3.5; cwz += ev.y * 3.5;
+      }
+    }
+
+    // Enemy proximity salience anticipates imminent duels before first gunfire.
+    for (let a = 0; a < aliveList.length; a++) {
+      for (let b = a + 1; b < aliveList.length; b++) {
+        if ((aliveList[a].team || 0) === (aliveList[b].team || 0)) continue;
+        const d = Math.hypot(aliveList[a].x - aliveList[b].x, aliveList[a].y - aliveList[b].y);
+        if (d < 16) {
+          const u = 1 - d / 16;
+          const w = 0.45 * u * u;
+          const mx = 0.5 * (aliveList[a].x + aliveList[b].x);
+          const mz = 0.5 * (aliveList[a].y + aliveList[b].y);
+          cw += w; cwx += mx * w; cwz += mz * w;
+        }
+      }
+    }
+
+    const sa = Array.isArray(f.site_a) && f.site_a.length >= 2 ? f.site_a : fallbackSiteA;
+    const sb = Array.isArray(f.site_b) && f.site_b.length >= 2 ? f.site_b : fallbackSiteB;
+    const siteAProg = Number(f.site_a_prog) || 0;
+    const siteBProg = Number(f.site_b_prog) || 0;
+    const armedSite = (f.site_a_armed || f.armed_site === 1) ? 1 : ((f.site_b_armed || f.armed_site === 2) ? 2 : 0);
+    const includeSite = (site, w) => {
+      if (site[0] < mnX) mnX = site[0];
+      if (site[0] > mxX) mxX = site[0];
+      if (site[1] < mnZ) mnZ = site[1];
+      if (site[1] > mxZ) mxZ = site[1];
+      cw += w; cwx += site[0] * w; cwz += site[1] * w;
+    };
+    if (siteAProg > 0.05) includeSite(sa, 2.2 + siteAProg * 2.5);
+    if (siteBProg > 0.05) includeSite(sb, 2.2 + siteBProg * 2.5);
+    if (armedSite > 0) {
+      const sc = armedSite === 1 ? sa : sb;
+      const defProg = Number(f.defuse_prog) || 0;
+      if (defProg > 0.04) {
+        includeSite(sc, 4.0 + defProg * 2.0);
+      } else {
+        const fuse = Number.isFinite(f.fuse_remaining) ? f.fuse_remaining : 999;
+        includeSite(sc, fuse <= 120 ? 1.8 : 0.7);
+      }
+    }
+
+    if (Number.isFinite(mnX)) {
+      envValid[i] = 1;
+      envMinX[i] = mnX;
+      envMaxX[i] = mxX;
+      envMinZ[i] = mnZ;
+      envMaxZ[i] = mxZ;
+    }
+    aliveCounts[i] = aliveCount;
+    tickCW[i] = cw;
+    tickCWX[i] = cwx;
+    tickCWZ[i] = cwz;
+  }
+
+  // Second pass: raw target curve with kill-hold envelope & acausal combat bias.
+  const rawX = new Float64Array(n);
+  const rawZ = new Float64Array(n);
+  const rawZoom = new Float64Array(n);
+  const modes = new Array(n);
+  const killHoldTicks = cfg.killHoldSec * tickHz;
+  const pastTicks = Math.round(cfg.lookBackSec * tickHz);
+  const aheadTicks = Math.round(cfg.lookAheadSec * tickHz);
+  const minHalfReq = 8.5 * mapScale;
+
+  for (let i = 0; i < n; i++) {
+    let mnX = envValid[i] ? envMinX[i] : Infinity;
+    let mxX = envValid[i] ? envMaxX[i] : -Infinity;
+    let mnZ = envValid[i] ? envMinZ[i] : Infinity;
+    let mxZ = envValid[i] ? envMaxZ[i] : -Infinity;
+
+    for (let k = 0; k < kills.length; k++) {
+      const kl = kills[k];
+      if (kl.i <= i && (ticks[i] - ticks[kl.i]) <= killHoldTicks) {
+        if (kl.x < mnX) mnX = kl.x;
+        if (kl.x > mxX) mxX = kl.x;
+        if (kl.z < mnZ) mnZ = kl.z;
+        if (kl.z > mxZ) mxZ = kl.z;
+      }
+    }
+
+    if (!Number.isFinite(mnX)) {
+      rawX[i] = mapW * 0.5;
+      rawZ[i] = mapH * 0.5;
+      rawZoom[i] = cfg.minZoom;
+      modes[i] = 'overview';
+      continue;
+    }
+
+    let cx = 0.5 * (mnX + mxX);
+    let cz = 0.5 * (mnZ + mxZ);
+    if (cfg.combatBias > 0) {
+      // Weight lookback/lookahead strictly by tick delta so gaps in sparse live
+      // replay ring buffers never stretch the horizon past lookAheadSec.
+      const ti = ticks[i];
+      let ws = 0;
+      let wx = 0;
+      let wz = 0;
+      for (let j = i; j >= 0 && (ti - ticks[j]) <= pastTicks; j--) {
+        const w0 = tickCW[j];
+        if (w0 <= 0) continue;
+        const dtS = (ticks[j] - ti) / tickHz;
+        const tw = Math.exp(dtS / 0.35);
+        ws += w0 * tw;
+        wx += tickCWX[j] * tw;
+        wz += tickCWZ[j] * tw;
+      }
+      for (let j = i + 1; j < n && (ticks[j] - ti) <= aheadTicks; j++) {
+        const w0 = tickCW[j];
+        if (w0 <= 0) continue;
+        const dtS = (ticks[j] - ti) / tickHz;
+        const tw = Math.max(0.01, 1 - 0.3 * (dtS / Math.max(1e-3, cfg.lookAheadSec)));
+        ws += w0 * tw;
+        wx += tickCWX[j] * tw;
+        wz += tickCWZ[j] * tw;
+      }
+      if (ws > 1e-4) {
+        cx = cx * (1 - cfg.combatBias) + (wx / ws) * cfg.combatBias;
+        cz = cz * (1 - cfg.combatBias) + (wz / ws) * cfg.combatBias;
+      }
+    }
+
+    const halfSpanX = Math.max(Math.abs(mxX - cx), Math.abs(cx - mnX));
+    const halfSpanZ = Math.max(Math.abs(mxZ - cz), Math.abs(cz - mnZ));
+    const reqW = Math.max(minHalfReq, halfSpanX + cfg.padX * mapScale);
+    const reqZ = Math.max(minHalfReq, halfSpanZ + cfg.padZ * mapScale);
+    const z = clamp(Math.min(halfWBase / reqW, halfZBase / reqZ), cfg.minZoom, cfg.maxZoom);
+    const clamped = clampShotToBounds(cx, cz, z, mapW, mapH, halfWBase, halfZBase, cfg.minZoom, cfg.maxZoom);
+    rawX[i] = clamped.x;
+    rawZ[i] = clamped.z;
+    rawZoom[i] = clamped.zoom;
+    modes[i] = aliveCounts[i] <= 4 ? 'clutch' : 'context';
+  }
+
+  // Zero-phase double Gaussian pass: silky cinema anticipation, zero lag, ultra-low jerk.
+  const smX = smoothZeroPhase(smoothZeroPhase(rawX, cfg.sigmaPosSec, tickHz), cfg.sigmaPosSec * 0.65, tickHz);
+  const smZ = smoothZeroPhase(smoothZeroPhase(rawZ, cfg.sigmaPosSec, tickHz), cfg.sigmaPosSec * 0.65, tickHz);
+  const smZoom = smoothZeroPhase(smoothZeroPhase(rawZoom, cfg.sigmaZoomSec, tickHz), cfg.sigmaZoomSec * 0.65, tickHz);
+
+  // Soft-smoothed safety pass: keep alive operators & active objectives inside
+  // frame while avoiding sudden one-frame zoom pops or clamping velocity kinks.
+  const safePadX = Math.max(2.6, cfg.padX * 0.45) * mapScale;
+  const safePadZ = Math.max(2.8, cfg.padZ * 0.45) * mapScale;
+  const safeZoomArr = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    if (!envValid[i]) {
+      safeZoomArr[i] = Math.min(smZoom[i], cfg.minZoom);
+      continue;
+    }
+    const sx = smX[i];
+    const sz = smZ[i];
+    const halfSpanX = Math.max(Math.abs(envMaxX[i] - sx), Math.abs(sx - envMinX[i]));
+    const halfSpanZ = Math.max(Math.abs(envMaxZ[i] - sz), Math.abs(sz - envMinZ[i]));
+    const reqW = Math.max(minHalfReq, halfSpanX + safePadX);
+    const reqZ = Math.max(minHalfReq, halfSpanZ + safePadZ);
+    const safeZoom = clamp(Math.min(halfWBase / reqW, halfZBase / reqZ), cfg.minZoom, cfg.maxZoom);
+    safeZoomArr[i] = Math.min(smZoom[i], safeZoom);
+  }
+  const finalZoom = smoothZeroPhase(safeZoomArr, cfg.safetySmoothZoomSec, tickHz);
+  const preClampX = new Float64Array(n);
+  const preClampZ = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const c = clampShotToBounds(smX[i], smZ[i], finalZoom[i], mapW, mapH, halfWBase, halfZBase, cfg.minZoom, cfg.maxZoom);
+    preClampX[i] = c.x;
+    preClampZ[i] = c.z;
+  }
+  const smClampX = smoothZeroPhase(preClampX, cfg.safetySmoothPosSec, tickHz);
+  const smClampZ = smoothZeroPhase(preClampZ, cfg.safetySmoothPosSec, tickHz);
+
+  const outX = new Float64Array(n);
+  const outZ = new Float64Array(n);
+  const outZoom = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const c = clampShotToBounds(smClampX[i], smClampZ[i], finalZoom[i], mapW, mapH, halfWBase, halfZBase, cfg.minZoom, cfg.maxZoom);
+    outX[i] = c.x;
+    outZ[i] = c.z;
+    outZoom[i] = c.zoom;
+  }
+
+  const plan = {
+    n,
+    mapW,
+    mapH,
+    halfWBase,
+    halfZBase,
+    tickHz,
+    ticks,
+    x: outX,
+    z: outZ,
+    zoom: outZoom,
+    modes,
+    sampleAtTick(tickVal, out) {
+      return sampleReplayAutoCamPlan(plan, tickVal, out);
+    },
+  };
+  return plan;
+}
+
 function clamp(v, lo, hi) {
   return v < lo ? lo : (v > hi ? hi : v);
 }
@@ -201,12 +641,7 @@ export function createAutoCamDirector() {
     out.goalZoom = shotZoom;
   }
 
-  function computeMaxPanOff(mapDim, halfBase, zoom) {
-    const panRange = clamp((zoom - 1.0) / 0.25, 0, 1);
-    const byRange = panRange * Math.max(0, mapDim * 0.5 - 10);
-    const byViewport = Math.max(0, mapDim * 0.5 + 4 - halfBase / Math.max(1e-3, zoom));
-    return byRange < byViewport ? byRange : byViewport;
-  }
+  const computeMaxPanOff = computeMaxPanOffShared;
 
   /**
    * Advance the Broadcast Auto-Camera Director by one frame.

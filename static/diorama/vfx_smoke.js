@@ -5,7 +5,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { SUN_DIR } from './common.js?v=25';
 import {
   GLSL_NOISE, MAX_SMOKES, SMOKE_TTL_TICKS, TICKS_PER_SEC, clamp, hash01,
-} from './vfx_ballistics.js?v=1';
+} from './vfx_ballistics.js?v=3';
 
 export const SMOKE_VERT = /* glsl */ `
 attribute vec4 sP; // xyz centre, w radius

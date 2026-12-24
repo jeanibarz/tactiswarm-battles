@@ -13,8 +13,8 @@
  * accents via `createElementNS` (zero HTML string sinks).
  */
 
-import { MAX_SEATS_PER_TEAM, normalizeTeam } from "./callsigns.js";
-import { TICK_HZ, extractStateSummary } from "./win_prob.js";
+import { MAX_SEATS_PER_TEAM, normalizeTeam } from "./callsigns.js?v=1";
+import { TICK_HZ, extractStateSummary } from "./win_prob.js?v=1";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 

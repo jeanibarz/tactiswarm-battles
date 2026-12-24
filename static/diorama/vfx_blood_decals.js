@@ -3,7 +3,8 @@
  * floor/wall decal GLSL shaders and 3D dismembered gib geometry builders.
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { GLSL_NOISE, bloodHash01, clamp, mergePropParts, vfxChamferBox, vfxLatheY } from './vfx_ballistics.js?v=1';
+import { GLSL_NOISE, bloodHash01, clamp, mergePropParts, vfxChamferBox, vfxLatheY } from './vfx_ballistics.js?v=3';
+import { COL, HEAD_SCALE } from './ops_constants.js?v=4';
 export { bloodHash01 };
 
 // ---------- Expressive Death Classification & Deterministic Helpers (V3D-4) ----------
@@ -503,28 +504,31 @@ void main() {
 // ---- 3D Dismembered Body Parts (matching CT RAID navy-charcoal/azure vs T insurgent khaki-olive/crimson!) ----
 export function buildGibHeadGeometry(team) {
   const isBlue = team === 1;
-  const helmetHex = isBlue ? 0x333e4c : 0x4b4340;
+  const helmetHex = isBlue ? COL.ctHelmet : COL.tAltyn;
   const accentHex = isBlue ? 0x2d9be0 : 0xc23544;
-  return mergePropParts([
-    { g: new THREE.SphereGeometry(0.152, 14, 10), hex: isBlue ? 0xbc8c72 : 0xb58565, glow: 0, py: 0.02, sx: 1.02, sy: 1.06, sz: 0.96 },
-    { g: new THREE.SphereGeometry(0.155, 14, 8, 0, Math.PI * 2, Math.PI * 0.56, Math.PI * 0.44), hex: 0x171a1f, glow: 0, py: 0.016, sx: 1.03, sy: 1.07, sz: 0.97 },
-    { g: vfxLatheY([[0.194, 0.02], [0.190, 0.06], [0.178, 0.12], [0.148, 0.17], [0.095, 0.20], [0.0, 0.21]], 16), hex: helmetHex, glow: 0, py: 0.03, sx: 1.06, sz: 1.01 },
-    { g: new THREE.TorusGeometry(0.190, 0.012, 6, 16), hex: 0x1d2126, glow: 0, py: 0.052, rx: Math.PI / 2, sx: 1.06, sz: 1.01 },
-    { g: new THREE.CylinderGeometry(0.186, 0.192, 0.032, 16, 1, true, Math.PI * 0.5 + 0.75, Math.PI * 2 - 1.5), hex: accentHex, glow: 0, py: 0.088, sx: 1.06, sz: 1.01 },
-    { g: vfxChamferBox(0.050, 0.054, 0.110, 0.008), hex: 0x1c2025, glow: 0, px: 0.175, py: 0.096 },
-    { g: new THREE.CylinderGeometry(0.048, 0.048, 0.040, 12), hex: isBlue ? 0x5c6348 : 0x1d2126, glow: 0, px: -0.01, py: 0.008, pz: 0.155, rx: Math.PI / 2 },
-    { g: new THREE.CylinderGeometry(0.048, 0.048, 0.040, 12), hex: isBlue ? 0x5c6348 : 0x1d2126, glow: 0, px: -0.01, py: 0.008, pz: -0.155, rx: Math.PI / 2 },
+  // Same head and helmet proportions as the worn ones (ops_headgear.js), scaled like the on-body head.
+  const g = mergePropParts([
+    { g: new THREE.SphereGeometry(0.152, 14, 10), hex: isBlue ? 0xbc8c72 : 0xb58565, glow: 0, py: 0.02, sx: 0.94, sy: 1.02, sz: 0.80 },
+    { g: new THREE.SphereGeometry(0.155, 14, 8, 0, Math.PI * 2, Math.PI * 0.56, Math.PI * 0.44), hex: 0x171a1f, glow: 0, py: 0.016, sx: 0.95, sy: 1.03, sz: 0.81 },
+    { g: vfxLatheY([[0.181, 0.02], [0.177, 0.06], [0.166, 0.12], [0.138, 0.165], [0.089, 0.192], [0.0, 0.200]], 16), hex: helmetHex, glow: 0, py: 0.03, sx: 1.0, sz: 0.86 },
+    { g: new THREE.TorusGeometry(0.177, 0.012, 6, 16), hex: 0x1d2126, glow: 0, py: 0.052, rx: Math.PI / 2, sx: 1.0, sy: 0.86 },
+    { g: new THREE.CylinderGeometry(0.174, 0.179, 0.032, 16, 1, true, Math.PI * 0.5 + 0.75, Math.PI * 2 - 1.5), hex: accentHex, glow: 0, py: 0.088, sx: 1.0, sz: 0.86 },
+    { g: vfxChamferBox(0.030, 0.054, 0.066, 0.008), hex: 0x1c2025, glow: 0, px: 0.168, py: 0.096 },
+    { g: new THREE.CylinderGeometry(0.048, 0.048, 0.040, 12), hex: isBlue ? 0x5c6348 : 0x1d2126, glow: 0, px: -0.01, py: 0.008, pz: 0.134, rx: Math.PI / 2 },
+    { g: new THREE.CylinderGeometry(0.048, 0.048, 0.040, 12), hex: isBlue ? 0x5c6348 : 0x1d2126, glow: 0, px: -0.01, py: 0.008, pz: -0.134, rx: Math.PI / 2 },
     { g: new THREE.CylinderGeometry(0.078, 0.090, 0.095, 12), hex: 0x58070d, glow: 0, py: -0.115 },
     { g: new THREE.CylinderGeometry(0.028, 0.032, 0.060, 10), hex: 0xd8cfc2, glow: 0, py: -0.152 },
   ], true);
+  g.scale(HEAD_SCALE, HEAD_SCALE, HEAD_SCALE);
+  return g;
 }
 
 // Severed arm (laid along +X so it settles naturally flat on concrete, CT navy-charcoal/azure vs T khaki-olive/crimson).
 export function buildGibArmGeometry(team) {
   const isBlue = team === 1;
-  const fatigueHex = isBlue ? 0x283444 : 0x7c6f55;
+  const fatigueHex = isBlue ? COL.ctFatigue : COL.tFatigue;
   const bandHex = isBlue ? 0x2d9be0 : 0xc23544;
-  const gloveHex = isBlue ? 0x1e2227 : 0x453729;
+  const gloveHex = isBlue ? COL.gloves : COL.tGlove;
   return mergePropParts([
     { g: new THREE.CylinderGeometry(0.076, 0.065, 0.28, 12), hex: fatigueHex, glow: 0, px: -0.13, rz: Math.PI * 0.5 },
     { g: new THREE.CylinderGeometry(0.081, 0.077, 0.065, 12), hex: bandHex, glow: 0, px: -0.16, rz: Math.PI * 0.5 },
@@ -540,8 +544,8 @@ export function buildGibArmGeometry(team) {
 // Severed leg & tactical boot (CT navy-charcoal/black boot vs T khaki-olive/brown suede boot).
 export function buildGibLegGeometry(team) {
   const isBlue = team === 1;
-  const trouserHex = isBlue ? 0x202935 : 0x625540;
-  const bootHex = isBlue ? 0x1a1d21 : 0x4a392b;
+  const trouserHex = isBlue ? COL.ctTrousers : COL.tTrousers;
+  const bootHex = isBlue ? COL.boots : COL.tBoot;
   return mergePropParts([
     { g: new THREE.CylinderGeometry(0.102, 0.082, 0.36, 12), hex: trouserHex, glow: 0, px: -0.19, rz: Math.PI * 0.5 },
     { g: new THREE.SphereGeometry(0.080, 10, 8), hex: trouserHex, glow: 0, px: -0.01 },
@@ -558,7 +562,7 @@ export function buildGibLegGeometry(team) {
 // Torn plate-carrier / Chicom canvas torso chunk.
 export function buildGibTorsoGeometry(team) {
   const isBlue = team === 1;
-  const vestHex = isBlue ? 0x1b2028 : 0x4b4032;
+  const vestHex = isBlue ? COL.ctVest : COL.tVest;
   const patchHex = isBlue ? 0x2d9be0 : 0xc23544;
   return mergePropParts([
     { g: vfxChamferBox(0.32, 0.088, 0.265, 0.014, 1), hex: vestHex, glow: 0, py: 0.025 },

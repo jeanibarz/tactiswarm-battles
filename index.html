@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>TactiSwarm League — a season of AI teams</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1322'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='bold' font-size='14' fill='%2338bdf8'%3ETS%3C/text%3E%3C/svg%3E" />
-<link rel="stylesheet" href="./static/ui/viewer.css" />
+<link rel="stylesheet" href="./static/ui/viewer.css?v=1" />
 <style>
   /* Compact scrollable grid for tactical map pool (small + large + custom) */
   #mapGrid.map-grid {
@@ -33,7 +33,7 @@
     border-color: rgba(253, 224, 71, 0.55);
   }
 </style>
-<script src="./static/ui/analytics.js" defer></script>
+<script src="./static/ui/analytics.js?v=1" defer></script>
 <meta name="description" content="One recorded season of a 5v5 tactical league between self-play reinforcement-learning teams and scripted bots, one map per matchday, replayed in the real browser viewer.">
 <link rel="canonical" href="https://www.jean-ibarz.com/tactiswarm/">
 <meta property="og:type" content="website">
@@ -51,9 +51,9 @@
 <meta name="twitter:description" content="One recorded season of a 5v5 tactical league between self-play reinforcement-learning teams and scripted bots, one map per matchday, replayed in the real browser viewer.">
 <meta name="twitter:image" content="https://www.jean-ibarz.com/tactiswarm/static/og-card.png">
 <meta name="twitter:image:alt" content="A 5v5 TactiSwarm League round replayed in the 2.5D browser viewer.">
-<script src="./static/league/league_common.js"></script>
-<script src="./static/static_replay_shim.js"></script>
-<script src="./static/league/league_overlay.js"></script>
+<script src="./static/league/league_common.js?v=1"></script>
+<script src="./static/static_replay_shim.js?v=1"></script>
+<script src="./static/league/league_overlay.js?v=1"></script>
 </head>
 <body>
 <div class="app-shell">
@@ -1008,15 +1008,15 @@ import {
   canShowConcealTag,
   isPointVisibleToSquad as isPointVisibleToSquadVlos,
   lowCoverOccludesZ,
-} from "./static/diorama/vlos.js?v=27";
-import { initChrome } from "./static/ui/chrome.js";
+} from "./static/diorama/vlos.js?v=28";
+import { initChrome } from "./static/ui/chrome.js?v=1";
 import {
   applyPreset,
   applySettingPatch,
   computeAutoPipVisible,
   resolveInitialDisplayState,
-} from "./static/ui/display_modes.js";
-import { MAX_SEATS_PER_TEAM, loadCallsigns } from "./static/broadcast/callsigns.js";
+} from "./static/ui/display_modes.js?v=1";
+import { MAX_SEATS_PER_TEAM, loadCallsigns } from "./static/broadcast/callsigns.js?v=1";
 import {
   buildKillFeedEntries,
   countPriorCasualties,
@@ -1025,7 +1025,7 @@ import {
   resolveKillFeedTargetAgentIds,
   selectPriorKillEventsFromReplayMeta,
   selectVisibleKillFeed,
-} from "./static/broadcast/killfeed.js";
+} from "./static/broadcast/killfeed.js?v=1";
 import {
   DEFAULT_TAP_PULSE_MS,
   buildVisibleNameplates,
@@ -1038,13 +1038,13 @@ import {
   extractStateSummary,
   loadWinProbModel,
   predictFrameWinProb,
-} from "./static/broadcast/win_prob.js";
+} from "./static/broadcast/win_prob.js?v=1";
 import {
   buildRoundAnalytics,
   lookupWinProbMc,
   renderEndOfRoundCard,
   renderGaugesHud,
-} from "./static/broadcast/gauges.js";
+} from "./static/broadcast/gauges.js?v=1";
 import {
   computeReplayClockSeconds,
   formatRatingsJsonl,
@@ -1056,7 +1056,7 @@ import {
   selectActiveCaption,
   setLineRating,
   summarizeRatings,
-} from "./static/broadcast/captions.js";
+} from "./static/broadcast/captions.js?v=1";
 import {
   extractRoundMoments,
   normalizeMoment,
@@ -1066,7 +1066,7 @@ import {
   selectActiveBanner,
   selectCurveMomentMarkers,
   summarizeOperatorTitles,
-} from "./static/broadcast/moments.js";
+} from "./static/broadcast/moments.js?v=1";
 import {
   DEFAULT_INSTANT_REPLAY_SPEED,
   buildCallsignToAgentIdMap,
@@ -1075,7 +1075,8 @@ import {
   findEndHoldStartIdx,
   renderInstantReplayOverlay,
   resolveInstantReplayCameraFrame,
-} from "./static/broadcast/instant_replay.js";
+  resolveInstantReplayFixedCamera,
+} from "./static/broadcast/instant_replay.js?v=2";
 import {
   createVoiceScheduler,
   loadVoiceMuted,
@@ -1083,23 +1084,23 @@ import {
   mergeVoiceDurationsIntoCommentary,
   saveVoiceMuted,
   saveVoiceVolume,
-} from "./static/broadcast/voice.js";
+} from "./static/broadcast/voice.js?v=1";
 import {
   CALLOUT_CATALOG,
   createCommsState,
   formatAllyStatusBadges,
-} from "./static/ui/team_comms.js";
+} from "./static/ui/team_comms.js?v=1";
 import {
   createCommsAudio,
   loadRadioVoiceEnabled,
   loadRadioVolume,
   saveRadioVoiceEnabled,
   saveRadioVolume,
-} from "./static/ui/comms_audio.js";
+} from "./static/ui/comms_audio.js?v=1";
 import {
   formatRosterRowLabel,
   resolveRosterRowHighlight,
-} from "./static/broadcast/roster.js";
+} from "./static/broadcast/roster.js?v=1";
 import {
   DEFAULT_MAX_TIMELINE_MARKERS,
   buildTimelineRibbonPath,
@@ -1109,18 +1110,18 @@ import {
   formatScrubTooltip,
   lookupTimelineWpAtTick,
   mergeAndTierMarkers,
-} from "./static/broadcast/timeline.js";
-import { createSfxEngine } from "./static/app/sfx_engine.js";
-import { createSettingsController } from "./static/app/settings.js";
-import { createMapBaker } from "./static/app/map_bake.js";
-import { createVfxIngest } from "./static/app/vfx_ingest.js";
-import { createMomentsUi } from "./static/app/moments_ui.js";
-import { createReplayEngine } from "./static/app/replay_engine.js";
-import { createRosterUi } from "./static/app/roster_ui.js";
-import { createRadar2D } from "./static/app/radar_2d.js";
-import { createHudStateController } from "./static/app/hud_state.js";
-import { createNetworkController } from "./static/app/network.js";
-import { createDropinInput } from "./static/app/dropin_input.js";
+} from "./static/broadcast/timeline.js?v=1";
+import { createSfxEngine } from "./static/app/sfx_engine.js?v=1";
+import { createSettingsController } from "./static/app/settings.js?v=1";
+import { createMapBaker } from "./static/app/map_bake.js?v=1";
+import { createVfxIngest } from "./static/app/vfx_ingest.js?v=1";
+import { createMomentsUi } from "./static/app/moments_ui.js?v=1";
+import { createReplayEngine } from "./static/app/replay_engine.js?v=1";
+import { createRosterUi } from "./static/app/roster_ui.js?v=1";
+import { createRadar2D } from "./static/app/radar_2d.js?v=1";
+import { createHudStateController } from "./static/app/hud_state.js?v=1";
+import { createNetworkController } from "./static/app/network.js?v=1";
+import { createDropinInput } from "./static/app/dropin_input.js?v=1";
 (() => {
   "use strict";
 
@@ -2029,6 +2030,7 @@ import { createDropinInput } from "./static/app/dropin_input.js";
     resizeArena,
     resolveInitialDisplayState,
     resolveInstantReplayCameraFrame,
+    resolveInstantReplayFixedCamera,
     resolveKillFeedTargetAgentIds,
     resolveLabelTier,
     resolveNameplateLayout,
@@ -2421,11 +2423,13 @@ import { createDropinInput } from "./static/app/dropin_input.js";
     const tiles = mapData && mapData.tiles ? mapData.tiles : null;
     const mapW = (mapData && (mapData.w ?? mapData.width)) || MAP_W;
     const mapH = (mapData && (mapData.h ?? mapData.height)) || MAP_H;
+    const rf = (currFrame && currFrame.rule_flags) || 0;
     const useLegacyFlash = legacyFlash === null
-      ? Boolean(((currFrame && currFrame.rule_flags) || 0) & RULE_LEGACY_FLASH)
+      ? Boolean(rf & RULE_LEGACY_FLASH)
       : Boolean(legacyFlash);
     return isPointVisibleToSquadVlos(
       px, py, observers, observers ? observers.length : 0, baseFovDeg, visRange, tiles, mapW, mapH, targetOrZ, useLegacyFlash,
+      currFrame ? currFrame.smokes : null, Boolean(rf & RULE_SMOKE_CQB_LOS), Boolean(rf & RULE_TACTICAL_REALISM),
     );
   }
 
@@ -2560,7 +2564,7 @@ import { createDropinInput } from "./static/app/dropin_input.js";
     if (dioramaLoading) return dioramaLoading;
     dioramaLoading = (async () => {
       try {
-        const mod = await import("./static/diorama3d.js?v=30");
+        const mod = await import("./static/diorama3d.js?v=34");
         if (dioramaUnavailable) return null;
         if (!mod || typeof mod.createDiorama3D !== "function") {
           throw new Error("createDiorama3D export missing");
@@ -2578,6 +2582,12 @@ import { createDropinInput } from "./static/app/dropin_input.js";
         }
         diorama = inst;
         lastDioramaMapVersion = -1;
+        if (typeof inst.setReplayAutoCamSource === "function") {
+          const src = replayState.active && replayState.frozenBuf.length >= 2
+            ? replayState.frozenBuf
+            : (showcasePrehydrated && liveReplayBuf.length >= 2 ? liveReplayBuf : null);
+          inst.setReplayAutoCamSource(src);
+        }
         return diorama;
       } catch (_) {
         fallbackFromWebGL("WebGL unavailable — staying in 2D Radar");
@@ -3044,6 +3054,9 @@ import { createDropinInput } from "./static/app/dropin_input.js";
     showcaseTimelineBase = base;
     liveDisplayIdx = 0;
     showcaseHoldOffset = 0;
+    if (typeof diorama !== "undefined" && diorama && typeof diorama.setReplayAutoCamSource === "function") {
+      diorama.setReplayAutoCamSource(liveReplayBuf.length >= 2 ? liveReplayBuf : null);
+    }
     if (typeof hydrateShowcaseKillFeed === "function") {
       hydrateShowcaseKillFeed(detail.steps);
     }
@@ -3292,13 +3305,20 @@ import { createDropinInput } from "./static/app/dropin_input.js";
 
     // Build agents ONCE per rAF (smooth 60 FPS forward interpolation during instant replay slow-mo; exact frames when paused/scrubbed)
     let agents = [];
+    let autoCamTick = displayFrame ? (displayFrame.tick || 0) : 0;
     if (displayFrame) {
       if (replayState.active) {
-        const nextEntry = replayState.playing && replayState.isInstantReplay && replayState.playAccum > 0 && replayState.idx + 1 < replayState.frozenBuf.length
+        const nextEntry = replayState.playing && replayState.playAccum > 0 && replayState.idx + 1 < replayState.frozenBuf.length
           ? replayState.frozenBuf[replayState.idx + 1]
           : null;
         if (nextEntry && nextEntry.frame) {
-          agents = buildInterpolatedAgents(clamp(replayState.playAccum, 0, 1), displayFrame, nextEntry.frame, true);
+          const rAlpha = clamp(replayState.playAccum, 0, 1);
+          const t0 = Number.isFinite(displayFrame.tick) ? displayFrame.tick : replayState.idx;
+          const t1 = Number.isFinite(nextEntry.frame.tick) ? nextEntry.frame.tick : (replayState.idx + 1);
+          if (t1 >= t0 && t1 - t0 <= 4) autoCamTick = t0 + (t1 - t0) * rAlpha;
+          agents = replayState.isInstantReplay
+            ? buildInterpolatedAgents(rAlpha, displayFrame, nextEntry.frame, true)
+            : (displayFrame.agents || []);
         } else {
           agents = displayFrame.agents || [];
         }
@@ -3307,6 +3327,11 @@ import { createDropinInput } from "./static/app/dropin_input.js";
           ? 1.0
           : clamp((now - frameRecvMs) / Math.max(16, tickMs), 0, 1.05);
         agents = buildInterpolatedAgents(alpha);
+        if (!displayFrame.paused && !displayFrame.done && prevFrame && currFrame) {
+          const t0 = Number.isFinite(prevFrame.tick) ? prevFrame.tick : (currFrame.tick || 0);
+          const t1 = Number.isFinite(currFrame.tick) ? currFrame.tick : t0;
+          if (t1 >= t0 && t1 - t0 <= 4) autoCamTick = t0 + (t1 - t0) * clamp(alpha, 0, 1);
+        }
       }
     }
     const blueAgents = agents.filter((a) => a.team === 1);
@@ -3378,6 +3403,10 @@ import { createDropinInput } from "./static/app/dropin_input.js";
           isReplay: replayState.active,
           paused: Boolean(replayState.active ? (!replayState.playing && !replayAutoEnded) : ((serverState && serverState.paused) || displayFrame.paused)),
           autoCam: autoCamEnabled && !autoCamPaused && !(replayState.isInstantReplay && !instantReplayCamUnlocked && instantReplayLastCam),
+          autoCamTick,
+          playbackSpeed: replayState.active
+            ? (replayState.playing && replayState.speedOverride > 0 ? replayState.speedOverride : ((serverState && serverState.speed) || 1))
+            : ((serverState && serverState.speed) || displayFrame.speed || 1),
         };
         try {
           const t0 = performance.now();

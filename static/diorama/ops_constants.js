@@ -8,10 +8,29 @@ import { PALETTE, HDR, setOverlay } from './common.js?v=25';
 export const TAU = Math.PI * 2;
 export const HUD_TOP_PX = 9 + 13 * 0.5; // uOffset.y + uSize.y / 2: top of the bars above the anchor, css px
 export const BODY_SCALE = 1.1;
-export const WEAPON_MUZZLE = [0.726, 0.78, 1.17, 0.235, 0.35]; // grip-relative, before weapon scale
+export const SIDEARM_SCALE = 0.76; // pistols and knives: authored geometry -> service size
+export const LONG_GUN_WIDEN = 1.18;
+export const WEAPON_MUZZLE = [0.62, 0.58, 0.80, 0.200 * SIDEARM_SCALE, 0.35 * SIDEARM_SCALE]; // grip-relative, before weapon scale
 export const WEAPON_BORE_Y = 0.05; // bore axis above the grip, before weapon scale
 export const WEAPON_SUPPORT = [0.27, 0.31, 0.38, 0.025, 0.0]; // support-hand position along the barrel, before weapon scale
+export const WEAPON_SUPPORT_Y = [-0.012, 0.006, 0.006, -0.015, -0.015]; // support palm height: just under the forend
 export const WEAPON_SCALE = 1.08;
+// Reload anchors in the weapon frame, indexed [team][weapon]. MAG: where the hand holds the magazine
+// base. CHARGE: charging handle / slide [forward, up, right, stroke].
+const PIS = SIDEARM_SCALE;
+export const WEAPON_MAG_GRIP = [
+  [null, [0.179, -0.124], [0.143, -0.068], [-0.029 * PIS, -0.086 * PIS], null],
+  [null, [0.135, -0.127], [0.130, -0.104], [-0.030 * PIS, -0.094 * PIS], null],
+];
+// Lowest corner of a seated rifle magazine, for floor clearance during rolls: [team][weapon] = [forward, up].
+export const WEAPON_MAG_BOTTOM = [
+  [null, [0.151, -0.155], [0.112, -0.088]],
+  [null, [0.110, -0.153], [0.097, -0.123]],
+];
+export const WEAPON_CHARGE = [
+  [null, [0.122, 0.064, 0.042, 0.062], [0.122, 0.064, 0.042, 0.062], [0.012 * PIS, 0.056 * PIS, -0.024 * PIS, 0.068 * PIS], null],
+  [null, [-0.044, 0.080, -0.028, 0.070], [-0.044, 0.080, -0.028, 0.070], [0.012 * PIS, 0.056 * PIS, -0.024 * PIS, 0.068 * PIS], null],
+];
 export const RECOIL_AMP = [1.0, 0.42, 0.78, 0.34, 0.0];
 export const RECOIL_DECAY = [12, 19, 14, 26, 16];
 export const RECOIL_PITCH = [0.17, 0.11, 0.15, 0.26, 0];
@@ -52,8 +71,9 @@ export const SPINE = 0.19; // hip centre -> chest pivot (waist)
 export const SHOULDER_Y = 0.29; // chest pivot -> shoulder line
 export const SHOULDER_W = 0.225;
 export const NECK_Y = 0.365;
-export const HEAD_C = 0.15; // neck joint -> head centre
-export const HEAD_TOP = 0.35; // neck joint -> top of the helmet
+export const HEAD_SCALE = 0.72; // adult head-group scale about B_HEAD origin (neck joint)
+export const HEAD_C = 0.15 * HEAD_SCALE; // neck joint -> head centre
+export const HEAD_TOP = 0.377 * HEAD_SCALE; // neck joint -> top of the helmet
 export const UARM = 0.28;
 export const FARM = 0.28; // elbow -> palm centre
 
@@ -115,19 +135,19 @@ export const COL = {
   fatigue: 0x3b4450,
   vest: 0x262b33,
   // CT (Blue / Defend): authentic RAID / GIGN deep navy-charcoal + crisp azure IFF accents
-  ctFatigue: 0x344356,
-  ctVest: 0x1b2028,
-  ctTrousers: 0x2a3545,
-  ctHelmet: 0x333e4c,
+  ctFatigue: 0x4d5663,
+  ctVest: 0x20262e,
+  ctTrousers: 0x3f4752,
+  ctHelmet: 0x2a3544,
   ctAzure: 0x2583c4,
   ctAzureDark: 0x185684,
   ctHeadsetOd: 0x5c6348, // olive-drab Peltor ComTac active headset cups
   ctHeadsetPad: 0x1b1e22,
   // T (Red / Attack): gritty insurgent / paramilitary khaki-olive, crimson shemagh & armband
-  tFatigue: 0x7c6f55,
-  tVest: 0x4b4032,
-  tTrousers: 0x625540,
-  tAltyn: 0x4b4340,
+  tFatigue: 0x82775a,
+  tVest: 0x3f3327,
+  tTrousers: 0x625b48,
+  tAltyn: 0x433b35,
   tCrimson: 0x7e1924,
   tCrimsonBright: 0x992230,
   tShemagh: 0x6f1a22,
@@ -137,8 +157,8 @@ export const COL = {
   tPouch: 0x554938,
   trousers: 0x323b47,
   pad: 0x1d2126,
-  boots: 0x1a1d21,
-  gloves: 0x1e2227,
+  boots: 0x232830,
+  gloves: 0x29303a,
   head: 0xbc8c72,
   gun: 0x424a54,
   gunDark: 0x1c2025,
@@ -161,8 +181,8 @@ export const COL = {
   opticTint: 0x162938,
   ifakRed: 0xb82028,
   ifakWhite: 0xdcdcdc,
-  tBoot: 0x4a392b,
-  tGlove: 0x453729,
+  tBoot: 0x3d2e22,
+  tGlove: 0x3b2e23,
   brightSteel: 0xcad3dc,
   scoutDrab: 0x323834,
   tScoutBurlap: 0x5f5542,
@@ -176,15 +196,15 @@ export const COL = {
 };
 
 // Per-vertex PBR pairs: [roughness, metalness]
-export const MAT_FATIGUE = [0.84, 0.00];
+export const MAT_FATIGUE = [0.90, 0.00];
 export const MAT_SKIN = [0.62, 0.00];
 export const MAT_WOOD = [0.56, 0.02];
 export const MAT_RUBBER = [0.70, 0.02];
-export const MAT_LEATHER = [0.52, 0.04];
+export const MAT_LEATHER = [0.58, 0.04];
 export const MAT_FDE = [0.62, 0.04];
-export const MAT_ARMOR = [0.88, 0.02];
-export const MAT_ALTYN = [0.44, 0.32];
-export const MAT_KEVLAR = [0.48, 0.06];
+export const MAT_ARMOR = [0.90, 0.02];
+export const MAT_ALTYN = [0.56, 0.32];
+export const MAT_KEVLAR = [0.66, 0.06];
 export const MAT_GUN = [0.34, 0.78];
 export const MAT_GUN_PARK = [0.38, 0.38];
 export const MAT_GUN_ANOD = [0.32, 0.55];

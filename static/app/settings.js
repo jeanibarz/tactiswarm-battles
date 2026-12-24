@@ -49,6 +49,7 @@ export function createSettingsController(deps) {
     resizeArena,
     resolveInitialDisplayState,
     resolveInstantReplayCameraFrame,
+    resolveInstantReplayFixedCamera,
     saveRatings,
     selectActiveCaption,
     sendHumanInput,
@@ -198,6 +199,27 @@ export function createSettingsController(deps) {
     const isVisibleInView = (deps.renderMode === "2.5d" && deps.diorama && typeof deps.diorama.isPointVisible === "function")
       ? (x, y, team, ag) => deps.diorama.isPointVisible(x, y, team, ag)
       : null;
+    // Full-visibility (X-Ray) short highlight clips hold one fixed max-zoom camera
+    // across the clip (zero movement). Honest Blue/Red FoW keeps per-frame tracking
+    // so future positions never leak through fog of war.
+    if (deps.viewMode === "xray" && typeof resolveInstantReplayFixedCamera === "function") {
+      const mw = (deps.mapData && deps.mapData.w) || MAP_W;
+      const mh = (deps.mapData && deps.mapData.h) || MAP_H;
+      const fixedKey = `${irSt.moment.id || ""}:${irSt.window.startIdx}-${irSt.window.endIdx}:${Math.round(aspect * 20)}:${soundHintVisible ? 1 : 0}:${mw}x${mh}`;
+      if (deps.instantReplayFixedCamKey === fixedKey && deps.instantReplayFixedCam !== undefined) {
+        return deps.instantReplayFixedCam;
+      }
+      const fixed = resolveInstantReplayFixedCamera(irSt.moment, buf, irSt.window, {
+        callsignRegistry: deps.callsignRegistry,
+        callsignMap: deps.instantReplayCallsignMap,
+        mapMeta: deps.mapData || { w: MAP_W, h: MAP_H },
+        viewportAspect: aspect,
+        soundHintVisible,
+      });
+      deps.instantReplayFixedCamKey = fixedKey;
+      deps.instantReplayFixedCam = fixed;
+      return fixed;
+    }
     return resolveInstantReplayCameraFrame(irSt.moment, buf, safeIdx, {
       callsignRegistry: deps.callsignRegistry,
       callsignMap: deps.instantReplayCallsignMap,
@@ -228,6 +250,8 @@ export function createSettingsController(deps) {
     deps.instantReplayCamUnlocked = true;
     deps.instantReplayNeedSnap = false;
     deps.instantReplayLastCam = null;
+    deps.instantReplayFixedCam = undefined;
+    deps.instantReplayFixedCamKey = "";
     if (deps.renderMode === "2.5d" && deps.diorama && typeof deps.diorama.clearCameraTarget === "function") {
       try { deps.diorama.clearCameraTarget(); } catch (_) {}
     }
@@ -236,6 +260,8 @@ export function createSettingsController(deps) {
   function resetReplayCameraState({ restoreOverview = false, instant = false } = {}) {
     const wasUnlocked = deps.instantReplayCamUnlocked;
     deps.instantReplayLastCam = null;
+    deps.instantReplayFixedCam = undefined;
+    deps.instantReplayFixedCamKey = "";
     deps.instantReplayCallsignMap = null;
     deps.instantReplayNeedSnap = false;
     deps.instantReplayCamUnlocked = false;

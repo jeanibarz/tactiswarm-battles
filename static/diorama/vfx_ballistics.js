@@ -6,13 +6,13 @@ import * as THREE from '../vendor/three.module.min.js';
 import { PALETTE, SUN_DIR, HDR } from './common.js?v=25';
 
 // ---------- Weapon ejection ports & synchronized reload mag-drop ----------
-// Back offsets along -u from the drawn muzzle (derived from WEAPON_MUZZLE * 1.188) and slight
+// Back offsets along -u from the drawn muzzle ((WEAPON_MUZZLE - port) * 1.188) and slight
 // starboard (+right) offset so casings and breech gas originate at the weapon receiver.
 export const WEAPON_EJECT_SPEC = Object.freeze({
-  0: Object.freeze({ back: 0.76, right: 0.06 }), // SG (synced to WEAPON_MUZZLE[0] = 0.726)
-  1: Object.freeze({ back: 0.83, right: 0.05 }), // AR
-  2: Object.freeze({ back: 1.27, right: 0.05 }), // DMR
-  3: Object.freeze({ back: 0.16, right: 0.03 }), // Pistol (Glock 19 / Makarov PM scaled muzzle 0.235)
+  0: Object.freeze({ back: 0.64, right: 0.03 }), // SG (muzzle 0.62, port 0.08)
+  1: Object.freeze({ back: 0.59, right: 0.03 }), // AR (muzzle 0.58, port 0.085)
+  2: Object.freeze({ back: 0.85, right: 0.03 }), // DMR (muzzle 0.80, port 0.085)
+  3: Object.freeze({ back: 0.12, right: 0.02 }), // Pistol (Glock 19 / Makarov PM, muzzle 0.152)
 });
 
 /**

@@ -10,8 +10,8 @@ import {
   B_THIGH_R, B_SHIN_R, B_FOOT_R, B_UARM_L, B_FARM_L, B_UARM_R, B_FARM_R,
   ROLE_FOOT_HALF_W, ROLE_FOOT_STAGGER,
   clamp, lerp, smooth01, idHash,
-} from './ops_constants.js?v=1';
-import { _m4, _p } from './ops_gear.js?v=1';
+} from './ops_constants.js?v=4';
+import { _m4, _p } from './ops_gear.js?v=8';
 
 export const _qEv = new THREE.Quaternion();
 export const _qYaw = new THREE.Quaternion();
@@ -55,12 +55,12 @@ export function pushContactPoint(xs, gs, i, cY, sY, cT, sT, pad, px, py, pz) {
 }
 export const _agById = new Array(32).fill(null);
 
-// Edge-triggered shoulder-PTT radio-key gesture (matches baked PTT box in ops_gear.js:689).
+// Edge-triggered shoulder-PTT radio-key gesture (the palm in front of the box that pttSeat in ops_torso.js places).
 export const PTT_DUR = 0.56;
 export const PTT_COOLDOWN = 1.2;
-export const PTT_LOCAL_X = 0.165;
-export const PTT_LOCAL_Y = 0.264;
-export const PTT_LOCAL_Z = -0.145;
+export const PTT_LOCAL_X = 0.156;
+export const PTT_LOCAL_Y = 0.278;
+export const PTT_LOCAL_Z = -0.115;
 export const _pttEntry = new Array(32).fill(null);
 export const _pttSeen = new Uint8Array(32);
 
@@ -90,7 +90,7 @@ export function collectPttCallouts(frame, out) {
 }
 
 // Edge-trigger on new (code, label) onset or ttl jumping up; always updates seen snapshot so
-// changes arriving during cooldown cannot fire late while decaying.
+// changes arriving during cooldown or an in-flight envelope cannot fire late while decaying.
 export function stepPttState(m, co, allowTrigger) {
   if (!co) {
     // Clearing the seen callout leaves m.pttT (and m.pttCd) untouched so an active gesture
@@ -109,7 +109,7 @@ export function stepPttState(m, co, allowTrigger) {
   m.pttCode = code;
   m.pttLabel = label;
   m.pttTtl = ttl;
-  if (allowTrigger && isFresh && m.pttCd <= 0) {
+  if (allowTrigger && isFresh && m.pttCd <= 0 && !(m.pttT >= 0 && m.pttT < PTT_DUR)) {
     m.pttT = 0;
     m.pttCd = PTT_COOLDOWN;
     return true;

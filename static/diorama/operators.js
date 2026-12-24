@@ -30,12 +30,12 @@
 import * as THREE from '../vendor/three.module.min.js';
 import {
   PALETTE, HDR, setOverlay,
-  TAU, HUD_TOP_PX, BODY_SCALE, WEAPON_MUZZLE, WEAPON_BORE_Y, WEAPON_SUPPORT, WEAPON_SCALE,
+  TAU, HUD_TOP_PX, BODY_SCALE, WEAPON_MUZZLE, WEAPON_BORE_Y, WEAPON_SUPPORT, WEAPON_SUPPORT_Y, WEAPON_SCALE, WEAPON_MAG_GRIP, WEAPON_MAG_BOTTOM, WEAPON_CHARGE, SIDEARM_SCALE,
   RECOIL_AMP, RECOIL_DECAY, RECOIL_PITCH, RECOIL_KICK, BURST_AMP, BURST_CLIMB, BURST_DECAY, BURST_SPAN,
   ARM_IK_MAX, DRAW_TICKS, MELEE_TICKS, RIM_GAIN, CONE_Y, CONE_STRENGTH, CONE_STRENGTH_XRAY,
   B_PELVIS, B_CHEST, B_HEAD, B_THIGH_L, B_SHIN_L, B_FOOT_L,
   B_THIGH_R, B_SHIN_R, B_FOOT_R, B_UARM_L, B_FARM_L, B_UARM_R, B_FARM_R, N_BONES,
-  THIGH, SHIN, ANKLE_H, HIP_W, SPINE, SHOULDER_Y, SHOULDER_W, NECK_Y, HEAD_C, HEAD_TOP, UARM, FARM,
+  THIGH, SHIN, ANKLE_H, HIP_W, SPINE, SHOULDER_Y, SHOULDER_W, NECK_Y, HEAD_SCALE, HEAD_C, HEAD_TOP, UARM, FARM,
   H_STAND, H_DUCK, H_KNEEL, H_PRONE, PRONE_X, PRONE_DOWN_S, PRONE_UP_S,
   STANCE_REACH, TOE_PIVOT, LEG_REACH, ROLL_START, ROLL_SPAN, ROLL_MAX, PELVIS_DROP_MAX,
   IDLE_IN_TAU, IDLE_OUT_TAU, ROLE_FOOT_HALF_W, ROLE_FOOT_STAGGER, ROLE_BLADE_DELTA,
@@ -50,21 +50,24 @@ import {
   clamp, lerp, smooth01, wrapPi, approachAngle, flEnv, idHash, evalCalmIdle,
   EV_RUSH, EV_VAULT, EV_PRONE_ROLL, EV_SLIDE, EV_CROUCH_ROLL, EV_DIVE, EV_DUR,
   SH_SCALE, SH_HX, SH_HY, SH_HZ, _shEul, _shOff, _vMag, _qMagInv,
-} from './ops_constants.js?v=1';
-import { _yAxis, buildBodyGeometry, buildVisorGeometry } from './ops_gear.js?v=1';
+} from './ops_constants.js?v=4';
+import { _yAxis, buildBodyGeometry, handsFor, buildVisorGeometry } from './ops_gear.js?v=8';
+import { beltSide } from './ops_limbs.js?v=4';
 import {
-  buildWeaponGeometry, buildAkBoltHandleGeometry, buildPistolSlideGeometry,
+  buildWeaponGeometry, releaseGuns, buildAkBoltHandleGeometry, buildPistolSlideGeometry,
   buildHolsteredPistolGeometry, buildSheathedKnifeGeometry, buildThrowCanisterGeometry,
   buildPumpForendGeometry, buildMagGeometry, buildPoppedHelmetGeometry, buildShieldChassisGeometry,
-} from './ops_weapons.js?v=1';
+} from './ops_weapons.js?v=8';
+import { SLUNG_LENGTH, buildShieldPane } from './ops_shield.js?v=2';
 import {
-  OPS_ENV_FALLBACK_GLSL, disposeFallbackDataTex, makeRigMaterial, makeVisorMaterial, makePropMaterial, SIL_VS, SIL_FS, HUD_VS, HUD_FS, CONE_VS, CONE_FS, DECAL_VS, DECAL_FS,
-} from './ops_materials.js?v=1';
+  OPS_ENV_FALLBACK_GLSL, disposeFallbackDataTex, makeOpsDepthMaterial, makeRigMaterial, makeVisorMaterial, makePropMaterial, SIL_VS, SIL_FS, HUD_VS, HUD_FS, CONE_VS, CONE_FS, DECAL_VS, DECAL_FS,
+} from './ops_materials.js?v=5';
 import {
   _qEv, _qYaw, _evAxis, _evAnchor, bodyToWorld, _vx, _vy, _vz, _agById, _frPelvis, _frChest, _frHead, _farmHint, makePose, solveTorso, applyPose, plantFeet, stepGait, _evPiv, _hit, setBoneXY,
   PTT_DUR, PTT_COOLDOWN, PTT_LOCAL_X, PTT_LOCAL_Y, PTT_LOCAL_Z, _pttEntry, _pttSeen, evalPttEnvelope, collectPttCallouts, stepPttState,
-} from './ops_pose_ik.js?v=1';
-import { createCorpseSystem } from './ops_death.js?v=1';
+} from './ops_pose_ik.js?v=7';
+import { runSway, runWeight } from './motion_run.js?v=1';
+import { createCorpseSystem } from './ops_death.js?v=7';
 
 export {
   FLINCH_NONE, FLINCH_ARMOR_GRAZE, FLINCH_ARMOR_BREAK, FLINCH_FLESH_HEAVY, FLINCH_SHIELD_SHATTER,
@@ -72,6 +75,22 @@ export {
   evalThrowPhase, evalBlindReaction, WORK_NONE, WORK_PLANT, WORK_DEFUSE,
   evalObjectiveWorkPose, evalMedicTriagePose,
 };
+
+// Finished shapes stay in memory for the life of the page: a second viewer (or one restarted after a lost WebGL
+// context) shares their vertex data instead of modelling every soldier again.
+const MODELLED = new Map();
+function modelled(key, build) {
+  if (!MODELLED.has(key)) MODELLED.set(key, build());
+  const src = MODELLED.get(key);
+  if (!src) return src;
+  const g = new THREE.BufferGeometry();
+  g.setIndex(src.index);
+  for (const name of Object.keys(src.attributes)) g.setAttribute(name, src.attributes[name]);
+  if (src.boundingSphere) g.boundingSphere = src.boundingSphere.clone();
+  return g;
+}
+
+const _sway = new Float64Array(9); // this frame's run sway, see motion_run.js
 
 export function createOperators(o) {
   const { scene, renderer, camera, trackGeom, trackMat, pbrTextures = null } = o;
@@ -93,11 +112,17 @@ export function createOperators(o) {
 
   // ---- shared geometries
   const bodyCache = new Map();
-  function bodyGeom(team, role, helmet, backShield) {
-    const key = `${team}|${role}|${helmet ? 1 : 0}|${backShield ? 1 : 0}`;
+  // `left`, `right`: how each hand of a breacher holds, as behind the raised 'shield' or as for an aimed 'gun'
+  function bodyGeom(team, role, helmet, backShield, left = 'gun', right = 'gun') {
+    const body = `${team}|${role}|${helmet ? 1 : 0}|${backShield ? 1 : 0}`;
+    const key = `${body}|${role === 0 && !backShield ? `${left} ${right}` : ''}`;
     let g = bodyCache.get(key);
     if (!g) {
-      g = trackGeom(buildBodyGeometry(team, role, helmet, backShield));
+      g = trackGeom(modelled(`body|${key}|${castShadows}`, () => {
+        const whole = `whole|${body}|${castShadows}`;
+        if (!MODELLED.has(whole)) MODELLED.set(whole, buildBodyGeometry(team, role, helmet, backShield, !castShadows, true));
+        return handsFor(MODELLED.get(whole), left, right);
+      }));
       bodyCache.set(key, g);
     }
     return g;
@@ -106,44 +131,44 @@ export function createOperators(o) {
   function visorGeom(team, role, helmet) {
     const key = `${team}|${role}|${helmet ? 1 : 0}`;
     if (visorCache.has(key)) return visorCache.get(key);
-    const g = buildVisorGeometry(team, role, helmet);
+    const g = modelled(`visor|${key}`, () => buildVisorGeometry(team, role, helmet));
     if (g) trackGeom(g);
     visorCache.set(key, g);
     return g;
   }
   const matVisor = trackMat(makeVisorMaterial());
-  const weaponGeoms = [0, 1].map((team) => [0, 1, 2, 3, 4].map((w) => trackGeom(buildWeaponGeometry(w, team, !(w === 0 || w === 1 || w === 2 || w === 3), !(w === 1 && team === 0), !(w === 3)))));
-  const magGeoms = [0, 1].map((team) => [trackGeom(buildPumpForendGeometry(team)), ...[1, 2, 3].map((w) => trackGeom(buildMagGeometry(w, team))), null]);
-  const akBoltGeom = trackGeom(buildAkBoltHandleGeometry());
-  const pistolSlideGeoms = [0, 1].map((t) => trackGeom(buildPistolSlideGeometry(t)));
+  const liteGuns = !castShadows || !!o.low;
+  const heldGun = (team, w, lite) => trackGeom(modelled(`held|${team}|${w}|${lite}`, () => buildWeaponGeometry(w, team, w > 3, !(w === 1 && team === 0), w !== 3, lite)));
+  const weaponGeoms = [0, 1].map((team) => [0, 1, 2, 3, 4].map((w) => heldGun(team, w, liteGuns)));
+  const farWeaponGeoms = !liteGuns ? [0, 1].map((team) => [0, 1, 2, 3, 4].map((w) => heldGun(team, w, true))) : weaponGeoms; // overview zoom
+  const magGeoms = [0, 1].map((team) => [trackGeom(modelled(`pump|${team}|${liteGuns}`, () => buildPumpForendGeometry(team, liteGuns))), ...[1, 2, 3].map((w) => trackGeom(modelled(`mag|${team}|${w}|${liteGuns}`, () => buildMagGeometry(w, team, liteGuns)))), null]);
+  const akBoltGeom = trackGeom(modelled(`bolt|${liteGuns}`, () => buildAkBoltHandleGeometry(liteGuns)));
+  const pistolSlideGeoms = [0, 1].map((t) => trackGeom(modelled(`slide|${t}|${liteGuns}`, () => buildPistolSlideGeometry(t, liteGuns))));
   const holsteredPistolGeoms = [0, 1].map((t) => trackGeom(buildHolsteredPistolGeometry(t)));
   const sheathedKnifeGeoms = [0, 1].map((t) => trackGeom(buildSheathedKnifeGeometry(t)));
   const throwCanisterGeoms = [0, 1, 2].map((k) => trackGeom(buildThrowCanisterGeometry(k)));
-  const dropWeaponGeomsByTeam = [0, 1].map((t) => [0, 1, 2].map((w) => trackGeom(buildWeaponGeometry(w, t))));
+  const dropWeaponGeomsByTeam = [0, 1].map((t) => [0, 1, 2].map((w) => trackGeom(modelled(`dropped|${t}|${w}|${liteGuns}`, () => buildWeaponGeometry(w, t, true, true, true, liteGuns)))));
   const clatterWeaponGeomsByTeam = [0, 1].map((t) => [
     dropWeaponGeomsByTeam[t][0],
     dropWeaponGeomsByTeam[t][1],
     dropWeaponGeomsByTeam[t][2],
-    trackGeom(buildWeaponGeometry(3, t)),
-    trackGeom(buildWeaponGeometry(4, t)),
+    trackGeom(modelled(`dropped|${t}|3|${liteGuns}`, () => buildWeaponGeometry(3, t, true, true, true, liteGuns))),
+    trackGeom(modelled(`dropped|${t}|4`, () => buildWeaponGeometry(4, t))),
   ]);
+  releaseGuns();
   const dropWeaponGeoms = dropWeaponGeomsByTeam[1];
   const clatterWeaponGeoms = clatterWeaponGeomsByTeam[1];
-  const helmetPropGeoms = [0, 1].map((t) => trackGeom(buildPoppedHelmetGeometry(t)));
+  // One per team, as other modules expect, plus every role's own helmet in `byRole`
+  const helmetsByRole = [0, 1].map((t) => [0, 1, 2].map((r) => trackGeom(modelled(`helmet|${t}|${r}|${castShadows}`, () => buildPoppedHelmetGeometry(t, r, !castShadows)))));
+  const helmetPropGeoms = Object.assign(helmetsByRole.map((g) => g[1]), { byRole: helmetsByRole });
   const dropWeaponMat = trackMat(makePropMaterial(false, pbrTextures, sharedDetail));
   const decalGeom = trackGeom(new THREE.PlaneGeometry(2.8, 2.8));
   const hudGeom = trackGeom(new THREE.PlaneGeometry(1, 1));
   const stainGeom = trackGeom(new THREE.PlaneGeometry(4.4, 4.4));
 
-  // Consolidated deployed ballistic shield: 2 meshes per active shield (baked chassis + smoked viewport pane)
-  const shieldChassisGeoms = [0, 1].map((t) => trackGeom(buildShieldChassisGeometry(t)));
-  const tShieldGlass = new THREE.PlaneGeometry(0.476, 0.252);
-  tShieldGlass.rotateY(Math.PI / 2);
-  tShieldGlass.translate(0.583, 0, 0);
-  const shieldGlassGeoms = [
-    trackGeom(tShieldGlass),
-    trackGeom(new THREE.CylinderGeometry(0.608, 0.608, 0.248, 16, 1, true, Math.PI * 0.5 - 0.442, 0.884)),
-  ];
+  // Raised ballistic shield: one mesh for the board and its fittings, one for the transparent pane
+  const shieldChassisGeoms = [0, 1].map((t) => trackGeom(modelled(`shield|${t}|${castShadows}`, () => buildShieldChassisGeometry(t, !castShadows))));
+  const shieldGlassGeoms = [0, 1].map((t) => trackGeom(buildShieldPane(t)));
   const matShieldChassis = trackMat(makePropMaterial(false, pbrTextures, sharedDetail));
   const matShieldGlass = trackMat(new THREE.MeshStandardMaterial({
     color: 0x263847,
@@ -176,7 +201,7 @@ export function createOperators(o) {
   matShieldGlass.customProgramCacheKey = () => 'opsShieldGlassV1';
 
   // Corpse materials (desaturated, no rim) shared per team
-  const matDead = [0, 1].map((t) => trackMat(makeRigMaterial(t === 1 ? PALETTE.teamBlue : PALETTE.teamRed, 0, true, pbrTextures, sharedDetail)));
+  const matDead = [0, 1].map((t) => trackMat(makeRigMaterial(t === 1 ? PALETTE.teamBlue : PALETTE.teamRed, 0, true, pbrTextures, sharedDetail, t)));
 
   // See-through silhouettes (drawn only where something nearer hides the operator).
   // An articulated body hides parts of itself (a knee in front of the far ankle, the weapon
@@ -211,7 +236,7 @@ export function createOperators(o) {
     motion.push({
       init: false, x: 0, y: 0, vx: 0, vz: 0, vxS: 0, vzS: 0, vxL: 0, vzL: 0, speed: 0,
       torsoYaw: 0, legYaw: 0, turnRate: 0, strideSign: 1, backW: 0,
-      crouchK: 0, proneK: 0, proneDir: 0, moveK: 0, sprintK: 0, leanK: 0,
+      crouchK: 0, proneK: 0, proneDir: 0, moveK: 0, runK: 0, sprintK: 0, leanK: 0,
       brakeK: 0, brakeFwd: 1, brakeLat: 0, aFwdS: 0, aLatS: 0,
       tickX: 0, tickY: 0, tickLast: -1, tickAge: 0, tvx: 0, tvz: 0, tvxL: 0, tvzL: 0,
       vaultP: 0, reloadK: 0, shieldK: 0, blindK: 0,
@@ -373,8 +398,10 @@ export function createOperators(o) {
     skeletons.push(skeleton);
     return { bones, skeleton };
   }
+  const matOpsDepth = castShadows ? trackMat(makeOpsDepthMaterial()) : null;
   function makeSkinned(geometry, material, skeleton) {
     const mesh = new THREE.SkinnedMesh(geometry, material);
+    if (matOpsDepth && geometry.attributes.aJoint) mesh.customDepthMaterial = matOpsDepth;
     mesh.bind(skeleton, identity);
     mesh.frustumCulled = false; // the bind-pose bounds say nothing about the posed body
     return mesh;
@@ -387,7 +414,7 @@ export function createOperators(o) {
     const root = new THREE.Group();
     root.visible = false;
 
-    const mat = trackMat(makeRigMaterial(PALETTE.teamBlue, 0.55, false, pbrTextures, sharedDetail));
+    const mat = trackMat(makeRigMaterial(PALETTE.teamBlue, 0.55, false, pbrTextures, sharedDetail, 1));
 
     const decalU = {
       uTeam: { value: new THREE.Color() },
@@ -455,7 +482,7 @@ export function createOperators(o) {
 
     // Pooled gear children (zero recompiles, zero double-pistol/knife ghost, hidden on active draw)
     const holsterPistol = new THREE.Mesh(holsteredPistolGeoms[0], dropWeaponMat);
-    holsterPistol.position.set(0.022, -0.142, 0.112);
+    holsterPistol.position.set(0.022, -0.142, 0.110);
     holsterPistol.renderOrder = ORDER_BODY;
     holsterPistol.castShadow = false;
     bones[B_THIGH_R].add(holsterPistol);
@@ -481,7 +508,6 @@ export function createOperators(o) {
     const shieldChassis = new THREE.Mesh(shieldChassisGeoms[0], matShieldChassis);
     shieldChassis.renderOrder = ORDER_BODY;
     const shieldPlate = new THREE.Mesh(shieldGlassGeoms[0], matShieldGlass);
-    shieldPlate.position.y = 0.28;
     shieldPlate.renderOrder = 10;
     shieldGroup.add(shieldChassis, shieldPlate);
     body.add(shieldGroup);
@@ -906,7 +932,10 @@ export function createOperators(o) {
       const aid = ag.id ?? i;
       if (aid < 0 || aid >= 32) continue;
       _pttSeen[aid] = 1;
-      stepPttState(motion[aid], _pttEntry[aid], true);
+      const m = motion[aid];
+      // Clear stale unshown pttT left by fog-hidden/dead slots so post-cooldown onset is not blocked.
+      if (!m.init && m.pttCd <= 0 && m.pttT < PTT_DUR) m.pttT = 9;
+      stepPttState(m, _pttEntry[aid], true);
     }
     for (let aid = 0; aid < 32; aid++) {
       if (!_pttSeen[aid] && motion[aid].pttHas) stepPttState(motion[aid], null, false);
@@ -1053,7 +1082,7 @@ export function createOperators(o) {
     const u = {
       uColor: { value: new THREE.Color() },
       uOrigin: { value: new THREE.Vector2() },
-      uRange: { value: 26 },
+      uRange: { value: 200 },
       uStrength: { value: 0.2 },
     };
     const mat = trackMat(new THREE.ShaderMaterial({
@@ -1105,7 +1134,7 @@ export function createOperators(o) {
       const invSegs = 2 / segs;
       const fov = (fovDeg || 100) + (ag.role === 2 ? 20 : 0);
       const half = (fov * Math.PI) / 360;
-      const range = visRange || 26;
+      const range = visRange || 200;
       for (let s = 0; s < segs; s++) {
         const a0 = ag.aim - half + (2 * half * s) / segs;
         const a1 = ag.aim - half + (2 * half * (s + 1)) / segs;
@@ -1124,7 +1153,7 @@ export function createOperators(o) {
     const t = ag.team === 1 ? 1 : 0;
     slot.u.uColor.value.copy(teamCol[t]);
     slot.u.uOrigin.value.set(ox, oz);
-    slot.u.uRange.value = visRange || 26;
+    slot.u.uRange.value = visRange || 200;
     slot.u.uStrength.value = isXray ? CONE_STRENGTH_XRAY : CONE_STRENGTH;
     slot.mesh.visible = tri > 0;
   }
@@ -1160,6 +1189,7 @@ export function createOperators(o) {
     const pxPerUnitY = pxPerUnit * Math.cos(48 * Math.PI / 180);
     // Fade micro-normal amplitude smoothly with pixels-per-meter to prevent 2.5D ortho shimmer
     sharedDetail.value = camera.isOrthographicCamera ? clamp((pxPerUnit - 14) / 22, 0, 1) : 1.0;
+    const heldGeoms = camera.isOrthographicCamera && pxPerUnit < 32 ? farWeaponGeoms : weaponGeoms; // a gun is under 35 px long
     // radio bubble: centre at +1.25 world, 1.35 world units tall (screen-facing sprite)
     const hudLiftWorld = Math.max(0, (HUD_TOP_PX * uHudScale.value + 2 + 0.6 * pxPerUnit) / Math.max(1e-3, pxPerUnitY) - 1.25);
 
@@ -1249,25 +1279,27 @@ export function createOperators(o) {
       const shieldUp = Boolean(ag.shield_up);
       // Avoid double-shield frames during the lower transition: backShield reappears only once the deployed shield hides
       const shieldDrawn = (m.init && m.shieldK > 0.05) || shieldUp;
+      // The gun hand changes its grip on the way to the shoulder and back; the arm trails the shield, hence two limits
+      const hipHold = shieldDrawn && (!m.init || m.shieldK > (shieldUp ? 0.3 : 0.75));
       const backShield = role === 0 && !shieldDrawn && (ag.shield_hp ?? 1) > 0;
       const aim = ag.aim || 0;
       // `prone` is the sim's effective state; during a posture shift the body is on its way to the other one
       const wantProne = Boolean(ag.prone) !== Boolean(ag.posture_shift);
 
       // Geometry/material variants: swapped only on change (no recompiles)
-      const gk = team * 12 + role * 4 + (helmet ? 2 : 0) + (backShield ? 1 : 0);
+      const gk = team * 12 + role * 4 + (helmet ? 2 : 0) + (backShield ? 1 : 0) + (shieldDrawn ? 24 : 0) + (hipHold ? 48 : 0);
       if (gk !== rig.geomKey) {
         rig.geomKey = gk;
-        rig.skin.geometry = bodyGeom(team, role, helmet, backShield);
+        rig.skin.geometry = bodyGeom(team, role, helmet, backShield, shieldDrawn ? 'shield' : 'gun', hipHold ? 'shield' : 'gun');
         rig.sil.geometry = rig.skin.geometry;
-        rig.sheathKnife.position.z = -0.196 * (role === 0 ? 1.09 : role === 2 ? 0.94 : 1.0);
+        rig.sheathKnife.position.z = -beltSide(role === 0 ? 1.09 : role === 2 ? 0.94 : 1.0);
         if (rig.skinGlass) {
           const vg = visorGeom(team, role, helmet);
           if (vg) { rig.skinGlass.geometry = vg; rig.skinGlass.visible = true; } else { rig.skinGlass.visible = false; }
         }
       }
+      rig.weapon.geometry = heldGeoms[team][dispW];
       if (rig.team !== team || rig.dispW !== dispW) {
-        rig.weapon.geometry = weaponGeoms[team][dispW];
         const mg = magGeoms[team][dispW];
         if (mg) {
           rig.magMesh.geometry = mg;
@@ -1295,6 +1327,7 @@ export function createOperators(o) {
         rig.holsterPistol.geometry = holsteredPistolGeoms[team];
         rig.sheathKnife.geometry = sheathedKnifeGeoms[team];
         rig.mat.userData.u.uRim.value.copy(teamCol[team]).multiplyScalar(RIM_GAIN);
+        rig.mat.userData.u.uTeamId.value = team;
         rig.sil.material = matSil[team];
         rig.shieldChassis.geometry = shieldChassisGeoms[team];
         rig.shieldPlate.geometry = shieldGlassGeoms[team];
@@ -1324,7 +1357,7 @@ export function createOperators(o) {
         // seen mid-dive or mid-get-up (fog reveal, replay seek) still plays the rest of the move.
         m.proneK = ag.prone ? 1 : 0;
         m.proneDir = (wantProne && !ag.vaulting) ? 1 : (ag.prone ? -1 : 0);
-        m.moveK = 0; m.sprintK = 0;
+        m.moveK = 0; m.sprintK = 0; m.runK = 0;
         m.leanK = clamp(ag.lean || 0, -1, 1);
         m.brakeK = 0; m.brakeFwd = 1; m.brakeLat = 0; m.aFwdS = 0; m.aLatS = 0;
         m.tickX = ag.x; m.tickY = ag.y; m.tickLast = (frame.tick | 0); m.tickAge = 0;
@@ -1971,9 +2004,14 @@ export function createOperators(o) {
       const bracePoleW = clamp(downBraceW + upPoleEnv * proneUpW * braceGate, 0, 1);
 
       // ---- torso
+      // Upright runs sway as motion_run.js says; walks, sprints, crouches and shields keep the plain sine terms (sgW, bob).
+      // Eased, because positions that arrive 20 times a second make the measured speed jump.
+      m.runK += (runWeight(sp, fwd, lat) - m.runK) * kMed;
+      const runW = (m.runK > 1e-3 ? m.runK : 0) * mvK * up * (1 - cK) * (1 - m.shieldK) * (1 - vs);
+      const sgW = sg * (1 - runW);
       // Vertical bob: walks crest near mid-stance (inverted pendulum), runs dip near mid-stance (spring-mass)
       const bobSign = clamp((m.gduty - 0.42) / 0.12, -1, 1);
-      const bob = bobSign * (0.012 + 0.008 * Math.min(sp, 7.2)) * mvK * up * (1 - vs) * (1 - 0.55 * sneak) * Math.cos(2 * gp - m.gduty * Math.PI);
+      const bob = (1 - runW) * bobSign * (0.012 + 0.008 * Math.min(sp, 7.2)) * mvK * up * (1 - vs) * (1 - 0.55 * sneak) * Math.cos(2 * gp - m.gduty * Math.PI);
       const hUp = H_STAND - 0.035 * run - 0.055 * spr + 0.004 * breath * (1 - mvK);
       const hLow = lerp(H_KNEEL, lerp(0.525, 0.565, crouchSp), mvK);
       const piv = (m.fmode[0] === 2 ? Math.sin(Math.PI * m.fs0[0]) : 0) - (m.fmode[1] === 2 ? Math.sin(Math.PI * m.fs0[1]) : 0);
@@ -1995,13 +2033,13 @@ export function createOperators(o) {
         - 0.125 * brake * (1 - 0.55 * cK) - 0.048 * leSq * (1 - 0.45 * cK) - 0.028 * absStrafe * (1 - 0.5 * cK)
         + 0.008 * breath * prIdle + 0.012 * upSettle
         + (ikB > 0 ? _idle[1] * ikB : 0);
-      P.pz = (lerp(0.19, 0.15, cK) * le - 0.022 * sg * mvK + flZ + blastZ + 0.035 * piv) * up - 0.016 * sg * sneak
+      P.pz = (lerp(0.19, 0.15, cK) * le - 0.022 * sgW * mvK + flZ + blastZ + 0.035 * piv) * up - 0.016 * sg * sneak
         + _blReact.sway * 0.065 * blindGate + blindLz * 0.055 * bSnap + 0.045 * strafe
         + (roleW > 0 ? idHipBias * ROLE_HIP_SHIFT[role] * roleW : 0) + (ikB > 0 ? _idle[0] * ikB : 0);
-      P.pYaw = (relLeg * 0.55 - 0.13 * sg * mvK) * up - 0.09 * sg * sneak - 0.1 * scr + 0.16 * strafe + (ikB > 0 ? _idle[2] * ikB : 0);
+      P.pYaw = (relLeg * 0.55 - 0.13 * sgW * mvK) * up - 0.09 * sg * sneak - 0.1 * scr + 0.16 * strafe + (ikB > 0 ? _idle[2] * ikB : 0);
       P.pPitch = lerp(lerp(0.03 + 0.05 * run * fwd + 0.1 * spr, lerp(0.05, lerp(0.32, 0.38, crouchSp), mvK), cK) + 0.3 * vs, 1.47, peP)
         + 0.14 * lk + 0.11 * aFwd - 0.22 * bFwd * brake + 0.05 * m.backW * mvK * up * (1 - cK) + 0.08 * rk * up * (1 - cK);
-      P.pRoll = (0.04 * sg * mvK + 0.055 * piv) * up + 0.035 * sg * sneak + 0.13 * le - 0.11 * fav * limp + 0.08 * aLat + 0.065 * strafe
+      P.pRoll = (0.04 * sgW * mvK + 0.055 * piv) * up + 0.035 * sg * sneak + 0.13 * le - 0.11 * fav * limp + 0.08 * aLat + 0.065 * strafe
         - 0.10 * bLat * brake - 0.06 * downBraceW - 0.08 * upBraceW
         + (roleW > 0 ? idHipBias * (role === 1 ? 0.045 : 0.025) * roleW : 0) + (ikB > 0 ? _idle[3] * ikB : 0);
       if (evCrollW > 0.001) P.py -= 0.08 * evCrollW;
@@ -2016,7 +2054,7 @@ export function createOperators(o) {
         * (1 - m.sprintK * (1 - 0.85 * brake)) * (1 - m.shieldK) * (1 - 0.65 * flFlingW);
       if (m.pistolK > 0.001) blade *= (1 - 0.55 * m.pistolK);
       if (m.knifeK > 0.001) blade += 0.16 * m.knifeK * (1 - m.sprintK * (1 - 0.85 * brake)) * (1 - m.shieldK) * (1 - 0.4 * pe);
-      P.cYaw = blade + (0.11 + 0.14 * spr) * sg * mvK * up - 0.06 * sg * sneak + 0.07 * sneak * (1 - m.shieldK) + 0.09 * rk * up * (1 - m.shieldK)
+      P.cYaw = blade + (0.11 + 0.14 * spr) * sgW * mvK * up - 0.06 * sg * sneak + 0.07 * sneak * (1 - m.shieldK) + 0.09 * rk * up * (1 - m.shieldK)
         - 0.06 * lePos + 0.14 * leNeg + 0.16 * bFwd * brake * (1 - wSh) - 0.14 * downBraceW - 0.18 * upBraceW
         + 0.12 * scr + blindWob * 0.4 - 0.32 * m.blindSpin * bSnap - 0.06 * pump + flCY * (1 - 0.65 * pe)
         + 0.12 * covW + 0.14 * aimErr * up - 0.12 * strafe - 0.16 * shPeek + (ikB > 0 ? _idle[4] * ikB : 0);
@@ -2032,6 +2070,18 @@ export function createOperators(o) {
         - 0.075 * strafe + 0.045 * shAdv * sg + 0.08 * shPeek
         + 0.08 * prKick - 0.06 * ccr + 0.16 * dd * dWhip
         - (roleW > 0 ? idHipBias * (role === 1 ? 0.032 : 0.018) * roleW : 0) + (ikB > 0 ? _idle[5] * ikB : 0);
+      if (runW > 0) {
+        runSway(m.gph, fwd, lat, _sway);
+        P.px += (_sway[0] * runW) / BODY_SCALE;
+        P.py += (_sway[1] * runW) / BODY_SCALE;
+        P.pz += (_sway[2] * runW) / BODY_SCALE;
+        P.pYaw += _sway[3] * runW;
+        P.pPitch += _sway[4] * runW;
+        P.pRoll += _sway[5] * runW;
+        P.cYaw += _sway[6] * runW;
+        P.cPitch += _sway[7] * runW;
+        P.cRoll += _sway[8] * runW;
+      }
       if (rTap > 0) {
         P.cPitch -= 0.04 * rTap * rk;
         P.cRoll += 0.035 * rTap * rk;
@@ -2423,8 +2473,9 @@ export function createOperators(o) {
       let shHy = 0;
       let shHz = 0;
       if (rig.shieldGroup.visible) {
-        shHx = lerp(P.px + 0.22, P.px + 0.50, sk) - 0.05 * sf - 0.09 * shPeek;
-        shHy = lerp(P.py + 0.18, P.py + 0.28, sk) + shBobY;
+        // Crouched, the board clears the forward knee; on the move it sinks with the lean, so the eyes stay at the viewport
+        shHx = lerp(P.px + 0.22, P.px + 0.43 + 0.045 * cK, sk) - 0.05 * sf - 0.09 * shPeek;
+        shHy = lerp(P.py + 0.18, P.py + 0.28, sk) + shBobY - 0.075 * cK * shAdv;
         shHz = lerp(P.pz - 0.34, P.pz - 0.063, sk) + shSwayZ - 0.14 * shPeek;
         _shEul.set(
           0.05 * shAdv * sg,
@@ -2483,14 +2534,14 @@ export function createOperators(o) {
         if (wIdx === 3) {
           gx = lerp(gx, C[0] + 0.22, wShGun);
           gy = lerp(gy, C[1] + 0.14, wShGun);
-          gz = lerp(gz, C[2] + 0.575 + zSwayPad, wShGun);
+          gz = lerp(gz, C[2] + 0.375 + zSwayPad, wShGun);
           wYaw = lerp(wYaw, 0.02, wShGun);
           wPitch = lerp(wPitch, -0.08, wShGun);
         } else {
           // Exact gy & wPitch preserve speed-0 _MAIN_STANDING_GAIT.shield muz_y while clearing CT/T shield wings outboard
-          gx = lerp(gx, C[0] + 0.16, wShGun);
+          gx = lerp(gx, C[0] + 0.15, wShGun);
           gy = lerp(gy, C[1] + 0.03, wShGun);
-          gz = lerp(gz, C[2] + 0.60 + zSwayPad, wShGun);
+          gz = lerp(gz, C[2] + 0.375 + zSwayPad, wShGun);
           wYaw = lerp(wYaw, 0.03, wShGun);
           wPitch = lerp(wPitch, -0.35, wShGun);
         }
@@ -2778,18 +2829,28 @@ export function createOperators(o) {
         ry = lerp(ry, gy, nk);
         rz = lerp(rz, gz, nk);
       }
+      if (m.pistolK > 0.001) {
+        // The pistol grip is shorter and sits further back than a rifle's
+        const upG = 0.018 * ws * m.pistolK * (1 - slashW);
+        const backG = 0.012 * ws * m.pistolK * (1 - slashW);
+        rx += ux * upG - fx * backG;
+        ry += uy * upG - fy * backG;
+        rz += uz * upG - fz * backG;
+      }
       // support hand under the barrel (+ SG post-shot pump-action forend rack, or two-hand pistol wrap)
       const sup = WEAPON_SUPPORT[wIdx] * ws;
-      let lx = gx + fx * sup - ux * 0.015 * ws;
-      let ly = gy + fy * sup - uy * 0.015 * ws;
-      let lz = gz + fz * sup - uz * 0.015 * ws;
+      const supY = WEAPON_SUPPORT_Y[wIdx] * ws;
+      let lx = gx + fx * sup + ux * supY;
+      let ly = gy + fy * sup + uy * supY;
+      let lz = gz + fz * sup + uz * supY;
       const rwx = fy * uz - fz * uy;
       const rwy = fz * ux - fx * uz;
       const rwz = fx * uy - fy * ux;
       if (m.pistolK > 0.001) {
-        const plx = rx + fx * 0.025 * ws - rwx * 0.024 * ws;
-        const ply = ry + fy * 0.025 * ws - rwy * 0.024 * ws;
-        const plz = rz + fz * 0.025 * ws - rwz * 0.024 * ws;
+        // The left palm cups the base of the grip, its fingers over the right hand's.
+        const plx = rx + (fx * 0.008 - ux * 0.040 - rwx * 0.010) * ws;
+        const ply = ry + (fy * 0.008 - uy * 0.040 - rwy * 0.010) * ws;
+        const plz = rz + (fz * 0.008 - uz * 0.040 - rwz * 0.010) * ws;
         lx = lerp(lx, plx, m.pistolK);
         ly = lerp(ly, ply, m.pistolK);
         lz = lerp(lz, plz, m.pistolK);
@@ -2859,10 +2920,8 @@ export function createOperators(o) {
           }
         } else {
           // AR/DMR/Pistol: P1 strip mag (0..0.28), P2 hip pouch -> magwell + seat-tap (0.28..0.72), P3 rack handle/slide (0.72..0.94), return (0.94..1.0)
-          const isAK = wIdx === 1 && team === 0;
-          const isSVD = wIdx === 2 && team === 0;
-          const magFwd = wIdx === 3 ? -0.02 : (isAK ? 0.222 : (isSVD ? 0.177 : (wIdx === 1 ? 0.194 : 0.160)));
-          const magY = wIdx === 3 ? (team === 0 ? -0.092 : -0.098) : (isAK ? -0.220 : (isSVD ? -0.104 : (wIdx === 1 ? -0.212 : -0.122)));
+          const [magFwd, magY] = WEAPON_MAG_GRIP[team][wIdx];
+          const [chFwd, chUp, chZ, chStroke] = WEAPON_CHARGE[team][wIdx];
           const mx = gx + fx * magFwd * ws + ux * magY * ws;
           const my = gy + fy * magFwd * ws + uy * magY * ws;
           const mz = gz + fz * magFwd * ws + uz * magY * ws;
@@ -2902,10 +2961,6 @@ export function createOperators(o) {
             ty = my + uy * tapW;
             tz = mz + uz * tapW;
           } else if (reloadProg < 0.94) {
-            const chFwd = isAK ? 0.145 : (isSVD ? 0.115 : (wIdx === 1 ? -0.066 : (wIdx === 3 ? 0.012 : 0.024)));
-            const chUp = isAK ? 0.068 : (isSVD ? 0.068 : (wIdx === 1 ? 0.096 : (wIdx === 3 ? 0.056 : 0.068)));
-            const chZ = isAK ? 0.054 : (isSVD ? 0.063 : (wIdx === 1 ? -0.036 : (wIdx === 3 ? -0.024 : 0.096)));
-            const chStroke = isAK ? 0.095 : (wIdx === 2 ? 0.085 : (wIdx === 3 ? 0.068 : 0.085));
             const chX = gx + fx * chFwd * ws + ux * chUp * ws + rwx * chZ * ws;
             const chY = gy + fy * chFwd * ws + uy * chUp * ws + rwy * chZ * ws;
             const chZpos = gz + fz * chFwd * ws + uz * chUp * ws + rwz * chZ * ws;
@@ -2924,9 +2979,6 @@ export function createOperators(o) {
               tz = chZpos - fz * chStroke * ws * pull;
             }
           } else {
-            const chFwd = isAK ? 0.145 : (isSVD ? 0.115 : (wIdx === 1 ? -0.066 : (wIdx === 3 ? 0.012 : 0.024)));
-            const chUp = isAK ? 0.068 : (isSVD ? 0.068 : (wIdx === 1 ? 0.096 : (wIdx === 3 ? 0.056 : 0.068)));
-            const chZ = isAK ? 0.054 : (isSVD ? 0.063 : (wIdx === 1 ? -0.036 : (wIdx === 3 ? -0.024 : 0.096)));
             const chX = gx + fx * chFwd * ws + ux * chUp * ws + rwx * chZ * ws;
             const chY = gy + fy * chFwd * ws + uy * chUp * ws + rwy * chZ * ws;
             const chZpos = gz + fz * chFwd * ws + uz * chUp * ws + rwz * chZ * ws;
@@ -2983,8 +3035,9 @@ export function createOperators(o) {
           if (magRz !== 0) {
             const cs = Math.cos(magRz);
             const sn = Math.sin(magRz);
-            ox += 0.222 - (0.222 * cs - (-0.220) * sn);
-            oy += -0.220 - (0.222 * sn + (-0.220) * cs);
+            const [mgx, mgy] = WEAPON_MAG_GRIP[0][1];
+            ox += mgx - (mgx * cs - mgy * sn);
+            oy += mgy - (mgx * sn + mgy * cs);
           }
           rig.magMesh.visible = true;
           rig.magMesh.position.set(ox, oy, 0);
@@ -2995,8 +3048,7 @@ export function createOperators(o) {
           rig.magMesh.rotation.set(0, 0, 0);
         } else if (reloadProg < 0.64) {
           const u = smooth01((reloadProg - 0.46) / 0.18);
-          const magLocX = dispW === 3 ? -0.020 : (dispW === 1 && team === 0 ? 0.222 : (dispW === 2 && team === 0 ? 0.177 : (dispW === 1 ? 0.194 : 0.160)));
-          const magLocY = dispW === 3 ? (team === 0 ? -0.092 : -0.098) : (dispW === 1 && team === 0 ? -0.220 : (dispW === 2 && team === 0 ? -0.104 : (dispW === 1 ? -0.212 : -0.122)));
+          const [magLocX, magLocY] = WEAPON_MAG_GRIP[team][dispW];
           const magRz = dispW === 1 && team === 0 ? 0.22 * (1 - smooth01((u - 0.35) / 0.65)) : 0;
           let pivDx = 0;
           let pivDy = 0;
@@ -3037,7 +3089,7 @@ export function createOperators(o) {
             const akU = clamp(m.recoilT / 0.095, 0, 1);
             const akShot = (m.recoilW === 1 && m.recoilT >= 0 && m.recoilT < 0.095 && !ag.downed)
               ? (akU < 0.25 ? akU / 0.25 : 1 - smooth01((akU - 0.25) / 0.75)) * clamp(m.recoilAmp / 0.42, 0.4, 1.0) : 0;
-            rig.boltMesh.position.set(-0.095 * Math.max(akReload, akShot), 0, 0);
+            rig.boltMesh.position.set(-WEAPON_CHARGE[0][1][3] * Math.max(akReload, akShot), 0, 0);
           } else if (dispW === 3) {
             let slReload = 0;
             if (dispW === wIdx && rk > 0.05 && !shieldUp && wShHand < 0.05 && meleeAnim === 0 && !ag.downed) {
@@ -3052,7 +3104,7 @@ export function createOperators(o) {
             const slU = clamp(m.recoilT / 0.085, 0, 1);
             const slShot = (m.recoilW === 3 && m.recoilT >= 0 && m.recoilT < 0.085 && !ag.downed)
               ? (slU < 0.24 ? slU / 0.24 : 1 - smooth01((slU - 0.24) / 0.76)) * clamp(m.recoilAmp / 0.34, 0.5, 1.0) * 0.056 : 0;
-            rig.boltMesh.position.set(-Math.max(slReload, slShot), 0, 0);
+            rig.boltMesh.position.set(-Math.max(slReload, slShot) * SIDEARM_SCALE, 0, 0);
           } else {
             rig.boltMesh.position.set(0, 0, 0);
           }
@@ -3088,14 +3140,14 @@ export function createOperators(o) {
       if (shieldEyeW > 0.001) {
         // shielding the eyes: raise support forearm across visor (always x >= neck.x + 0.20 for head clearance)
         lx = lerp(lx, P.neck[0] + 0.21, shieldEyeW);
-        ly = lerp(ly, P.neck[1] + 0.19 + 0.03 * _blReact.tremor, shieldEyeW);
+        ly = lerp(ly, P.neck[1] + 0.19 * HEAD_SCALE + 0.03 * _blReact.tremor, shieldEyeW);
         lz = lerp(lz, P.neck[2] + 0.07 + 0.04 * _blReact.sway, shieldEyeW);
       }
       if (dCheck > 0.001) {
         // helmet-dink reflex temple-check: support hand briefly touches helmet rim
         lx = lerp(lx, P.neck[0] + 0.09, dCheck);
-        ly = lerp(ly, P.neck[1] + HEAD_C + 0.04, dCheck);
-        lz = lerp(lz, P.neck[2] - 0.17, dCheck);
+        ly = lerp(ly, P.neck[1] + HEAD_C + 0.04 * HEAD_SCALE, dCheck);
+        lz = lerp(lz, P.neck[2] - 0.145, dCheck);
       }
       if (tk > 0.001) {
         // 4-beat utility throw: P1 pin-pull -> P2 wind-up coil -> P3 whip release -> P4 follow-through
@@ -3322,7 +3374,7 @@ export function createOperators(o) {
       const blastArmW = bf * (1 - wShHand) * (1 - rk) * (1 - slashW) * (1 - tk) * (1 - wk) * (1 - hk) * (1 - shieldEyeW) * (1 - dCheck) * (1 - braceW);
       if (blastArmW > 0.001) {
         lx = lerp(lx, P.neck[0] + 0.21, blastArmW);
-        ly = lerp(ly, P.neck[1] + 0.23, blastArmW);
+        ly = lerp(ly, P.neck[1] + 0.23 * HEAD_SCALE, blastArmW);
         lz = lerp(lz, P.neck[2] + 0.04, blastArmW);
       }
       if (pttW > 0.001) {
@@ -3359,6 +3411,11 @@ export function createOperators(o) {
       H[9] = lerp(-0.25, 0.1 + 0.16 * Math.max(0, -ccr), pe);
       H[10] = lerp(-0.75, -0.25, pe);
       H[11] = lerp(0.6, 1.0, pe) - 0.14 * spW + 0.24 * Math.max(0, -ccr) * pe;
+      if (wSh > 0.001) { // elbow tucked back beside the ribs, forearm along the gun
+        H[9] = lerp(H[9], -1, wSh);
+        H[10] = lerp(H[10], -0.35, wSh);
+        H[11] = lerp(H[11], 0.20, wSh);
+      }
       if (wk > 0.001) {
         H[5] = lerp(H[5], _workPose.lPoleZ, wk);
         H[11] = lerp(H[11], _workPose.rPoleZ, wk);
@@ -3416,6 +3473,13 @@ export function createOperators(o) {
         _farmHint[0] = fx; _farmHint[1] = fy; _farmHint[2] = fz;
       }
       _farmHint[3] = 0.65 * wArmL;
+      // Raised shield: the left fist turns with the upright bar, the right hand with the grip of the gun
+      if (wShHand > 0.001) {
+        _shOff.set(0, 1, 0).applyQuaternion(rig.shieldGroup.quaternion);
+        _farmHint[0] = _shOff.x; _farmHint[1] = _shOff.y; _farmHint[2] = _shOff.z; _farmHint[3] = wShHand;
+        _farmHint[4] = lerp(fx, ux, wSh); _farmHint[5] = lerp(fy, uy, wSh); _farmHint[6] = lerp(fz, uz, wSh);
+        _farmHint[7] = lerp(_farmHint[7], 1, wSh);
+      }
       applyPose(rig.bones, P);
       _farmHint[3] = 0; _farmHint[7] = 0;
 
@@ -3466,7 +3530,7 @@ export function createOperators(o) {
           const bones = rig.bones;
           for (let bi = 0; bi < N_BONES; bi++) {
             const bp = bones[bi].position;
-            const pad = bi === B_PELVIS || bi === B_CHEST ? (isRollEv ? 0.11 : 0.08) : (bi === B_HEAD ? (isRollEv ? 0.12 : 0.09) : (isRollEv ? 0.075 : 0.055));
+            const pad = bi === B_PELVIS || bi === B_CHEST ? (isRollEv ? 0.11 : 0.08) : (bi === B_HEAD ? (isRollEv ? 0.086 : 0.065) : (isRollEv ? 0.075 : 0.055));
             const sx = bp.x * BODY_SCALE;
             const sy = bp.y * BODY_SCALE;
             const sz = bp.z * BODY_SCALE;
@@ -3482,7 +3546,7 @@ export function createOperators(o) {
           const htx = (P.neck[0] + _frHead[3] * HEAD_TOP) * BODY_SCALE;
           const hty = (P.neck[1] + _frHead[4] * HEAD_TOP) * BODY_SCALE;
           const htz = (P.neck[2] + _frHead[5] * HEAD_TOP) * BODY_SCALE;
-          const htPad = isRollEv ? 0.105 : 0.05;
+          const htPad = isRollEv ? 0.076 : 0.036;
           _evPiv.set(htx, hty, htz).applyQuaternion(qb);
           let dExt = htPad - (evPosY + _evPiv.y);
           if (dExt > maxDef) maxDef = dExt;
@@ -3493,7 +3557,7 @@ export function createOperators(o) {
           const hcx = (P.neck[0] + _frHead[3] * HEAD_C) * BODY_SCALE;
           const hcy = (P.neck[1] + _frHead[4] * HEAD_C) * BODY_SCALE;
           const hcz = (P.neck[2] + _frHead[5] * HEAD_C) * BODY_SCALE;
-          const hcPad = isRollEv ? 0.175 : 0.11;
+          const hcPad = isRollEv ? 0.126 : 0.079;
           _evPiv.set(hcx, hcy, hcz).applyQuaternion(qb);
           dExt = hcPad - (evPosY + _evPiv.y);
           if (dExt > maxDef) maxDef = dExt;
@@ -3544,8 +3608,8 @@ export function createOperators(o) {
           // Seated AR/DMR magazine bottom (independent lift so rest shortfall never pulls body downward)
           let propExtra = 0;
           if (isRollEv && rig.magMesh.visible && !m.magOut && (dispW === 1 || dispW === 2)) {
-            const magFwd = (dispW === 1 ? 0.23 : 0.18) * ws;
-            const magDn = (dispW === 1 ? -0.245 : -0.125) * ws;
+            const magFwd = WEAPON_MAG_BOTTOM[team][dispW][0] * ws;
+            const magDn = WEAPON_MAG_BOTTOM[team][dispW][1] * ws;
             const magX = (gx + fx * magFwd + ux * magDn) * BODY_SCALE;
             const magY = (gy + fy * magFwd + uy * magDn) * BODY_SCALE;
             const magZ = (gz + fz * magFwd + uz * magDn) * BODY_SCALE;
@@ -3560,9 +3624,9 @@ export function createOperators(o) {
             const cbuX = _frChest[3], cbuY = _frChest[4], cbuZ = _frChest[5];
             const cbrX = _frChest[6], cbrY = _frChest[7], cbrZ = _frChest[8];
             for (let syi = -1; syi <= 1; syi += 2) {
-              const lyS = syi > 0 ? 0.43 : -0.08;
+              const lyS = syi > 0 ? 0.425 : 0.425 - SLUNG_LENGTH;
               for (let szi = -1; szi <= 1; szi += 2) {
-                const lzS = szi * 0.28;
+                const lzS = szi * 0.22;
                 const bsx = (C[0] + cbsX * (-0.26) + cbuX * lyS + cbrX * lzS) * BODY_SCALE;
                 const bsy = (C[1] + cbsY * (-0.26) + cbuY * lyS + cbrY * lzS) * BODY_SCALE;
                 const bsz = (C[2] + cbsZ * (-0.26) + cbuZ * lyS + cbrZ * lzS) * BODY_SCALE;
@@ -3736,7 +3800,9 @@ export function createOperators(o) {
       const htyHud = P.neck[1] + _frHead[4] * HEAD_TOP;
       const htzHud = P.neck[2] + _frHead[5] * HEAD_TOP;
       bodyToWorld(rig, htxHud, htyHud, htzHud, ag.x, ag.y, _evAnchor);
-      rig.hud.position.y = Math.max(P.headTop * BODY_SCALE + lift, _evAnchor[1]) + 0.16;
+      // ... but they follow only a part of a run's bounce: they must stay readable
+      const hudSway = runW > 0 ? _sway[1] * runW : 0;
+      rig.hud.position.y = Math.max(P.headTop * BODY_SCALE + lift, _evAnchor[1]) + 0.16 - hudSway;
       rig.hudSprite.position.y = rig.hud.position.y + hudLiftWorld;
 
       rig.root.position.set(ag.x, 0, ag.y);

@@ -20,14 +20,14 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { PALETTE, SUN_DIR, HDR, setOverlay } from './common.js?v=25';
 import { buildVisibleNameplates, resolveNameplateLayout, resolveLabelTier, planQuietLabel } from '../broadcast/nameplates.js?v=1';
-import { TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR } from './env_bake.js?v=27';
+import { TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR } from './env_bake.js?v=28';
 import {
   agentBoreZ,
   computeBodyHitY,
   FLASH_BURST_Z,
   PRONE_MUZZLE_FLASH_Z,
   SIGHT_Z_STAND,
-} from './vlos.js?v=27';
+} from './vlos.js?v=28';
 
 
 import {
@@ -36,22 +36,22 @@ import {
   computeUtilityVfxPlan, computeSmokeVentJet, computeBlindDazeState,
   computeObjectiveVfxPlan, computeHealTriagePlan,
   buildCanisterGeometry, makeCanisterMaterial,
-} from './vfx_canisters.js?v=1';
+} from './vfx_canisters.js?v=2';
 import {
   COVER_STOP_REACH, JERSEY_FACE_HALF, CRATE_FACE_HALF,
   classifyCoverStop, findDoorCrossing,
   buildDoorPlankGeometry, makeDebrisState, stepDebrisPool,
-} from './vfx_cover_breach.js?v=1';
+} from './vfx_cover_breach.js?v=3';
 import {
   WEAPON_EJECT_SPEC, computeEjectionPort, shouldDropSpentMag, K_GLOW, K_SPARK, K_STAR, K_CHIP, K_RING, K_PUFF, K_BEAM, K_POOL, K_CONE, K_ARC, STRIDE, FLOOR_Y, TRACER_Y, SMOKE_TTL_TICKS, TICKS_PER_SEC, LEGACY_FUSE_TICKS, MAX_SMOKES, MAX_FLASH_CANISTERS, MAX_MAGS, MAX_HULLS, MAX_PLANKS, MAX_HEAL_TETHERS, MAX_DROPS, MAX_GHOSTS, MAX_FRAME_RINGS, MAX_SOUND_RINGS, MAX_NAMEPLATES, MAX_DECALS, MAX_GIB_HEAD, MAX_GIB_ARM, MAX_GIB_LEG, MAX_GIB_TORSO, MAX_GIB_FLESH, RADIO_COS_PITCH, RADIO_SIN_PITCH, NAMEPLATE_CANVAS_W, NAMEPLATE_CANVAS_H, PARTICLE_VERT, PARTICLE_FRAG, GHOST_HOLO_VERT, GHOST_HOLO_FRAG, HEAL_TETHER_VERT, HEAL_TETHER_FRAG, _col, _magDummy, lin, clamp, rnd, hash01, soundVisualRadius, traceRoundedRect, hexCss, createUnitCircleLineGeometry, createCornerBracketGeometry, mergePropParts, buildSpentMagGeometry, buildShotgunHullGeometry, buildBrassCasingGeometry, buildDropCradleGeometry, buildGhostGeometry, createWeaponTagTexture, _bakeCol, vfxLatheY,
-} from './vfx_ballistics.js?v=1';
+} from './vfx_ballistics.js?v=3';
 import {
   smooth01, bloodHash01, fallbackDismemberMask, eventHasDeathFlag, validWeaponId,
   classifyDeathKill, classifyBallisticHit, findBackSpatterWall,
   DECAL_VERT, DECAL_FRAG,
   buildGibHeadGeometry, buildGibArmGeometry, buildGibLegGeometry, buildGibTorsoGeometry, buildGibFleshGeometry,
-} from './vfx_blood_decals.js?v=1';
-import { createSmokeSystem } from './vfx_smoke.js?v=1';
+} from './vfx_blood_decals.js?v=4';
+import { createSmokeSystem } from './vfx_smoke.js?v=2';
 
 export {
   CANISTER_FUSE_TICKS, CANISTER_REST_Y, CANISTER_RELEASE_Y, canisterLandTick, canisterHeight, createCanisterTracker,
@@ -60,6 +60,60 @@ export {
   classifyDeathKill, classifyBallisticHit, findBackSpatterWall,
   computeUtilityVfxPlan, computeSmokeVentJet, computeBlindDazeState, computeObjectiveVfxPlan, computeHealTriagePlan,
 };
+
+// Era-6 physical-scale ballistic drag constants (/m) for spent-tracer visual fade.
+export const TRACER_DRAG_K = Object.freeze([0.015, 0.0012, 0.00055, 0.0028]); // SG, AR, DMR, Pistol
+export const TRACER_DRAG_FREE_DIST = 12.0; // CQB full-energy band (m); preserves V3D-2 <=12m golden tracers
+export const TRACER_INTENSITY_FLOOR = 0.25;
+export const TRACER_WIDTH_FLOOR = 0.55;
+export const TRACER_CONT_MATCH_EPS = 0.05; // m: consecutive over-penetration segment endpoint tolerance
+
+/**
+ * Pure helper: compute visual beam attenuation for a firearm tracer at cumulative
+ * distance `cumDist` (m) using Era-6 per-weapon drag constants with soft floors so
+ * spent rounds stay readable at 100-180 m while reading visibly weaker than CQB.
+ * Splits intensity via sqrt across `gainScale` and `alphaScale` so additive emission
+ * (`col * a`) scales linearly with `intensity` while dimming both HDR gain and alpha.
+ */
+export function computeTracerDragFade(weapon, cumDist, out = null) {
+  const k = (Number.isInteger(weapon) && weapon >= 0 && weapon < TRACER_DRAG_K.length)
+    ? TRACER_DRAG_K[weapon]
+    : TRACER_DRAG_K[1];
+  const d = Number.isFinite(cumDist) ? Math.max(0, cumDist - TRACER_DRAG_FREE_DIST) : 0;
+  const raw = Math.exp(-k * d);
+  const intensity = TRACER_INTENSITY_FLOOR + (1 - TRACER_INTENSITY_FLOOR) * raw;
+  const gainScale = Math.sqrt(intensity);
+  const alphaScale = gainScale;
+  const widthScale = TRACER_WIDTH_FLOOR + (1 - TRACER_WIDTH_FLOOR) * raw;
+  if (out) {
+    out.raw = raw;
+    out.intensity = intensity;
+    out.gainScale = gainScale;
+    out.alphaScale = alphaScale;
+    out.widthScale = widthScale;
+    return out;
+  }
+  return { raw, intensity, gainScale, alphaScale, widthScale };
+}
+
+/**
+ * Pure helper: true when tracer segment `tr` continues immediately from the
+ * previous firearm segment emitted by the same owner/weapon/team on the same tick.
+ * Excludes wall ricochets (`hitKind === 5`) so existing ricochet behavior stays
+ * unchanged and is never double-delayed.
+ */
+export function isTracerContinuation(prev, owner, weapon, team, hitKind, x0, y0) {
+  if (!prev || !prev.valid) return false;
+  if (prev.hitKind === 5) return false;
+  if (weapon === 4 || hitKind === 9 || hitKind === 10) return false;
+  if (!Number.isInteger(owner) || owner < 0 || prev.owner !== owner) return false;
+  if (prev.weapon !== weapon || prev.team !== team) return false;
+  if (!Number.isFinite(x0) || !Number.isFinite(y0)) return false;
+  const dx = x0 - prev.endX;
+  const dy = y0 - prev.endY;
+  const eps = TRACER_CONT_MATCH_EPS + 1e-9;
+  return (dx * dx + dy * dy) <= eps * eps;
+}
 
 export const DROP_TAG_WORLD_Y = 1.05;
 export const DROP_TAG_OCCLUDED_ALPHA = 0.28;
@@ -1031,7 +1085,23 @@ export function createVfx(deps) {
   }
 
   const _muzzle = new Float32Array(3);
-  function spawnTracer(x0, y0, x1, y1, weapon, hitKind, team, agents, nAgents, owner) {
+  const _dragFade = { raw: 1, intensity: 1, gainScale: 1, alphaScale: 1, widthScale: 1 };
+  const _prevTracer = {
+    valid: false,
+    owner: -1,
+    weapon: -1,
+    team: -1,
+    hitKind: -1,
+    endX: 0,
+    endY: 0,
+    ey: TRACER_Y,
+    delay: 0,
+    dist: 0,
+  };
+  function spawnTracer(
+    x0, y0, x1, y1, weapon, hitKind, team, agents, nAgents, owner,
+    isContinuation = false, baseDelay = 0, baseDist = 0, contStartY = TRACER_Y, prevOut = null,
+  ) {
     if (weapon === 4 || hitKind === 9 || hitKind === 10) return;
     const dx = x1 - x0;
     const dz = y1 - y0;
@@ -1042,6 +1112,9 @@ export function createVfx(deps) {
     const isPistol = weapon === 3;
     const speed = weapon === 2 ? 260 : weapon === 0 ? 170 : isPistol ? 190 : 210;
     const travel = clamp(len / speed, 0.04, 0.32);
+    const segDelay = isContinuation && Number.isFinite(baseDelay) && baseDelay > 0 ? baseDelay : 0;
+    const cumDist = (isContinuation && Number.isFinite(baseDist) && baseDist > 0 ? baseDist : 0) + len;
+    const fade = computeTracerDragFade(weapon, cumDist, _dragFade);
 
     // Resolve shooter (exact owner when present) & body-hit victim in one zero-alloc pass.
     const hitsBody = hitKind === 3 || hitKind === 4 || hitKind === 6 || hitKind === 7;
@@ -1081,45 +1154,64 @@ export function createVfx(deps) {
 
     // The round leaves the shooter's real muzzle when a posed operator stands at the tracer
     // origin (prone and kneeling shooters fire from low down); otherwise from bore / chest height.
-    const start = Math.min(0.9, len * 0.5);
+    // Over-penetration continuation segments emerge directly from the prior impact point/height
+    // without borrowing a nearby operator's muzzle or offsetting forward along the barrel.
     const shooterZ = (shooterAg && shooterVisible) ? agentBoreZ(shooterAg) : TRACER_Y;
-    let sx = x0 + ux * start;
-    let sy = shooterZ;
-    let sz = y0 + uz * start;
-    let fx = sx;
-    let fy = sy;
-    let fz = sz;
+    let originZ = shooterZ;
+    let sx;
+    let sy;
+    let sz;
+    let fx;
+    let fy;
+    let fz;
     const ownerValid = owner !== undefined && owner !== null && Number.isFinite(owner) && owner >= 0;
     const shooterId = ownerValid ? (owner | 0) : (shooterAg && Number.isFinite(shooterAg.id) ? (shooterAg.id | 0) : -1);
     let gotMuzzle = false;
-    if (shooterVisible) {
-      if (ownerValid && typeof deps.muzzleOfOwner === 'function') {
-        gotMuzzle = Boolean(deps.muzzleOfOwner(owner | 0, _muzzle));
-      } else if (shooterId >= 0 && typeof deps.muzzleOfOwner === 'function') {
-        gotMuzzle = Boolean(deps.muzzleOfOwner(shooterId, _muzzle));
-      } else if (deps.muzzleNear) {
-        gotMuzzle = Boolean(deps.muzzleNear(x0, y0, team, _muzzle));
+    if (isContinuation) {
+      originZ = Number.isFinite(contStartY) ? contStartY : TRACER_Y;
+      sx = x0;
+      sy = originZ;
+      sz = y0;
+      fx = sx;
+      fy = sy;
+      fz = sz;
+    } else {
+      const start = Math.min(0.9, len * 0.5);
+      sx = x0 + ux * start;
+      sy = shooterZ;
+      sz = y0 + uz * start;
+      fx = sx;
+      fy = sy;
+      fz = sz;
+      if (shooterVisible) {
+        if (ownerValid && typeof deps.muzzleOfOwner === 'function') {
+          gotMuzzle = Boolean(deps.muzzleOfOwner(owner | 0, _muzzle));
+        } else if (shooterId >= 0 && typeof deps.muzzleOfOwner === 'function') {
+          gotMuzzle = Boolean(deps.muzzleOfOwner(shooterId, _muzzle));
+        } else if (deps.muzzleNear) {
+          gotMuzzle = Boolean(deps.muzzleNear(x0, y0, team, _muzzle));
+        }
       }
-    }
-    if (gotMuzzle) {
-      const along = (_muzzle[0] - x0) * ux + (_muzzle[2] - y0) * uz;
-      if (along > 0 && along < 2.2) {
-        fx = _muzzle[0];
-        fy = _muzzle[1];
-        fz = _muzzle[2];
-        if (along < Math.max(0.05, len - 0.05)) {
-          sx = fx;
-          sy = fy;
-          sz = fz;
-        } else {
-          const clampAlong = Math.max(0.05, len - 0.05);
-          sx = x0 + ux * clampAlong;
-          sy = fy;
-          sz = y0 + uz * clampAlong;
-          // Point-blank clamp: keep muzzle flash in front of shooter & short of target too.
-          fx = sx;
-          fy = sy;
-          fz = sz;
+      if (gotMuzzle) {
+        const along = (_muzzle[0] - x0) * ux + (_muzzle[2] - y0) * uz;
+        if (along > 0 && along < 2.2) {
+          fx = _muzzle[0];
+          fy = _muzzle[1];
+          fz = _muzzle[2];
+          if (along < Math.max(0.05, len - 0.05)) {
+            sx = fx;
+            sy = fy;
+            sz = fz;
+          } else {
+            const clampAlong = Math.max(0.05, len - 0.05);
+            sx = x0 + ux * clampAlong;
+            sy = fy;
+            sz = y0 + uz * clampAlong;
+            // Point-blank clamp: keep muzzle flash in front of shooter & short of target too.
+            fx = sx;
+            fy = sy;
+            fz = sz;
+          }
         }
       }
     }
@@ -1132,15 +1224,15 @@ export function createVfx(deps) {
       ey = rnd(stop.surface === 'crate' ? 0.3 : 0.38, stop.surface === 'crate' ? 0.78 : 0.74);
     } else if (hitsBody && vicAg && vicVisible) {
       const ms = deps.getMapSize ? deps.getMapSize() : [64, 64];
-      bodyHitY = computeBodyHitY(getMapTiles(), ms[0], ms[1], x0, y0, shooterZ, x1, y1, vicAg, hitKind, TRACER_Y);
+      bodyHitY = computeBodyHitY(getMapTiles(), ms[0], ms[1], x0, y0, originZ, x1, y1, vicAg, hitKind, TRACER_Y);
       ey = bodyHitY;
-    } else if (!hitsBody && (hitKind === 1 || hitKind === 2 || hitKind === 5) && shooterAg && shooterVisible) {
-      ey = clamp(shooterZ, 0.28, hitKind === 2 ? 1.25 : 1.48);
+    } else if (!hitsBody && (hitKind === 1 || hitKind === 2 || hitKind === 5) && (isContinuation || (shooterAg && shooterVisible))) {
+      ey = clamp(originZ, 0.28, hitKind === 2 ? 1.25 : 1.48);
     } else {
       ey = TRACER_Y;
     }
     if (vicId >= 0 && vicId < 32 && hitsBody) {
-      const clampedTravel = Math.min(travel, 0.15);
+      const clampedTravel = segDelay + Math.min(travel, 0.15);
       victimImpactDelay[vicId] = victimImpactDelay[vicId] < 0 ? clampedTravel : Math.min(victimImpactDelay[vicId], clampedTravel);
     }
     const bx = (stop ? stop.x + stop.nx * 0.02 : x1) - sx;
@@ -1152,13 +1244,16 @@ export function createVfx(deps) {
     const tail = team === 1 ? C.blue : C.red;
     const headLen = weapon === 2 ? 3.4 : weapon === 0 ? 1.5 : isPistol ? 1.2 : 2.4;
     const tailLen = weapon === 2 ? 15 : weapon === 0 ? 5 : isPistol ? 3.2 : 9;
-    const width = weapon === 2 ? 0.085 : weapon === 0 ? 0.055 : isPistol ? 0.045 : 0.07;
-    emit(layerAdd, K_BEAM, sx, sy, sz, bx, by, bz, travel + (isPistol ? 0.2 : 0.3), tail, weapon === 0 ? 1.0 : isPistol ? 0.85 : 1.5, 1, width * 1.25, 0, travel, 0, 0, 0, tailLen, 0);
-    emit(layerAdd, K_BEAM, sx, sy, sz, bx, by, bz, travel + 0.03, head, isPistol ? HDR.tracer * 0.75 : HDR.tracer, 1, width, headLen, travel, 0, 0, 0, 0, 0);
+    const width = (weapon === 2 ? 0.085 : weapon === 0 ? 0.055 : isPistol ? 0.045 : 0.07) * fade.widthScale;
+    const tailGain = (weapon === 0 ? 1.0 : isPistol ? 0.85 : 1.5) * fade.gainScale;
+    const headGain = (isPistol ? HDR.tracer * 0.75 : HDR.tracer) * fade.gainScale;
+    const beamAlpha = fade.alphaScale;
+    emit(layerAdd, K_BEAM, sx, sy, sz, bx, by, bz, travel + (isPistol ? 0.2 : 0.3), tail, tailGain, beamAlpha, width * 1.25, 0, travel, 0, 0, 0, tailLen, segDelay);
+    emit(layerAdd, K_BEAM, sx, sy, sz, bx, by, bz, travel + 0.03, head, headGain, beamAlpha, width, headLen, travel, 0, 0, 0, 0, segDelay);
 
     // Muzzle end and impact end are fog-tested separately: seeing a shooter must not
     // reveal what the round hit behind a wall, and vice versa.
-    if (shooterVisible) {
+    if (!isContinuation && shooterVisible) {
       let dup = false;
       for (let i = 0; i < MAX_RECENT_MUZZLES; i++) {
         const ro = i * 4;
@@ -1179,11 +1274,11 @@ export function createVfx(deps) {
       }
     }
     if (vicVisible) {
-      if (stop) coverImpact(stop, ey, weapon, travel);
+      if (stop) coverImpact(stop, ey, weapon, segDelay + travel);
       else {
         const prevArmorVal = (vicId >= 0 && vicId < 32) ? prevArmor[vicId] : -1;
-        const passHitY = hitsBody ? bodyHitY : (shooterAg && shooterVisible ? ey : NaN);
-        impact(hitKind, x1, y1, ux, uz, weapon, travel, passHitY, vicAg, prevArmorVal, vicId);
+        const passHitY = hitsBody ? bodyHitY : ((isContinuation || (shooterAg && shooterVisible)) ? ey : NaN);
+        impact(hitKind, x1, y1, ux, uz, weapon, segDelay + travel, passHitY, vicAg, prevArmorVal, vicId);
       }
     }
     // Door wallbang VFX: spawn entry/exit wood splinters & sawdust on the first intact TILE_DOOR
@@ -1194,7 +1289,7 @@ export function createVfx(deps) {
       const nScale = Math.max(1, weapon === 0 ? 0.6 : 1);
       const fracEn = clamp(doorCross.entryT / Math.max(0.05, len), 0, 1);
       const yEn = clamp(sy + (ey - sy) * fracEn, 0.3, 1.5);
-      const delayEn = Math.min(travel, travel * fracEn);
+      const delayEn = segDelay + Math.min(travel, travel * fracEn);
       if (isVisibleInView(doorCross.ex + doorCross.enx * 0.06, doorCross.ez + doorCross.enz * 0.06, team, SIGHT_Z_STAND)) {
         chips(doorCross.ex + doorCross.enx * 0.03, yEn, doorCross.ez + doorCross.enz * 0.03, doorCross.enx, doorCross.enz, n(Math.round(3 * nScale)), C.woodLight, 0.6, 0.02, 0.038, 3.2, 3.0, 2.0, delayEn);
         dust(doorCross.ex + doorCross.enx * 0.04, yEn, doorCross.ez + doorCross.enz * 0.04, doorCross.enx, doorCross.enz, 1, C.woodDust, 0.45, 0.32, 0.12, 0.5, 0.55, delayEn);
@@ -1202,12 +1297,24 @@ export function createVfx(deps) {
       if (doorCross.hasExit) {
         const fracEx = clamp(doorCross.exitT / Math.max(0.05, len), 0, 1);
         const yEx = clamp(sy + (ey - sy) * fracEx, 0.3, 1.5);
-        const delayEx = Math.min(travel, travel * fracEx);
+        const delayEx = segDelay + Math.min(travel, travel * fracEx);
         if (isVisibleInView(doorCross.ox + doorCross.onx * 0.06, doorCross.oz + doorCross.onz * 0.06, -1, SIGHT_Z_STAND)) {
           chips(doorCross.ox + doorCross.onx * 0.03, yEx, doorCross.oz + doorCross.onz * 0.03, doorCross.onx, doorCross.onz, n(Math.round(5 * nScale)), C.woodLight, 0.65, 0.025, 0.046, 3.6, 4.2, 2.4, delayEx);
           dust(doorCross.ox + doorCross.onx * 0.05, yEx, doorCross.oz + doorCross.onz * 0.05, doorCross.onx, doorCross.onz, 1, C.woodDust, 0.52, 0.42, 0.16, 0.65, 0.65, delayEx);
         }
       }
+    }
+    if (prevOut) {
+      prevOut.valid = Number.isInteger(owner) && owner >= 0;
+      prevOut.owner = prevOut.valid ? (owner | 0) : -1;
+      prevOut.weapon = weapon;
+      prevOut.team = team;
+      prevOut.hitKind = hitKind;
+      prevOut.endX = x1;
+      prevOut.endY = y1;
+      prevOut.ey = ey;
+      prevOut.delay = segDelay + travel;
+      prevOut.dist = cumDist;
     }
   }
 
@@ -1776,8 +1883,8 @@ export function createVfx(deps) {
 
   const gibPools = {
     head: [
-      makeGibPool(buildGibHeadGeometry(0), MAX_GIB_HEAD, 0.16, 0.40, 6.2, Math.PI * 0.46, 0.2, 0.22),
-      makeGibPool(buildGibHeadGeometry(1), MAX_GIB_HEAD, 0.16, 0.40, 6.2, Math.PI * 0.46, 0.2, 0.22),
+      makeGibPool(buildGibHeadGeometry(0), MAX_GIB_HEAD, 0.115, 0.40, 6.2, Math.PI * 0.46, 0.2, 0.22),
+      makeGibPool(buildGibHeadGeometry(1), MAX_GIB_HEAD, 0.115, 0.40, 6.2, Math.PI * 0.46, 0.2, 0.22),
     ],
     arm: [
       makeGibPool(buildGibArmGeometry(0), MAX_GIB_ARM, 0.068, 0.28, 8.8, 0, 0, 0.34),
@@ -2441,7 +2548,7 @@ export function createVfx(deps) {
   }
   function buildFallbackHelmetGeometry(team) {
     const g = vfxLatheY([[0.190, 0.0], [0.186, 0.04], [0.172, 0.10], [0.142, 0.15], [0.088, 0.188], [0.0, 0.198]], 16);
-    g.scale(1.06, 1.0, 1.02);
+    g.scale(0.76, 0.80, 0.63); // same size as buildPoppedHelmetGeometry
     return stampFallbackPbr(g, team === 1 ? 0x2c7fa8 : 0x993244, 0.40, 0.22);
   }
 
@@ -2475,7 +2582,7 @@ export function createVfx(deps) {
   const dropGunMat = deps.dropWeaponMat
     ? deps.dropWeaponMat
     : tm(new THREE.MeshStandardMaterial({ color: 0xaab2bd, roughness: 0.38, metalness: 0.6 }));
-  const dropCenterX = useDetailedDrops ? [-0.18, -0.22, -0.34] : [0, 0, 0];
+  const dropCenterX = useDetailedDrops ? [-0.16, -0.145, -0.25] : [0, 0, 0];
   const dropScale = useDetailedDrops ? 0.95 : 1.0;
   const dropPool = [];
   const dropTagObsPool = [];
@@ -2654,9 +2761,15 @@ export function createVfx(deps) {
   }
 
   // Non-drop clatter weapon pool: pooled REGULAR THREE.Mesh (NOT InstancedMesh -> 0 countActiveGibs interference, 0 DC idle).
-  const CLATTER_CENTER_X = [-0.18, -0.22, -0.34, -0.10, -0.10];
+  const CLATTER_CENTER_X = [-0.19, -0.17, -0.29, -0.08, -0.12]; // spin about the gun's middle
   const CLATTER_SCALE = [1.12, 1.12, 1.12, 1.22, 1.25];
-  const CLATTER_FLOOR_Y = [0.086, 0.085, 0.128, 0.050, 0.040];
+  // Height of a gun lying on its side: its real half-width on the side it lands on, plus a hair of
+  // clearance. `side` is the sign of its quarter turn about the barrel (+1 puts +Z down).
+  function lyingFloorY(geom, side, scale) {
+    if (!geom.boundingBox) geom.computeBoundingBox();
+    const b = geom.boundingBox;
+    return (side > 0 ? b.max.z : -b.min.z) * scale + 0.004;
+  }
   const CLATTER_WALL_PAD = [0.36, 0.36, 0.44, 0.18, 0.18];
   const useDetailedClatter = Array.isArray(deps.clatterWeaponGeoms) && deps.clatterWeaponGeoms.length === 5;
   const useTeamClatter = useDetailedClatter && Array.isArray(deps.clatterWeaponGeomsByTeam) && deps.clatterWeaponGeomsByTeam.length === 2;
@@ -2697,9 +2810,16 @@ export function createVfx(deps) {
 
   // Popped 3D tactical helmet pool: pooled REGULAR THREE.Mesh (NOT InstancedMesh -> 0 countActiveGibs interference, 0 DC idle).
   const useDetailedHelmets = Array.isArray(deps.helmetPropGeoms) && deps.helmetPropGeoms.length === 2;
-  const helmetGeoms = useDetailedHelmets
-    ? deps.helmetPropGeoms
-    : [tg(buildFallbackHelmetGeometry(0)), tg(buildFallbackHelmetGeometry(1))];
+  const helmetGeoms = (useDetailedHelmets && deps.helmetPropGeoms.byRole) // [team][role]
+    || (useDetailedHelmets ? deps.helmetPropGeoms : [tg(buildFallbackHelmetGeometry(0)), tg(buildFallbackHelmetGeometry(1))]).map((g) => [g, g, g]);
+  // Height of an overturned helmet's origin when its lowest point touches the floor.
+  const OVERTURNED_RX = 2.58;
+  const overturnedY = helmetGeoms.map((roles) => roles.map((g) => {
+    const p = g.attributes.position;
+    let drop = 0;
+    for (let i = 0; i < p.count; i++) drop = Math.max(drop, p.getZ(i) * Math.sin(OVERTURNED_RX) - p.getY(i) * Math.cos(OVERTURNED_RX));
+    return drop + 0.001;
+  }));
   const MAX_POPPED_HELMETS = low ? 4 : 6;
   const poppedHelmetPool = [];
   for (let i = 0; i < MAX_POPPED_HELMETS; i++) {
@@ -2708,7 +2828,7 @@ export function createVfx(deps) {
     // Rotate pitch before yaw so overturned helmets keep uniform floor clearance at every yaw angle.
     root.rotation.order = 'YXZ';
     root.visible = false;
-    const mesh = new THREE.Mesh(helmetGeoms[0], dropGunMat);
+    const mesh = new THREE.Mesh(helmetGeoms[0][1], dropGunMat);
     mesh.name = `poppedHelmetMesh_${i}`;
     mesh.castShadow = !low;
     mesh.receiveShadow = !low;
@@ -2818,7 +2938,8 @@ export function createVfx(deps) {
     slot.settled = false;
     slot.weapon = w;
     slot.bounces = 0;
-    slot.floorY = CLATTER_FLOOR_Y[w];
+    slot.restRx = ((seed & 1) ? 1 : -1) * Math.PI * 0.5;
+    slot.floorY = lyingFloorY(slot.mesh.geometry, slot.restRx, CLATTER_SCALE[w]);
     slot.wallPad = pad;
     slot.x = safe[0];
     slot.y = Math.max(slot.floorY + 0.06, rawY);
@@ -2833,7 +2954,6 @@ export function createVfx(deps) {
     slot.vrx = spinSign * (3.2 + h0 * 3.0) * spinBoost;
     slot.vry = spinSign * (2.4 + h1 * 2.4) * spinBoost;
     slot.vrz = (h2 - 0.5) * 3.5 * spinBoost;
-    slot.restRx = ((seed & 1) ? 1 : -1) * Math.PI * 0.5;
     slot.fiery = cls.killClass === 'he';
     slot.emberAcc = 0;
     slot.seed = seed;
@@ -2952,17 +3072,18 @@ export function createVfx(deps) {
     }
   }
 
-  function spawnPoppedHelmet(hx, hy, hz, fallbackX, fallbackZ, team, hitAng, mode, seed) {
+  function spawnPoppedHelmet(hx, hy, hz, fallbackX, fallbackZ, team, role, hitAng, mode, seed) {
     const slot = poppedHelmetPool[poppedHelmetCursor];
     poppedHelmetCursor = (poppedHelmetCursor + 1) % MAX_POPPED_HELMETS;
     const tIdx = team === 1 ? 1 : 0;
+    const rIdx = role === 0 || role === 2 ? role : 1;
     const h0 = bloodHash01(hx, hz, seed + 809);
     const h1 = bloodHash01(hz, hx, seed + 811);
     const h2 = bloodHash01(hx + hz, hy, seed + 821);
     const safe = clampSpawnOutOfSolid(hx, hz, fallbackX, fallbackZ, 0.20);
     const overturned = (seed & 4) !== 0;
-    const floorY = overturned ? (tIdx === 1 ? 0.220 : 0.245) : 0.025;
-    const restRx = overturned ? 2.58 : 0.0;
+    const floorY = overturned ? overturnedY[tIdx][rIdx] : 0.005;
+    const restRx = overturned ? OVERTURNED_RX : 0.0;
     const ang = hitAng + (h0 - 0.5) * 0.85;
     let spd; let vy;
     if (mode === 'he') {
@@ -2979,7 +3100,7 @@ export function createVfx(deps) {
       vy = 2.1 + h2 * 1.1;
     }
     const spinSign = (seed & 2) ? 1 : -1;
-    slot.mesh.geometry = helmetGeoms[tIdx];
+    slot.mesh.geometry = helmetGeoms[tIdx][rIdx];
     slot.active = true;
     slot.settled = false;
     slot.bounces = 0;
@@ -3610,17 +3731,30 @@ export function createVfx(deps) {
       victimImpactDelay.fill(-1);
       tickSpan = 0.05 * clamp(step, 1, 3);
       const fTracers = frame.tracers || [];
+      _prevTracer.valid = false;
       for (let i = 0; i < fTracers.length; i++) {
         const tr = fTracers[i];
         const team = tr.team || 0;
         const weapon = tr.weapon ?? 1;
         const hitKind = tr.hit_kind || 0;
         if (weapon === 4 || hitKind === 9 || hitKind === 10) {
+          _prevTracer.valid = false;
           spawnSlash(tr.x0, tr.y0, tr.x1, tr.y1, weapon, hitKind, team, agents, nAgents, tr.owner);
           continue;
         }
-        if (!isVisibleInView(tr.x0, tr.y0, team, PRONE_MUZZLE_FLASH_Z) && !isVisibleInView(tr.x1, tr.y1, team, SIGHT_Z_STAND)) continue;
-        spawnTracer(tr.x0, tr.y0, tr.x1, tr.y1, weapon, hitKind, team, agents, nAgents, tr.owner);
+        if (!isVisibleInView(tr.x0, tr.y0, team, PRONE_MUZZLE_FLASH_Z) && !isVisibleInView(tr.x1, tr.y1, team, SIGHT_Z_STAND)) {
+          _prevTracer.valid = false;
+          continue;
+        }
+        const isCont = isTracerContinuation(_prevTracer, tr.owner, weapon, team, hitKind, tr.x0, tr.y0);
+        const baseDelay = isCont ? _prevTracer.delay : 0;
+        const baseDist = isCont ? _prevTracer.dist : 0;
+        const contStartY = isCont ? _prevTracer.ey : TRACER_Y;
+        _prevTracer.valid = false;
+        spawnTracer(
+          tr.x0, tr.y0, tr.x1, tr.y1, weapon, hitKind, team, agents, nAgents, tr.owner,
+          isCont, baseDelay, baseDist, contStartY, _prevTracer,
+        );
       }
     }
 
@@ -3990,7 +4124,7 @@ export function createVfx(deps) {
             emit(layerAdd, K_STAR, ag.x, dinkY, ag.y, 0, 0, 0, 0.09, C.silver, HDR.spark, 1, 0.12, 0.42, 0, 0, bloodHash01(ag.x, ag.y, dinkSeed), 0, 4, 0);
             detSparks(ag.x, dinkY, ag.y, Math.cos(hitAng), Math.sin(hitAng), n(5), C.silver, C.objective, HDR.spark, 6.0, 0, dinkSeed + 17);
           }
-          spawnPoppedHelmet(ag.x, dinkY, ag.y, ag.x, ag.y, ag.team || 0, hitAng, 'dink', dinkSeed);
+          spawnPoppedHelmet(ag.x, dinkY, ag.y, ag.x, ag.y, ag.team || 0, ag.role, hitAng, 'dink', dinkSeed);
         }
         // Armor shatter fallback (HE / melee / non-tracer armor break): deduplicated via armorBrokenThisTick.
         const curArmor = Number.isFinite(ag.armor) ? ag.armor : 0;
@@ -4076,7 +4210,7 @@ export function createVfx(deps) {
             const hx = (haveInfo && Number.isFinite(cInfo.headX)) ? cInfo.headX : ag.x;
             const hy = (haveInfo && Number.isFinite(cInfo.headY)) ? cInfo.headY : (ag.prone ? 0.34 : ag.crouched ? 1.08 : 1.56);
             const hz = (haveInfo && Number.isFinite(cInfo.headZ)) ? cInfo.headZ : ag.y;
-            spawnPoppedHelmet(hx, hy, hz, ag.x, ag.y, ag.team || 0, cls.fallAng, cls.killClass, cls.seed);
+            spawnPoppedHelmet(hx, hy, hz, ag.x, ag.y, ag.team || 0, ag.role, cls.fallAng, cls.killClass, cls.seed);
           }
         }
         if (alive && visAg) {
@@ -4547,7 +4681,7 @@ export function createVfx(deps) {
       let cScale = 0.96 + 0.07 * pulse;
       let arrivalAlpha = 1;
       if (arr && arr.age < arr.settleT) {
-        const restY = CLATTER_FLOOR_Y[wIdx];
+        const restY = lyingFloorY(slot.meshes[wIdx].geometry, arr.restSign, dropScale);
         const t0 = clamp(arr.age / arr.landT, 0, 1);
         if (arr.age <= arr.landT) {
           const hx = smooth01(t0);

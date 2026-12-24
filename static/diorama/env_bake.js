@@ -944,7 +944,9 @@ function createIndoorPattern(style, tp, inRgb) {
  * Floor bake v2. Draws the complete floor albedo (themed procedural surface, zoning,
  * paint, baked sun shadows and AO) into `canvas` and returns it.
  *
- * opts: { size: 2048 | 1024 | 3072, lightRes: 1024 | 512 }
+ * opts: { size: texels per side, lightRes: 1024 | 512, paintYard }
+ * paintYard(g, { field, tp, outRgb, seed }), when given, paints the whole outdoor ground instead of the
+ * style's tile pattern (env_floor.js); rooms and markings stay the same.
  */
 export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
   const { w: mapW, h: mapH, tiles, indoor } = field;
@@ -966,13 +968,10 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
   const inRgb = rgbOfHex(indoorHex);
 
   // 1. Outdoor floor base + per-style procedural architectural surface.
-  drawOutdoorStylePattern(g, style, size, mapW, mapH, tp, outRgb, rng, accentHex);
-  if (style === 'asphalt' && mapTheme.accent) {
-    g.save();
-    g.globalAlpha = 0.045;
-    g.fillStyle = mapTheme.accent;
-    g.fillRect(0, 0, size, size);
-    g.restore();
+  if (opts.paintYard) {
+    opts.paintYard(g, { field, tp, outRgb, seed: mapPayload.map_id ?? 1 });
+  } else {
+    drawOutdoorStylePattern(g, style, size, mapW, mapH, tp, outRgb, rng, accentHex);
   }
   const SLAB = 4;
 
@@ -1126,6 +1125,16 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
     }
   }
 
+  // With a painted yard, sections 3 to 5 only age the rooms.
+  if (opts.paintYard) {
+    g.save();
+    g.beginPath();
+    for (let ty = 0; ty < mapH; ty++) {
+      for (let tx = 0; tx < mapW; tx++) if (indoor[ty * mapW + tx]) g.rect(tx * tp, ty * tp, tp, tp);
+    }
+    g.clip();
+  }
+
   // 3. Mottling (large soft tone variation) and fine speckle (subtle on marble/office).
   const isCleanStyle = style === 'marble' || style === 'office';
   g.save();
@@ -1139,7 +1148,10 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
   const speck = speckleCanvas(256, rng, 80);
   g.globalAlpha = isCleanStyle ? 0.12 : 0.30;
   g.fillStyle = g.createPattern(speck, 'repeat');
-  g.fillRect(0, 0, size, size);
+  // A finer yard canvas must not shrink the grain of the rooms until it averages out.
+  const grain = opts.paintYard ? Math.max(1, tp / 32) : 1;
+  g.scale(grain, grain);
+  g.fillRect(0, 0, size / grain, size / grain);
   g.restore();
 
   // 4. Stains: soft dark patches and rubbed lighter ones (scaled by map area).
@@ -1181,7 +1193,7 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
     }
   };
   if (style === 'asphalt') {
-    drawJoints(SLAB, false, 0.42);
+    if (!opts.paintYard) drawJoints(SLAB, false, 0.42);
     drawJoints(2, true, 0.3);
   } else if (style === 'steel') {
     drawJoints(SLAB, false, 0.28);
@@ -1209,6 +1221,8 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
       g.stroke();
     }
   }
+
+  if (opts.paintYard) g.restore();
 
   // 5b. Interior room floor details: rubberized wall baseboards & recessed iron drain grates.
   const bbW = tp * 0.12;
@@ -1512,7 +1526,8 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
   drawSpawn(TILE_SPAWN_RED, PALETTE.teamBlue, 'CT · DEPLOY');
 
   // 6c. Callout stencils (white road paint).
-  const fontPx = Math.round(tp * 1.05);
+  // Rounded up on yards, so letters keep the same width in metres at every bake size and labels stay put.
+  const fontPx = opts.paintYard ? Math.ceil(tp * 1.05) : Math.round(tp * 1.05);
   p.font = `900 ${fontPx}px ui-monospace, "JetBrains Mono", Menlo, monospace`;
   p.textAlign = 'center';
   p.textBaseline = 'middle';

@@ -156,7 +156,7 @@ export function createRosterUi(deps) {
     const effectiveHonest = humanState.active ? "red" : deps.viewMode;
     const honestObservers = effectiveHonest === "blue" ? blues : effectiveHonest === "red" ? reds : null;
     const fovDeg = frame.fov_deg || 100;
-    const visRange = frame.vision_range || 26;
+    const visRange = frame.vision_range || 200;
 
     const patchTeam = (slots, teamAgents) => {
       for (let i = 0; i < slots.length; i++) {
@@ -356,7 +356,7 @@ export function createRosterUi(deps) {
     if (!f || !f.agents) return null;
     const agents = f.agents;
     const fovDeg = f.fov_deg || 100;
-    const visRange = f.vision_range || 26;
+    const visRange = f.vision_range || 200;
     const honestObservers = deps.viewMode === "blue"
       ? agents.filter((a) => a.team === 1)
       : deps.viewMode === "red"

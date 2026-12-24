@@ -12,13 +12,19 @@
  */
 import * as THREE from './vendor/three.module.min.js';
 import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/common.js?v=25';
-import { createPost, createStudioEnvironment, maxPixelRatio, probeRendererString } from './diorama/post.js?v=25';
-import { createVfx } from './diorama/vfx.js?v=27';
-import { createEnvironment } from './diorama/environment.js?v=28';
-import { createOperators } from './diorama/operators.js?v=28';
+import { createPost, createStudioEnvironment, keepProgramsSettled, maxPixelRatio, probeRendererString } from './diorama/post.js?v=26';
+import { createVfx } from './diorama/vfx.js?v=30';
+import { createEnvironment } from './diorama/environment.js?v=32';
+import { createOperators } from './diorama/operators.js?v=34';
 import { createPbrTextures } from './diorama/pbr_textures.js?v=1';
-import { agentBoreZ, isPointVisibleToSquad, lowCoverOccludesZ, SIGHT_Z_STAND } from './diorama/vlos.js?v=27';
-import { AUTOCAM_CONFIG, createAutoCamDirector, springTowardCapped } from './diorama/autocam.js?v=2';
+import { agentBoreZ, isPointVisibleToSquad, lowCoverOccludesZ, SIGHT_Z_STAND } from './diorama/vlos.js?v=28';
+import {
+  AUTOCAM_CONFIG,
+  REPLAY_AUTOCAM_CONFIG,
+  buildReplayAutoCamPlan,
+  createAutoCamDirector,
+  springTowardCapped,
+} from './diorama/autocam.js?v=4';
 
 // ================= TILE & RULE CONSTANTS =================
 const MAP_DEFAULT_W = 64;
@@ -494,6 +500,26 @@ export function createDiorama3D(canvas, opts = {}) {
   let autoCamMode = 'overview';
   const autoCamDirector = createAutoCamDirector();
   const _autoCamVel = new Float64Array(3);
+  let replayCamSource = null;
+  let replayCamSourceLen = 0;
+  let replayCamPlan = null;
+  let replayCamPlanLen = 0;
+  let replayCamPlanFirst = null;
+  let replayCamPlanLast = null;
+  let replayCamPlanW = 0;
+  let replayCamPlanH = 0;
+  let replayCamPlanAspect = -1;
+  let replayCamPlanPendingAspect = -1;
+  let replayCamPlanPendingSince = 0;
+  let replayCamPlanRebuilt = false;
+  let replayCamUsingPlan = false;
+  let replayCamBlendTimer = REPLAY_AUTOCAM_CONFIG.blendInSec;
+  let replayCamBlendActive = false;
+  let replayCamFromX = 32;
+  let replayCamFromZ = 32;
+  let replayCamFromZoom = 1.0;
+  let replayCamLastTick = NaN;
+  const _replayCamSample = { x: 32, z: 32, zoom: 1.0, mode: 'overview' };
   const _autoCamCtx = {
     frame: null,
     agents: null,
@@ -515,6 +541,83 @@ export function createDiorama3D(canvas, opts = {}) {
   function resetAutoCamState() {
     autoCamDirector.reset(curMapW, curMapH);
     autoCamMode = 'overview';
+    // Keep the cached replay plan across seeks/resets (it depends only on source,
+    // map size, and viewport aspect); reset only transient tracking/blend state.
+    replayCamUsingPlan = false;
+    replayCamBlendActive = false;
+    replayCamLastTick = NaN;
+  }
+  function setReplayAutoCamSource(source) {
+    const next = Array.isArray(source) && source.length >= 2 ? source : null;
+    const nextLen = next ? next.length : 0;
+    const nextFirst = next ? next[0] : null;
+    const nextLast = next ? next[nextLen - 1] : null;
+    if (
+      replayCamPlan &&
+      nextLen === replayCamPlanLen &&
+      nextFirst === replayCamPlanFirst &&
+      nextLast === replayCamPlanLast
+    ) {
+      replayCamSource = next;
+      replayCamSourceLen = nextLen;
+      return;
+    }
+    if (next === replayCamSource && nextLen === replayCamSourceLen) return;
+    replayCamSource = next;
+    replayCamSourceLen = nextLen;
+    replayCamPlan = null;
+    replayCamPlanLen = 0;
+    replayCamPlanFirst = null;
+    replayCamPlanLast = null;
+    replayCamPlanPendingAspect = -1;
+    replayCamLastTick = NaN;
+  }
+  function ensureReplayAutoCamPlan(base, nowSec) {
+    replayCamPlanRebuilt = false;
+    if (!replayCamSource || replayCamSource.length < 2) return null;
+    const srcLen = replayCamSource.length;
+    const srcFirst = replayCamSource[0];
+    const srcLast = replayCamSource[srcLen - 1];
+    const aspectBucket = Math.round((viewWidth / Math.max(1, viewHeight)) * 10);
+    const sameSourceAndMap = Boolean(
+      replayCamPlan &&
+      replayCamPlanLen === srcLen &&
+      replayCamPlanFirst === srcFirst &&
+      replayCamPlanLast === srcLast &&
+      replayCamPlanW === curMapW &&
+      replayCamPlanH === curMapH
+    );
+    if (sameSourceAndMap && replayCamPlanAspect === aspectBucket) {
+      replayCamPlanPendingAspect = -1;
+      return replayCamPlan;
+    }
+    // Debounce aspect-only rebuilds during window resize drags so we don't recompute per frame.
+    if (sameSourceAndMap && Number.isFinite(nowSec)) {
+      if (replayCamPlanPendingAspect !== aspectBucket) {
+        replayCamPlanPendingAspect = aspectBucket;
+        replayCamPlanPendingSince = nowSec;
+        return replayCamPlan;
+      }
+      if (nowSec - replayCamPlanPendingSince < 0.15) {
+        return replayCamPlan;
+      }
+    }
+    replayCamPlan = buildReplayAutoCamPlan(replayCamSource, {
+      mapW: curMapW,
+      mapH: curMapH,
+      halfWBase: base.halfW,
+      halfZBase: base.halfH / SIN_PITCH,
+      mapScale,
+    });
+    replayCamPlanLen = srcLen;
+    replayCamPlanFirst = srcFirst;
+    replayCamPlanLast = srcLast;
+    replayCamPlanW = curMapW;
+    replayCamPlanH = curMapH;
+    replayCamPlanAspect = aspectBucket;
+    replayCamPlanPendingAspect = -1;
+    replayCamPlanRebuilt = true;
+    return replayCamPlan;
   }
   // Last pointer position over the canvas (NDC), for zoom-to-cursor.
   let pointerNdcX = 0;
@@ -702,6 +805,7 @@ export function createDiorama3D(canvas, opts = {}) {
     maxDowned: MAX_DOWNED,
     maxCones: MAX_VISION_CONES,
     maxRays: MAX_VISION_RAYS,
+    low: quality === 'low',
   });
   function clearDownedPool() {
     ops.clearDowned();
@@ -805,14 +909,18 @@ export function createDiorama3D(canvas, opts = {}) {
   let curHonestTeam = -1;
   let curObsCount = 0;
   let curFovDeg = 100;
-  let curVisRange = 26;
+  let curVisRange = 200;
   let curRuleFlags = 0;
+  let curSmokes = null;
   function isVisibleInView(x, y, team, targetOrZ = null) {
     if (curHonestTeam < 0) return true;
     if (team === curHonestTeam) return true;
     return isPointVisibleToSquad(
       x, y, honestObsBuf, curObsCount, curFovDeg, curVisRange, prevTiles, curMapW, curMapH, targetOrZ,
       Boolean((curRuleFlags & RULE_LEGACY_FLASH) !== 0),
+      curSmokes,
+      Boolean((curRuleFlags & (1 << 21)) !== 0),
+      Boolean((curRuleFlags & (1 << 12)) !== 0),
     );
   }
   let lastClockSec = performance.now() * 0.001;
@@ -1026,7 +1134,7 @@ export function createDiorama3D(canvas, opts = {}) {
     const isReplay = Boolean(st.isReplay);
     const ruleFlags = st.ruleFlags ?? frame.rule_flags ?? 0;
     const fovDeg = frame.fov_deg || 100;
-    const visRange = frame.vision_range || 26;
+    const visRange = frame.vision_range || 200;
 
     // Reset round-persistent downed markers on fresh round start & reconcile on replay/rewind
     const tick = frame.tick ?? 0;
@@ -1057,6 +1165,7 @@ export function createDiorama3D(canvas, opts = {}) {
     curFovDeg = fovDeg;
     curVisRange = visRange;
     curRuleFlags = ruleFlags;
+    curSmokes = frame.smokes || null;
 
     for (let i = 0; i < nAgents; i++) {
       const ag = agents[i];
@@ -1075,16 +1184,26 @@ export function createDiorama3D(canvas, opts = {}) {
 
     // Camera follow steering & smooth pan/zoom interpolation (strictly respects honest-view FoW)
     const wantAutoCam = Boolean(st.autoCam) && followAgentId === null && !humanActive && !replayLockActive;
+    const enteringAutoCam = wantAutoCam && !autoCamActive;
     if (!wantAutoCam && autoCamActive) {
       autoCamActive = false;
+      replayCamUsingPlan = false;
+      replayCamBlendActive = false;
     } else if (wantAutoCam) {
-      if (!autoCamActive) {
+      if (enteringAutoCam) {
         autoCamDirector.syncFromCamera(camTargetX, camTargetZ, camZoom, curMaxZoom());
+        replayCamFromX = camTargetX;
+        replayCamFromZ = camTargetZ;
+        replayCamFromZoom = camZoom;
+        replayCamBlendTimer = 0;
+        replayCamBlendActive = true;
       }
       autoCamActive = true;
     }
 
+    let stepHandledByReplayPlan = false;
     if (followAgentId !== null && followAgentId >= 0 && followAgentId < 32) {
+      replayCamUsingPlan = false;
       const followed = agentByIdSlot[followAgentId];
       if (followed && followed.alive && !followed.downed && isVisibleInView(followed.x, followed.y, followed.team, followed)) {
         const aim = followed.aim || 0;
@@ -1095,33 +1214,95 @@ export function createDiorama3D(canvas, opts = {}) {
         goalTargetZ = desiredZ;
       }
     } else if (autoCamActive) {
-      // Smart Broadcast Auto-Camera Director (viewer/diorama/autocam.js):
-      // continuous heat + kill-ghosts, multi-front widening, soft framing, deadzone & dwell.
       const aspect = viewWidth / Math.max(1, viewHeight);
       const base = computeBaseHalfExtents(aspect);
-      _autoCamCtx.frame = frame;
-      _autoCamCtx.agents = agents;
-      _autoCamCtx.nAgents = nAgents;
-      _autoCamCtx.agentByIdSlot = agentByIdSlot;
-      _autoCamCtx.tick = tick;
-      _autoCamCtx.newTick = tick !== lastProcessedTick;
-      _autoCamCtx.nowSec = nowSec;
-      _autoCamCtx.dt = dt;
-      _autoCamCtx.paused = st.paused !== undefined ? Boolean(st.paused) : Boolean(frame.paused);
-      _autoCamCtx.mapW = curMapW;
-      _autoCamCtx.mapH = curMapH;
-      _autoCamCtx.halfWBase = base.halfW;
-      _autoCamCtx.halfZBase = base.halfH / SIN_PITCH;
-      _autoCamCtx.curHonestTeam = curHonestTeam;
-      _autoCamCtx.isVisibleInView = isVisibleInView;
-      _autoCamCtx.mapScale = mapScale;
-      const directed = autoCamDirector.update(_autoCamCtx);
-      goalTargetX = directed.goalX;
-      goalTargetZ = directed.goalZ;
-      goalZoom = directed.goalZoom;
-      autoCamMode = directed.mode;
+      const isPausedNow = st.paused !== undefined ? Boolean(st.paused) : Boolean(frame.paused);
+      // Full-visibility (X-Ray) replays use the precomputed acausal +5.0s zero-phase spline
+      // directly (zero double-filtering / chase lag). Honest Blue/Red FoW always uses the
+      // live causal director so hidden enemies never steer the camera.
+      const plan = (curHonestTeam < 0 && replayCamSource && replayCamSource.length >= 2)
+        ? ensureReplayAutoCamPlan(base, nowSec)
+        : null;
+      if (plan && plan.n > 0) {
+        if ((!replayCamUsingPlan && !enteringAutoCam) || (replayCamPlanRebuilt && replayCamUsingPlan)) {
+          replayCamFromX = camTargetX;
+          replayCamFromZ = camTargetZ;
+          replayCamFromZoom = camZoom;
+          replayCamBlendTimer = 0;
+          replayCamBlendActive = true;
+        }
+        replayCamUsingPlan = true;
+        stepHandledByReplayPlan = true;
+        const sampleTick = Number.isFinite(st.autoCamTick) ? st.autoCamTick : tick;
+        const speed = Number.isFinite(st.playbackSpeed) && st.playbackSpeed > 1 ? st.playbackSpeed : 1;
+        const seekThresh = Math.max(8, Math.ceil(dt * 120 * speed));
+        const seekJump = Number.isFinite(replayCamLastTick) && Math.abs(sampleTick - replayCamLastTick) > seekThresh;
+        if (seekJump) {
+          replayCamFromX = camTargetX;
+          replayCamFromZ = camTargetZ;
+          replayCamFromZoom = camZoom;
+          replayCamBlendTimer = 0;
+          replayCamBlendActive = true;
+        }
+        plan.sampleAtTick(sampleTick, _replayCamSample);
+        goalTargetX = _replayCamSample.x;
+        goalTargetZ = _replayCamSample.z;
+        goalZoom = _replayCamSample.zoom;
+        autoCamMode = _replayCamSample.mode;
+        if (!isPausedNow || sampleTick !== replayCamLastTick || replayCamBlendActive || replayCamPlanRebuilt) {
+          if (replayCamBlendActive) {
+            const dur = REPLAY_AUTOCAM_CONFIG.blendInSec;
+            replayCamBlendTimer = Math.min(dur, replayCamBlendTimer + dt);
+            const u = dur > 0 ? replayCamBlendTimer / dur : 1;
+            const e = 1 - Math.pow(1 - u, 3);
+            camTargetX = replayCamFromX + (goalTargetX - replayCamFromX) * e;
+            camTargetZ = replayCamFromZ + (goalTargetZ - replayCamFromZ) * e;
+            camZoom = replayCamFromZoom + (goalZoom - replayCamFromZoom) * e;
+            if (u >= 1) replayCamBlendActive = false;
+          } else {
+            camTargetX = goalTargetX;
+            camTargetZ = goalTargetZ;
+            camZoom = goalZoom;
+          }
+          camVelX = 0;
+          camVelZ = 0;
+          camVelZoom = 0;
+          replayCamLastTick = sampleTick;
+        }
+      } else {
+        if (replayCamUsingPlan) {
+          // Resync causal director when exiting a replay plan back to live streaming
+          // so stale pre-replay heat/position never swings the camera.
+          autoCamDirector.syncFromCamera(camTargetX, camTargetZ, camZoom, curMaxZoom());
+        }
+        replayCamUsingPlan = false;
+        replayCamBlendActive = false;
+        // Smart Broadcast Auto-Camera Director (viewer/diorama/autocam.js):
+        // continuous heat + kill-ghosts, multi-front widening, soft framing, deadzone & dwell.
+        _autoCamCtx.frame = frame;
+        _autoCamCtx.agents = agents;
+        _autoCamCtx.nAgents = nAgents;
+        _autoCamCtx.agentByIdSlot = agentByIdSlot;
+        _autoCamCtx.tick = tick;
+        _autoCamCtx.newTick = tick !== lastProcessedTick;
+        _autoCamCtx.nowSec = nowSec;
+        _autoCamCtx.dt = dt;
+        _autoCamCtx.paused = isPausedNow;
+        _autoCamCtx.mapW = curMapW;
+        _autoCamCtx.mapH = curMapH;
+        _autoCamCtx.halfWBase = base.halfW;
+        _autoCamCtx.halfZBase = base.halfH / SIN_PITCH;
+        _autoCamCtx.curHonestTeam = curHonestTeam;
+        _autoCamCtx.isVisibleInView = isVisibleInView;
+        _autoCamCtx.mapScale = mapScale;
+        const directed = autoCamDirector.update(_autoCamCtx);
+        goalTargetX = directed.goalX;
+        goalTargetZ = directed.goalZ;
+        goalZoom = directed.goalZoom;
+        autoCamMode = directed.mode;
+      }
     }
-    stepCamera(dt);
+    if (!stepHandledByReplayPlan) stepCamera(dt);
     updateCameraTransform(st.shakeX || 0, st.shakeY || 0);
 
     // Paper walls emissive pulse
@@ -1302,6 +1483,8 @@ export function createDiorama3D(canvas, opts = {}) {
     scene.environment = studioEnv.build();
     scene.environmentIntensity = studioEnv.intensity;
   }
+  // Every pooled object exists by now, so one walk is enough.
+  keepProgramsSettled(scene).forEach(trackMat);
   const _postSize = new THREE.Vector2();
   let contextLost = false;
   function onContextLost() { contextLost = true; }
@@ -1327,11 +1510,17 @@ export function createDiorama3D(canvas, opts = {}) {
     renderWorld();
     const prevAutoClear = renderer.autoClear;
     const prevBackground = scene.background;
+    const prevShadowUpdate = renderer.shadowMap.autoUpdate;
     renderer.autoClear = false;
     scene.background = null; // a Color background forces a clear even with autoClear off
     renderer.clearDepth();
     camera.layers.set(OVERLAY_LAYER);
+    // Nothing moved since the world pass: reuse its matrices and its shadow map.
+    scene.matrixWorldAutoUpdate = false;
+    renderer.shadowMap.autoUpdate = false;
     renderer.render(scene, camera);
+    renderer.shadowMap.autoUpdate = prevShadowUpdate;
+    scene.matrixWorldAutoUpdate = true;
     scene.background = prevBackground;
     renderer.autoClear = prevAutoClear;
     camera.layers.set(WORLD_LAYER);
@@ -1510,6 +1699,11 @@ export function createDiorama3D(canvas, opts = {}) {
     return camBoundsOut;
   }
 
+  /** Resolves when the pictures the current map loads in the background have arrived (never rejects). */
+  function whenReady() {
+    return env.whenReady();
+  }
+
   function getStats() {
     return {
       isSwiftShader,
@@ -1522,6 +1716,7 @@ export function createDiorama3D(canvas, opts = {}) {
       pixelRatio: renderer.getPixelRatio(),
       nameplateCount: typeof vfx.getNameplateCount === 'function' ? vfx.getNameplateCount() : 0,
       labelTier: typeof vfx.getLabelTier === 'function' ? vfx.getLabelTier() : '',
+      mapBakeMs: Math.round(env.getStats().lastBakeMs),
       post: { ...post.info, environment: Boolean(scene.environment) },
     };
   }
@@ -1570,9 +1765,11 @@ export function createDiorama3D(canvas, opts = {}) {
     clearCameraTarget,
     isPointVisible,
     setFollowAgent,
+    setReplayAutoCamSource,
     getCameraState,
     getCameraBounds,
     syncDoorTiles,
+    whenReady,
     getStats,
     dispose,
   };

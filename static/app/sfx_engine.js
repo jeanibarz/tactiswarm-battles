@@ -2369,7 +2369,9 @@ export function createSfxEngine(deps) {
       lastHumanHelmet = null;
       lastHumanTick = null;
       if (wasListening) {
+        const savedTimeScale = timeScale;
         flushAcoustics();
+        timeScale = savedTimeScale;
         applySlowMoFilter(timeScale);
       }
     }
@@ -2390,7 +2392,11 @@ export function createSfxEngine(deps) {
         mapW: next.mapW || (typeof MAP_W === "number" ? MAP_W : 64),
         mapH: next.mapH || (typeof MAP_H === "number" ? MAP_H : 64),
       };
-      if (entering) flushAcoustics();
+      if (entering) {
+        const savedTimeScale = timeScale;
+        flushAcoustics();
+        timeScale = savedTimeScale;
+      }
     }
 
     function getListener() {

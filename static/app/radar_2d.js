@@ -92,7 +92,7 @@ export function createRadar2D(deps) {
     }
 
     const fovDeg = displayFrame.fov_deg || 100;
-    const visRange = displayFrame.vision_range || 26;
+    const visRange = displayFrame.vision_range || 200;
     const ruleFlags = displayFrame.rule_flags || 0;
     const honestObservers = deps.viewMode === "blue" ? blueAgents : deps.viewMode === "red" ? redAgents : null;
     const isVisibleInView = (x, y, team, targetOrZ = null) => {

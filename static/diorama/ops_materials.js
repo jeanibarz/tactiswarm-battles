@@ -6,7 +6,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import {
   RIM_GAIN, CONE_Y, HDR,
-} from './ops_constants.js?v=1';
+} from './ops_constants.js?v=4';
 
 // ---------------- Materials ----------------
 export const OPS_ENV_FALLBACK_GLSL = [
@@ -21,6 +21,68 @@ export const OPS_ENV_FALLBACK_GLSL = [
   '#endif',
 ].join('\n');
 
+// Operator skinning. Most vertices follow one bone (one matrix fetch instead of the stock four). Near a
+// joint `aJoint` adds a second bone: xyz is the rest offset into its frame, w its share.
+// Along a limb (knee, elbow, ankle: no sideways offset) the vertex turns about the joint by its share of
+// the bend angle, so a bent limb keeps its full thickness. Only the bend is shared: a forearm also rolls up
+// to 180 degrees to bring the palm to the gun, and blending that roll would wring the elbow shut.
+// At the hip the two matrices are blended and the vertex is pushed back to its rest distance from the joint.
+// The joint is the origin of whichever of the two bones hangs from the other (the higher index).
+export const OPS_SKIN_BASE_GLSL = [
+  '#ifdef USE_SKINNING',
+  'mat4 opsBone = bindMatrixInverse * getBoneMatrix(skinIndex.x) * bindMatrix;',
+  'vec3 opsPivot = skinIndex.x > skinIndex.y ? vec3(0.0) : -aJoint.xyz;',
+  'float opsHipScale = -1.0;',
+  'if (aJoint.w > 0.0) {',
+  '  mat4 opsBone2 = bindMatrixInverse * getBoneMatrix(skinIndex.y) * bindMatrix;',
+  '  float opsLen1 = length(opsBone[0].xyz);',
+  '  float opsLen2 = length(opsBone2[0].xyz);',
+  '  float opsLen = mix(opsLen1, opsLen2, aJoint.w);',
+  '  if (abs(aJoint.z) < 1e-4) {',
+  '    vec3 opsJointPos = (opsBone * vec4(opsPivot, 1.0)).xyz;',
+  '    vec3 opsAx1 = opsBone[1].xyz / max(opsLen1, 1e-4);',
+  '    vec3 opsAx2 = opsBone2[1].xyz / max(opsLen2, 1e-4);',
+  '    vec3 opsHinge = cross(opsAx1, opsAx2);',
+  '    float opsHingeSin = length(opsHinge);',
+  '    float opsTurn = opsHingeSin > 1e-4 ? aJoint.w * atan(opsHingeSin, dot(opsAx1, opsAx2)) : 0.0;',
+  '    opsHinge /= max(opsHingeSin, 1e-4);',
+  '    for (int k = 0; k < 3; k++) {',
+  '      vec3 v = opsBone[k].xyz / max(opsLen1, 1e-4);',
+  '      opsBone[k].xyz = opsLen * (v * cos(opsTurn) + cross(opsHinge, v) * sin(opsTurn) + opsHinge * dot(opsHinge, v) * (1.0 - cos(opsTurn)));',
+  '    }',
+  '    opsBone[3].xyz = opsJointPos - mat3(opsBone) * opsPivot;',
+  '  } else {',
+  '    opsBone2[3] += opsBone2[0] * aJoint.x + opsBone2[1] * aJoint.y + opsBone2[2] * aJoint.z;',
+  '    opsBone = opsBone * (1.0 - aJoint.w) + opsBone2 * aJoint.w;',
+  '    opsHipScale = opsLen;',
+  '  }',
+  '}',
+  '#endif',
+].join('\n');
+export const OPS_SKIN_VERTEX_GLSL = [
+  '#ifdef USE_SKINNING',
+  'transformed = (opsBone * vec4(transformed, 1.0)).xyz;',
+  'if (opsHipScale >= 0.0) {',
+  '  vec3 opsCentre = (opsBone * vec4(opsPivot, 1.0)).xyz;',
+  '  vec3 opsArm = transformed - opsCentre;',
+  '  transformed = opsCentre + opsArm * (opsHipScale * distance(position, opsPivot) / max(length(opsArm), 1e-4));',
+  '}',
+  '#endif',
+].join('\n');
+
+// Shadow maps must see the same bent joints as the camera.
+export function makeOpsDepthMaterial() {
+  const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec4 aJoint;')
+      .replace('#include <skinbase_vertex>', OPS_SKIN_BASE_GLSL)
+      .replace('#include <skinning_vertex>', OPS_SKIN_VERTEX_GLSL);
+  };
+  m.customProgramCacheKey = () => 'opsDepthV1';
+  return m;
+}
+
 // Shared procedural PBR micro-detail GLSL chunk (unconditional sampling prevents branch mip-derivative seams and keeps low-uDetail roughness/albedo continuous!)
 export const OPS_DETAIL_DECL_GLSL = [
   'uniform sampler2D tRipstop;',
@@ -32,6 +94,14 @@ export const OPS_DETAIL_DECL_GLSL = [
   'varying vec3 vViewTan;',
   'varying float vMatId;',
 ].join('\n');
+
+// With MSAA a varying is read at the pixel centre, which can lie outside a tiny triangle: the vertex colour is
+// then extrapolated and leaves a black or bright dot. `centroid` reads it inside the triangle.
+export const centroidColor = (sh) => {
+  for (const [stage, chunk] of [['vertexShader', '#include <color_pars_vertex>'], ['fragmentShader', '#include <color_pars_fragment>']]) {
+    sh[stage] = sh[stage].replace(chunk, 'centroid varying vec3 vColor;');
+  }
+};
 
 export const OPS_DETAIL_SAMPLE_GLSL = [
   'float opsMid = floor(vMatId + 0.5);',
@@ -66,9 +136,9 @@ export const OPS_DETAIL_SAMPLE_GLSL = [
   '} else if (opsMid < 8.5) {',
   '  dSmp = vec4(sRip.rg, 0.5, sHard.a); nAmp = 0.12; albAmp = 0.0; rBias = (dSmp.a - 0.5) * 0.18; opsMod = 1.0;',
   '} else if (opsMid < 9.5) {',
-  '  dSmp = sHard; nAmp = 0.24; albAmp = 0.14; rBias = (sHard.a - 0.5) * 0.26; opsMod = 1.0 + (sHard.a - 0.5) * albAmp;',
+  '  dSmp = sHard; nAmp = 0.05; albAmp = 0.12; rBias = (sHard.a - 0.5) * 0.24; opsMod = 1.0 + (sHard.a - 0.5) * albAmp;',
   '} else if (opsMid < 10.5) {',
-  '  dSmp = sHard; nAmp = 0.22; albAmp = 0.12; rBias = (sHard.a - 0.5) * 0.24; opsMod = 1.0 + (sHard.a - 0.5) * albAmp;',
+  '  dSmp = sHard; nAmp = 0.07; albAmp = 0.12; rBias = (sHard.a - 0.5) * 0.24; opsMod = 1.0 + (sHard.a - 0.5) * albAmp;',
   '} else if (opsMid < 11.5) {',
   '  dSmp = vec4(sRip.rg, sHard.b, sHard.a); nAmp = 0.12; albAmp = 0.0; rBias = (sHard.a - 0.5) * 0.22; opsMod = mix(0.56, 1.30, sHard.b);',
   '} else if (opsMid < 12.5) {',
@@ -128,7 +198,7 @@ export function resolvePbrTex(pbrTextures) {
   };
 }
 
-export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail) {
+export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail, teamId = 1) {
   const tex = resolvePbrTex(pbrTextures);
   const u = {
     uRim: { value: new THREE.Color(rimHex).multiplyScalar(rimGain) },
@@ -139,6 +209,7 @@ export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail
     uTime: { value: 0 },
     uDead: { value: dead ? 1 : 0 },
     uGlow: { value: HDR.teamGlow },
+    uTeamId: { value: teamId ? 1 : 0 },
     uDetail: sharedDetail || { value: 1.0 },
     tRipstop: { value: tex.tRipstop },
     tGear: { value: tex.tGear },
@@ -148,6 +219,7 @@ export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1.0, metalness: 1.0 });
   m.userData.u = u;
   m.onBeforeCompile = (sh) => {
+    centroidColor(sh);
     sh.uniforms.uRim = u.uRim;
     sh.uniforms.uFlash = u.uFlash;
     sh.uniforms.uFlashCol = u.uFlashCol;
@@ -156,28 +228,28 @@ export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail
     sh.uniforms.uTime = u.uTime;
     sh.uniforms.uDead = u.uDead;
     sh.uniforms.uGlow = u.uGlow;
+    sh.uniforms.uTeamId = u.uTeamId;
     sh.uniforms.uDetail = u.uDetail;
     sh.uniforms.tRipstop = u.tRipstop;
     sh.uniforms.tGear = u.tGear;
     sh.uniforms.tHard = u.tHard;
     sh.uniforms.tCloth = u.tCloth;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 pbr;\nattribute vec2 aTexUv;\nattribute vec3 aTan;\nattribute float aMatId;\nvarying vec3 vPbr;\nvarying vec3 vBodyPos;\nvarying float vIsHead;\nvarying vec2 vTexUv;\nvarying vec3 vViewTan;\nvarying float vMatId;')
+      .replace('#include <common>', '#include <common>\n#ifdef USE_SKINNING\nattribute vec4 aJoint;\n#endif\nattribute vec3 pbr;\nattribute vec2 aTexUv;\nattribute vec3 aTan;\nattribute float aMatId;\nvarying vec4 vPbrH;\nvarying vec3 vBodyPos;\nvarying vec4 vBoneN;\nvarying vec2 vTexUv;\nvarying vec3 vViewTan;\nvarying float vMatId;')
       .replace('#include <begin_vertex>', [
         '#include <begin_vertex>',
-        'vPbr = pbr;',
+        'vPbrH = vec4(pbr, 0.0);',
         'vBodyPos = position;',
         'vTexUv = aTexUv;',
         'vMatId = aMatId;',
+        'vBoneN = vec4(normal, -1.0);',
         '#ifdef USE_SKINNING',
-        'vIsHead = step(1.5, skinIndex.x) * step(skinIndex.x, 2.5);',
-        '#else',
-        'vIsHead = 0.0;',
+        'vPbrH.w = step(1.5, skinIndex.x) * step(skinIndex.x, 2.5);',
+        'vBoneN.w = skinIndex.x;',
         '#endif',
       ].join('\n'))
-      // Every vertex follows exactly one bone (see bake): one bone-matrix fetch instead of
-      // the stock four-influence blend. Transform normal AND tangent by opsBone -> normalMatrix!
-      .replace('#include <skinbase_vertex>', '#ifdef USE_SKINNING\nmat4 opsBone = bindMatrixInverse * getBoneMatrix(skinIndex.x) * bindMatrix;\n#endif')
+      // Transform normal AND tangent by opsBone -> normalMatrix!
+      .replace('#include <skinbase_vertex>', OPS_SKIN_BASE_GLSL)
       .replace('#include <skinnormal_vertex>', [
         '#ifdef USE_SKINNING',
         'objectNormal = (opsBone * vec4(objectNormal, 0.0)).xyz;',
@@ -187,7 +259,7 @@ export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail
         '#endif',
         'vViewTan = normalMatrix * opsObjTan;',
       ].join('\n'))
-      .replace('#include <skinning_vertex>', '#ifdef USE_SKINNING\ntransformed = (opsBone * vec4(transformed, 1.0)).xyz;\n#endif');
+      .replace('#include <skinning_vertex>', OPS_SKIN_VERTEX_GLSL);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', [
         '#include <common>',
@@ -199,17 +271,212 @@ export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail
         'uniform float uTime;',
         'uniform float uDead;',
         'uniform float uGlow;',
-        'varying vec3 vPbr;',
+        'uniform float uTeamId;',
+        'varying vec4 vPbrH;',
         'varying vec3 vBodyPos;',
-        'varying float vIsHead;',
+        'varying vec4 vBoneN;',
         OPS_DETAIL_DECL_GLSL,
+        // Smooth noise 0..1 with one blob per unit length: ragged edges and small shapes of the camouflage print.
+        'float opsHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }',
+        'float opsNoise(vec3 p) {',
+        '  vec3 i = floor(p);',
+        '  vec3 f = p - i;',
+        '  f = f * f * (3.0 - 2.0 * f);',
+        '  vec4 a = vec4(opsHash(i), opsHash(i + vec3(1.0, 0.0, 0.0)), opsHash(i + vec3(0.0, 1.0, 0.0)), opsHash(i + vec3(1.0, 1.0, 0.0)));',
+        '  vec4 b = vec4(opsHash(i + vec3(0.0, 0.0, 1.0)), opsHash(i + vec3(1.0, 0.0, 1.0)), opsHash(i + vec3(0.0, 1.0, 1.0)), opsHash(i + vec3(1.0)));',
+        '  a = mix(a, b, f.z);',
+        '  a.xy = mix(a.xy, a.zw, f.y);',
+        '  return mix(a.x, a.y, f.x);',
+        '}',
       ].join('\n'))
       .replace('#include <color_fragment>', [
         '#include <color_fragment>',
         OPS_DETAIL_SAMPLE_GLSL,
+        // Quad-safe screen derivatives outside every non-uniform branch (zero extra varyings).
+        'vec3 opsDBdx = dFdx(vBodyPos);',
+        'vec3 opsDBdy = dFdy(vBodyPos);',
+        'vec3 opsDPdx = dFdx(-vViewPosition);',
+        'vec3 opsDPdy = dFdy(-vViewPosition);',
+        'float opsFw = max(length(abs(opsDBdx) + abs(opsDBdy)), 1e-6);',
+        'float opsBoneId = floor(vBoneN.w + 0.5);',
+        'float opsHasBone = step(-0.5, opsBoneId);',
+        'float opsIsHeadBone = step(1.5, opsBoneId) * step(opsBoneId, 2.5);',
+        'float opsIsFootBone = step(4.5, opsBoneId) * step(opsBoneId, 5.5) + step(7.5, opsBoneId) * step(opsBoneId, 8.5);',
+        'float opsIsCloth = step(-0.5, opsMid) * step(opsMid, 0.5) * (1.0 - opsIsHeadBone);',
+        'float opsIsGear = (step(0.5, opsMid) * step(opsMid, 1.5) + step(13.5, opsMid) * step(opsMid, 14.5)) * (1.0 - opsIsHeadBone) * (1.0 - opsIsFootBone);',
+        'float opsFoldEnv = 0.0;',
+        'float opsFoldCav = 0.0;',
+        'float opsFoldVis = 0.0;',
+        'float opsDust = 0.0;',
+        'float opsGearEdge = 0.0;',
+        'vec3 opsFoldGrad = vec3(0.0);',
+        'if (opsIsCloth > 0.5 || opsIsGear > 0.5) {',
+        '  vec3 fp = vBodyPos;',
+        '  float n0L = length(vBoneN.xyz);',
+        '  vec3 n0 = n0L > 1e-4 ? vBoneN.xyz / n0L : vec3(0.0, 1.0, 0.0);',
+        '  float isPelv = step(-0.5, opsBoneId) * step(opsBoneId, 0.5);',
+        '  float isChst = step(0.5, opsBoneId) * step(opsBoneId, 1.5);',
+        '  float isTh = step(2.5, opsBoneId) * step(opsBoneId, 3.5) + step(5.5, opsBoneId) * step(opsBoneId, 6.5);',
+        '  float isSh = step(3.5, opsBoneId) * step(opsBoneId, 4.5) + step(6.5, opsBoneId) * step(opsBoneId, 7.5);',
+        '  float isUa = step(8.5, opsBoneId) * step(opsBoneId, 9.5) + step(10.5, opsBoneId) * step(opsBoneId, 11.5);',
+        '  float isFa = step(9.5, opsBoneId) * step(opsBoneId, 10.5) + step(11.5, opsBoneId) * step(opsBoneId, 12.5);',
+        '  float isLimb = clamp(isTh + isSh + isUa + isFa, 0.0, 1.0);',
+        '  float isLeft = step(2.5, opsBoneId) * step(opsBoneId, 4.5) + step(8.5, opsBoneId) * step(opsBoneId, 10.5);',
+        '  float sideSgn = mix(1.0, -1.0, isLeft);',
+        '  float bonePh = max(opsBoneId, 0.0) * 2.13 + sideSgn * 0.57;',
+        '  float fBase = 1.0 - smoothstep(0.85, 2.1, opsFw * 36.0);',
+        '  float fFine = 1.0 - smoothstep(0.75, 1.85, opsFw * 56.0);',
+        '  float cVis1 = 1.0 - smoothstep(0.85, 2.0, opsFw * 11.0);',
+        '  float cVis2 = 1.0 - smoothstep(0.70, 1.65, opsFw * 16.0);',
+        '  opsFoldVis = fBase * mix(0.35, 1.0, uDetail);',
+        // Bone-local compression/drape envelopes (boot blousing, behind-knee, inner elbow, cuff, waist, groin whiskers)
+        '  float dKnee = (fp.y + 0.02) * 11.5;',
+        '  float dElb = (fp.y + 0.01) * 13.0;',
+        '  float dWaist = (fp.y - 0.03) * 12.0;',
+        '  float shBlouse = 1.0 - smoothstep(-0.26, -0.09, fp.y);',
+        '  float shPop = smoothstep(-0.10, 0.58, -n0.x) * exp(-dKnee * dKnee) * 1.0;',
+        '  float thGroin = smoothstep(-0.22, -0.01, fp.y) * 0.72;',
+        '  float thKnee = (1.0 - smoothstep(-0.41, -0.22, fp.y)) * 0.80;',
+        '  float faElb = smoothstep(-0.10, 0.58, -n0.x) * exp(-dElb * dElb) * 1.0;',
+        '  float faCuff = (1.0 - smoothstep(-0.22, -0.10, fp.y)) * 0.88;',
+        '  float uaElb = (1.0 - smoothstep(-0.30, -0.13, fp.y)) * (0.58 + 0.42 * smoothstep(-0.12, 0.58, n0.x));',
+        '  float uaPit = smoothstep(-0.14, 0.04, fp.y) * 0.68;',
+        '  float chstEnv = 0.52 + 0.48 * exp(-dWaist * dWaist);',
+        '  float pelvEnv = 0.44 + 0.46 * (1.0 - smoothstep(-0.08, 0.10, fp.y));',
+        '  opsFoldEnv = mix(0.55, clamp(',
+        '    isSh * max(max(shBlouse, shPop), 0.48) +',
+        '    isTh * max(thGroin + thKnee, 0.45) +',
+        '    isFa * max(max(faElb, faCuff), 0.46) +',
+        '    isUa * max(max(uaElb, uaPit), 0.45) +',
+        '    isChst * chstEnv + isPelv * pelvEnv, 0.0, 1.0), opsHasBone);',
+        // Fold patterns differ per bone, so they fade out where a knee or an elbow joins two of them
+        '  float yCut = isTh * (fp.y + 0.40) + isSh * fp.y + isUa * (fp.y + 0.28) + isFa * fp.y;',
+        '  opsFoldEnv *= 1.0 - isLimb * opsHasBone * exp(-yCut * yCut * 900.0);',
+        // Clothes on a skinned body carry simulated folds in their shape (ops_folds.js); only a trace of these waves stays
+        '  if (opsIsCloth > 0.5) opsFoldEnv *= mix(0.45, 0.10, uDetail * opsHasBone);',
+        // Pinched, irregular, branching directional cloth fold field + exact analytic gradient (no corrugated rings)
+        '  float hComb = 0.0;',
+        '  if (opsFoldVis > 0.001) {',
+        '    float dLat = sqrt(fp.z * fp.z + 0.0025);',
+        '    float dLatDz = fp.z / dLat;',
+        '    vec3 kwA = vec3(13.5, 11.7, 15.1);',
+        '    float aWA = dot(kwA, fp) + bonePh;',
+        '    float sWA = sin(aWA);',
+        '    float cWA = cos(aWA);',
+        '    float warpA = 1.05 * sWA;',
+        '    vec3 gWarpA = (1.05 * cWA) * kwA;',
+        '    vec3 k1 = vec3(9.0, 16.0, 12.0);',
+        '    float kL1 = -14.0;',
+        '    if (opsHasBone > 0.5) {',
+        '      k1 = isPelv * vec3(10.0, 14.0, 8.0 * sideSgn) + isChst * vec3(8.0, 19.0, 14.0 * sideSgn)',
+        '         + isTh * vec3(14.0, 13.0, 18.0 * sideSgn) + isSh * vec3(-16.0, 24.0, 15.0 * sideSgn)',
+        '         + isUa * vec3(13.0, 15.0, 17.0 * sideSgn) + isFa * vec3(17.0, 25.0, 15.0 * sideSgn);',
+        '      kL1 = isPelv * -24.0 + isChst * 12.0 + isTh * -18.0 + isSh * 22.0 + isUa * -16.0 + isFa * -24.0;',
+        '    }',
+        '    float u1 = dot(k1, fp) + kL1 * dLat + warpA + bonePh;',
+        '    vec3 gu1 = k1 + vec3(0.0, 0.0, kL1 * dLatDz) + gWarpA;',
+        '    float s1 = sin(u1);',
+        '    float c1 = cos(u1);',
+        '    float r1f = sqrt(s1 * s1 + 0.022);',
+        '    float f1c = r1f + 0.14 * s1 * c1 - 0.68;',
+        '    vec3 gf1 = gu1 * (s1 * c1 / r1f + 0.14 * (c1 * c1 - s1 * s1));',
+        '    vec3 km1 = vec3(14.3, 11.7, 17.9 * sideSgn);',
+        '    float am1 = dot(km1, fp) + bonePh * 1.13 + 0.5;',
+        '    float m1 = 0.625 + 0.375 * sin(am1);',
+        '    vec3 gm1 = (0.375 * cos(am1)) * km1;',
+        '    float h1 = m1 * f1c;',
+        '    vec3 gh1 = f1c * gm1 + m1 * gf1;',
+        '    float h2 = 0.0;',
+        '    vec3 gh2 = vec3(0.0);',
+        '    if (fFine > 0.001) {',
+        '      float warpB = 0.85 * cWA;',
+        '      vec3 gWarpB = (-0.85 * sWA) * kwA;',
+        '      vec3 k2 = vec3(-14.0, 22.0, -16.0);',
+        '      float kL2 = 18.0;',
+        '      if (opsHasBone > 0.5) {',
+        '        k2 = isPelv * vec3(-15.0, 21.0, -13.0 * sideSgn) + isChst * vec3(-14.0, 26.0, -18.0 * sideSgn)',
+        '           + isTh * vec3(-18.0, 22.0, -16.0 * sideSgn) + isSh * vec3(19.0, 32.0, -18.0 * sideSgn)',
+        '           + isUa * vec3(-16.0, 24.0, -18.0 * sideSgn) + isFa * vec3(-19.0, 34.0, -17.0 * sideSgn);',
+        '        kL2 = isPelv * 20.0 + isChst * -18.0 + isTh * 22.0 + isSh * -24.0 + isUa * 20.0 + isFa * 26.0;',
+        '      }',
+        '      float u2 = dot(k2, fp) + kL2 * dLat + warpB - bonePh * 0.79;',
+        '      vec3 gu2 = k2 + vec3(0.0, 0.0, kL2 * dLatDz) + gWarpB;',
+        '      float s2 = sin(u2);',
+        '      float c2 = cos(u2);',
+        '      float r2f = sqrt(s2 * s2 + 0.055);',
+        '      float f2c = r2f - 0.11 * s2 * c2 - 0.69;',
+        '      vec3 gf2 = gu2 * (s2 * c2 / r2f - 0.11 * (c2 * c2 - s2 * s2));',
+        '      vec3 km2 = vec3(-15.7, 13.3, -16.9 * sideSgn);',
+        '      float am2 = dot(km2, fp) - bonePh * 0.89 + 1.9;',
+        '      float m2 = 0.60 + 0.40 * sin(am2);',
+        '      vec3 gm2 = (0.40 * cos(am2)) * km2;',
+        '      h2 = m2 * f2c;',
+        '      gh2 = f2c * gm2 + m2 * gf2;',
+        '    }',
+        '    hComb = 0.62 * h1 + 0.38 * fFine * h2;',
+        '    opsFoldGrad = (0.62 * gh1 + 0.38 * fFine * gh2) * 0.0220;',
+        '    opsFoldCav = 1.0 - smoothstep(-0.26, 0.10, hComb);',
+        '  }',
+        '  if (opsIsCloth > 0.5) {',
+        // Broad, low-contrast derivative-bandlimited camo (swatches >= ~8-28 cm; uTeamId 1=CT, 0=T)
+        '    float cA = 0.5;',
+        '    if (cVis1 > 0.001) {',
+        '      float bOff = max(opsBoneId, 0.0) - isSh - isFa;',
+        '      vec3 cfp = fp - vec3(0.0, isSh * 0.40 + isFa * 0.28, 0.0);', // one leg / one sleeve = one continuous print
+        '      cfp.xz *= 1.0 - (isUa + isFa) * exp(-yCut * yCut * 700.0);', // the forearm rolls against the upper arm
+        '      cfp += uTeamId * vec3(1.7, 0.9, 2.3);', // each team has its own piece of the printed cloth
+        '      vec3 cp = cfp * vec3(0.90, 1.25, 0.90) + vec3(bOff * 1.91, bOff * 0.73, bOff * 2.47);',
+        '      vec3 wp = cp + 0.048 * sin(cp.yzx * 6.2 + vec3(0.4, 1.8, 2.9));',
+        '      vec3 sW = sin(wp * 9.2 + vec3(0.0, 1.7, 3.1));',
+        '      vec3 cW = cos(wp.yzx * 7.6 + vec3(2.1, 0.5, 1.2));',
+        '      cA = clamp(0.5 + 0.32 * dot(sW, cW), 0.0, 1.0);',
+        '      float cB = mix(0.5, clamp(0.5 - 0.32 * dot(sW, cW.zxy), 0.0, 1.0), cVis2);',
+        // Printed cloth has hard, ragged outlines: noise moves the edges, then small spots and twigs fill the large shapes
+        '      float cRag = cVis2 > 0.001 ? (opsNoise(cp * 24.0) - 0.5) * 0.60 + (opsNoise(cp * 61.0 + 7.0) - 0.5) * 0.34 : 0.0;',
+        '      cA = mix(0.5, cA + cRag * 0.24 * cVis2, cVis1);',
+        '      cB += cRag * 0.28 * cVis2;',
+        '      float cS = cVis2 > 0.001 ? mix(0.5, opsNoise(cp * vec3(15.0, 8.0, 15.0) + 3.7 + cRag) * 0.70 + opsNoise(cp * vec3(34.0, 20.0, 34.0)) * 0.30 + cRag * 0.22, cVis2) : 0.5;',
+        '      float eW = clamp(opsFw * 0.55, 0.012, 0.06);',
+        '      vec3 ctCamo = mix(vec3(1.00), vec3(1.26, 1.27, 1.27), smoothstep(0.56 - eW, 0.56 + eW, cA));',
+        '      ctCamo = mix(ctCamo, vec3(0.60, 0.64, 0.71), 1.0 - smoothstep(0.38 - eW, 0.38 + eW, cA));',
+        '      ctCamo = mix(ctCamo, vec3(0.42, 0.46, 0.54), smoothstep(0.62 - eW, 0.62 + eW, cB) * 0.85);',
+        '      ctCamo = mix(ctCamo, vec3(0.46, 0.50, 0.58), smoothstep(0.655 - eW, 0.655 + eW, cS) * 0.8);',
+        '      vec3 tCamo = mix(vec3(1.00), vec3(1.28, 1.20, 1.04), smoothstep(0.58 - eW, 0.58 + eW, cA));',
+        '      tCamo = mix(tCamo, vec3(0.56, 0.68, 0.42), 1.0 - smoothstep(0.38 - eW, 0.38 + eW, cA));',
+        '      tCamo = mix(tCamo, vec3(0.42, 0.31, 0.22), smoothstep(0.62 - eW, 0.62 + eW, cB) * 0.88);',
+        '      tCamo = mix(tCamo, vec3(0.36, 0.30, 0.20), smoothstep(0.655 - eW, 0.655 + eW, cS) * 0.8);',
+        '      diffuseColor.rgb *= mix(tCamo, ctCamo, uTeamId);',
+        '    }',
+        // Cavity AO, side stitch seams, ridge/knee/elbow fabric wear
+        '    diffuseColor.rgb *= mix(1.0, 0.50, opsFoldCav * opsFoldEnv * opsFoldVis);',
+        '    float seamBand = (isLimb + isChst * 0.6) * (1.0 - smoothstep(0.020, 0.065, abs(n0.x))) * mix(0.25, 1.0, cVis2) * opsHasBone;',
+        '    float edgeWear = smoothstep(0.05, 0.20, hComb) * opsFoldEnv * opsFoldVis * 0.11;',
+        '    float jointRub = ((isSh + isTh) * exp(-yCut * yCut * 130.0) * smoothstep(0.05, 0.78, n0.x) + isFa * exp(-dElb * dElb) * smoothstep(0.05, 0.78, n0.x)) * 0.11 * opsHasBone;',
+        '    diffuseColor.rgb *= (1.0 - seamBand * 0.26);',
+        '    diffuseColor.rgb += mix(vec3(0.050, 0.044, 0.032), vec3(0.032, 0.038, 0.046), uTeamId) * (edgeWear + jointRub);',
+        // Dusty lower legs (shins + front knee scuffs + faint thigh hem bleed)
+        '    float dustMod = 0.72 + 0.28 * cA;',
+        '    opsDust = (isSh * (1.0 - smoothstep(-0.28, 0.04, fp.y))',
+        '             + isSh * smoothstep(-0.15, 0.05, fp.y) * (0.30 + 0.24 * smoothstep(-0.05, 0.65, n0.x))',
+        '             + isTh * (1.0 - smoothstep(-0.41, -0.22, fp.y)) * (0.30 + 0.24 * smoothstep(-0.05, 0.65, n0.x))) * dustMod * opsHasBone;',
+        '    opsDust = clamp(opsDust, 0.0, 1.0) * mix(0.44, 0.42, uTeamId);',
+        '    vec3 dustCol = mix(vec3(0.195, 0.172, 0.128), vec3(0.145, 0.140, 0.128), uTeamId);',
+        '    diffuseColor.rgb = mix(diffuseColor.rgb, dustCol, opsDust);',
+        '  } else {',
+        // Subtle Cordura/canvas gear: stiff crease AO + horizontal/sloped bevel fray (avoids vertical stripes on carrier cylinder)
+        '    opsFoldEnv *= 0.30;',
+        '    vec3 an = abs(n0);',
+        '    float horizBev = smoothstep(0.18, 0.36, an.y) * (1.0 - smoothstep(0.78, 0.94, an.y));',
+        '    float cornerBev = (1.0 - smoothstep(0.72, 0.94, max(max(an.x, an.y), an.z))) * 0.25;',
+        '    float wearMod = 0.55 + 0.45 * sin(dot(fp, vec3(19.0, 23.0, 17.0)) + bonePh);',
+        '    opsGearEdge = clamp(horizBev + cornerBev, 0.0, 1.0) * wearMod * opsFoldVis;',
+        '    diffuseColor.rgb *= mix(1.0, 0.84, opsFoldCav * opsFoldEnv * opsFoldVis);',
+        '    diffuseColor.rgb += mix(vec3(0.052, 0.045, 0.034), vec3(0.036, 0.041, 0.048), uTeamId) * opsGearEdge;',
+        '  }',
+        '}',
         // Stain only porous fabric/gear/leather/skin (excludes helmets 2/3, rubber 8, metal 9/10, wood 11, polymer 12, optic 13).
         'float opsStainable = clamp(step(opsMid, 1.5) + step(3.5, opsMid) * step(opsMid, 7.5) + step(13.5, opsMid), 0.0, 1.0);',
-        'float opsWoundWeight = opsStainable * mix(1.0, 0.35, vIsHead * step(3.5, opsMid) * step(opsMid, 4.5));',
+        'float opsWoundWeight = opsStainable * mix(1.0, 0.35, vPbrH.w * step(3.5, opsMid) * step(opsMid, 4.5));',
         'float opsLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));',
         'float deadGrime = 0.0;',
         'if (uDead > 0.01) {',
@@ -219,12 +486,12 @@ export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail
         '  float dgA = 0.5 + 0.5 * sin(dgP.x * 10.3 + dgP.y * 7.9 + 1.1) * cos(dgP.z * 11.4 - dgP.y * 8.6);',
         '  float dgB = 0.5 + 0.5 * sin(dgP.x * 21.7 - dgP.z * 17.3 + 2.3) * cos(dgP.y * 19.1 + dgP.x * 12.9);',
         '  float dgNoise = dgA * 0.60 + dgB * 0.40;',
-        '  deadGrime = smoothstep(0.56, 0.84, dgNoise) * opsWoundWeight * (1.0 - step(0.5, vPbr.x));',
+        '  deadGrime = smoothstep(0.56, 0.84, dgNoise) * opsWoundWeight * (1.0 - step(0.5, vPbrH.x));',
         '  deadBase = mix(deadBase, vec3(0.042, 0.004, 0.004), deadGrime * 0.78);',
         '  diffuseColor.rgb = mix(diffuseColor.rgb, deadBase, uDead);',
         '}',
         'float woundMask = 0.0;',
-        'if (uWound > 0.001 && uDead < 0.5 && opsWoundWeight > 0.01 && vPbr.x < 0.5) {',
+        'if (uWound > 0.001 && uDead < 0.5 && opsWoundWeight > 0.01 && vPbrH.x < 0.5) {',
         '  float wA = 0.5 + 0.5 * sin(vBodyPos.x * 13.5 + vBodyPos.y * 9.0 + 0.7) * cos(vBodyPos.z * 14.0 - vBodyPos.y * 11.5);',
         '  float wB = 0.5 + 0.5 * sin(vBodyPos.x * 27.0 - vBodyPos.z * 21.0) * cos(vBodyPos.y * 23.0 + vBodyPos.x * 16.0);',
         '  float wNoise = wA * 0.65 + wB * 0.35;',
@@ -241,28 +508,63 @@ export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail
         'vec3 flCoreTint = mix(vec3(0.82, 0.86, 0.92), vec3(0.46, 0.045, 0.055), flIsFlesh);',
         'flCoreTint = mix(flCoreTint, vec3(0.14, 0.42, 0.68), flIsArmor);',
         'flCoreTint = mix(flCoreTint, vec3(0.78, 0.50, 0.10), flIsDink);',
-        'float flCoreAmt = uFlash * mix(0.12, 0.20, clamp(flIsFlesh + flIsDink * 0.5, 0.0, 1.0)) * mix(1.0, 0.40 + 0.60 * vIsHead, flIsDink);',
+        'float flCoreAmt = uFlash * mix(0.12, 0.20, clamp(flIsFlesh + flIsDink * 0.5, 0.0, 1.0)) * mix(1.0, 0.40 + 0.60 * vPbrH.w, flIsDink);',
         'diffuseColor.rgb = mix(diffuseColor.rgb, flCoreTint, clamp(flCoreAmt, 0.0, 0.20));',
       ].join('\n'))
-      .replace('#include <normal_fragment_maps>', OPS_NORM_PERTURB_GLSL)
+      .replace('#include <normal_fragment_maps>', [
+        OPS_NORM_PERTURB_GLSL,
+        // Mikkelsen surface-gradient fold normal perturbation (zero extra varyings, works skinned or unskinned).
+        'float opsFoldStrength = opsFoldEnv * opsFoldVis * mix(0.92, 1.0, opsIsCloth);',
+        'if (opsFoldStrength > 0.001) {',
+        '  float bDx2 = dot(opsDBdx, opsDBdx);',
+        '  float bDy2 = dot(opsDBdy, opsDBdy);',
+        '  float pDx2 = dot(opsDPdx, opsDPdx);',
+        '  float pDy2 = dot(opsDPdy, opsDPdy);',
+        '  if (bDx2 < 4.0 * pDx2 + 1e-6 && bDy2 < 4.0 * pDy2 + 1e-6) {',
+        '    vec3 r1 = cross(opsDPdy, normal);',
+        '    vec3 r2 = cross(normal, opsDPdx);',
+        '    float det = dot(opsDPdx, r1);',
+        '    float ad = abs(det);',
+        '    if (ad > 1e-10) {',
+        '      float dHdx = dot(opsFoldGrad, opsDBdx);',
+        '      float dHdy = dot(opsFoldGrad, opsDBdy);',
+        '      vec3 sg = (det < 0.0 ? -1.0 : 1.0) * (r1 * dHdx + r2 * dHdy);',
+        '      float sgLen = length(sg);',
+        '      float maxSg = ad * 1.10;',
+        '      if (sgLen > maxSg && sgLen > 1e-10) sg *= maxSg / sgLen;',
+        // sg is perpendicular to normal, so length(np) >= 1: no guard needed, and strength does not depend on zoom.
+        '      vec3 np = normal - sg * (opsFoldStrength / ad);',
+        '      normal = np / length(np);',
+        '    }',
+        '  }',
+        '}',
+      ].join('\n'))
       .replace('#include <roughnessmap_fragment>', [
         '#include <roughnessmap_fragment>',
         'float toksvigLift = (1.0 - uDetail) * nAmp * 0.12;',
-        'roughnessFactor = clamp(mix(vPbr.y + rBias + toksvigLift, 0.88, uDead * 0.75), 0.08, 1.0);',
+        'roughnessFactor = clamp(mix(vPbrH.y + rBias + toksvigLift, 0.88, uDead * 0.75), 0.08, 1.0);',
+        'if (opsIsCloth > 0.5) {',
+        '  float foldRough = (opsFoldCav * opsFoldVis + (1.0 - opsFoldVis) * 0.50) * opsFoldEnv * 0.06;',
+        '  roughnessFactor = clamp(roughnessFactor + foldRough, 0.84, 1.0);',
+        '  roughnessFactor = mix(roughnessFactor, 0.95, opsDust * 0.85);',
+        '} else if (opsIsGear > 0.5) {',
+        '  float gearRough = opsFoldCav * opsFoldEnv * opsFoldVis * 0.05;',
+        '  roughnessFactor = clamp(roughnessFactor + gearRough - opsGearEdge * 0.03, 0.82, 1.0);',
+        '}',
         'roughnessFactor = mix(roughnessFactor, 0.38, deadGrime * uDead * 0.82);',
         'roughnessFactor = mix(roughnessFactor, 0.26, woundMask * 0.68);',
       ].join('\n'))
-      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = clamp(vPbr.z, 0.0, 1.0);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = clamp(vPbrH.z, 0.0, 1.0);')
       .replace('#include <emissivemap_fragment>', [
         '#include <emissivemap_fragment>',
-        'totalEmissiveRadiance += opsBase * vPbr.x * uGlow * (1.0 - uDead * 0.9);',
+        'totalEmissiveRadiance += opsBase * vPbrH.x * uGlow * (1.0 - uDead * 0.9);',
         'float bStrobe = 0.68 + 0.32 * sin(uTime * 14.0);',
-        'float bHead = uBlind * (1.0 - uDead) * vIsHead;',
+        'float bHead = uBlind * (1.0 - uDead) * vPbrH.w;',
         'float bGlow = bHead * bStrobe;',
         'if (bHead > 0.01) {',
-        '  float frontGoggles = smoothstep(0.05, 0.16, vBodyPos.x);',
-        '  float upperHelmet = smoothstep(0.10, 0.26, vBodyPos.y);',
-        '  totalEmissiveRadiance += vec3(2.8, 2.7, 2.4) * (vPbr.x * 1.9 * bGlow);',
+        '  float frontGoggles = smoothstep(0.036, 0.115, vBodyPos.x);',
+        '  float upperHelmet = smoothstep(0.072, 0.187, vBodyPos.y);',
+        '  totalEmissiveRadiance += vec3(2.8, 2.7, 2.4) * (vPbrH.x * 1.9 * bGlow);',
         '  totalEmissiveRadiance += vec3(2.1, 2.05, 1.9) * (frontGoggles * 0.42 + upperHelmet * 0.24) * bGlow;',
         '}',
       ].join('\n'))
@@ -283,7 +585,7 @@ export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail
         '  vec3 flRimTint = mix(vec3(0.85, 0.88, 0.92), vec3(0.92, 0.045, 0.055), flIsFlesh);',
         '  flRimTint = mix(flRimTint, vec3(0.30, 0.78, 1.05), flIsArmor);',
         '  flRimTint = mix(flRimTint, vec3(1.20, 0.80, 0.16), flIsDink);',
-        '  float flHeadMask = mix(1.0, 0.18 + 0.82 * vIsHead, flIsDink);',
+        '  float flHeadMask = mix(1.0, 0.18 + 0.82 * vPbrH.w, flIsDink);',
         '  totalEmissiveRadiance += flRimTint * (uFlash * flHeadMask * (flFres * 0.58 + flFresSharp * 0.95 + flKeyAlign * 0.24));',
         '}',
         // Warm subtle subsurface wrap on human skin + wool/shemagh grazing fuzz + Kevlar dome rim
@@ -291,7 +593,7 @@ export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail
         'totalEmissiveRadiance += diffuseColor.rgb * (0.22 * opsIsKnit * (1.0 - uDead) * pow(max(1.0 - opsNdv, 1e-4), 3.0));',
         'totalEmissiveRadiance += vec3(0.05, 0.06, 0.075) * opsIsHelmet * (1.0 - uDead) * pow(max(1.0 - opsNdv, 1e-4), 3.2);',
         'if (bHead > 0.01) {',
-        '  float topRim = smoothstep(0.14, 0.28, vBodyPos.y);',
+        '  float topRim = smoothstep(0.101, 0.202, vBodyPos.y);',
         '  totalEmissiveRadiance += vec3(2.35, 2.30, 2.10) * (opsRim * topRim * 1.35 * bGlow);',
         '}',
       ].join('\n'))
@@ -368,6 +670,7 @@ export function makePropMaterial(doubleSide = false, pbrTextures = null, sharedD
   });
   m.userData.u = u;
   m.onBeforeCompile = (sh) => {
+    centroidColor(sh);
     sh.uniforms.uGlow = u.uGlow;
     sh.uniforms.uDetail = u.uDetail;
     sh.uniforms.tRipstop = u.tRipstop;
@@ -475,12 +778,13 @@ void main() {
 export const SIL_VS = `
 #include <common>
 #include <skinning_pars_vertex>
+attribute vec4 aJoint;
 varying vec3 vN;
 void main() {
-  // one bone per vertex (see bake)
-  mat4 opsBone = bindMatrixInverse * getBoneMatrix(skinIndex.x) * bindMatrix;
+  vec3 transformed = position;
+  ${OPS_SKIN_BASE_GLSL}
   vec3 objectNormal = (opsBone * vec4(normal, 0.0)).xyz;
-  vec3 transformed = (opsBone * vec4(position, 1.0)).xyz;
+  ${OPS_SKIN_VERTEX_GLSL}
   vec3 silN = normalMatrix * objectNormal;
   float silLen = length(silN);
   vN = silLen > 1e-4 ? silN / silLen : vec3(0.0, 1.0, 0.0);

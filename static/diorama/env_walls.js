@@ -9,12 +9,14 @@
  * corners). Nothing here runs per frame.
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { PALETTE, SUN_DIR } from './common.js?v=25';
+import { PALETTE } from './common.js?v=25';
 import {
   TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR, WALL_H, THIN_H, LOW_H,
   shadowTintFor, valueNoiseCanvas, speckleCanvas,
   doorIsHorizontal, findDoorPairs, parseHexInt,
-} from './env_bake.js?v=27';
+} from './env_bake.js?v=28';
+import { wallColour, metalColour, openShade, planFixture, FACADES } from './env_facade.js?v=1';
+import { planRoofs, emitRoofUnits, fadeDeck, PARAPET_RISE as ROOF_DROP } from './env_roofs.js?v=2';
 
 export { doorIsHorizontal, findDoorPairs };
 
@@ -27,7 +29,6 @@ export const PAIRED_DOOR_LEAF_SHIFT = 0.046;
 
 const CHAMFER = 0.09;
 const PARAPET = 0.24; // parapet width on roofed blocks
-const ROOF_DROP = 0.2; // roof slab sits this far below the parapet top
 const SIDE_UV = 1 / 3.2; // board-formed texture spans 3.2 m x 1.6 m
 const TOP_UV = 1 / 2.56;
 
@@ -234,13 +235,81 @@ export function findHeroRoofRects(field) {
 }
 
 /**
+ * Armoured roof access hatch: steel curb, bevelled lid sloping away from its two hinges, grab handle.
+ * Builds one planned `hatch` unit of env_roofs.js; returns the box that casts its shadow.
+ */
+export function buildRoofHatch(g, u) {
+  const cHatchCurb = new THREE.Color(0x3a404a);
+  const cHatchCurbLo = cHatchCurb.clone().multiplyScalar(0.62);
+  const cHatchLid = new THREE.Color(0x525a66);
+  const cHatchLidHi = new THREE.Color(0x646e7c);
+  const cHatchHw = new THREE.Color(0x282d35);
+  const cHatchHandle = new THREE.Color(0x758090);
+  const yRoof = u.yRoof;
+  const cx = (u.x0 + u.x1) / 2, cz = (u.z0 + u.z1) / 2;
+  const hw = (u.x1 - u.x0) / 2 - 0.1, hd = (u.z1 - u.z0) / 2 - 0.1;
+  const x0 = cx - hw, x1 = cx + hw;
+  const z0 = cz - hd, z1 = cz + hd;
+  const yCurb = yRoof + 0.10;
+  // Raised steel curb (4 vertical sides; top is covered by lid).
+  g.quad([x0, yRoof, z1], [x1, yRoof, z1], [x1, yCurb, z1], [x0, yCurb, z1], cHatchCurbLo, cHatchCurbLo, cHatchCurb, cHatchCurb, [0, 0, 1]);
+  g.quad([x1, yRoof, z0], [x0, yRoof, z0], [x0, yCurb, z0], [x1, yCurb, z0], cHatchCurbLo, cHatchCurbLo, cHatchCurb, cHatchCurb, [0, 0, -1]);
+  g.quad([x1, yRoof, z1], [x1, yRoof, z0], [x1, yCurb, z0], [x1, yCurb, z1], cHatchCurbLo, cHatchCurbLo, cHatchCurb, cHatchCurb, [1, 0, 0]);
+  g.quad([x0, yRoof, z0], [x0, yRoof, z1], [x0, yCurb, z1], [x0, yCurb, z0], cHatchCurbLo, cHatchCurbLo, cHatchCurb, cHatchCurb, [-1, 0, 0]);
+  // Beveled sloped hinged lid (slopes gently from hinge edge -Z down to latch edge +Z).
+  const lx0 = x0 - 0.012, lx1 = x1 + 0.012;
+  const lz0 = z0 - 0.012, lz1 = z1 + 0.012;
+  const bx0 = lx0 + 0.045, bx1 = lx1 - 0.045;
+  const bz0 = lz0 + 0.045, bz1 = lz1 - 0.045;
+  const yLidN = yCurb + 0.048;
+  const yLidS = yCurb + 0.026;
+  const yDeckN = yLidN + 0.028;
+  const yDeckS = yLidS + 0.028;
+  // 4 lid rim sides.
+  g.quad([lx0, yCurb, lz1], [lx1, yCurb, lz1], [lx1, yLidS, lz1], [lx0, yLidS, lz1], cHatchCurb, cHatchCurb, cHatchLid, cHatchLid, [0, 0, 1]);
+  g.quad([lx1, yCurb, lz0], [lx0, yCurb, lz0], [lx0, yLidN, lz0], [lx1, yLidN, lz0], cHatchCurb, cHatchCurb, cHatchLid, cHatchLid, [0, 0, -1]);
+  g.quad([lx1, yCurb, lz1], [lx1, yCurb, lz0], [lx1, yLidN, lz0], [lx1, yLidS, lz1], cHatchCurb, cHatchCurb, cHatchLid, cHatchLid, [1, 0, 0]);
+  g.quad([lx0, yCurb, lz0], [lx0, yCurb, lz1], [lx0, yLidS, lz1], [lx0, yLidN, lz0], cHatchCurb, cHatchCurb, cHatchLid, cHatchLid, [-1, 0, 0]);
+  // 4 beveled lid chamfer slopes + sloped top plate.
+  g.quad([lx0, yLidS, lz1], [lx1, yLidS, lz1], [bx1, yDeckS, bz1], [bx0, yDeckS, bz1], cHatchLidHi, cHatchLidHi, cHatchLidHi, cHatchLidHi, [0, 1, 1]);
+  g.quad([lx1, yLidN, lz0], [lx0, yLidN, lz0], [bx0, yDeckN, bz0], [bx1, yDeckN, bz0], cHatchLidHi, cHatchLidHi, cHatchLidHi, cHatchLidHi, [0, 1, -1]);
+  g.quad([lx1, yLidS, lz1], [lx1, yLidN, lz0], [bx1, yDeckN, bz0], [bx1, yDeckS, bz1], cHatchLidHi, cHatchLidHi, cHatchLidHi, cHatchLidHi, [1, 1, 0]);
+  g.quad([lx0, yLidN, lz0], [lx0, yLidS, lz1], [bx0, yDeckS, bz1], [bx0, yDeckN, bz0], cHatchLidHi, cHatchLidHi, cHatchLidHi, cHatchLidHi, [-1, 1, 0]);
+  g.quad([bx0, yDeckN, bz0], [bx1, yDeckN, bz0], [bx1, yDeckS, bz1], [bx0, yDeckS, bz1], cHatchLid, cHatchLid, cHatchLid, cHatchLid, [0, 1, 0]);
+  // Twin dark hinge knuckles along the -Z hinge edge (4 visible faces each).
+  for (const hs of [-1, 1]) {
+    const hx0 = cx + hs * hw * 0.52 - 0.04;
+    const hx1 = hx0 + 0.08;
+    const hz0 = lz0 - 0.036;
+    const hz1 = lz0 + 0.006;
+    const hy0 = yCurb - 0.008;
+    const hy1 = yLidN + 0.014;
+    g.quad([hx0, hy1, hz0], [hx1, hy1, hz0], [hx1, hy1, hz1], [hx0, hy1, hz1], cHatchLid, cHatchLid, cHatchLid, cHatchLid, [0, 1, 0]);
+    g.quad([hx1, hy0, hz0], [hx0, hy0, hz0], [hx0, hy1, hz0], [hx1, hy1, hz0], cHatchHw, cHatchHw, cHatchHw, cHatchHw, [0, 0, -1]);
+    g.quad([hx1, hy0, hz1], [hx1, hy0, hz0], [hx1, hy1, hz0], [hx1, hy1, hz1], cHatchHw, cHatchHw, cHatchHw, cHatchHw, [1, 0, 0]);
+    g.quad([hx0, hy0, hz0], [hx0, hy0, hz1], [hx0, hy1, hz1], [hx0, hy1, hz0], cHatchHw, cHatchHw, cHatchHw, cHatchHw, [-1, 0, 0]);
+  }
+  // Top steel grab handle near the +Z latch edge.
+  const gZ0 = bz1 - 0.09;
+  const gZ1 = bz1 - 0.052;
+  const gY0 = yDeckS - 0.002;
+  const gY1 = yDeckS + 0.036;
+  g.box(cx - 0.095, gY0, gZ0, cx + 0.095, gY1, gZ1, cHatchHandle, cHatchHw, 0.72);
+  return [[x0, z0, x1, z1, yLidN - yRoof]];
+}
+
+/**
  * Builds the merged wall geometry for a map.
- * Returns { sides, tops, heroStats } BufferGeometries & hero metadata.
+ * Returns { sides, tops, roofs, heroStats, roofPlan, roofCasters }: geometries, metadata of the large
+ * assemblies, and what bakeRoofCanvas() needs to paint the decks (`roofs`).
  */
 export function buildWallGeometry(field, theme = null) {
   const { w, h, tiles, wallH, block } = field;
   const sides = new GeoBuilder(SIDE_UV, 1 / 1.6);
+  const drops = []; // metres below the wall's edge, one per vertex of `sides`: rain streaks start there
+  const copings = []; // [first, end, how much] vertices of `tops` that are coping: only those weather
   const tops = new GeoBuilder(TOP_UV);
+  const decks = new GeoBuilder(TOP_UV);
   const heroEnabled = field.heroRoofs !== false;
   const heroPlan = heroEnabled ? findHeroRoofRects(field) : { rects: [], claimed: null };
   const heroClaimed = heroPlan.claimed;
@@ -258,46 +327,43 @@ export function buildWallGeometry(field, theme = null) {
   const th = theme || {};
   const sideHex = th.wallSide ? parseHexInt(th.wallSide, PALETTE.wallSide) : PALETTE.wallSide;
   const capHex = th.wallTop ? parseHexInt(th.wallTop, PALETTE.wallCap) : PALETTE.wallCap;
-  const hasCustomSide = Boolean(th.wallSide);
   const hasCustomCap = Boolean(th.wallTop);
-  const cSide = hasCustomSide
-    ? clampLinear(new THREE.Color(sideHex).multiplyScalar(1.45), 0.74)
-    : new THREE.Color(PALETTE.wallSide).multiplyScalar(1.9).multiply(new THREE.Color(1.22, 1.0, 0.8));
+  const family = (FACADES[th.style] || FACADES.asphalt).family;
+  const plant = family === 'plant'; // bolted steel belongs on industrial buildings only
+  const shadeTint = openShade(parseHexInt(th.skyFill, PALETTE.skyFill));
+  const cSide = wallColour(th.style, sideHex, 0, 0).multiply(shadeTint);
+  const wallSteel = (hex) => clampLinear(metalColour(hex).multiply(shadeTint)); // fixtures that hang on those faces
+  // Concrete copings take the grey of their walls; fired clay, stone and mud plaster keep the theme's colour.
   const cCap = hasCustomCap
-    ? clampLinear(new THREE.Color(capHex).multiplyScalar(0.88), 0.62)
+    ? clampLinear(plant ? metalColour(capHex).multiplyScalar(0.62) : new THREE.Color(capHex).multiplyScalar(0.88), 0.62)
     : new THREE.Color(PALETTE.wallCap).multiplyScalar(0.5);
   const cTrim = hasCustomCap
-    ? clampLinear(new THREE.Color(capHex).multiplyScalar(1.08), 0.70)
+    ? clampLinear(plant ? metalColour(capHex).multiplyScalar(0.8) : new THREE.Color(capHex).multiplyScalar(1.08), 0.70)
     : new THREE.Color(PALETTE.wallTrim).multiplyScalar(0.62);
   const cTrimSun = clampLinear(cTrim.clone().multiplyScalar(1.08));
-  const cTrimShade = clampLinear(cTrim.clone().multiplyScalar(0.84).multiply(new THREE.Color(0.95, 0.98, 1.04)));
+  const cTrimShade = clampLinear(cTrim.clone().multiplyScalar(0.84).multiply(shadeTint));
   const cJoint = clampLinear(cCap.clone().multiplyScalar(0.38));
   const cRoof = hasCustomCap
     ? clampLinear(new THREE.Color(capHex).multiplyScalar(0.62), 0.48)
     : new THREE.Color(0x4b5058);
+  fadeDeck(cRoof, th.style);
   const cRoofAo = cRoof.clone().multiplyScalar(0.55);
   const cInner = cSide.clone().multiplyScalar(0.7);
   const cFrame = new THREE.Color(0x565c65);
   const cFrameTop = new THREE.Color(PALETTE.wallTrim).multiplyScalar(0.55);
   const cHvacWell = new THREE.Color(0x22262e);
   const cHvacPit = new THREE.Color(0x15181e);
-  const cDoorFrame = clampLinear(new THREE.Color(0x3b414c), 0.74);
-  const cDoorFrameTop = clampLinear(new THREE.Color(0x67707e), 0.74);
-  const cTransomSide = clampLinear(new THREE.Color(0x303640), 0.74);
-  const cTransomTop = clampLinear(new THREE.Color(0x58616f), 0.74);
-  const cStrikeSide = clampLinear(new THREE.Color(0x5e6878), 0.74);
-  const cStrikeTop = clampLinear(new THREE.Color(0x8893a4), 0.74);
-  const cHingeSide = clampLinear(new THREE.Color(0x555f6e), 0.74);
-  const cHingeTop = clampLinear(new THREE.Color(0x7a8596), 0.74);
-  const cCloserSide = clampLinear(new THREE.Color(0x47505e), 0.74);
-  const cCloserTop = clampLinear(new THREE.Color(0x6e7888), 0.74);
-  const cTread = clampLinear(new THREE.Color(0x242830), 0.74);
-  const cHatchCurb = clampLinear(new THREE.Color(0x3a404a));
-  const cHatchCurbLo = clampLinear(cHatchCurb.clone().multiplyScalar(0.62));
-  const cHatchLid = clampLinear(new THREE.Color(0x525a66));
-  const cHatchLidHi = clampLinear(new THREE.Color(0x646e7c));
-  const cHatchHw = clampLinear(new THREE.Color(0x282d35));
-  const cHatchHandle = clampLinear(new THREE.Color(0x758090));
+  const cDoorFrame = clampLinear(metalColour(0x3b414c));
+  const cDoorFrameTop = clampLinear(metalColour(0x67707e));
+  const cTransomSide = clampLinear(metalColour(0x303640));
+  const cTransomTop = clampLinear(metalColour(0x58616f));
+  const cStrikeSide = clampLinear(metalColour(0x5e6878));
+  const cStrikeTop = clampLinear(metalColour(0x8893a4));
+  const cHingeSide = clampLinear(metalColour(0x555f6e));
+  const cHingeTop = clampLinear(metalColour(0x7a8596));
+  const cCloserSide = clampLinear(metalColour(0x47505e));
+  const cCloserTop = clampLinear(metalColour(0x6e7888));
+  const cTread = clampLinear(metalColour(0x242830));
   const cSleeperTop = clampLinear(cCap.clone().multiplyScalar(0.86));
   const cSleeperSide = clampLinear(cFrame.clone().multiplyScalar(0.75));
   const cDuctTop = clampLinear(new THREE.Color(0x7a838e));
@@ -311,34 +377,39 @@ export function buildWallGeometry(field, theme = null) {
   const cScupperDark = clampLinear(new THREE.Color(0x161920));
   const cSpoutTop = clampLinear(new THREE.Color(0x6e7784));
   const cSpoutSide = clampLinear(new THREE.Color(0x4c5460));
-  const cConduit = clampLinear(new THREE.Color(0x323842));
+  const cConduit = wallSteel(0x323842);
   const cConduitLo = clampLinear(cConduit.clone().multiplyScalar(0.68));
-  const cConduitTop = clampLinear(new THREE.Color(0x525b68));
-  const cBreakerFront = clampLinear(new THREE.Color(0x454d58));
-  const cBreakerSide = clampLinear(new THREE.Color(0x343a44));
-  const cBreakerTop = clampLinear(new THREE.Color(0x5c6674));
-  const cBreakerBot = clampLinear(new THREE.Color(0x1c2026));
-  const cSteelWeb = clampLinear(new THREE.Color(0x363e4a));
-  const cSteelWebLo = clampLinear(new THREE.Color(0x282e37));
-  const cSteelFlange = clampLinear(new THREE.Color(0x5c6674));
-  const cSteelFlangeSide = clampLinear(new THREE.Color(0x454e5a));
-  const cSteelCap = clampLinear(new THREE.Color(0x7a8596));
-  const cCornerGuard = clampLinear(new THREE.Color(0x343b45));
-  const cCornerBand = clampLinear(new THREE.Color(0x76808e));
-  const cFloodGlass = clampLinear(new THREE.Color(0x9aa4b0));
-  const cFloodHoodTop = clampLinear(new THREE.Color(0x5a6472));
-  const cFloodHoodBot = clampLinear(new THREE.Color(0x282e36));
-  const cFloodCage = clampLinear(new THREE.Color(0x2a303a));
-  const cVentFrame = clampLinear(new THREE.Color(0x56606e));
-  const cVentTop = clampLinear(new THREE.Color(0x727c8c));
-  const cVentPlenum = clampLinear(new THREE.Color(0x14181f));
-  const cVentSlatHi = clampLinear(new THREE.Color(0x6c7684));
-  const cVentSlatLo = clampLinear(new THREE.Color(0x242932));
-  const cPipeFace = clampLinear(new THREE.Color(0x5a6472));
-  const cPipeSide = clampLinear(new THREE.Color(0x3a424d));
-  const cClampTop = clampLinear(new THREE.Color(0x687280));
-  const cClampSide = clampLinear(new THREE.Color(0x2d333c));
-  const shade = (k) => clampLinear(cSide.clone().multiplyScalar(k));
+  const cConduitTop = wallSteel(0x525b68);
+  const cBreakerFront = wallSteel(0x454d58);
+  const cBreakerSide = wallSteel(0x343a44);
+  const cBreakerTop = wallSteel(0x5c6674);
+  const cBreakerBot = wallSteel(0x1c2026);
+  const cSteelWeb = wallSteel(0x363e4a);
+  const cSteelWebLo = wallSteel(0x282e37);
+  const cSteelFlange = wallSteel(0x5c6674);
+  const cSteelFlangeSide = wallSteel(0x454e5a);
+  const cSteelCap = wallSteel(0x7a8596);
+  const cCornerGuard = wallSteel(0x343b45);
+  const cCornerBand = wallSteel(0x76808e);
+  const cFloodGlass = wallSteel(0x9aa4b0);
+  const cFloodHoodTop = wallSteel(0x5a6472);
+  const cFloodHoodBot = wallSteel(0x282e36);
+  const cFloodCage = wallSteel(0x2a303a);
+  const cVentFrame = wallSteel(0x56606e);
+  const cVentTop = wallSteel(0x727c8c);
+  const cVentPlenum = wallSteel(0x4a525e); // not black: a dark slot in a wall looks like a hole to shoot through
+  const cVentSlatHi = wallSteel(0x7c8695);
+  const cVentSlatLo = wallSteel(0x59626f);
+  const cPipeFace = wallSteel(0x5a6472);
+  const cPipeSide = wallSteel(0x3a424d);
+  const cClampTop = wallSteel(0x687280);
+  const cClampSide = wallSteel(0x2d333c);
+  const cFace = new THREE.Color(); // the wall being built: in an old town every house has its own
+  const shade = (k) => clampLinear(cFace.clone().multiplyScalar(k));
+  // Wood and stone of the older buildings, as linear colours of paint and timber that the sun has bleached.
+  const SHUTTERS = [0x5c8a68, 0x8a6547, 0x6690a8, 0x9c8f7c].map((hex) => new THREE.Color(hex));
+  const cPipe = new THREE.Color(0x7d766c), cPipeLo = cPipe.clone().multiplyScalar(0.6);
+  const cBeam = new THREE.Color(0x7b6248), cBeamEnd = new THREE.Color(0x94795a), cBeamLo = cBeam.clone().multiplyScalar(0.45);
   const isWallMountClear = (fx, fy) => {
     if (fx < 0 || fy < 0 || fx >= w || fy >= h) return false;
     const ft = tileAt(fx, fy);
@@ -352,6 +423,7 @@ export function buildWallGeometry(field, theme = null) {
   const JOINT_HALF = 0.02; // 0.04m total coping expansion joint across 2-tile slab boundary
   // splitDir: 0 = none, 1 = W joint, 2 = E joint, 3 = N joint, 4 = S joint
   const emitCapRect = (x0, z0, x1, z1, y, col, splitDir) => {
+    const first = tops.p.length / 3;
     const q = (ax0, az0, ax1, az1, cCol) => tops.quad(
       [ax0, y, az0], [ax1, y, az0], [ax1, y, az1], [ax0, y, az1],
       cCol, cCol, cCol, cCol, up,
@@ -371,6 +443,7 @@ export function buildWallGeometry(field, theme = null) {
     } else {
       q(x0, z0, x1, z1, col);
     }
+    copings.push([first, tops.p.length / 3, 1]);
   };
 
   for (let ty = 0; ty < h; ty++) {
@@ -398,33 +471,37 @@ export function buildWallGeometry(field, theme = null) {
         else { ax = tx; az = ty + 1; bx = tx; bz = ty; }
         const want = [DX[d], 0, DZ[d]];
         const yb = nh[d];
+        const alongX = d === 0 || d === 2;
+        wallColour(th.style, sideHex, alongX ? ty + (d === 2 ? 1 : 0) : tx + (d === 1 ? 1 : 0), alongX ? tx : ty, cFace).multiply(shadeTint);
+        const firstVertex = sides.p.length / 3;
         const yPlinth = Math.min(yb + 0.26, yEdge);
         const yFrieze = Math.max(yPlinth, yEdge - 0.14);
         // A wall sticking out next to either end makes that end a concave corner.
         const latAx = Math.sign(ax - bx), latAz = Math.sign(az - bz);
         const endA = hAt(tx + DX[d] + latAx, ty + DZ[d] + latAz) > yb + 0.3 ? 0.58 : 1;
         const endB = hAt(tx + DX[d] - latAx, ty + DZ[d] - latAz) > yb + 0.3 ? 0.58 : 1;
-        // Band 1: Grounded dark concrete plinth (yb -> yPlinth).
+        // Band 1: Foot of the wall, darker towards the ground (yb -> yPlinth).
         if (yPlinth > yb + 1e-4) {
           sides.quad(
             [ax, yb, az], [bx, yb, bz], [bx, yPlinth, bz], [ax, yPlinth, az],
-            shade(0.44 * endA), shade(0.44 * endB), shade(0.66 * endB), shade(0.66 * endA), want,
+            shade(0.52 * endA), shade(0.52 * endB), shade(0.84 * endB), shade(0.84 * endA), want,
           );
         }
-        // Band 2: Main board-formed concrete shaft (yPlinth -> yFrieze).
+        // Band 2: Main face (yPlinth -> yFrieze).
         if (yFrieze > yPlinth + 1e-4) {
           sides.quad(
             [ax, yPlinth, az], [bx, yPlinth, bz], [bx, yFrieze, bz], [ax, yFrieze, az],
-            shade(0.86 * endA), shade(0.86 * endB), shade(1.02 * endB), shade(1.02 * endA), want,
+            shade(0.84 * endA), shade(0.84 * endB), shade(1.02 * endB), shade(1.02 * endA), want,
           );
         }
-        // Band 3: Under-coping recessed drip-shadow frieze (yFrieze -> yEdge).
+        // Band 3: Shadow under the coping (yFrieze -> yEdge).
         if (yEdge > yFrieze + 1e-4) {
           sides.quad(
             [ax, yFrieze, az], [bx, yFrieze, bz], [bx, yEdge, bz], [ax, yEdge, az],
-            shade(0.72 * endA), shade(0.72 * endB), shade(0.62 * endB), shade(0.62 * endA), want,
+            shade(1.02 * endA), shade(1.02 * endB), shade(0.62 * endB), shade(0.62 * endA), want,
           );
         }
+        for (let v = firstVertex; v < sides.p.length / 3; v++) drops.push(yEdge - sides.p[v * 3 + 1]);
         // Architectural steel fixtures emitted into `tops` (plainTex) so steel/hardware separates cleanly from board-formed concrete (+0 DC).
         const fx = tx + DX[d], fy = ty + DZ[d];
         const nx1 = tx + latAx, ny1 = ty + latAz;
@@ -433,7 +510,8 @@ export function buildWallGeometry(field, theme = null) {
           Math.abs(hAt(nx1, ny1) - H) < 1e-3 && Math.abs(hAt(nx2, ny2) - H) < 1e-3 &&
           tileAt(nx1, ny1) !== TILE_DOOR && tileAt(nx2, ny2) !== TILE_DOOR &&
           isWallMountClear(fx, fy);
-        if (isStraightWall) {
+        const fixture = isStraightWall ? planFixture(th.style, tx, ty, d, block[ty * w + tx] === 1) : null;
+        if (fixture) {
           const mx = (ax + bx) * 0.5;
           const mz = (az + bz) * 0.5;
           const txDir = bx - ax;
@@ -459,7 +537,7 @@ export function buildWallGeometry(field, theme = null) {
             }
           };
 
-          if ((tx + ty) % 4 === 0) {
+          if (fixture.kind === 'column') {
             // 1. Structural steel H-beam pilaster (baseplate + recessed center web + twin proud flanges + upper lintel tie-plate).
             const yBaseTop = 0.06;
             const yLintBot = Math.max(yBaseTop + 0.1, yEdge - 0.055);
@@ -468,17 +546,38 @@ export function buildWallGeometry(field, theme = null) {
             emitTopMount(-0.0825, 0.0225, 0.062, yBaseTop, yLintBot, cSteelFlangeSide, cSteelFlange, cSteelWebLo, cSteelFlangeSide, null, null);
             emitTopMount(0.0825, 0.0225, 0.062, yBaseTop, yLintBot, cSteelFlangeSide, cSteelFlange, cSteelWebLo, cSteelFlangeSide, null, null);
             emitTopMount(0, 0.11, 0.068, yLintBot, yEdge, cSteelFlangeSide, cSteelFlange, cSteelWebLo, cSteelFlangeSide, cSteelCap, cBreakerBot);
-          } else if ((tx + ty) % 4 === 2 && yFrieze > yPlinth + 0.32) {
-            const hashWallSide = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
-            const bucket = hashWallSide % 3;
-            if (bucket === 0) {
+          } else if (fixture.kind === 'pilaster') {
+            const lo = shade(0.6), hi = shade(1.12), sideLo = shade(0.4), sideHi = shade(0.7);
+            emitTopMount(0, 0.17, 0.07, 0, 0.2, lo, hi, sideLo, sideHi, hi, null);
+            emitTopMount(0, 0.13, 0.05, 0.2, yEdge, shade(0.85), hi, sideLo, sideHi, null, null);
+          } else if (fixture.kind === 'downpipe') {
+            // Down the joint between two houses, which is the edge of this metre with the lower coordinate.
+            const at = d === 0 || d === 1 ? -0.44 : 0.44;
+            emitTopMount(at, 0.032, 0.06, 0.05, yEdge, cPipeLo, cPipe, cPipeLo, cPipeLo, null, null);
+            for (const y of [0.45, yEdge - 0.3]) emitTopMount(at, 0.046, 0.066, y, y + 0.035, cPipe, cPipe, cPipeLo, cPipeLo, cPipe, cPipeLo);
+          } else if (fixture.kind === 'shutter') {
+            // Closed wooden shutters on a stone sill: flat against the wall, and with no dark gaps, so that nobody takes them for an opening.
+            const wood = SHUTTERS[fixture.paint], dark = wood.clone().multiplyScalar(0.7), pale = wood.clone().multiplyScalar(1.2);
+            const y0 = 0.72, y1 = Math.min(1.5, yEdge - 0.16);
+            for (const side of [-1, 1]) {
+              emitTopMount(side * 0.185, 0.175, 0.035, y0, y1, dark, dark, dark, wood, pale, null);
+              for (let y = y0 + 0.02; y < y1 - 0.06; y += 0.095) emitTopMount(side * 0.185, 0.15, 0.05, y, y + 0.066, wood, pale, dark, dark, pale, dark);
+            }
+            emitTopMount(0, 0.44, 0.075, y0 - 0.07, y0, shade(0.7), shade(1), shade(0.5), shade(0.6), shade(1.2), shade(0.3));
+            emitTopMount(0, 0.42, 0.045, y1, y1 + 0.07, shade(0.9), shade(1.1), shade(0.5), shade(0.6), shade(1.2), shade(0.3));
+          } else if (fixture.kind === 'beams') {
+            const at = 0.12 * Math.sin(tx * 5.1 + ty * 3.7), y = yEdge - 0.36 + 0.03 * Math.sin(tx * 2.9 + ty);
+            emitTopMount(at, 0.05, 0.01, y - 0.2, y, shade(0.75), shade(0.42), shade(0.6), shade(0.5), null, null); // its shadow on the wall
+            emitTopMount(at, 0.06, 0.16, y, y + 0.115, cBeam, cBeamEnd, cBeamLo, cBeam, cBeamEnd, cBeamLo);
+          } else if (yFrieze > yPlinth + 0.32) {
+            if (fixture.kind === 'riser') {
               // 2. Vertical steel electrical conduit riser + twin saddle clips + mid-height breaker box.
               emitTopMount(0, 0.0225, 0.032, yPlinth, yFrieze, cConduitLo, cConduit, cConduitLo, cConduit, cConduitTop, null);
               const yMidB = (yPlinth + yFrieze) * 0.5;
               emitTopMount(0, 0.038, 0.040, yPlinth + 0.12, yPlinth + 0.155, cClampSide, cClampTop, cClampSide, cClampSide, cClampTop, cBreakerBot);
               emitTopMount(0, 0.038, 0.040, yFrieze - 0.16, yFrieze - 0.125, cClampSide, cClampTop, cClampSide, cClampSide, cClampTop, cBreakerBot);
               emitTopMount(0, 0.09, 0.055, yMidB - 0.12, yMidB + 0.12, cBreakerSide, cBreakerFront, cBreakerSide, cBreakerSide, cBreakerTop, cBreakerBot);
-            } else if (bucket === 1 && (d === 2 || (block[ty * w + tx] === 1 && (d === 1 || d === 3)))) {
+            } else if (fixture.kind === 'lamp') {
               // 3. Armored wall-mounted bulkhead security floodlight cage (high near frieze, frosted glass <= 0.435 linear).
               const yFL0 = yFrieze - 0.24;
               const yFL1 = yFrieze - 0.02;
@@ -490,9 +589,9 @@ export function buildWallGeometry(field, theme = null) {
               emitTopMount(-0.055, 0.010, 0.052, yFL0 + 0.025, yFL1 - 0.045, cFloodCage, cFloodCage, cFloodCage, cFloodCage, null, cFloodCage);
               emitTopMount(0.055, 0.010, 0.052, yFL0 + 0.025, yFL1 - 0.045, cFloodCage, cFloodCage, cFloodCage, cFloodCage, null, cFloodCage);
               emitTopMount(0, 0.016, 0.026, yFL1 - 0.012, yEdge, cConduitLo, cConduit, cConduitLo, cConduit, null, null);
-            } else if (bucket === 2) {
+            } else {
               // 4. Industrial louver intake grille OR horizontal twin-pipe utility manifold.
-              if (((hashWallSide >>> 3) & 1) === 0) {
+              if (fixture.kind === 'louvre') {
                 const yV0 = 0.62, yV1 = 1.04;
                 emitTopMount(0, 0.26, 0.034, yV0, yV1, cVentPlenum, cVentPlenum, cVentFrame, cVentFrame, cVentTop, cBreakerBot);
                 // Top & bottom frame bars + 4 angled louver slats.
@@ -520,14 +619,16 @@ export function buildWallGeometry(field, theme = null) {
         const tbx = bx - DX[d] * c + (exp[next] ? -DX[next] * c : 0);
         const tbz = bz - DZ[d] * c + (exp[next] ? -DZ[next] * c : 0);
         const cChamfer = (d === 0 || d === 3) ? cTrimSun : cTrimShade;
+        const edge = tops.p.length / 3;
         tops.quad(
           [ax, yEdge, az], [bx, yEdge, bz], [tbx, yTop, tbz], [tax, yTop, taz],
           cChamfer, cChamfer, cChamfer, cChamfer, [DX[d], 1, DZ[d]],
         );
+        copings.push([edge, tops.p.length / 3, 0.5]);
       }
 
       // ---- Bolted steel corner-guard bumpers on exposed south convex wall corners (+0 DC, plainTex).
-      if (H >= WALL_H - 0.05 && exp[2] && nh[2] < 1e-4 && isWallMountClear(tx, ty + 1)) {
+      if (plant && H >= WALL_H - 0.05 && exp[2] && nh[2] < 1e-4 && isWallMountClear(tx, ty + 1)) {
         const arm = 0.11;
         const th = 0.022;
         const y0 = 0.02;
@@ -618,7 +719,7 @@ export function buildWallGeometry(field, theme = null) {
           const y = isRoof ? yRoof : yTop;
           if (isRoof) {
             const col = (vi, vj) => (vertexDark(vi, vj) ? cRoofAo : cRoof);
-            tops.quad(
+            decks.quad(
               [gx(i, j), y, gz(i, j)], [gx(i + 1, j), y, gz(i + 1, j)],
               [gx(i + 1, j + 1), y, gz(i + 1, j + 1)], [gx(i, j + 1), y, gz(i, j + 1)],
               col(i, j), col(i + 1, j), col(i + 1, j + 1), col(i, j + 1), up,
@@ -657,222 +758,8 @@ export function buildWallGeometry(field, theme = null) {
           }
         }
       }
-      // Rooftop mechanical curb / HVAC housing on interior cells of larger 2x2+ blocks
-      // (inset strictly inside PARAPET on exposed sides so it never clips a parapet wall).
-      // Tiles claimed by a multi-tile hero rooftop assembly skip the legacy per-tile scatter.
-      if (!heroClaimed || !heroClaimed[ty * w + tx]) {
-      const hashTile = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
-      if (bN && bS && (bE || bW) && (hashTile % 5 === 0)) {
-        const mh = 0.22 + (hashTile % 3) * 0.04;
-        const mx0 = tx + (bW ? 0.18 : PARAPET + 0.06);
-        const mx1 = tx + (bE ? 0.82 : 1 - PARAPET - 0.06);
-        const mz0 = ty + 0.2;
-        const mz1 = ty + 0.8;
-        const dx = mx1 - mx0;
-        const dz = mz1 - mz0;
-        const yCurb = yRoof + 0.05;
-        const yTopH = yRoof + mh;
-        const inset = 0.02;
-        const hx0 = mx0 + inset;
-        const hx1 = mx1 - inset;
-        const hz0 = mz0 + inset;
-        const hz1 = mz1 - inset;
-        const lip = 0.055;
-        const yLip = yTopH + 0.035;
-        // Shared curb pad + main housing (top face serves as recessed dark plenum floor) + 4 shroud lips.
-        tops.box(mx0, yRoof, mz0, mx1, yCurb, mz1, cRoofAo, cHvacWell, 0.65);
-        tops.box(hx0, yCurb, hz0, hx1, yTopH, hz1, cHvacWell, cFrame, 0.58);
-        tops.box(hx0, yTopH, hz0, hx1, yLip, hz0 + lip, cCap, cFrame, 0.72);
-        tops.box(hx0, yTopH, hz1 - lip, hx1, yLip, hz1, cCap, cFrame, 0.72);
-        tops.box(hx0, yTopH, hz0 + lip, hx0 + lip, yLip, hz1 - lip, cCap, cFrame, 0.72);
-        tops.box(hx1 - lip, yTopH, hz0 + lip, hx1, yLip, hz1 - lip, cCap, cFrame, 0.72);
-
-        if (((hashTile >>> 3) & 1) === 0) {
-          // Variant 0: Fan-cap condenser with octagonal collar, recessed pit, hub and crossed grille bars.
-          const cx = (hx0 + hx1) * 0.5;
-          const cz = (hz0 + hz1) * 0.5;
-          const rOuter = Math.min(dx, dz) * 0.30;
-          const rInner = rOuter * 0.72;
-          const rHub = rInner * 0.32;
-          const yCollar = yTopH + 0.045;
-          const yPit = yTopH + 0.004;
-          const yHub = yTopH + 0.036;
-          const cCollarLo = cFrame.clone().multiplyScalar(0.7);
-          const segs = 8;
-          const aOff = Math.PI / segs;
-          for (let k = 0; k < segs; k++) {
-            const a0 = aOff + (k * Math.PI * 2) / segs;
-            const a1 = aOff + ((k + 1) * Math.PI * 2) / segs;
-            const am = (a0 + a1) * 0.5;
-            const c0 = Math.cos(a0), s0 = Math.sin(a0);
-            const c1 = Math.cos(a1), s1 = Math.sin(a1);
-            const cm = Math.cos(am), sm = Math.sin(am);
-            const ox0 = cx + c0 * rOuter, oz0 = cz + s0 * rOuter;
-            const ox1 = cx + c1 * rOuter, oz1 = cz + s1 * rOuter;
-            const ix0 = cx + c0 * rInner, iz0 = cz + s0 * rInner;
-            const ix1 = cx + c1 * rInner, iz1 = cz + s1 * rInner;
-            const ux0 = cx + c0 * rHub, uz0 = cz + s0 * rHub;
-            const ux1 = cx + c1 * rHub, uz1 = cz + s1 * rHub;
-            // Collar outer wall, inner wall and top rim.
-            tops.quad([ox0, yTopH, oz0], [ox1, yTopH, oz1], [ox1, yCollar, oz1], [ox0, yCollar, oz0],
-              cCollarLo, cCollarLo, cFrame, cFrame, [cm, 0, sm]);
-            tops.quad([ix0, yTopH, iz0], [ix1, yTopH, iz1], [ix1, yCollar, iz1], [ix0, yCollar, iz0],
-              cHvacPit, cHvacPit, cHvacWell, cHvacWell, [-cm, 0, -sm]);
-            tops.quad([ox0, yCollar, oz0], [ox1, yCollar, oz1], [ix1, yCollar, iz1], [ix0, yCollar, iz0],
-              cCap, cCap, cCap, cCap, up);
-            // Dark recessed fan pit floor.
-            tops.tri([cx, yPit, cz], [ix0, yPit, iz0], [ix1, yPit, iz1], cHvacPit, cHvacPit, cHvacPit, up);
-            // Octagonal center hub.
-            tops.quad([ux0, yPit, uz0], [ux1, yPit, uz1], [ux1, yHub, uz1], [ux0, yHub, uz0],
-              cCollarLo, cCollarLo, cFrame, cFrame, [cm, 0, sm]);
-            tops.tri([cx, yHub, cz], [ux0, yHub, uz0], [ux1, yHub, uz1], cFrameTop, cFrameTop, cFrameTop, up);
-          }
-          // Two slim crossed grille bars spanning from hub to inner collar.
-          const barHalf = 0.009;
-          const barSpan = rInner * 0.94;
-          const barY0 = yTopH + 0.034;
-          const barY1 = yTopH + 0.043;
-          tops.box(cx - barSpan, barY0, cz - barHalf, cx + barSpan, barY1, cz + barHalf, cFrameTop, cFrame, 0.8);
-          tops.box(cx - barHalf, barY0, cz - barSpan, cx + barHalf, barY1, cz - barHalf, cFrameTop, cFrame, 0.8);
-          tops.box(cx - barHalf, barY0, cz + barHalf, cx + barHalf, barY1, cz + barSpan, cFrameTop, cFrame, 0.8);
-        } else {
-          // Variant 1: Louvered penthouse with dark intake bed, 4 stepped louver slats and corner conduit cap.
-          const ix0 = hx0 + lip + 0.015;
-          const ix1 = hx1 - lip - 0.015;
-          const iz0 = hz0 + lip + 0.015;
-          const iz1 = hz1 - lip - 0.015;
-          const yBed = yTopH + 0.003;
-          tops.quad([ix0, yBed, iz0], [ix1, yBed, iz0], [ix1, yBed, iz1], [ix0, yBed, iz1],
-            cHvacPit, cHvacPit, cHvacPit, cHvacPit, up);
-          const slatY0 = yBed;
-          const slatYMid = yBed + 0.018;
-          const slatY1 = yBed + 0.036;
-          const alongX = ((hashTile >>> 4) & 1) === 0;
-          if (alongX) {
-            const slot = (iz1 - iz0) / 4;
-            const pad = slot * 0.14;
-            for (let k = 0; k < 4; k++) {
-              const sz0 = iz0 + k * slot + pad;
-              const sz1 = iz0 + (k + 1) * slot - pad;
-              const szMid = sz0 + (sz1 - sz0) * 0.42;
-              tops.box(ix0, slatY0, sz0, ix1, slatYMid, sz1, cFrame, cHvacWell, 0.6);
-              tops.box(ix0, slatYMid, sz0, ix1, slatY1, szMid, cCap, cFrame, 0.72);
-            }
-          } else {
-            const slot = (ix1 - ix0) / 4;
-            const pad = slot * 0.14;
-            for (let k = 0; k < 4; k++) {
-              const sx0 = ix0 + k * slot + pad;
-              const sx1 = ix0 + (k + 1) * slot - pad;
-              const sxMid = sx0 + (sx1 - sx0) * 0.42;
-              tops.box(sx0, slatY0, iz0, sx1, slatYMid, iz1, cFrame, cHvacWell, 0.6);
-              tops.box(sx0, slatYMid, iz0, sxMid, slatY1, iz1, cCap, cFrame, 0.72);
-            }
-          }
-          // Small corner electrical conduit cap on the NW shroud lip.
-          tops.box(hx0 + 0.008, yLip, hz0 + 0.008, hx0 + 0.088, yLip + 0.048, hz0 + 0.088, cFrameTop, cFrame, 0.7);
-        }
-      } else if (bN && bS && (bE || bW) && (hashTile % 5 === 2)) {
-        // Armored rooftop access hatch (0.58x0.58m curb, beveled sloped hinged lid,
-        // twin dark hinge knuckles and top steel grab handle, seated cleanly inside PARAPET).
-        const rx0 = tx + (bW && roof[0][0] && roof[2][0] ? 0.14 : PARAPET + 0.03);
-        const rx1 = tx + (bE && roof[0][2] && roof[2][2] ? 0.86 : 1 - PARAPET - 0.03);
-        const rz0 = ty + (roof[0][0] && roof[0][2] ? 0.14 : PARAPET + 0.03);
-        const rz1 = ty + (roof[2][0] && roof[2][2] ? 0.86 : 1 - PARAPET - 0.03);
-        const hw = Math.min(0.29, (rx1 - rx0) * 0.5);
-        const hd = Math.min(0.29, (rz1 - rz0) * 0.5);
-        if (hw > 0.18 && hd > 0.18) {
-          const cx = (rx0 + rx1) * 0.5;
-          const cz = (rz0 + rz1) * 0.5;
-          const x0 = cx - hw, x1 = cx + hw;
-          const z0 = cz - hd, z1 = cz + hd;
-          const yCurb = yRoof + 0.10;
-          // Raised steel curb (4 vertical sides; top is covered by lid).
-          tops.quad([x0, yRoof, z1], [x1, yRoof, z1], [x1, yCurb, z1], [x0, yCurb, z1], cHatchCurbLo, cHatchCurbLo, cHatchCurb, cHatchCurb, [0, 0, 1]);
-          tops.quad([x1, yRoof, z0], [x0, yRoof, z0], [x0, yCurb, z0], [x1, yCurb, z0], cHatchCurbLo, cHatchCurbLo, cHatchCurb, cHatchCurb, [0, 0, -1]);
-          tops.quad([x1, yRoof, z1], [x1, yRoof, z0], [x1, yCurb, z0], [x1, yCurb, z1], cHatchCurbLo, cHatchCurbLo, cHatchCurb, cHatchCurb, [1, 0, 0]);
-          tops.quad([x0, yRoof, z0], [x0, yRoof, z1], [x0, yCurb, z1], [x0, yCurb, z0], cHatchCurbLo, cHatchCurbLo, cHatchCurb, cHatchCurb, [-1, 0, 0]);
-          // Beveled sloped hinged lid (slopes gently from hinge edge -Z down to latch edge +Z).
-          const lx0 = x0 - 0.012, lx1 = x1 + 0.012;
-          const lz0 = z0 - 0.012, lz1 = z1 + 0.012;
-          const bx0 = lx0 + 0.045, bx1 = lx1 - 0.045;
-          const bz0 = lz0 + 0.045, bz1 = lz1 - 0.045;
-          const yLidN = yCurb + 0.048;
-          const yLidS = yCurb + 0.026;
-          const yDeckN = yLidN + 0.028;
-          const yDeckS = yLidS + 0.028;
-          // 4 lid rim sides.
-          tops.quad([lx0, yCurb, lz1], [lx1, yCurb, lz1], [lx1, yLidS, lz1], [lx0, yLidS, lz1], cHatchCurb, cHatchCurb, cHatchLid, cHatchLid, [0, 0, 1]);
-          tops.quad([lx1, yCurb, lz0], [lx0, yCurb, lz0], [lx0, yLidN, lz0], [lx1, yLidN, lz0], cHatchCurb, cHatchCurb, cHatchLid, cHatchLid, [0, 0, -1]);
-          tops.quad([lx1, yCurb, lz1], [lx1, yCurb, lz0], [lx1, yLidN, lz0], [lx1, yLidS, lz1], cHatchCurb, cHatchCurb, cHatchLid, cHatchLid, [1, 0, 0]);
-          tops.quad([lx0, yCurb, lz0], [lx0, yCurb, lz1], [lx0, yLidS, lz1], [lx0, yLidN, lz0], cHatchCurb, cHatchCurb, cHatchLid, cHatchLid, [-1, 0, 0]);
-          // 4 beveled lid chamfer slopes + sloped top plate.
-          tops.quad([lx0, yLidS, lz1], [lx1, yLidS, lz1], [bx1, yDeckS, bz1], [bx0, yDeckS, bz1], cHatchLidHi, cHatchLidHi, cHatchLidHi, cHatchLidHi, [0, 1, 1]);
-          tops.quad([lx1, yLidN, lz0], [lx0, yLidN, lz0], [bx0, yDeckN, bz0], [bx1, yDeckN, bz0], cHatchLidHi, cHatchLidHi, cHatchLidHi, cHatchLidHi, [0, 1, -1]);
-          tops.quad([lx1, yLidS, lz1], [lx1, yLidN, lz0], [bx1, yDeckN, bz0], [bx1, yDeckS, bz1], cHatchLidHi, cHatchLidHi, cHatchLidHi, cHatchLidHi, [1, 1, 0]);
-          tops.quad([lx0, yLidN, lz0], [lx0, yLidS, lz1], [bx0, yDeckS, bz1], [bx0, yDeckN, bz0], cHatchLidHi, cHatchLidHi, cHatchLidHi, cHatchLidHi, [-1, 1, 0]);
-          tops.quad([bx0, yDeckN, bz0], [bx1, yDeckN, bz0], [bx1, yDeckS, bz1], [bx0, yDeckS, bz1], cHatchLid, cHatchLid, cHatchLid, cHatchLid, up);
-          // Twin dark hinge knuckles along the -Z hinge edge (4 visible faces each).
-          for (const hs of [-1, 1]) {
-            const hx0 = cx + hs * hw * 0.52 - 0.04;
-            const hx1 = hx0 + 0.08;
-            const hz0 = lz0 - 0.036;
-            const hz1 = lz0 + 0.006;
-            const hy0 = yCurb - 0.008;
-            const hy1 = yLidN + 0.014;
-            tops.quad([hx0, hy1, hz0], [hx1, hy1, hz0], [hx1, hy1, hz1], [hx0, hy1, hz1], cHatchLid, cHatchLid, cHatchLid, cHatchLid, up);
-            tops.quad([hx1, hy0, hz0], [hx0, hy0, hz0], [hx0, hy1, hz0], [hx1, hy1, hz0], cHatchHw, cHatchHw, cHatchHw, cHatchHw, [0, 0, -1]);
-            tops.quad([hx1, hy0, hz1], [hx1, hy0, hz0], [hx1, hy1, hz0], [hx1, hy1, hz1], cHatchHw, cHatchHw, cHatchHw, cHatchHw, [1, 0, 0]);
-            tops.quad([hx0, hy0, hz0], [hx0, hy0, hz1], [hx0, hy1, hz1], [hx0, hy1, hz0], cHatchHw, cHatchHw, cHatchHw, cHatchHw, [-1, 0, 0]);
-          }
-          // Top steel grab handle near the +Z latch edge.
-          const gZ0 = bz1 - 0.09;
-          const gZ1 = bz1 - 0.052;
-          const gY0 = yDeckS - 0.002;
-          const gY1 = yDeckS + 0.036;
-          tops.box(cx - 0.095, gY0, gZ0, cx + 0.095, gY1, gZ1, cHatchHandle, cHatchHw, 0.72);
-        }
-      } else if (bN && bS && (bE || bW) && (hashTile % 5 === 3)) {
-        // Galvanized rooftop conduit / ventilation duct on twin raised concrete sleepers
-        // with central flange collar seam (strictly inset inside PARAPET).
-        const rx0 = tx + (bW && roof[0][0] && roof[2][0] ? 0.14 : PARAPET + 0.03);
-        const rx1 = tx + (bE && roof[0][2] && roof[2][2] ? 0.86 : 1 - PARAPET - 0.03);
-        const rz0 = ty + (roof[0][0] && roof[0][2] ? 0.14 : PARAPET + 0.03);
-        const rz1 = ty + (roof[2][0] && roof[2][2] ? 0.86 : 1 - PARAPET - 0.03);
-        const cx = (rx0 + rx1) * 0.5;
-        const cz = (rz0 + rz1) * 0.5;
-        const alongX = ((hashTile >>> 4) & 1) === 0;
-        const ySlp = yRoof + 0.07;
-        const yDuct = yRoof + 0.21;
-        if (alongX) {
-          const halfL = Math.min(0.32, (rx1 - rx0) * 0.5);
-          const dw = Math.min(0.105, (rz1 - rz0) * 0.36);
-          const sw = dw + 0.032;
-          if (halfL > 0.16 && dw > 0.06) {
-            for (const sgn of [-1, 1]) {
-              const sx = cx + sgn * halfL * 0.62;
-              tops.box(sx - 0.042, yRoof, cz - sw, sx + 0.042, ySlp, cz + sw, cSleeperTop, cSleeperSide, 0.65);
-            }
-            tops.box(cx - halfL, ySlp, cz - dw, cx + halfL, yDuct, cz + dw, cDuctTop, cDuctSide, 0.72);
-            tops.box(cx - 0.025, ySlp - 0.012, cz - dw - 0.018, cx + 0.025, yDuct + 0.018, cz + dw + 0.018, cFlangeTop, cFlangeSide, 0.68);
-          }
-        } else {
-          const halfL = Math.min(0.32, (rz1 - rz0) * 0.5);
-          const dw = Math.min(0.105, (rx1 - rx0) * 0.36);
-          const sw = dw + 0.032;
-          if (halfL > 0.16 && dw > 0.06) {
-            for (const sgn of [-1, 1]) {
-              const sz = cz + sgn * halfL * 0.62;
-              tops.box(cx - sw, yRoof, sz - 0.042, cx + sw, ySlp, sz + 0.042, cSleeperTop, cSleeperSide, 0.65);
-            }
-            tops.box(cx - dw, ySlp, cz - halfL, cx + dw, yDuct, cz + halfL, cDuctTop, cDuctSide, 0.72);
-            tops.box(cx - dw - 0.018, ySlp - 0.012, cz - 0.025, cx + dw + 0.018, yDuct + 0.018, cz + 0.025, cFlangeTop, cFlangeSide, 0.68);
-          }
-        }
-      }
-      }
       // Outer roof corner parapet junction boxes & slim comms dipole masts (sparse).
-      if ((tx + ty) % 3 === 0) {
+      if (plant && (tx + ty) % 3 === 0) {
         const cornerDefs = [
           [0, 3, -1, -1], // NW
           [0, 1, 1, -1], // NE
@@ -1082,10 +969,12 @@ export function buildWallGeometry(field, theme = null) {
     }
   }
 
+  // ---- Smaller rooftop units, a few related ones together (env_roofs.js).
+  const roofPlan = planRoofs(field, { style: th.style, claimed: heroClaimed });
+  const roofCasters = emitRoofUnits(tops, roofPlan.units, { hatch: buildRoofHatch });
+
   // ---- Multi-tile rooftop hero assemblies (emitted into `tops`: +0 DC, +0 shaders).
-  // Uses the shared SUN_DIR from common.js (same "One sun" vector used by env_bake.js).
   const clampHero = (col) => clampLinear(col, 0.58);
-  const cHeroShadow = clampHero(cRoof.clone().multiplyScalar(0.36));
   const cHeroGlass = clampHero(new THREE.Color(0x181c22));
   const cHeroGlassHi = clampHero(new THREE.Color(0x232931));
   const cHeroMullion = clampHero(new THREE.Color(0xa6aeb8));
@@ -1114,8 +1003,6 @@ export function buildWallGeometry(field, theme = null) {
     tops.quad([ix0, yb, iz0], [ix0, yb, iz1], [ix0, yt, iz1], [ix0, yt, iz0], iLo, iLo, colInner, colInner, [1, 0, 0]);
     tops.quad([ix1, yb, iz0], [ix1, yb, iz1], [ix1, yt, iz1], [ix1, yt, iz0], iLo, iLo, colInner, colInner, [-1, 0, 0]);
   };
-  const sunCastX = -SUN_DIR.x / SUN_DIR.y;
-  const sunCastZ = -SUN_DIR.z / SUN_DIR.y;
   const heroAssemblies = [];
 
   for (let ri = 0; ri < heroPlan.rects.length; ri++) {
@@ -1128,12 +1015,6 @@ export function buildWallGeometry(field, theme = null) {
     const rh = y1 - y0;
     const alongX = rw >= rh;
 
-    // Parapet-free roof deck bounds (strictly inside PARAPET on every outer edge).
-    const deckX0 = x0 + PARAPET + 0.02;
-    const deckX1 = x1 - PARAPET - 0.02;
-    const deckZ0 = y0 + PARAPET + 0.02;
-    const deckZ1 = y1 - PARAPET - 0.02;
-
     // Raised assembly footprint: respects HERO_NORTH_INSET on north edge and stays
     // cleanly clear of parapets on east, south and west edges.
     const ax0 = x0 + PARAPET + 0.14;
@@ -1142,6 +1023,7 @@ export function buildWallGeometry(field, theme = null) {
     const az1 = y1 - PARAPET - 0.14;
 
     const startVertex = tops.p.length / 3;
+    const casters = [];
     const glassRanges = [];
     const mullionRanges = [];
     let chillers = 0;
@@ -1149,25 +1031,6 @@ export function buildWallGeometry(field, theme = null) {
     let fanWellVerts = 0;
     let penthouseTopY = null;
     let penthouseCopingY = null;
-
-    // 1. Flat dark shadow apron on the roof deck (yRoof + 0.004), shifted away from
-    //    SUN_DIR and clipped strictly inside the parapet-free deck of this rect.
-    const apronRise = kind === 0 ? 0.56 : 0.50;
-    const offX = sunCastX * apronRise;
-    const offZ = sunCastZ * apronRise;
-    const sx0 = Math.max(deckX0, Math.min(deckX1, ax0 + offX * 0.22));
-    const sx1 = Math.max(deckX0, Math.min(deckX1, ax1 + offX));
-    const sz0 = Math.max(deckZ0, Math.min(deckZ1, az0 + offZ * 0.22));
-    const sz1 = Math.max(deckZ0, Math.min(deckZ1, az1 + offZ));
-    const apronStartVertex = tops.p.length / 3;
-    if (sx1 > sx0 + 1e-3 && sz1 > sz0 + 1e-3) {
-      const yApron = yRoof + 0.004;
-      tops.quad(
-        [sx0, yApron, sz0], [sx1, yApron, sz0], [sx1, yApron, sz1], [sx0, yApron, sz1],
-        cHeroShadow, cHeroShadow, cHeroShadow, cHeroShadow, up,
-      );
-    }
-    const apronEndVertex = tops.p.length / 3;
 
     // Orientation helpers mapping (long-axis l, short-axis s) -> world (x, z).
     const L0 = alongX ? ax0 : az0;
@@ -1183,6 +1046,10 @@ export function buildWallGeometry(field, theme = null) {
       if (alongX) tops.box(l0, yb, s0, l1, yt, s1, colTop, colSide, ao);
       else tops.box(s0, yb, l0, s1, yt, l1, colTop, colSide, ao);
     };
+    // Boxes whose sun shadow is baked into the deck.
+    const cast = (l0, l1, s0, s1, rise) => {
+      casters.push(alongX ? { x0: l0, x1: l1, z0: s0, z1: s1, rise } : { x0: s0, x1: s1, z0: l0, z1: l1, rise });
+    };
 
     if (kind === 0) {
       // Archetype 0: Sawtooth skylight monitor (parallel raised glazed bays with
@@ -1191,6 +1058,7 @@ export function buildWallGeometry(field, theme = null) {
       const yPeak = yRoof + 0.56;
       const yRidgeTop = yPeak + 0.04; // yRoof + 0.60 <= yRoof + HERO_MAX_RISE
       tops.box(ax0, yRoof, az0, ax1, yCurb, az1, cRoofAo, cHvacWell, 0.65);
+      cast(L0, L1, S0, S1, yCurb - yRoof);
 
       const bL0 = L0 + 0.06;
       const bL1 = L1 - 0.06;
@@ -1207,6 +1075,7 @@ export function buildWallGeometry(field, theme = null) {
         const s0 = bS0 + b * (bayW + gapS);
         const s1 = s0 + bayW;
         const sPeak = s0 + bayW * 0.34;
+        cast(bL0, bL1, sPeak - 0.032, sPeak + 0.032, yRidgeTop - yRoof);
 
         // Opaque galvanized back slope (faces NW sun).
         tops.quad(
@@ -1283,6 +1152,7 @@ export function buildWallGeometry(field, theme = null) {
 
       // Base curb + main penthouse body (world-space X/Z for south-facing wall & roof detail).
       boxLS(pL0, pL1, pS0, pS1, yRoof, yPCurb, cRoofAo, cHvacWell, 0.65);
+      cast(pL0 + 0.06, pL1 - 0.06, pS0 + 0.06, pS1 - 0.06, yPCoping - yRoof);
       const px0 = (alongX ? pL0 : pS0) + 0.06;
       const px1 = (alongX ? pL1 : pS1) - 0.06;
       const pz0 = (alongX ? pS0 : pL0) + 0.06;
@@ -1398,6 +1268,7 @@ export function buildWallGeometry(field, theme = null) {
         const cs0 = side < 0 ? Sm - chGap * 0.5 - chW : Sm + chGap * 0.5;
         const cs1 = cs0 + chW;
         boxLS(cL0, cL1, cs0, cs1, yCCurb, yCBody, cHeroChillerTop, cFrame, 0.62);
+        cast(cL0, cL1, cs0, cs1, yCollar - yRoof);
         // Twin dark circular (octagonal) fan wells: lighter raised collar, dark recessed pit, center hub.
         for (let fi = 0; fi < 2; fi++) {
           const frac = fi === 0 ? 0.27 : 0.73;
@@ -1446,6 +1317,7 @@ export function buildWallGeometry(field, theme = null) {
       const yDBot = yRoof + 0.16;
       const yDTop = yRoof + 0.33;
       const cDuctLo = cDuctSide.clone().multiplyScalar(0.72);
+      cast(dL0, dL1, Sm - dHalfW, Sm + dHalfW, yDTop - yRoof);
       tops.quad(
         ptLS(dL0, yDTop, Sm - dHalfW), ptLS(dL1, yDTop, Sm - dHalfW),
         ptLS(dL1, yDTop, Sm + dHalfW), ptLS(dL0, yDTop, Sm + dHalfW),
@@ -1486,19 +1358,29 @@ export function buildWallGeometry(field, theme = null) {
     }
 
     const endVertex = tops.p.length / 3;
+    roofCasters.push(...casters);
     heroAssemblies.push({
       x0, y0, x1, y1, kind, yRoof, yTop,
       startVertex, endVertex,
-      apronStartVertex, apronEndVertex,
+      casters,
       glassRanges, mullionRanges,
       chillers, fanWells, fanWellVerts,
       penthouseTopY, penthouseCopingY,
     });
   }
 
+  const sideGeo = sides.build();
+  sideGeo.setAttribute('aDrop', new THREE.BufferAttribute(new Float32Array(drops), 1));
+  const topGeo = tops.build();
+  const cope = new Float32Array(topGeo.attributes.position.count);
+  for (const [first, end, much] of copings) cope.fill(much, first, end);
+  topGeo.setAttribute('aCope', new THREE.BufferAttribute(cope, 1));
   return {
-    sides: sides.build(),
-    tops: tops.build(),
+    sides: sideGeo,
+    tops: topGeo,
+    roofs: decks.build(),
+    roofPlan,
+    roofCasters,
     heroStats: { rects: heroPlan.rects, assemblies: heroAssemblies },
   };
 }

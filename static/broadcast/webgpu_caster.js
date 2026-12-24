@@ -146,7 +146,7 @@ export function createWebGPUCaster({
   modelId = DEFAULT_WEBGPU_MODEL_ID,
   minIntervalMs = 2500,
   speakInBrowser = true,
-  workerUrl = new URL("./webgpu_caster_worker.js", import.meta.url),
+  workerUrl = new URL("./webgpu_caster_worker.js?v=1", import.meta.url),
   onStatus = () => {},
   onLine = () => {},
   WorkerCtor = typeof Worker !== "undefined" ? Worker : null,
