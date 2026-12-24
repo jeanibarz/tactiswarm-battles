@@ -165,6 +165,35 @@ function flatTexture(r, g, b, srgb) {
   return t;
 }
 
+async function picture(url, srgb, anisotropy) {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const t = new THREE.Texture(img);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = anisotropy;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.needsUpdate = true;
+  return t;
+}
+
+/**
+ * Loads a photographed surface (an asset_*.js module made by tools/blender/pack_surface.py): { grain, normal, metres }.
+ * Throws when either picture fails, and returns null when `gone()` says nobody waits any more; both free what arrived.
+ */
+export async function loadSurface(file, anisotropy = 1, gone = () => false) {
+  const { default: asset } = await import(file);
+  if (gone()) return null;
+  const loads = await Promise.allSettled([picture(asset.grain, true, anisotropy), picture(asset.normal, false, anisotropy)]);
+  const failed = loads.find((l) => l.status === 'rejected');
+  if (gone() || failed) { // one of the two may have loaded
+    for (const l of loads) l.value?.dispose();
+    if (failed) throw failed.reason;
+    return null;
+  }
+  return { grain: loads[0].value, normal: loads[1].value, metres: asset.metres };
+}
+
 /**
  * Dresses the material of the wall faces and that of the copings, once; use(style) then picks the look of a map.
  * Until the photo has arrived, or if it never does, the painted picture shows with the same weathering on it.
@@ -182,18 +211,6 @@ export function createFacade(sideMat, topMat, anisotropy = 1) {
   let current = null;
   let gone = false;
 
-  const picture = async (url, srgb) => {
-    const img = new Image();
-    img.src = url;
-    await img.decode();
-    const t = new THREE.Texture(img);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = anisotropy;
-    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-    t.needsUpdate = true;
-    return t;
-  };
-
   function show(style) {
     const look = facadeOf(style);
     const p = photos.get(style);
@@ -209,16 +226,9 @@ export function createFacade(sideMat, topMat, anisotropy = 1) {
     const p = { grain: null, normal: null, metres: 2, ready: null };
     p.ready = (async () => {
       try {
-        const { default: asset } = await import(facadeOf(style).asset);
-        const loads = await Promise.allSettled([picture(asset.grain, true), picture(asset.normal, false)]);
-        const failed = loads.find((l) => l.status === 'rejected');
-        if (gone || failed) { // one of the two may have loaded
-          for (const l of loads) l.value?.dispose();
-          if (failed) throw failed.reason;
-          return;
-        }
-        [p.grain, p.normal] = loads.map((l) => l.value);
-        p.metres = asset.metres;
+        const photo = await loadSurface(facadeOf(style).asset, anisotropy, () => gone);
+        if (!photo) return;
+        Object.assign(p, photo);
         if (current === style) show(style);
       } catch (e) {
         console.warn(`${style} wall photo not loaded:`, e);

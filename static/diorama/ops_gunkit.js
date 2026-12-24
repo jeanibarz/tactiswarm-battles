@@ -308,8 +308,9 @@ export function shadeContacts(parts, strength = 0.62) {
   const nx = Math.ceil((box.max.x - ox) / C);
   const ny = Math.ceil((box.max.y - oy) / C);
   const nz = Math.ceil((box.max.z - oz) / C);
-  const grid = new Uint8Array(nx * ny * nz);
-  const cell = (x, y, z) => Math.floor((x - ox) / C) + nx * (Math.floor((y - oy) / C) + ny * Math.floor((z - oz) / C));
+  const nyx = nx * ny;
+  const invC = 1 / C;
+  const grid = new Uint8Array(nyx * nz);
   for (const { g } of parts) {
     const P = g.attributes.position.array;
     const I = g.index.array;
@@ -317,22 +318,29 @@ export function shadeContacts(parts, strength = 0.62) {
       const a = I[t] * 3;
       const b = I[t + 1] * 3;
       const c = I[t + 2] * 3;
-      const e1 = Math.hypot(P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]);
-      const e2 = Math.hypot(P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]);
-      const n1 = Math.ceil(e1 / C) + 1;
-      const n2 = Math.ceil(e2 / C) + 1;
-      for (let i = 0; i <= n1; i++) for (let j = 0; j <= n2; j++) {
-        const u = i / n1;
-        const v = j / n2;
-        if (u + v > 1.0001) break;
-        const w = 1 - u - v;
-        grid[cell(P[a] * w + P[b] * u + P[c] * v, P[a + 1] * w + P[b + 1] * u + P[c + 1] * v, P[a + 2] * w + P[b + 2] * u + P[c + 2] * v)] = 1;
+      const ax = (P[a] - ox) * invC, ay = (P[a + 1] - oy) * invC, az = (P[a + 2] - oz) * invC;
+      const e1x = (P[b] - ox) * invC - ax, e1y = (P[b + 1] - oy) * invC - ay, e1z = (P[b + 2] - oz) * invC - az;
+      const e2x = (P[c] - ox) * invC - ax, e2y = (P[c + 1] - oy) * invC - ay, e2z = (P[c + 2] - oz) * invC - az;
+      const n1 = Math.ceil(Math.hypot(e1x, e1y, e1z)) + 1;
+      const n2 = Math.ceil(Math.hypot(e2x, e2y, e2z)) + 1;
+      const inv1 = 1 / n1, inv2 = 1 / n2;
+      for (let i = 0; i <= n1; i++) {
+        const u = i * inv1;
+        const bx = ax + e1x * u, by = ay + e1y * u, bz = az + e1z * u;
+        const maxJ = Math.floor((1.0001 - u) * n2);
+        for (let j = 0; j <= maxJ; j++) {
+          const v = j * inv2;
+          grid[((bx + e2x * v) | 0) + nx * ((by + e2y * v) | 0) + nyx * ((bz + e2z * v) | 0)] = 1;
+        }
       }
     }
   }
   const RAYS = []; // 26 directions, flat: x, y, z
   for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) if (x || y || z) { const l = Math.hypot(x, y, z); RAYS.push(x / l, y / l, z / l); }
   const D = Float64Array.from(RAYS);
+  const D0 = new Float64Array(78), D1 = new Float64Array(78), D2 = new Float64Array(78);
+  for (let q = 0; q < 78; q++) { D0[q] = D[q] * STEPS[0]; D1[q] = D[q] * STEPS[1]; D2[q] = D[q] * STEPS[2]; }
+  const w0 = 1 / STEPS[0], w1 = 1 / STEPS[1], w2 = 1 / STEPS[2];
   for (const { g } of parts) {
     const P = g.attributes.position.array;
     const N = g.attributes.normal.array;
@@ -348,23 +356,21 @@ export function shadeContacts(parts, strength = 0.62) {
       const mx = N[a];
       const my = N[a + 1];
       const mz = N[a + 2];
-      // position in cells, lifted off the surface
-      const px = (P[a] - ox) / C + mx * 0.6;
-      const py = (P[a + 1] - oy) / C + my * 0.6;
-      const pz = (P[a + 2] - oz) / C + mz * 0.6;
+      // position in cells, lifted off the surface (always >= 2 thanks to box.expandByScalar(C * 8))
+      const px = (P[a] - ox) * invC + mx * 0.6;
+      const py = (P[a + 1] - oy) * invC + my * 0.6;
+      const pz = (P[a + 2] - oz) * invC + mz * 0.6;
       for (let q = 0; q < 78; q += 3) {
         const dn = D[q] * mx + D[q + 1] * my + D[q + 2] * mz;
         if (dn < 0.35) continue;
-        for (let s = 0; s < 3; s++) {
-          const d = STEPS[s];
-          const w = dn / d;
-          all += w;
-          if (grid[Math.floor(px + D[q] * d) + nx * (Math.floor(py + D[q + 1] * d) + ny * Math.floor(pz + D[q + 2] * d))]) hit += w;
-        }
+        all += dn * (w0 + w1 + w2);
+        if (grid[((px + D0[q]) | 0) + nx * ((py + D0[q + 1]) | 0) + nyx * ((pz + D0[q + 2]) | 0)]) hit += dn * w0;
+        if (grid[((px + D1[q]) | 0) + nx * ((py + D1[q + 1]) | 0) + nyx * ((pz + D1[q + 2]) | 0)]) hit += dn * w1;
+        if (grid[((px + D2[q]) | 0) + nx * ((py + D2[q + 1]) | 0) + nyx * ((pz + D2[q + 2]) | 0)]) hit += dn * w2;
       }
       occ[v] = all ? hit / all : 0;
-      if (Math.abs(N[a + 2]) > 0.9999) {
-        const key = `${N[a + 2] > 0}|${Math.round(P[a + 2] * 1e5)}`;
+      if (Math.abs(mz) > 0.9999) {
+        const key = `${mz > 0}|${Math.round(P[a + 2] * 1e5)}`;
         const f = faces.get(key) || { sum: 0, ids: [] };
         f.sum += occ[v];
         f.ids.push(v);
@@ -372,6 +378,11 @@ export function shadeContacts(parts, strength = 0.62) {
       }
     }
     for (const f of faces.values()) for (const v of f.ids) occ[v] = f.sum / f.ids.length;
-    for (let v = 0; v < n; v++) for (let k = 0; k < 3; k++) K.array[v * 3 + k] *= 1 - strength * occ[v];
+    const ka = K.array;
+    for (let v = 0; v < n; v++) {
+      const f = 1 - strength * occ[v];
+      const a = v * 3;
+      ka[a] *= f; ka[a + 1] *= f; ka[a + 2] *= f;
+    }
   }
 }

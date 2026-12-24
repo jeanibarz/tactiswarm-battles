@@ -14,9 +14,10 @@ import {
   TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR, WALL_H, THIN_H, LOW_H,
   shadowTintFor, valueNoiseCanvas, speckleCanvas,
   doorIsHorizontal, findDoorPairs, parseHexInt,
-} from './env_bake.js?v=28';
-import { wallColour, metalColour, openShade, planFixture, FACADES } from './env_facade.js?v=1';
-import { planRoofs, emitRoofUnits, fadeDeck, PARAPET_RISE as ROOF_DROP } from './env_roofs.js?v=2';
+} from './env_bake.js?v=29';
+import { wallColour, metalColour, openShade, planFixture, FACADES } from './env_facade.js?v=2';
+import { planRoofs, emitRoofUnits, deckColour, hasLargeUnits, roofFamily, PARAPET_RISE as ROOF_DROP } from './env_roofs.js?v=4';
+import { emitHouses, sameDeck } from './env_houses.js?v=1';
 
 export { doorIsHorizontal, findDoorPairs };
 
@@ -39,22 +40,56 @@ const HERO_MAX_SPAN = 7;
 
 /** Collects quads/triangles with position, normal, uv and colour; no indices. */
 export class GeoBuilder {
-  constructor(uvScaleU = 1, uvScaleV = uvScaleU) {
-    this.p = [];
-    this.n = [];
-    this.u = [];
-    this.c = [];
+  constructor(uvScaleU = 1, uvScaleV = uvScaleU, initialVerts = 256) {
+    this._cap = Math.max(16, initialVerts | 0);
+    this._vc = 0;
+    this._p = new Float32Array(this._cap * 3);
+    this._n = new Float32Array(this._cap * 3);
+    this._u = new Float32Array(this._cap * 2);
+    this._c = new Float32Array(this._cap * 3);
     this.su = uvScaleU;
     this.sv = uvScaleV;
   }
 
+  get p() { return this._p.subarray(0, this._vc * 3); }
+  get n() { return this._n.subarray(0, this._vc * 3); }
+  get u() { return this._u.subarray(0, this._vc * 2); }
+  get c() { return this._c.subarray(0, this._vc * 3); }
+
+  _grow(minVerts) {
+    let next = this._cap;
+    while (next < minVerts) next *= 2;
+    const growArr = (old, stride) => {
+      const out = new Float32Array(next * stride);
+      out.set(old.subarray(0, this._vc * stride));
+      return out;
+    };
+    this._p = growArr(this._p, 3);
+    this._n = growArr(this._n, 3);
+    this._u = growArr(this._u, 2);
+    this._c = growArr(this._c, 3);
+    this._cap = next;
+  }
+
+  pushRaw(px, py, pz, nx, ny, nz, u, v, r, g, b) {
+    const vc = this._vc;
+    if (vc >= this._cap) this._grow(vc + 1);
+    const i3 = vc * 3;
+    const i2 = vc * 2;
+    this._p[i3] = px; this._p[i3 + 1] = py; this._p[i3 + 2] = pz;
+    this._n[i3] = nx; this._n[i3 + 1] = ny; this._n[i3 + 2] = nz;
+    this._u[i2] = u; this._u[i2 + 1] = v;
+    this._c[i3] = r; this._c[i3 + 1] = g; this._c[i3 + 2] = b;
+    this._vc = vc + 1;
+  }
+
   _v(pt, nx, ny, nz, col) {
-    this.p.push(pt[0], pt[1], pt[2]);
-    this.n.push(nx, ny, nz);
-    if (Math.abs(ny) > 0.6) this.u.push(pt[0] * this.su, pt[2] * this.su);
-    else if (Math.abs(nz) >= Math.abs(nx)) this.u.push(pt[0] * this.su, pt[1] * this.sv);
-    else this.u.push(pt[2] * this.su, pt[1] * this.sv);
-    this.c.push(col.r, col.g, col.b);
+    const px = pt[0], py = pt[1], pz = pt[2];
+    let u, v;
+    if (Math.abs(ny) > 0.6) { u = px * this.su; v = pz * this.su; }
+    else if (Math.abs(nz) >= Math.abs(nx)) { u = px * this.su; v = py * this.sv; }
+    else { u = pz * this.su; v = py * this.sv; }
+    this.pushRaw(px, py, pz, nx, ny, nz, u, v, col.r, col.g, col.b);
   }
 
   /** Triangle a,b,c; winding is fixed so that it faces `want` (a rough direction). */
@@ -99,10 +134,12 @@ export class GeoBuilder {
 
   build() {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.p), 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(this.n), 3));
-    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(this.u), 2));
-    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.c), 3));
+    const v3 = this._vc * 3;
+    const v2 = this._vc * 2;
+    g.setAttribute('position', new THREE.BufferAttribute(this._p.slice(0, v3), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(this._n.slice(0, v3), 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(this._u.slice(0, v2), 2));
+    g.setAttribute('color', new THREE.BufferAttribute(this._c.slice(0, v3), 3));
     g.computeBoundingSphere();
     return g;
   }
@@ -300,17 +337,19 @@ export function buildRoofHatch(g, u) {
 
 /**
  * Builds the merged wall geometry for a map.
- * Returns { sides, tops, roofs, heroStats, roofPlan, roofCasters }: geometries, metadata of the large
- * assemblies, and what bakeRoofCanvas() needs to paint the decks (`roofs`).
+ * Returns { sides, tops, roofs, tiles, heroStats, roofPlan, roofCasters }: geometries, metadata of the large
+ * assemblies, and what bakeRoofCanvas() needs to paint the decks (`roofs`). `tiles` are the pitched roofs of an old
+ * town (env_houses.js), null elsewhere.
  */
 export function buildWallGeometry(field, theme = null) {
   const { w, h, tiles, wallH, block } = field;
-  const sides = new GeoBuilder(SIDE_UV, 1 / 1.6);
+  const estVerts = Math.max(4096, w * h * 8);
+  const sides = new GeoBuilder(SIDE_UV, 1 / 1.6, estVerts);
   const drops = []; // metres below the wall's edge, one per vertex of `sides`: rain streaks start there
   const copings = []; // [first, end, how much] vertices of `tops` that are coping: only those weather
-  const tops = new GeoBuilder(TOP_UV);
-  const decks = new GeoBuilder(TOP_UV);
-  const heroEnabled = field.heroRoofs !== false;
+  const tops = new GeoBuilder(TOP_UV, TOP_UV, estVerts * 2);
+  const decks = new GeoBuilder(TOP_UV, TOP_UV, Math.max(2048, w * h * 4));
+  const heroEnabled = field.heroRoofs !== false && hasLargeUnits(theme?.style);
   const heroPlan = heroEnabled ? findHeroRoofRects(field) : { rects: [], claimed: null };
   const heroClaimed = heroPlan.claimed;
 
@@ -326,7 +365,10 @@ export function buildWallGeometry(field, theme = null) {
   };
   const th = theme || {};
   const sideHex = th.wallSide ? parseHexInt(th.wallSide, PALETTE.wallSide) : PALETTE.wallSide;
-  const capHex = th.wallTop ? parseHexInt(th.wallTop, PALETTE.wallCap) : PALETTE.wallCap;
+  const roofHex = th.wallTop ? parseHexInt(th.wallTop, PALETTE.wallCap) : PALETTE.wallCap;
+  // An old town's roof colour is fired clay: its tiles have it, copings are stone.
+  const bare = { town: 0.75, ruin: 0.6 }[roofFamily(th.style)]; // how much of the stone shows
+  const capHex = bare ? new THREE.Color(roofHex).lerp(new THREE.Color(0xb0a490), bare).getHex() : roofHex;
   const hasCustomCap = Boolean(th.wallTop);
   const family = (FACADES[th.style] || FACADES.asphalt).family;
   const plant = family === 'plant'; // bolted steel belongs on industrial buildings only
@@ -343,10 +385,7 @@ export function buildWallGeometry(field, theme = null) {
   const cTrimSun = clampLinear(cTrim.clone().multiplyScalar(1.08));
   const cTrimShade = clampLinear(cTrim.clone().multiplyScalar(0.84).multiply(shadeTint));
   const cJoint = clampLinear(cCap.clone().multiplyScalar(0.38));
-  const cRoof = hasCustomCap
-    ? clampLinear(new THREE.Color(capHex).multiplyScalar(0.62), 0.48)
-    : new THREE.Color(0x4b5058);
-  fadeDeck(cRoof, th.style);
+  const cRoof = hasCustomCap ? clampLinear(deckColour(th.style, capHex), 0.48) : new THREE.Color(0x4b5058);
   const cRoofAo = cRoof.clone().multiplyScalar(0.55);
   const cInner = cSide.clone().multiplyScalar(0.7);
   const cFrame = new THREE.Color(0x565c65);
@@ -446,6 +485,10 @@ export function buildWallGeometry(field, theme = null) {
     copings.push([first, tops.p.length / 3, 1]);
   };
 
+  const roofPlan = planRoofs(field, { style: th.style, claimed: heroClaimed });
+  const { houses, houseOf } = roofPlan.town || {};
+  const houseAtTile = (x, y) => (houses && isBlock(x, y) ? houses[houseOf[y * w + x]] : null);
+
   for (let ty = 0; ty < h; ty++) {
     for (let tx = 0; tx < w; tx++) {
       const H = wallH[ty * w + tx];
@@ -457,6 +500,8 @@ export function buildWallGeometry(field, theme = null) {
         exp[d] = nh[d] < H - 1e-3;
       }
       const c = Math.min(CHAMFER, H * 0.3);
+      const house = houseAtTile(tx, ty);
+      const pitched = Boolean(house) && !house.flat; // emitHouses() builds everything above its walls
       const yTop = H;
       const yEdge = H - c;
 
@@ -501,7 +546,9 @@ export function buildWallGeometry(field, theme = null) {
             shade(1.02 * endA), shade(1.02 * endB), shade(0.62 * endB), shade(0.62 * endA), want,
           );
         }
-        for (let v = firstVertex; v < sides.p.length / 3; v++) drops.push(yEdge - sides.p[v * 3 + 1]);
+        const sp = sides.p;
+        const sideVertCount = sp.length / 3;
+        for (let v = firstVertex; v < sideVertCount; v++) drops.push(yEdge - sp[v * 3 + 1]);
         // Architectural steel fixtures emitted into `tops` (plainTex) so steel/hardware separates cleanly from board-formed concrete (+0 DC).
         const fx = tx + DX[d], fy = ty + DZ[d];
         const nx1 = tx + latAx, ny1 = ty + latAz;
@@ -611,6 +658,7 @@ export function buildWallGeometry(field, theme = null) {
             }
           }
         }
+        if (pitched) continue;
         // Chamfer: from the edge line up to the (inset) top vertices.
         const prev = (d + 3) % 4;
         const next = (d + 1) % 4;
@@ -654,6 +702,8 @@ export function buildWallGeometry(field, theme = null) {
         }
       }
 
+      if (pitched) continue;
+
       // ---- Concave-corner fillers (close the chamfer ends of the two neighbours).
       for (let k = 0; k < 4; k++) {
         const sx = k === 0 || k === 3 ? -1 : 1; // NW, NE, SE, SW
@@ -696,11 +746,12 @@ export function buildWallGeometry(field, theme = null) {
         continue;
       }
       // Roofed block: parapet cells stay at the top, roof cells drop.
-      const bN = isBlock(tx, ty - 1), bS = isBlock(tx, ty + 1), bW = isBlock(tx - 1, ty), bE = isBlock(tx + 1, ty);
+      const joined = (x, y) => isBlock(x, y) && sameDeck(roofPlan.town, house, houseAtTile(x, y)); // a terrace has a parapet of its own
+      const bN = joined(tx, ty - 1), bS = joined(tx, ty + 1), bW = joined(tx - 1, ty), bE = joined(tx + 1, ty);
       const roof = [
-        [bN && bW && isBlock(tx - 1, ty - 1), bN, bN && bE && isBlock(tx + 1, ty - 1)],
+        [bN && bW && joined(tx - 1, ty - 1), bN, bN && bE && joined(tx + 1, ty - 1)],
         [bW, true, bE],
-        [bS && bW && isBlock(tx - 1, ty + 1), bS, bS && bE && isBlock(tx + 1, ty + 1)],
+        [bS && bW && joined(tx - 1, ty + 1), bS, bS && bE && joined(tx + 1, ty + 1)],
       ]; // roof[j][i]
       const yRoof = yTop - ROOF_DROP;
       // A roof vertex is darkened (AO) when any cell around it is parapet.
@@ -727,17 +778,17 @@ export function buildWallGeometry(field, theme = null) {
           } else {
             let pSplit = 0;
             if (j === 0 && !bN && exp[0]) {
-              if (i === 0 && (tx & 1) === 0 && bW && !isBlock(tx - 1, ty - 1) && hAt(tx - 1, ty - 1) < H - 1e-3) pSplit = 1;
-              else if (i === 2 && (tx & 1) === 1 && bE && !isBlock(tx + 1, ty - 1) && hAt(tx + 1, ty - 1) < H - 1e-3) pSplit = 2;
+              if (i === 0 && (tx & 1) === 0 && bW && !joined(tx - 1, ty - 1) && hAt(tx - 1, ty - 1) < H - 1e-3) pSplit = 1;
+              else if (i === 2 && (tx & 1) === 1 && bE && !joined(tx + 1, ty - 1) && hAt(tx + 1, ty - 1) < H - 1e-3) pSplit = 2;
             } else if (j === 2 && !bS && exp[2]) {
-              if (i === 0 && (tx & 1) === 0 && bW && !isBlock(tx - 1, ty + 1) && hAt(tx - 1, ty + 1) < H - 1e-3) pSplit = 1;
-              else if (i === 2 && (tx & 1) === 1 && bE && !isBlock(tx + 1, ty + 1) && hAt(tx + 1, ty + 1) < H - 1e-3) pSplit = 2;
+              if (i === 0 && (tx & 1) === 0 && bW && !joined(tx - 1, ty + 1) && hAt(tx - 1, ty + 1) < H - 1e-3) pSplit = 1;
+              else if (i === 2 && (tx & 1) === 1 && bE && !joined(tx + 1, ty + 1) && hAt(tx + 1, ty + 1) < H - 1e-3) pSplit = 2;
             } else if (i === 0 && !bW && exp[3]) {
-              if (j === 0 && (ty & 1) === 0 && bN && !isBlock(tx - 1, ty - 1) && hAt(tx - 1, ty - 1) < H - 1e-3) pSplit = 3;
-              else if (j === 2 && (ty & 1) === 1 && bS && !isBlock(tx - 1, ty + 1) && hAt(tx - 1, ty + 1) < H - 1e-3) pSplit = 4;
+              if (j === 0 && (ty & 1) === 0 && bN && !joined(tx - 1, ty - 1) && hAt(tx - 1, ty - 1) < H - 1e-3) pSplit = 3;
+              else if (j === 2 && (ty & 1) === 1 && bS && !joined(tx - 1, ty + 1) && hAt(tx - 1, ty + 1) < H - 1e-3) pSplit = 4;
             } else if (i === 2 && !bE && exp[1]) {
-              if (j === 0 && (ty & 1) === 0 && bN && !isBlock(tx + 1, ty - 1) && hAt(tx + 1, ty - 1) < H - 1e-3) pSplit = 3;
-              else if (j === 2 && (ty & 1) === 1 && bS && !isBlock(tx + 1, ty + 1) && hAt(tx + 1, ty + 1) < H - 1e-3) pSplit = 4;
+              if (j === 0 && (ty & 1) === 0 && bN && !joined(tx + 1, ty - 1) && hAt(tx + 1, ty - 1) < H - 1e-3) pSplit = 3;
+              else if (j === 2 && (ty & 1) === 1 && bS && !joined(tx + 1, ty + 1) && hAt(tx + 1, ty + 1) < H - 1e-3) pSplit = 4;
             }
             emitCapRect(gx(i, j), gz(i, j), gx(i + 1, j + 1), gz(i + 1, j + 1), y, cCapTile, pSplit);
           }
@@ -787,8 +838,8 @@ export function buildWallGeometry(field, theme = null) {
           const lx = (d === 0 || d === 2) ? 1 : 0;
           const ly = (d === 1 || d === 3) ? 1 : 0;
           const fx = tx + DX[d], fy = ty + DZ[d];
-          const b1 = isBlock(tx - lx, ty - ly) && hAt(tx - lx + DX[d], ty - ly + DZ[d]) < H - 1e-3;
-          const b2 = isBlock(tx + lx, ty + ly) && hAt(tx + lx + DX[d], ty + ly + DZ[d]) < H - 1e-3;
+          const b1 = joined(tx - lx, ty - ly) && hAt(tx - lx + DX[d], ty - ly + DZ[d]) < H - 1e-3;
+          const b2 = joined(tx + lx, ty + ly) && hAt(tx + lx + DX[d], ty + ly + DZ[d]) < H - 1e-3;
           if (!b1 || !b2) continue;
           if (tileAt(fx, fy) === TILE_DOOR ||
             tileAt(tx - lx + DX[d], ty - ly + DZ[d]) === TILE_DOOR ||
@@ -970,8 +1021,15 @@ export function buildWallGeometry(field, theme = null) {
   }
 
   // ---- Smaller rooftop units, a few related ones together (env_roofs.js).
-  const roofPlan = planRoofs(field, { style: th.style, claimed: heroClaimed });
   const roofCasters = emitRoofUnits(tops, roofPlan.units, { hatch: buildRoofHatch });
+
+  // ---- Pitched roofs of an old town; gables take the colour and the photo of the wall below them.
+  const pitchedRoofs = roofFamily(th.style) === 'town' ? emitHouses(field, roofPlan.town, hasCustomCap ? roofHex : null, (q, line, t) => {
+    wallColour(th.style, sideHex, line, t, cFace).multiply(shadeTint);
+    const first = sides.p.length / 3, high = Math.max(...q.map((v) => v[1]));
+    sides.quad(...q, shade(0.96), shade(0.96), shade(0.96), shade(0.96), [0, 0, 1]);
+    for (let v = first; v < sides.p.length / 3; v++) drops.push(high - sides.p[v * 3 + 1]);
+  }) : null;
 
   // ---- Multi-tile rooftop hero assemblies (emitted into `tops`: +0 DC, +0 shaders).
   const clampHero = (col) => clampLinear(col, 0.58);
@@ -1379,6 +1437,7 @@ export function buildWallGeometry(field, theme = null) {
     sides: sideGeo,
     tops: topGeo,
     roofs: decks.build(),
+    tiles: pitchedRoofs?.tiles ?? null,
     roofPlan,
     roofCasters,
     heroStats: { rects: heroPlan.rects, assemblies: heroAssemblies },
@@ -4376,11 +4435,11 @@ export function buildLowCoverGeometry(field, sunVis = null, height = LOW_H, them
         const lx = cPos[i3], ly = Math.min(height, cPos[i3 + 1]), lz = cPos[i3 + 2];
         const rx = lx * cy + lz * sy;
         const rz = -lx * sy + lz * cy;
-        b.p.push(wx + rx, ly, wz + rz);
         const nx = cNor[i3], ny = cNor[i3 + 1], nz = cNor[i3 + 2];
-        b.n.push(nx * cy + nz * sy, ny, -nx * sy + nz * cy);
-        b.u.push(cUv[i2], cUv[i2 + 1]);
-        b.c.push(
+        b.pushRaw(
+          wx + rx, ly, wz + rz,
+          nx * cy + nz * sy, ny, -nx * sy + nz * cy,
+          cUv[i2], cUv[i2 + 1],
           Math.min(0.59, cCol[i3] * tint.r),
           Math.min(0.59, cCol[i3 + 1] * tint.g),
           Math.min(0.59, cCol[i3 + 2] * tint.b),

@@ -11,7 +11,7 @@ import {
   ROLE_FOOT_HALF_W, ROLE_FOOT_STAGGER,
   clamp, lerp, smooth01, idHash,
 } from './ops_constants.js?v=4';
-import { _m4, _p } from './ops_gear.js?v=8';
+import { _m4, _p } from './ops_gear.js?v=9';
 
 export const _qEv = new THREE.Quaternion();
 export const _qYaw = new THREE.Quaternion();

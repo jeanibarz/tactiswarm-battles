@@ -8,9 +8,9 @@ import {
 } from './ops_constants.js?v=4';
 import {
   part, chamferBox, extrudeXY, bake,
-} from './ops_gear.js?v=8';
+} from './ops_gear.js?v=9';
 import { buildGun, releaseGuns } from './ops_guns.js?v=3';
-import { shieldParts } from './ops_shield.js?v=2';
+import { shieldParts } from './ops_shield.js?v=3';
 import { HEAD_M, HEAD_Y, looseHelmetParts } from './ops_headgear.js?v=3';
 
 const WEAPON_UV = 2.2; // finer finish grain than body gear

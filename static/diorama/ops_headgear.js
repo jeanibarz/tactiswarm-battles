@@ -809,7 +809,11 @@ function bareHead(K, isBlue) {
  * `face(phi, th, off)` returns a point of the bare face in head-bone units, relative to the head centre.
  */
 export function buildHeadgear(list, team, role, helmet, opt) {
-  // Bodies with and without a back shield share these parts, so they are built once.
+  // Only breachers (role 0) build twice (with and without a back shield); share their parts once.
+  if (role !== 0) {
+    wear(kit(list, Boolean(opt.lite)), team, role, helmet, opt);
+    return;
+  }
   const key = `${team}|${role}|${helmet ? 1 : 0}|${opt.lite ? 1 : 0}`;
   let parts = built.get(key);
   if (!parts) {
@@ -820,6 +824,12 @@ export function buildHeadgear(list, team, role, helmet, opt) {
   for (const q of parts) list.push(q);
 }
 const built = new Map();
+
+/** Drop cached headgear source geometries (optionally one combo) once bodies are baked. */
+export function releaseHeadgear(team, role, helmet, lite) {
+  if (arguments.length === 0) { built.clear(); return; }
+  built.delete(`${team}|${role}|${helmet ? 1 : 0}|${lite ? 1 : 0}`);
+}
 
 function wear(K, team, role, helmet, { face, skinHex }) {
   const isBlue = team === 1;

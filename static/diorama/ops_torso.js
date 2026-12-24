@@ -13,7 +13,7 @@ import {
   COL, PALETTE, MAT_FATIGUE, MAT_ARMOR, MAT_RUBBER, MAT_LEATHER, MAT_GUN, MAT_STEEL, MAT_FDE,
   clamp, lerp, smooth01,
 } from './ops_constants.js?v=4';
-import { CLOTH_TILE, closeSeam, foldAt, foldTone, legSurface } from './ops_limbs.js?v=4';
+import { CLOTH_TILE, closeSeam, foldAt, foldTone, legSurface } from './ops_limbs.js?v=5';
 
 const PI = Math.PI;
 // Blue-grey combat uniform: light enough to stand out from the near-black vest and from the dark floors.

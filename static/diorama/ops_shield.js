@@ -16,7 +16,7 @@ import {
   SH_HX, SH_HY, SH_HZ, clamp, smooth01,
 } from './ops_constants.js?v=4';
 import { fbm, noise3 } from './ops_headgear.js?v=3';
-import { makeKit, shadeContacts } from './ops_gunkit.js?v=1';
+import { makeKit, shadeContacts } from './ops_gunkit.js?v=2';
 
 const PI = Math.PI;
 export const PANE_Y = 0.445; // middle of both viewports, at the height of the carrier's eyes
@@ -40,64 +40,108 @@ function bendTo(S, u, w) {
   return { x: x + w * Math.cos(a), z: -side * (z + w * Math.sin(a)), c: Math.cos(a), s: side * Math.sin(a) };
 }
 
-// Cuts a flat part along the lines u = `us[i]` and v = `vs[i]`, so that it can bend and carry painted wear.
-// `front`: finer lines for the cells that face forward.
-function slice(g, us, vs, front = null) {
-  const A = ['position', 'normal', 'color'].map((n) => (g.attributes[n] ? Array.from(g.attributes[n].array) : new Array(g.attributes.position.count * 3).fill(1)));
-  const pos = A[0];
-  let cells = [];
-  for (let i = 0; i < g.index.count; i += 3) cells.push([g.index.getX(i), g.index.getX(i + 1), g.index.getX(i + 2)]);
-  const nw = A[1];
-  const ahead = front ? cells.filter((c) => c.every((i) => nw[i * 3 + 2] > 0.5)) : [];
-  const rest = front ? cells.filter((c) => !c.every((i) => nw[i * 3 + 2] > 0.5)) : cells;
-  const run = (list, axis, lines) => {
-    const made = new Map();
-    const val = (i) => pos[i * 3 + axis];
-    const cut = (a, b, l) => { // point of edge ab on line l; both cells of an edge get the same one
-      const [p, q] = a < b ? [a, b] : [b, a];
-      const key = (p * 262144 + q) * 256 + l;
-      let m = made.get(key);
-      if (m === undefined) {
-        const t = (lines[l] - val(p)) / (val(q) - val(p));
-        m = pos.length / 3;
-        for (const X of A) for (let k = 0; k < 3; k++) X.push(X[p * 3 + k] + (X[q * 3 + k] - X[p * 3 + k]) * t);
-        pos[m * 3 + axis] = lines[l];
-        made.set(key, m);
-      }
-      return m;
-    };
+// Cuts a flat part along sorted lines u = `us[i]` and v = `vs[i]`, so that it can bend and carry painted wear
+// without T-junctions between adjacent faces.
+function slice(g, us, vs) {
+  const posAttr = g.attributes.position;
+  const pArr = posAttr.array;
+  const checkLines = (axis, lines) => {
+    if (!lines.length) return [];
+    let gMin = Infinity, gMax = -Infinity;
+    for (let i = axis; i < pArr.length; i += 3) {
+      const v = pArr[i];
+      if (v < gMin) gMin = v;
+      if (v > gMax) gMax = v;
+    }
+    if (gMax - gMin < 1e-6 || gMin >= lines[lines.length - 1] - 1e-7 || gMax <= lines[0] + 1e-7) return [];
     const out = [];
-    for (let cell of list) {
-      for (let l = 0; l < lines.length; l++) {
-        const x = lines[l];
-        let below = false, above = false;
-        for (const i of cell) { if (val(i) < x - 1e-7) below = true; else if (val(i) > x + 1e-7) above = true; }
-        if (!below) continue;
-        if (!above) break;
-        const low = [], high = [];
-        cell.forEach((i, n) => {
-          const j = cell[(n + 1) % cell.length];
-          const si = Math.abs(val(i) - x) < 1e-7 ? 0 : Math.sign(val(i) - x), sj = Math.abs(val(j) - x) < 1e-7 ? 0 : Math.sign(val(j) - x);
-          if (si <= 0) low.push(i);
-          if (si >= 0) high.push(i);
-          if (si * sj < 0) { const m = cut(i, j, l); low.push(m); high.push(m); }
-        });
-        out.push(low);
-        cell = high;
-      }
-      out.push(cell);
+    for (let i = 0; i < lines.length; i++) {
+      const x = lines[i];
+      if (x > gMin + 1e-7 && x < gMax - 1e-7) out.push(x);
     }
     return out;
   };
-  cells = run(run(rest, 0, us), 1, vs);
-  if (front) cells = cells.concat(run(run(ahead, 0, front[0]), 1, front[1]));
+  const activeU = checkLines(0, us);
+  const activeV = checkLines(1, vs);
+  if (!activeU.length && !activeV.length) {
+    if (!g.attributes.color) {
+      g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(posAttr.count * 3).fill(1), 3));
+    }
+    return g;
+  }
+  const pos = Array.from(pArr);
+  const nor = Array.from(g.attributes.normal.array);
+  const col = g.attributes.color ? Array.from(g.attributes.color.array) : new Array(posAttr.count * 3).fill(1);
+  let cells = [];
+  for (let i = 0; i < g.index.count; i += 3) cells.push([g.index.getX(i), g.index.getX(i + 1), g.index.getX(i + 2)]);
+  const run = (list, axis, lines) => {
+    const nL = lines.length;
+    if (!nL || !list.length) return list;
+    const made = new Map();
+    const out = [];
+    for (let cIdx = 0; cIdx < list.length; cIdx++) {
+      let cell = list[cIdx];
+      let lo = Infinity, hi = -Infinity;
+      for (let k = 0; k < cell.length; k++) {
+        const v = pos[cell[k] * 3 + axis];
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+      const thrLo = lo + 1e-7, thrHi = hi - 1e-7;
+      if (thrLo >= lines[nL - 1] || thrHi <= lines[0]) { out.push(cell); continue; }
+      let a = 0, b = nL;
+      while (a < b) { const m = (a + b) >> 1; if (lines[m] <= thrLo) a = m + 1; else b = m; }
+      if (a >= nL || lines[a] >= thrHi) { out.push(cell); continue; }
+      for (let l = a; l < nL && lines[l] < thrHi; l++) {
+        const x = lines[l];
+        const low = [], high = [], cl = cell.length;
+        for (let n = 0; n < cl; n++) {
+          const i = cell[n], j = cell[(n + 1) % cl];
+          const vi = pos[i * 3 + axis], vj = pos[j * 3 + axis];
+          const si = Math.abs(vi - x) < 1e-7 ? 0 : (vi < x ? -1 : 1);
+          const sj = Math.abs(vj - x) < 1e-7 ? 0 : (vj < x ? -1 : 1);
+          if (si <= 0) low.push(i);
+          if (si >= 0) high.push(i);
+          if (si * sj < 0) {
+            const p = i < j ? i : j, q = i < j ? j : i;
+            const key = (p * 262144 + q) * 256 + l;
+            let m = made.get(key);
+            if (m === undefined) {
+              const vp = pos[p * 3 + axis], vq = pos[q * 3 + axis];
+              const t = (x - vp) / (vq - vp);
+              m = pos.length / 3;
+              const p3 = p * 3, q3 = q * 3;
+              pos.push(pos[p3] + (pos[q3] - pos[p3]) * t, pos[p3 + 1] + (pos[q3 + 1] - pos[p3 + 1]) * t, pos[p3 + 2] + (pos[q3 + 2] - pos[p3 + 2]) * t);
+              nor.push(nor[p3] + (nor[q3] - nor[p3]) * t, nor[p3 + 1] + (nor[q3 + 1] - nor[p3 + 1]) * t, nor[p3 + 2] + (nor[q3 + 2] - nor[p3 + 2]) * t);
+              col.push(col[p3] + (col[q3] - col[p3]) * t, col[p3 + 1] + (col[q3 + 1] - col[p3 + 1]) * t, col[p3 + 2] + (col[q3 + 2] - col[p3 + 2]) * t);
+              pos[m * 3 + axis] = x;
+              made.set(key, m);
+            }
+            low.push(m); high.push(m);
+          }
+        }
+        if (low.length >= 3) out.push(low);
+        cell = high;
+        if (cell.length < 3) break;
+      }
+      if (cell.length >= 3) out.push(cell);
+    }
+    return out;
+  };
+  cells = run(run(cells, 0, activeU), 1, activeV);
   const idx = [];
-  for (const c of cells) for (let i = 1; i + 1 < c.length; i++) idx.push(c[0], c[i], c[i + 1]);
+  for (let c = 0; c < cells.length; c++) {
+    const cell = cells[c];
+    for (let i = 1; i + 1 < cell.length; i++) idx.push(cell[0], cell[i], cell[i + 1]);
+  }
   const o = new THREE.BufferGeometry();
-  ['position', 'normal', 'color'].forEach((n, i) => o.setAttribute(n, new THREE.Float32BufferAttribute(A[i], 3)));
+  o.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  o.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  o.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   return o.setIndex(idx);
 }
 const every = (step, half, mid = 0) => { const n = Math.floor(half / step); return Array.from({ length: 2 * n + 1 }, (_, i) => mid + (i - n) * step); };
+const dedupe = (ls) => { const out = []; for (const x of ls) if (!out.length || x - out[out.length - 1] > 1e-5) out.push(x); return out; };
 
 // Finish: [colour, roughness, metalness, material class, texture gain]
 const EDGE = [0x24272b, 0.82, 0.0, MID_RUBBER, 3];
@@ -135,12 +179,12 @@ function model(team, lite) {
   const K = makeKit(lite);
   const S = SHIELDS[team];
   const parts = [];
-  // Cutting lines: where the board bends, and a fine grid for the painted plate
-  const folds = S.flat ? [0, 0.25, 0.5, 0.75, 1].flatMap((k) => [-1, 1].map((s) => s * (S.flat + k * S.bend * S.most))).sort((a, b) => a - b) : every(lite ? 0.09 : 0.036, S.half + 0.01);
-  const fine = lite ? null : [[...every(0.015, S.half), ...(S.flat ? folds : [])].sort((a, b) => a - b), every(0.015, 0.62)];
+  // Cutting lines: where the board bends, and a uniform fine grid for painted plates (no front/bevel T-junctions)
+  const folds = dedupe(S.flat ? [0, 0.25, 0.5, 0.75, 1].flatMap((k) => [-1, 1].map((s) => s * (S.flat + k * S.bend * S.most))).sort((a, b) => a - b) : every(lite ? 0.09 : 0.036, S.half + 0.01));
+  const fine = lite ? null : [dedupe([...every(0.015, S.half), ...(S.flat ? folds : [])].sort((a, b) => a - b)), every(0.015, 0.62)];
   // Flat part, bent onto the shield
   const add = (fin, g, { paint = null, glow = 0 } = {}) => {
-    const r = paint && fine ? slice(g, folds, [], fine) : slice(g, folds, []);
+    const r = paint && fine ? slice(g, fine[0], fine[1]) : slice(g, folds, []);
     const P = r.attributes.position;
     const N = r.attributes.normal;
     const C = r.attributes.color;
@@ -345,6 +389,81 @@ function handle({ K, S, team, raw, lite, add, bolt }) {
   }
   add(fin, at(K.solid(rect(-0.034, -0.105, 0.034, 0.105, 0.010), 0.008, { b: 0.0018 }), -SH_HZ, SH_HY, -S.t - (team ? 0.018 : 0.026)));
   for (const s of [-1, 1]) for (const d of [-0.020, 0.020]) bolt(-SH_HZ + d, SH_HY + s * 0.088 - (team ? 0 : 0.012), 0, 0.0080); // heads on the front
+  // Forearm strap behind the handle: tangent U-loop webbing cuff anchored on the shield back wall
+  // perpendicular to the left wrist (clear of the Foretrex GPS unit and the fist), wrapping behind it.
+  const STRAP = team ? [0x23272c, 0.90, 0.0, MID_CORDURA, 2] : [0x4b4032, 0.88, 0.0, MID_CANVAS, 2];
+  const strapW = 0.020; // half-width (40 mm wide webbing)
+  const strapT = 0.0032; // half-thickness (6.4 mm thick)
+  const strapC = new THREE.Vector3(0.440, 0.038, -0.118); // y ~ -0.21 on B_FARM_L (clear of GPS at -0.152 & palm at -0.28)
+  const uArm = new THREE.Vector3(0.768, 0.159, 0.620).normalize();
+  const uUp = new THREE.Vector3(-0.124, 0.987, -0.100).normalize();
+  const uWall = new THREE.Vector3().crossVectors(uUp, uArm).normalize(); // points toward shield back wall (+X, -Z)
+  const uBack = uWall.clone().negate(); // points behind the wrist (-X, +Z), away from the shield wall
+  const wA = bendTo(S, 0.235, -S.t);
+  const rInner = 0.048; // snug clearance round ~40 mm gauntlet/wrist across standing and crouched stances
+  const rBack = rInner + strapT;
+  const pAnchor = (s) => new THREE.Vector3(wA.x + 0.004, strapC.y + s * 0.054, wA.z);
+  const pTop = pAnchor(1), pBot = pAnchor(-1);
+  const steps = lite ? 8 : 16;
+  const path = [pTop];
+  for (let i = 0; i <= steps; i++) {
+    const a = -PI / 2 + (PI * i) / steps; // top -> rear (-X, +Z) -> bottom semicircle
+    path.push(strapC.clone().addScaledVector(uBack, rBack * Math.cos(a)).addScaledVector(uUp, -rBack * Math.sin(a)));
+  }
+  path.push(pBot);
+  const pos = [], nor = [], idx = [];
+  const nP = path.length;
+  const pushQuad = (a, b, c, d, nx, ny, nz) => {
+    const base = pos.length / 3;
+    for (const q of [a, b, c, d]) { pos.push(q.x, q.y, q.z); nor.push(nx, ny, nz); }
+    const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
+    const vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+    const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+    if (cx * nx + cy * ny + cz * nz >= 0) idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    else idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
+  };
+  const rings = [], norms = [];
+  for (let i = 0; i < nP; i++) {
+    const p = path[i];
+    const t = i === 0 ? path[1].clone().sub(p) : i === nP - 1 ? p.clone().sub(path[i - 1]) : path[i + 1].clone().sub(path[i - 1]);
+    t.normalize();
+    const nOut = new THREE.Vector3().crossVectors(t, uArm).normalize();
+    if (nOut.dot(p.clone().sub(strapC)) < 0) nOut.negate();
+    norms.push(nOut);
+    rings.push([
+      p.clone().addScaledVector(uArm, -strapW).addScaledVector(nOut, strapT),
+      p.clone().addScaledVector(uArm, strapW).addScaledVector(nOut, strapT),
+      p.clone().addScaledVector(uArm, strapW).addScaledVector(nOut, -strapT),
+      p.clone().addScaledVector(uArm, -strapW).addScaledVector(nOut, -strapT),
+    ]);
+  }
+  const fN = new THREE.Vector3();
+  for (let i = 0; i + 1 < nP; i++) {
+    const r0 = rings[i], r1 = rings[i + 1];
+    const nAvg = norms[i].clone().add(norms[i + 1]).normalize();
+    pushQuad(r0[0], r0[1], r1[1], r1[0], nAvg.x, nAvg.y, nAvg.z); // outer face
+    pushQuad(r0[2], r0[3], r1[3], r1[2], -nAvg.x, -nAvg.y, -nAvg.z); // inner face
+    pushQuad(r0[1], r0[2], r1[2], r1[1], uArm.x, uArm.y, uArm.z); // wrist-side edge
+    pushQuad(r0[3], r0[0], r1[0], r1[3], -uArm.x, -uArm.y, -uArm.z); // elbow-side edge
+  }
+  fN.subVectors(path[0], path[1]).normalize();
+  pushQuad(rings[0][0], rings[0][1], rings[0][2], rings[0][3], fN.x, fN.y, fN.z);
+  fN.subVectors(path[nP - 1], path[nP - 2]).normalize();
+  pushQuad(rings[nP - 1][0], rings[nP - 1][1], rings[nP - 1][2], rings[nP - 1][3], fN.x, fN.y, fN.z);
+  const sGeom = new THREE.BufferGeometry();
+  sGeom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  sGeom.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  sGeom.setIndex(idx);
+  raw(STRAP, sGeom);
+  // Steel/alu anchor brackets seating the strap ends into the shield back face + adjuster buckle on the cuff
+  for (const s of [-1, 1]) {
+    const p = pAnchor(s);
+    raw(fin, K.solid(rect(-0.016, -0.011, 0.016, 0.011, 0.003), 0.024, { b: 0.002 }).rotateY(PI / 2).translate(wA.x - 0.009, p.y, p.z));
+    if (!lite) bolt(0.235, p.y, 0, 0.0062);
+  }
+  const bPos = strapC.clone().addScaledVector(uBack, rBack + strapT + 0.002).addScaledVector(uUp, 0.008);
+  const bMat = new THREE.Matrix4().makeBasis(uArm, uUp, uBack).setPosition(bPos);
+  raw(BOLT, K.solid(rect(-0.022, -0.012, 0.022, 0.012, 0.003), 0.0055, { b: 0.0014, holes: [rect(-0.015, -0.006, 0.015, 0.006, 0.001)] }).applyMatrix4(bMat));
 }
 
 const MODELS = new Map();

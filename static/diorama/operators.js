@@ -51,23 +51,24 @@ import {
   EV_RUSH, EV_VAULT, EV_PRONE_ROLL, EV_SLIDE, EV_CROUCH_ROLL, EV_DIVE, EV_DUR,
   SH_SCALE, SH_HX, SH_HY, SH_HZ, _shEul, _shOff, _vMag, _qMagInv,
 } from './ops_constants.js?v=4';
-import { _yAxis, buildBodyGeometry, handsFor, buildVisorGeometry } from './ops_gear.js?v=8';
-import { beltSide } from './ops_limbs.js?v=4';
+import { _yAxis, buildBodyGeometry, handsFor, buildVisorGeometry } from './ops_gear.js?v=9';
+import { releaseHeadgear } from './ops_headgear.js?v=3';
+import { beltSide } from './ops_limbs.js?v=5';
 import {
   buildWeaponGeometry, releaseGuns, buildAkBoltHandleGeometry, buildPistolSlideGeometry,
   buildHolsteredPistolGeometry, buildSheathedKnifeGeometry, buildThrowCanisterGeometry,
   buildPumpForendGeometry, buildMagGeometry, buildPoppedHelmetGeometry, buildShieldChassisGeometry,
 } from './ops_weapons.js?v=8';
-import { SLUNG_LENGTH, buildShieldPane } from './ops_shield.js?v=2';
+import { SLUNG_LENGTH, buildShieldPane } from './ops_shield.js?v=3';
 import {
   OPS_ENV_FALLBACK_GLSL, disposeFallbackDataTex, makeOpsDepthMaterial, makeRigMaterial, makeVisorMaterial, makePropMaterial, SIL_VS, SIL_FS, HUD_VS, HUD_FS, CONE_VS, CONE_FS, DECAL_VS, DECAL_FS,
-} from './ops_materials.js?v=5';
+} from './ops_materials.js?v=6';
 import {
   _qEv, _qYaw, _evAxis, _evAnchor, bodyToWorld, _vx, _vy, _vz, _agById, _frPelvis, _frChest, _frHead, _farmHint, makePose, solveTorso, applyPose, plantFeet, stepGait, _evPiv, _hit, setBoneXY,
   PTT_DUR, PTT_COOLDOWN, PTT_LOCAL_X, PTT_LOCAL_Y, PTT_LOCAL_Z, _pttEntry, _pttSeen, evalPttEnvelope, collectPttCallouts, stepPttState,
 } from './ops_pose_ik.js?v=7';
 import { runSway, runWeight } from './motion_run.js?v=1';
-import { createCorpseSystem } from './ops_death.js?v=7';
+import { createCorpseSystem } from './ops_death.js?v=9';
 
 export {
   FLINCH_NONE, FLINCH_ARMOR_GRAZE, FLINCH_ARMOR_BREAK, FLINCH_FLESH_HEAVY, FLINCH_SHIELD_SHATTER,
@@ -120,7 +121,11 @@ export function createOperators(o) {
     if (!g) {
       g = trackGeom(modelled(`body|${key}|${castShadows}`, () => {
         const whole = `whole|${body}|${castShadows}`;
-        if (!MODELLED.has(whole)) MODELLED.set(whole, buildBodyGeometry(team, role, helmet, backShield, !castShadows, true));
+        if (!MODELLED.has(whole)) {
+          MODELLED.set(whole, buildBodyGeometry(team, role, helmet, backShield, !castShadows, true));
+          const otherWhole = `whole|${team}|${role}|${helmet ? 1 : 0}|${backShield ? 0 : 1}|${castShadows}`;
+          if (role === 0 && MODELLED.has(otherWhole)) releaseHeadgear(team, role, helmet, !castShadows);
+        }
         return handsFor(MODELLED.get(whole), left, right);
       }));
       bodyCache.set(key, g);
@@ -243,6 +248,7 @@ export function createOperators(o) {
       // gait: cycle phase, duty factor, crawl phase and the two feet (0 = left, 1 = right)
       gph: 0, gduty: 0.6, crawlPh: 0,
       ftx: new Float64Array(2), ftz: new Float64Array(2), fty: new Float64Array(2), // ankle ground point (world) + lift
+      fvx: new Float64Array(2), fvz: new Float64Array(2), // and its speed, m/s
       fsx: new Float64Array(2), fsz: new Float64Array(2), fs0: new Float64Array(2), // swing start
       fmode: new Uint8Array(2), // 0 planted, 1 gait swing, 2 settling step
       froll: new Float64Array(2), fsw: new Float64Array(2), fswW: new Float64Array(2), pelDrop: 0,
@@ -273,6 +279,7 @@ export function createOperators(o) {
   const _flImpact = { kind: 0, severity: 0 };
   function resetMotion(m) {
     m.init = false;
+    m.alivePrev = false; // or a body found after a jump would wear the kit of whoever stood there before
     m.vxS = 0;
     m.vzS = 0;
     m.vxL = 0;
@@ -602,13 +609,22 @@ export function createOperators(o) {
     corpseRate: 1,
     corpseTickWall: -1,
   };
+  // The skeleton of a soldier as last drawn, or null when they were not on screen: a fall starts from it.
+  function liveBones(agentId) {
+    for (const rig of pool) {
+      if (rig.aid !== agentId || !rig.root.visible) continue;
+      rig.root.updateMatrixWorld(true);
+      return rig.bones;
+    }
+    return null;
+  }
   const {
     corpses, clearEventHints, bufferKillEvent, findCorpse, getCorpseInfo,
     recordDowned, hitDirAt, resolveFallDir, poseCorpse, clearDowned, reconcileDowned,
   } = createCorpseSystem({
     scene, trackGeom, trackMat, MAX_DOWNED, ORDER_BODY, castShadows, isSolidTile,
     teamCol, bodyGeom, visorGeom, matDead, matVisor, stainGeom,
-    makeSkeleton, makeSkinned, motion, resetAllMotion, clock, pose,
+    makeSkeleton, makeSkinned, motion, resetAllMotion, clock, pose, liveBones,
   });
 
 
@@ -973,7 +989,7 @@ export function createOperators(o) {
         clock.corpseBudget = 0;
         clock.corpseRate = 1;
         clock.corpseTickWall = nowSec;
-        if (!isForwardJump) clearEventHints();
+        clearEventHints();
         resetAllMotion();
         collectPttCallouts(frame, _pttEntry);
         for (let i = 0; i < nAgents; i++) {
@@ -1277,27 +1293,10 @@ export function createOperators(o) {
       const dispW = (meleeAnim > 0 || (m.init && Math.hypot(ag.x - m.x, ag.y - m.y) <= 2.5 && m.slashK > 0.25 && wIdx !== 4)) ? 4 : wIdx;
       const helmet = Boolean(ag.has_helmet);
       const shieldUp = Boolean(ag.shield_up);
-      // Avoid double-shield frames during the lower transition: backShield reappears only once the deployed shield hides
-      const shieldDrawn = (m.init && m.shieldK > 0.05) || shieldUp;
-      // The gun hand changes its grip on the way to the shoulder and back; the arm trails the shield, hence two limits
-      const hipHold = shieldDrawn && (!m.init || m.shieldK > (shieldUp ? 0.3 : 0.75));
-      const backShield = role === 0 && !shieldDrawn && (ag.shield_hp ?? 1) > 0;
       const aim = ag.aim || 0;
       // `prone` is the sim's effective state; during a posture shift the body is on its way to the other one
       const wantProne = Boolean(ag.prone) !== Boolean(ag.posture_shift);
 
-      // Geometry/material variants: swapped only on change (no recompiles)
-      const gk = team * 12 + role * 4 + (helmet ? 2 : 0) + (backShield ? 1 : 0) + (shieldDrawn ? 24 : 0) + (hipHold ? 48 : 0);
-      if (gk !== rig.geomKey) {
-        rig.geomKey = gk;
-        rig.skin.geometry = bodyGeom(team, role, helmet, backShield, shieldDrawn ? 'shield' : 'gun', hipHold ? 'shield' : 'gun');
-        rig.sil.geometry = rig.skin.geometry;
-        rig.sheathKnife.position.z = -beltSide(role === 0 ? 1.09 : role === 2 ? 0.94 : 1.0);
-        if (rig.skinGlass) {
-          const vg = visorGeom(team, role, helmet);
-          if (vg) { rig.skinGlass.geometry = vg; rig.skinGlass.visible = true; } else { rig.skinGlass.visible = false; }
-        }
-      }
       rig.weapon.geometry = heldGeoms[team][dispW];
       if (rig.team !== team || rig.dispW !== dispW) {
         const mg = magGeoms[team][dispW];
@@ -1351,6 +1350,7 @@ export function createOperators(o) {
       if (fresh) {
         m.init = true;
         m.x = ag.x; m.y = ag.y; m.vx = 0; m.vz = 0; m.vxS = 0; m.vzS = 0; m.vxL = 0; m.vzL = 0; m.speed = 0;
+        m.fvx.fill(0); m.fvz.fill(0);
         m.torsoYaw = aim; m.legYaw = aim; m.turnRate = 0;
         m.crouchK = ag.crouched ? 1 : 0;
         // Start from the posture the operator is in, not the one it is shifting to, so one first
@@ -1593,6 +1593,25 @@ export function createOperators(o) {
       }
       m.reloadK += ((reloading ? 1 : 0) - m.reloadK) * kMed;
       m.shieldK += ((shieldUp ? 1 : 0) - m.shieldK) * kMed;
+      // Resolved after rig handoff, jump reset and shieldK decay so shieldGroup.visible, backShield and hand holds agree on every frame.
+      const shieldDrawn = m.shieldK > 0.05 || shieldUp;
+      // Switch between gun and shield hand holds at the post-decay midpoint so raising and lowering stay aligned with the arm.
+      const hipHold = shieldDrawn && m.shieldK > 0.5;
+      const rightHold = hipHold ? (wIdx === 3 ? 'pistol' : 'shield') : 'gun';
+      const backShield = role === 0 && !shieldDrawn && (ag.shield_hp ?? 1) > 0;
+      // Keep motion state matched to the displayed rig so a corpse spawned next frame never lags across the 0.05 cutoff.
+      m.backShield = backShield;
+      const gk = (team * 3 + role) * 32 + (helmet ? 16 : 0) + (backShield ? 8 : 0) + (shieldDrawn ? 4 : 0) + (rightHold === 'pistol' ? 2 : rightHold === 'shield' ? 1 : 0);
+      if (gk !== rig.geomKey) {
+        rig.geomKey = gk;
+        rig.skin.geometry = bodyGeom(team, role, helmet, backShield, shieldDrawn ? 'shield' : 'gun', rightHold);
+        rig.sil.geometry = rig.skin.geometry;
+        rig.sheathKnife.position.z = -beltSide(role === 0 ? 1.09 : role === 2 ? 0.94 : 1.0);
+        if (rig.skinGlass) {
+          const vg = visorGeom(team, role, helmet);
+          if (vg) { rig.skinGlass.geometry = vg; rig.skinGlass.visible = true; } else { rig.skinGlass.visible = false; }
+        }
+      }
       const blindTicks = ag.blind_ticks || 0;
       const blind = blindTicks > 0;
       const blindSev = clamp(blindTicks / 12, 0, 1);
@@ -1807,7 +1826,12 @@ export function createOperators(o) {
       const sneak = cK * mvK * up * (1 - vs);
 
       if (fresh) plantFeet(m, kneel, ag.x, ag.y, absLat, role, aid, le, crouchW, brake);
+      const fx0 = m.ftx[0], fx1 = m.ftx[1], fz0 = m.ftz[0], fz1 = m.ftz[1];
       stepGait(m, kneel, ag.x, ag.y, gaitDt, kGaitFast, absLat, role, aid, le, crouchW, brake);
+      if (gaitDt > 1e-4) {
+        m.fvx[0] = (m.ftx[0] - fx0) / gaitDt; m.fvx[1] = (m.ftx[1] - fx1) / gaitDt;
+        m.fvz[0] = (m.ftz[0] - fz0) / gaitDt; m.fvz[1] = (m.ftz[1] - fz1) / gaitDt;
+      }
       if (pk > 0.5) m.crawlPh = (m.crawlPh + (sp * gaitDt) / 0.95) % 1;
       const gp = m.gph * TAU;
       const sg = Math.sin(gp);
@@ -1949,11 +1973,13 @@ export function createOperators(o) {
       }
       // Blast shockwave brace (nearby HE detonate or newly popped flash)
       let bf = 0;
+      let bfArm = 0;
       let blastX = 0;
       let blastZ = 0;
       let blastY = 0;
       if (m.blastT < 0.56) {
-        bf = flEnv(m.blastT, 6.5, 0.42, 0.060) * clamp(m.blastSev || 0.7, 0.3, 1.0) * up;
+        bfArm = flEnv(m.blastT, 6.5, 0.42, 0.060) * up;
+        bf = bfArm * clamp(m.blastSev || 0.7, 0.3, 1.0);
         const blx = m.blastDx * cy + m.blastDz * sy;
         const blz = -m.blastDx * sy + m.blastDz * cy;
         blastX = blx * 0.045 * bf;
@@ -3371,7 +3397,8 @@ export function createOperators(o) {
         ly = lerp(ly, S[1] - 0.16, flingW);
         lz = lerp(lz, S[2] - 0.22, flingW);
       }
-      const blastArmW = bf * (1 - wShHand) * (1 - rk) * (1 - slashW) * (1 - tk) * (1 - wk) * (1 - hk) * (1 - shieldEyeW) * (1 - dCheck) * (1 - braceW);
+      // Raise the shielding arm across the eyes even for mid-severity blasts instead of stopping at the chin.
+      const blastArmW = bfArm * (0.55 + 0.45 * clamp(m.blastSev || 0.7, 0.3, 1.0)) * (1 - wShHand) * (1 - rk) * (1 - slashW) * (1 - tk) * (1 - wk) * (1 - hk) * (1 - shieldEyeW) * (1 - dCheck) * (1 - braceW);
       if (blastArmW > 0.001) {
         lx = lerp(lx, P.neck[0] + 0.21, blastArmW);
         ly = lerp(ly, P.neck[1] + 0.23 * HEAD_SCALE, blastArmW);
@@ -3834,8 +3861,67 @@ export function createOperators(o) {
     return humanAgent;
   }
 
+  // Prebuild every soldier body and visor combination in idle slices after load so helmet loss or shield swap never hitches mid-match.
+  const prewarmQueue = [];
+  for (const helmet of [true, false]) {
+    for (const team of [0, 1]) {
+      // Back-shield pairs sit adjacent so the breacher headgear cache is reused and released immediately.
+      prewarmQueue.push([team, 0, helmet, false, 'gun', 'gun']);
+      prewarmQueue.push([team, 0, helmet, false, 'shield', 'gun']);
+      prewarmQueue.push([team, 0, helmet, false, 'shield', 'shield']);
+      prewarmQueue.push([team, 0, helmet, false, 'shield', 'pistol']);
+      prewarmQueue.push([team, 0, helmet, true, 'gun', 'gun']);
+      prewarmQueue.push([team, 1, helmet, false, 'gun', 'gun']);
+      prewarmQueue.push([team, 2, helmet, false, 'gun', 'gun']);
+    }
+  }
+  let prewarmIdx = 0;
+  let prewarmDisposed = false;
+  let prewarmHandle = null;
+  let prewarmIsIdle = false;
+  function cancelPrewarm() {
+    if (prewarmHandle === null) return;
+    if (prewarmIsIdle && typeof globalThis.cancelIdleCallback === 'function') {
+      globalThis.cancelIdleCallback(prewarmHandle);
+    } else if (typeof clearTimeout === 'function') {
+      clearTimeout(prewarmHandle);
+    }
+    prewarmHandle = null;
+  }
+  function schedulePrewarm() {
+    if (prewarmDisposed || prewarmIdx >= prewarmQueue.length) return;
+    if (typeof globalThis.requestIdleCallback === 'function') {
+      prewarmIsIdle = true;
+      prewarmHandle = globalThis.requestIdleCallback(stepPrewarm, { timeout: 1000 });
+    } else if (typeof setTimeout === 'function') {
+      prewarmIsIdle = false;
+      prewarmHandle = setTimeout(stepPrewarm, 16);
+      if (prewarmHandle && typeof prewarmHandle.unref === 'function') prewarmHandle.unref();
+    }
+  }
+  function stepPrewarm() {
+    prewarmHandle = null;
+    if (prewarmDisposed) return;
+    // Skip entries already built (pool init or on-demand) and model at most one uncached whole body per slice.
+    while (prewarmIdx < prewarmQueue.length) {
+      const [team, role, helmet, backShield, left, right] = prewarmQueue[prewarmIdx++];
+      const whole = `whole|${team}|${role}|${helmet ? 1 : 0}|${backShield ? 1 : 0}|${castShadows}`;
+      const needBuild = !MODELLED.has(whole);
+      bodyGeom(team, role, helmet, backShield, left, right);
+      visorGeom(team, role, helmet);
+      if (needBuild) break;
+    }
+    schedulePrewarm();
+  }
+  schedulePrewarm();
+
   // Geometries and materials are tracked by the caller; the bone textures are ours.
   function dispose() {
+    prewarmDisposed = true;
+    cancelPrewarm();
+    for (const t of [0, 1]) {
+      for (const h of [false, true]) releaseHeadgear(t, 0, h, !castShadows);
+    }
     for (let i = 0; i < skeletons.length; i++) skeletons[i].dispose();
     disposeFallbackDataTex();
   }

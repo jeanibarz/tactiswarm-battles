@@ -85,7 +85,7 @@ export function keepProgramsSettled(scene) {
   const instancedDepthMat = depthMat();
   scene.traverse((o) => {
     if (o.isLight) o.layers.enable(OVERLAY_LAYER);
-    if (o.castShadow && o.isSkinnedMesh) o.customDepthMaterial = skinnedDepthMat;
+    if (o.castShadow && o.isSkinnedMesh && !o.customDepthMaterial) o.customDepthMaterial = skinnedDepthMat;
     if (o.castShadow && o.isInstancedMesh) o.customDepthMaterial = instancedDepthMat;
     if (o.material && o.material.transparent && o.material.side === THREE.DoubleSide) o.material.forceSinglePass = true;
   });

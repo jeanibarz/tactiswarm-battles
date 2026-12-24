@@ -21,16 +21,16 @@ import {
   TILE_DOOR, THIN_H, LOW_H, WALL_H,
   buildTileField, makeSunSampler, bakeFloor, createFloorDetailMaps,
   valueNoiseCanvas, cssHex, parseHexInt,
-} from './env_bake.js?v=28';
+} from './env_bake.js?v=29';
 import {
   GeoBuilder, buildWallGeometry, buildThinCoverGeometry, buildLowCoverGeometry, doorIsHorizontal,
   findDoorPairs, PAIRED_DOOR_LEAF_SX, PAIRED_DOOR_LEAF_SHIFT,
   createBoardConcreteTexture, createPlainConcreteTexture, createPlywoodTexture, createDoorLeafTexture,
   createDoorLeafGeometry, createStyleTextures,
-} from './env_walls.js?v=31';
-import { createFacade } from './env_facade.js?v=1';
-import { bakeRoofCanvas, roofMaterial } from './env_roofs.js?v=2';
-import { createYardGrain, GROUNDS, paintYard } from './env_floor.js?v=3';
+} from './env_walls.js?v=33';
+import { createFacade } from './env_facade.js?v=2';
+import { bakeRoofCanvas, createRoofs, roofFamily } from './env_roofs.js?v=4';
+import { createYardGrain, GROUNDS, paintYard } from './env_floor.js?v=4';
 
 const POLICY_HZ = 20;
 const FRAME_W = 1.6; // flat engraved rim around the map
@@ -537,7 +537,7 @@ export function createEnvironment(opts) {
   const wallTopMat = keep(new THREE.MeshStandardMaterial({
     color: 0xffffff, map: plainTex, vertexColors: true, roughness: 0.86, metalness: 0.0,
   }));
-  const roofMat = keep(roofMaterial(wallTopMat));
+  const roofs = keep(createRoofs(wallTopMat, { photos: highTier, anisotropy: maxAniso }));
   // Handle kept by diorama3d.js: render() drives its emissive for the paper-walls rule.
   const thinCoverMat = keep(new THREE.MeshStandardMaterial({
     color: 0xffffff, map: plyTex, vertexColors: true, roughness: 0.8, metalness: 0.0,
@@ -568,23 +568,82 @@ export function createEnvironment(opts) {
   const facade = highTier ? keep(createFacade(wallSideMat, wallTopMat, maxAniso)) : null; // photographed walls
 
   // ================= STATIC MAP =================
-  const floorCanvas = document.createElement('canvas');
-  let floorKey = '';
-  let floorTex = null; // survives clear(): re-used when the same map comes back
-  const roofCanvas = document.createElement('canvas');
-  let roofTex = null; // as floorTex
-  let roofKey = '';
+  // Small LRU caches keep recently baked canvases/textures warm across map switches
+  // (e.g. Agency A -> Agency B -> Agency A, or Prev/Next) while bounding VRAM.
+  const floorCache = new Map(); // key -> { canvas, tex }
+  const roofCache = new Map(); // key -> { canvas, tex }
+  const wallGeoCache = new Map(); // staticKey -> wallGeo ({ sides, tops, roofs, tiles, roofPlan, roofCasters })
+  const cachedGeoms = new Set(); // geometries owned by wallGeoCache (never disposed in clear())
+  const rimCache = new Map(); // key -> { tex, span, M }
+  const tableCache = new Map(); // key -> tex
+  const floorMats = new Map(); // 'clean' | 'rough' | yardStyle -> persistent MeshStandardMaterial
+  let rimNoiseCanvas = null;
+  let tableNoiseCanvas = null;
+  let floorTex = null;
+  let roofTex = null;
   let floorMat = null;
   let floorMesh = null;
   let rimTex = null;
   let tableTex = null;
-  let perMap = []; // meshes/geometries/textures of the current map
+  let builtStaticKey = '';
+  let perMap = []; // meshes/geometries of the current map (cached textures survive clear())
   let doorInst = null;
   let doorRecords = [];
   let lastEnvNowSec = -1;
   let curW = 64;
   let curH = 64;
   let lastBakeMs = 0;
+
+  function lruGet(cache, key) {
+    if (!cache.has(key)) return null;
+    const val = cache.get(key);
+    cache.delete(key);
+    cache.set(key, val);
+    return val;
+  }
+
+  function lruEvictForCanvas(cache, limit) {
+    let reuseCanvas = null;
+    while (cache.size >= limit) {
+      const oldestKey = cache.keys().next().value;
+      const oldest = cache.get(oldestKey);
+      cache.delete(oldestKey);
+      if (oldest) {
+        if (oldest.tex) oldest.tex.dispose();
+        if (!reuseCanvas && oldest.canvas) reuseCanvas = oldest.canvas;
+      }
+    }
+    return reuseCanvas || document.createElement('canvas');
+  }
+
+  function hashTiles(tiles) {
+    let hsh = 2166136261;
+    for (let i = 0; i < tiles.length; i++) hsh = Math.imul(hsh ^ tiles[i], 16777619);
+    return (hsh >>> 0).toString(16);
+  }
+
+  function bakeKeyFor(mapPayload, tiles) {
+    const mapW = mapPayload.w || 64;
+    const mapH = mapPayload.h || 64;
+    const mapTheme = mapPayload.theme || {};
+    const style = typeof mapTheme.style === 'string' ? mapTheme.style : 'asphalt';
+    return `${quality}|m${mapPayload.map_id ?? 0}|${mapW}x${mapH}|${style}|${mapTheme.floor || ''}|${mapTheme.floorIndoor || ''}|${mapTheme.accent || ''}|${Array.isArray(mapTheme.shadowTint) ? mapTheme.shadowTint.join(',') : ''}|${(mapPayload.site_a || []).join(',')}|${(mapPayload.site_b || []).join(',')}|${hashTiles(tiles)}`;
+  }
+
+  function staticKeyFor(mapPayload, tiles) {
+    const th = mapPayload.theme || {};
+    const calloutsKey = Array.isArray(mapPayload.callouts)
+      ? mapPayload.callouts.map((c) => `${c.label}:${c.x},${c.y}`).join(';')
+      : '';
+    return `${bakeKeyFor(mapPayload, tiles)}|${mapPayload.map_name || ''}|${th.wallSide || ''}|${th.wallTop || ''}|${th.coverWood || ''}|${th.coverStone || ''}|${th.door || ''}|${th.tableTop || ''}|${th.keyLight || ''}|${th.skyFill || ''}|${th.groundBounce || ''}|${calloutsKey}`;
+  }
+
+  function matchesMap(mapPayload) {
+    if (!floorMesh || !builtStaticKey || !mapPayload || !mapPayload.tiles) return false;
+    const baseTiles = doorBaseTiles(mapPayload.init_tiles, mapPayload.tiles);
+    const tiles = baseTiles || mapPayload.tiles;
+    return staticKeyFor(mapPayload, tiles) === builtStaticKey;
+  }
 
   function addStatic(mesh, { receive = true } = {}) {
     mesh.castShadow = false;
@@ -601,22 +660,23 @@ export function createEnvironment(opts) {
       const o = perMap[i];
       mapGroup.remove(o);
       if (o.isInstancedMesh) o.dispose();
-      else if (o.geometry && persistent.indexOf(o.geometry) < 0) o.geometry.dispose();
+      else if (o.geometry && persistent.indexOf(o.geometry) < 0 && !cachedGeoms.has(o.geometry)) o.geometry.dispose();
     }
     perMap = [];
-    if (floorMat) floorMat.dispose();
-    if (rimTex) rimTex.dispose();
-    if (tableTex) tableTex.dispose();
+    // floorMat, floorTex, roofTex, rimTex, and tableTex are cached persistently
+    // (disposed only in dispose() / LRU eviction) so shaders stay compiled across switches.
     floorMat = null;
     floorMesh = null;
-    rimTex = null;
-    tableTex = null;
+    builtStaticKey = '';
     doorInst = null;
     doorRecords = [];
     lastEnvNowSec = -1;
   }
 
   function buildRimTexture(mapW, mapH, mapName = '') {
+    const cacheKey = `${mapW}x${mapH}|${mapName}|${lowTier ? 1 : 0}`;
+    const hit = lruGet(rimCache, cacheKey);
+    if (hit) return hit;
     const M = FRAME_W + FRAME_BEVEL;
     const span = Math.max(mapW, mapH) + 2 * M;
     const size = lowTier ? 1024 : 2048;
@@ -625,13 +685,13 @@ export function createEnvironment(opts) {
     c.width = size;
     c.height = size;
     const g = c.getContext('2d');
-    const rng = makeRng(0x51ab);
+    if (!rimNoiseCanvas) rimNoiseCanvas = valueNoiseCanvas(256, 32, makeRng(0x51ab), 3, 60, 196);
     g.fillStyle = '#23262b';
     g.fillRect(0, 0, size, size);
     g.save();
     g.globalCompositeOperation = 'overlay';
     g.globalAlpha = 0.35;
-    g.drawImage(valueNoiseCanvas(256, 32, rng, 3, 60, 196), 0, 0, size, size);
+    g.drawImage(rimNoiseCanvas, 0, 0, size, size);
     g.restore();
     const X = (x) => (x + M) * ppm;
     const ink = 'rgba(196,204,214,0.86)';
@@ -692,14 +752,22 @@ export function createEnvironment(opts) {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = maxAniso;
     tex.flipY = false; // uv (0,0) = north-west corner of the canvas, matching world x/z
-    return { tex, span, M };
+    const entry = { tex, span, M };
+    while (rimCache.size >= 2) {
+      const oldestKey = rimCache.keys().next().value;
+      rimCache.get(oldestKey)?.tex?.dispose();
+      rimCache.delete(oldestKey);
+    }
+    rimCache.set(cacheKey, entry);
+    return entry;
   }
 
   function buildFrame(mapW, mapH, mapName = '') {
     const { tex, span, M } = buildRimTexture(mapW, mapH, mapName);
     rimTex = tex;
+    const hadRimMap = Boolean(rimMat.map);
     rimMat.map = rimTex;
-    rimMat.needsUpdate = true;
+    if (!hadRimMap) rimMat.needsUpdate = true;
     // Built in coordinates shifted by +M so that uv = position / span.
     const b = new GeoBuilder(1 / span, 1 / (span * 400));
     const white = new THREE.Color(1, 1, 1);
@@ -739,55 +807,67 @@ export function createEnvironment(opts) {
     // (clear colour today, a graded backdrop after post) it has no visible edge.
     const tableCol = tableTopHex ? parseHexInt(tableTopHex, PALETTE.tableTop) : PALETTE.tableTop;
     const span = Math.max(mapW, mapH) * 3.4;
-    const size = 1024;
-    const ppm = size / span;
-    const off = (span - Math.max(mapW, mapH)) * 0.5; // world -> canvas offset
-    const c = document.createElement('canvas');
-    c.width = size;
-    c.height = size;
-    const g = c.getContext('2d');
-    const cx = (mapW * 0.5 + off) * ppm;
-    const cy = (mapH * 0.5 + off) * ppm;
-    // Pool of studio light on the tactical war table, falling off smoothly into dark slate.
-    const grad = g.createRadialGradient(cx, cy, mapW * 0.28 * ppm, cx, cy, size * 0.5);
-    grad.addColorStop(0, 'rgba(72,78,90,1)');
-    grad.addColorStop(0.32, 'rgba(28,33,44,1)');
-    grad.addColorStop(0.62, cssHex(tableCol, 0.62));
-    grad.addColorStop(1, cssHex(tableCol, 0));
-    g.fillStyle = grad;
-    g.fillRect(0, 0, size, size);
-    g.save();
-    g.globalCompositeOperation = 'source-atop';
-    g.globalAlpha = 0.3;
-    g.drawImage(valueNoiseCanvas(256, 48, makeRng(0x7ab1e), 3, 0, 70), 0, 0, size, size);
-    g.restore();
-    // Soft shadows are small canvases scaled up with smoothing (no ctx.filter).
-    const M = FRAME_W + FRAME_BEVEL;
-    const soft = (res, grow, dx, dz, alpha) => {
-      const sc = document.createElement('canvas');
-      sc.width = res;
-      sc.height = res;
-      const sg = sc.getContext('2d');
-      const k = res / span;
-      sg.fillStyle = `rgba(0,0,0,${alpha})`;
-      sg.fillRect((off - M - grow + dx) * k, (off - M - grow + dz) * k, (mapW + 2 * (M + grow)) * k, (mapH + 2 * (M + grow)) * k);
+    const cacheKey = `${mapW}x${mapH}|${tableCol}`;
+    tableTex = lruGet(tableCache, cacheKey);
+    if (!tableTex) {
+      const size = 1024;
+      const ppm = size / span;
+      const off = (span - Math.max(mapW, mapH)) * 0.5; // world -> canvas offset
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const g = c.getContext('2d');
+      const cx = (mapW * 0.5 + off) * ppm;
+      const cy = (mapH * 0.5 + off) * ppm;
+      // Pool of studio light on the tactical war table, falling off smoothly into dark slate.
+      const grad = g.createRadialGradient(cx, cy, mapW * 0.28 * ppm, cx, cy, size * 0.5);
+      grad.addColorStop(0, 'rgba(72,78,90,1)');
+      grad.addColorStop(0.32, 'rgba(28,33,44,1)');
+      grad.addColorStop(0.62, cssHex(tableCol, 0.62));
+      grad.addColorStop(1, cssHex(tableCol, 0));
+      g.fillStyle = grad;
+      g.fillRect(0, 0, size, size);
+      if (!tableNoiseCanvas) tableNoiseCanvas = valueNoiseCanvas(256, 48, makeRng(0x7ab1e), 3, 0, 70);
       g.save();
       g.globalCompositeOperation = 'source-atop';
-      g.imageSmoothingEnabled = true;
-      g.imageSmoothingQuality = 'high';
-      g.drawImage(sc, 0, 0, size, size);
+      g.globalAlpha = 0.3;
+      g.drawImage(tableNoiseCanvas, 0, 0, size, size);
       g.restore();
-    };
-    // Sun shadow of the plinth (same direction as every other shadow), then contact AO.
-    const sx = (-SUN_DIR.x / SUN_DIR.y) * PLINTH_H;
-    const sz = (-SUN_DIR.z / SUN_DIR.y) * PLINTH_H;
-    soft(160, 0.2, sx, sz, 0.8);
-    soft(72, 1.2, sx * 0.4, sz * 0.4, 0.55);
-    soft(28, 3.0, 0, 0, 0.4);
-    tableTex = new THREE.CanvasTexture(c);
-    tableTex.colorSpace = THREE.SRGBColorSpace;
+      // Soft shadows are small canvases scaled up with smoothing (no ctx.filter).
+      const M = FRAME_W + FRAME_BEVEL;
+      const soft = (res, grow, dx, dz, alpha) => {
+        const sc = document.createElement('canvas');
+        sc.width = res;
+        sc.height = res;
+        const sg = sc.getContext('2d');
+        const k = res / span;
+        sg.fillStyle = `rgba(0,0,0,${alpha})`;
+        sg.fillRect((off - M - grow + dx) * k, (off - M - grow + dz) * k, (mapW + 2 * (M + grow)) * k, (mapH + 2 * (M + grow)) * k);
+        g.save();
+        g.globalCompositeOperation = 'source-atop';
+        g.imageSmoothingEnabled = true;
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(sc, 0, 0, size, size);
+        g.restore();
+      };
+      // Sun shadow of the plinth (same direction as every other shadow), then contact AO.
+      const sx = (-SUN_DIR.x / SUN_DIR.y) * PLINTH_H;
+      const sz = (-SUN_DIR.z / SUN_DIR.y) * PLINTH_H;
+      soft(160, 0.2, sx, sz, 0.8);
+      soft(72, 1.2, sx * 0.4, sz * 0.4, 0.55);
+      soft(28, 3.0, 0, 0, 0.4);
+      tableTex = new THREE.CanvasTexture(c);
+      tableTex.colorSpace = THREE.SRGBColorSpace;
+      while (tableCache.size >= 2) {
+        const oldestKey = tableCache.keys().next().value;
+        tableCache.get(oldestKey)?.dispose();
+        tableCache.delete(oldestKey);
+      }
+      tableCache.set(cacheKey, tableTex);
+    }
+    const hadTableMap = Boolean(tableMat.map);
     tableMat.map = tableTex;
-    tableMat.needsUpdate = true;
+    if (!hadTableMap) tableMat.needsUpdate = true;
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(span, span), tableMat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(mapW * 0.5, -PLINTH_H, mapH * 0.5);
@@ -943,42 +1023,62 @@ export function createEnvironment(opts) {
     const maxDim = Math.max(mapW, mapH);
     const isYard = Object.hasOwn(GROUNDS, style);
 
-    // ---- Floor (re-baked only when map layout or theme changes).
-    let key = `${quality}|m${mapPayload.map_id ?? 0}|${mapW}x${mapH}|${style}|${mapTheme.floor || ''}|${mapTheme.floorIndoor || ''}|${mapTheme.accent || ''}|${Array.isArray(mapTheme.shadowTint) ? mapTheme.shadowTint.join(',') : ''}|${(mapPayload.site_a || []).join(',')}|${(mapPayload.site_b || []).join(',')}|`;
-    let hsh = 2166136261;
-    for (let i = 0; i < tiles.length; i++) hsh = Math.imul(hsh ^ tiles[i], 16777619);
-    key += (hsh >>> 0).toString(16);
-    if (key !== floorKey || !floorTex) {
-      const floorSize = lowTier ? 1024 : (highTier && (isYard || maxDim >= 96) ? 3072 : 2048);
+    // ---- Floor (LRU-cached; re-baked only on cache miss).
+    const key = bakeKeyFor(mapPayload, tiles);
+    const floorSize = lowTier ? 1024 : (highTier && (isYard || maxDim >= 96) ? 3072 : 2048);
+    const floorLimit = floorSize >= 3072 ? 2 : 3;
+    let floorEntry = lruGet(floorCache, key);
+    if (!floorEntry) {
+      const canvas = lruEvictForCanvas(floorCache, floorLimit);
       const lightRes = lowTier ? 512 : 1024;
-      bakeFloor(floorCanvas, mapPayload, field, sunVis, {
+      bakeFloor(canvas, mapPayload, field, sunVis, {
         size: floorSize,
         lightRes,
         paintYard: isYard ? (g, o) => paintYard(g, { ...o, style, speckle: !highTier }) : null,
       });
-      if (floorTex) floorTex.dispose();
-      floorTex = new THREE.CanvasTexture(floorCanvas);
-      floorTex.colorSpace = THREE.SRGBColorSpace;
-      floorTex.anisotropy = maxAniso;
-      floorTex.generateMipmaps = true;
-      floorTex.minFilter = THREE.LinearMipmapLinearFilter;
-      floorKey = key;
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = maxAniso;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      floorEntry = { canvas, tex };
+      floorCache.set(key, floorEntry);
     }
+    floorTex = floorEntry.tex;
     const floorRough = style === 'marble' ? 0.56 : style === 'office' ? 0.72 : 0.92;
-    floorMat = new THREE.MeshStandardMaterial({ map: floorTex, roughness: floorRough, metalness: 0 });
+    const useRoughMap = Boolean(floorDetail && (isYard || style === 'moss'));
+    const matKey = floorDetail ? (isYard ? style : (useRoughMap ? 'rough' : 'clean')) : 'base';
+    floorMat = floorMats.get(matKey);
+    if (!floorMat) {
+      floorMat = new THREE.MeshStandardMaterial({ map: floorTex, roughness: floorRough, metalness: 0 });
+      if (floorDetail) {
+        floorMat.normalMap = floorDetail.normalMap;
+        floorMat.normalScale = new THREE.Vector2(0.35, 0.35);
+        if (useRoughMap) {
+          floorMat.roughnessMap = floorDetail.roughnessMap;
+          floorMat.roughness = 1.0;
+        }
+      }
+      floorMats.set(matKey, floorMat);
+    } else {
+      floorMat.map = floorTex;
+      floorMat.roughness = useRoughMap ? 1.0 : floorRough;
+    }
     if (floorDetail) {
       const rep = maxDim / 4;
       floorDetail.normalMap.repeat.set(rep, rep);
       floorDetail.roughnessMap.repeat.set(rep, rep);
-      floorMat.normalMap = floorDetail.normalMap;
       const nScale = style === 'marble' || style === 'office' ? 0.16 : 0.35;
-      floorMat.normalScale = new THREE.Vector2(nScale, nScale);
-      if (isYard || style === 'moss') {
-        floorMat.roughnessMap = floorDetail.roughnessMap;
-        floorMat.roughness = 1.0;
-      }
+      floorMat.normalScale.set(nScale, nScale);
       yardGrain = isYard ? (yardGrains[style] ??= createYardGrain(style, maxAniso)) : null;
-      yardGrain?.dress(floorMat, field);
+      if (yardGrain) {
+        if (floorMat.userData.yardDressed) {
+          yardGrain.updateMask(field);
+        } else {
+          yardGrain.dress(floorMat, field);
+          floorMat.userData.yardDressed = true;
+        }
+      }
     }
     floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(mapW, mapH), floorMat);
     floorMesh.rotation.x = -Math.PI / 2;
@@ -986,21 +1086,22 @@ export function createEnvironment(opts) {
     addStatic(floorMesh);
 
     // ---- Style-cached wall & cover textures (default concrete/plywood for asphalt/steel)
+    // All materials already hold non-null maps, so swapping .map needs no shader recompile.
     const bundle = getStyleTexBundle(style);
     const nextSideMap = bundle ? bundle.side : boardTex;
-    const nextTopMap = bundle ? bundle.top : plainTex;
+    const town = roofFamily(style) === 'town'; // there bundle.top is a picture of clay tiles, for pitched roofs only
+    const nextTopMap = bundle && !town ? bundle.top : plainTex;
     const nextWoodMap = bundle ? bundle.wood : plyTex;
-    if (wallSideMat.map !== nextSideMap) { wallSideMat.map = nextSideMap; wallSideMat.needsUpdate = true; }
-    if (wallTopMat.map !== nextTopMap) { wallTopMat.map = nextTopMap; wallTopMat.needsUpdate = true; }
-    if (lowCoverMat.map !== nextTopMap) { lowCoverMat.map = nextTopMap; lowCoverMat.needsUpdate = true; }
-    if (thinCoverMat.map !== nextWoodMap) { thinCoverMat.map = nextWoodMap; thinCoverMat.needsUpdate = true; }
+    if (wallSideMat.map !== nextSideMap) wallSideMat.map = nextSideMap;
+    if (wallTopMat.map !== nextTopMap) wallTopMat.map = nextTopMap;
+    if (lowCoverMat.map !== nextTopMap) lowCoverMat.map = nextTopMap;
+    if (thinCoverMat.map !== nextWoodMap) thinCoverMat.map = nextWoodMap;
     wallSideMat.roughness = style === 'marble' ? 0.7 : style === 'steel' ? 0.68 : 0.93;
     wallSideMat.metalness = 0; // painted sheet and stone: as metal they mirror the blue of the sky
     facade?.use(style);
     wallTopMat.roughness = style === 'marble' ? 0.5 : style === 'office' ? 0.78 : 0.86;
     wallTopMat.metalness = style === 'steel' ? 0.25 : 0.0;
-    if (roofMat.map !== nextTopMap) { roofMat.map = nextTopMap; roofMat.needsUpdate = true; }
-    roofMat.roughness = 0.94; // felt, gravel and old tiles: no sheen
+    roofs.use(style, nextTopMap, bundle?.top ?? plainTex);
 
     // ---- Walls: two merged meshes (sides, tops).
     // Vertex colors carry theme.wallSide / theme.wallTop; keep material color white
@@ -1020,27 +1121,54 @@ export function createEnvironment(opts) {
       doorMat.color.setHex(0xffffff);
     }
 
-    roofMat.color.copy(wallTopMat.color);
+    roofs.deck.color.copy(wallTopMat.color);
+    roofs.tiles.color.copy(wallTopMat.color);
 
-    const wallGeo = buildWallGeometry(field, mapTheme);
+    const wallKey = staticKeyFor(mapPayload, tiles);
+    let wallGeo = lruGet(wallGeoCache, wallKey);
+    if (!wallGeo) {
+      wallGeo = buildWallGeometry(field, mapTheme);
+      while (wallGeoCache.size >= 2) {
+        const oldestKey = wallGeoCache.keys().next().value;
+        const oldest = wallGeoCache.get(oldestKey);
+        wallGeoCache.delete(oldestKey);
+        if (oldest) {
+          for (const g of [oldest.sides, oldest.tops, oldest.roofs, oldest.tiles]) {
+            if (!g) continue;
+            cachedGeoms.delete(g);
+            try { g.dispose(); } catch (_) {}
+          }
+        }
+      }
+      for (const g of [wallGeo.sides, wallGeo.tops, wallGeo.roofs, wallGeo.tiles]) {
+        if (g) cachedGeoms.add(g);
+      }
+      wallGeoCache.set(wallKey, wallGeo);
+    }
     addStatic(new THREE.Mesh(wallGeo.sides, wallSideMat));
     addStatic(new THREE.Mesh(wallGeo.tops, wallTopMat));
     const roofed = wallGeo.roofPlan.roofs.length > 0;
-    if (roofed && (key !== roofKey || !roofTex)) {
-      bakeRoofCanvas(roofCanvas, field, wallGeo.roofPlan, wallGeo.roofCasters, {
-        size: lowTier ? 1024 : !highTier ? 2048 : maxDim >= 96 ? 4096 : 3072,
-        style,
-        shadowTint: mapTheme.shadowTint,
-      });
-      if (roofTex) roofTex.dispose();
-      roofTex = new THREE.CanvasTexture(roofCanvas);
-      roofTex.colorSpace = THREE.SRGBColorSpace;
-      roofTex.anisotropy = maxAniso;
-      roofKey = key;
+    if (roofed) {
+      let roofEntry = lruGet(roofCache, key);
+      if (!roofEntry) {
+        const canvas = lruEvictForCanvas(roofCache, 2);
+        bakeRoofCanvas(canvas, field, wallGeo.roofPlan, wallGeo.roofCasters, {
+          size: lowTier ? 1024 : !highTier ? 2048 : maxDim >= 96 ? 4096 : 3072,
+          style,
+          shadowTint: mapTheme.shadowTint,
+        });
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = maxAniso;
+        roofEntry = { canvas, tex };
+        roofCache.set(key, roofEntry);
+      }
+      roofTex = roofEntry.tex;
     }
-    roofMat.userData.roof.tRoof.value = roofTex;
-    roofMat.userData.roof.uRoofSize.value.set(mapW, mapH);
-    if (roofed) addStatic(new THREE.Mesh(wallGeo.roofs, roofMat));
+    roofs.setPicture(roofTex, mapW, mapH);
+    for (const [geo, mat] of [[wallGeo.roofs, roofs.deck], [wallGeo.tiles, roofs.tiles]]) {
+      if (geo?.attributes.position.count) addStatic(new THREE.Mesh(geo, mat)); // wallGeoCache frees both
+    }
 
     // ---- Per-map lighting rig (warm/cool sun, sky fill, ground bounce)
     keyLight.color.setHex(parseHexInt(mapTheme.keyLight, PALETTE.keyLight));
@@ -1060,6 +1188,7 @@ export function createEnvironment(opts) {
     }
     // Doors already breached at this moment lie fallen, with no animation or breach callback.
     if (baseTiles) syncDoors(mapPayload.tiles, null, false);
+    builtStaticKey = wallKey;
     lastBakeMs = performance.now() - t0;
   }
 
@@ -1598,14 +1727,39 @@ export function createEnvironment(opts) {
 
   function dispose() {
     clear();
-    if (floorTex) floorTex.dispose();
+    for (const entry of floorCache.values()) {
+      try { entry.tex?.dispose(); } catch (_) {}
+    }
+    floorCache.clear();
     floorTex = null;
+    for (const entry of roofCache.values()) {
+      try { entry.tex?.dispose(); } catch (_) {}
+    }
+    roofCache.clear();
+    roofTex = null;
+    for (const geo of cachedGeoms) {
+      try { geo.dispose(); } catch (_) {}
+    }
+    cachedGeoms.clear();
+    wallGeoCache.clear();
+    for (const entry of rimCache.values()) {
+      try { entry.tex?.dispose(); } catch (_) {}
+    }
+    rimCache.clear();
+    rimTex = null;
+    for (const tex of tableCache.values()) {
+      try { tex?.dispose(); } catch (_) {}
+    }
+    tableCache.clear();
+    tableTex = null;
+    for (const mat of floorMats.values()) {
+      try { mat?.dispose(); } catch (_) {}
+    }
+    floorMats.clear();
+    rimNoiseCanvas = null;
+    tableNoiseCanvas = null;
     for (const grain of Object.values(yardGrains)) grain.dispose();
     yardGrain = null;
-    floorKey = '';
-    if (roofTex) roofTex.dispose();
-    roofTex = null;
-    roofKey = '';
     for (const bundle of styleTexCache.values()) {
       if (!bundle) continue;
       try { if (bundle.side) bundle.side.dispose(); } catch (_) {}
@@ -1625,8 +1779,9 @@ export function createEnvironment(opts) {
     thinCoverMat, lowCoverMat,
     build, clear, syncDoors, updateSite, update, dispose,
     hasMap: () => floorMesh !== null,
+    matchesMap,
     /** Resolves when every picture the current map needs has arrived. */
-    whenReady: () => Promise.all([yardGrain?.ready, facade?.ready]),
+    whenReady: () => Promise.all([yardGrain?.ready, facade?.ready, roofs.ready]),
     getStats: () => ({ lastBakeMs, mapW: curW, mapH: curH }),
   };
 }

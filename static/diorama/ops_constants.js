@@ -73,7 +73,7 @@ export const SHOULDER_W = 0.225;
 export const NECK_Y = 0.365;
 export const HEAD_SCALE = 0.72; // adult head-group scale about B_HEAD origin (neck joint)
 export const HEAD_C = 0.15 * HEAD_SCALE; // neck joint -> head centre
-export const HEAD_TOP = 0.377 * HEAD_SCALE; // neck joint -> top of the helmet
+export const HEAD_TOP = 0.367 * HEAD_SCALE; // neck joint -> top of the tallest helmet (0.264 before BODY_SCALE)
 export const UARM = 0.28;
 export const FARM = 0.28; // elbow -> palm centre
 

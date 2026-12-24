@@ -683,6 +683,8 @@ const GRIP_FRAME = gunFrame(0.76, -0.645, 0.07, -0.32, -0.46, -0.83); // right h
 // towards the upright bar (first axis: forward, second: along the bar), the right one runs along the shotgun.
 const BAR_FRAME = gunFrame(-0.175, -0.985, 0, 0.985, -0.175, 0);
 const HIP_FRAME = gunFrame(0.080, -0.983, -0.155, 0.995, 0.080, 0);
+// Pistol behind the raised shield sits higher and flatter (wPitch -0.08 vs shotgun -0.35), turning the forearm ~15°.
+const HIP_PISTOL_FRAME = gunFrame(-0.138, -0.990, -0.016, 0.990, -0.138, 0);
 export const WRIST_Y = -FARM + 0.056;
 
 // Gloved finger, thumb or palm: `digit` through a smoothed path, with a round tip and darker creases at the joints.
@@ -720,13 +722,14 @@ function gloved(pts, radii, lite, { sides = 12, flat = 1, wide = null, creases =
 
 /**
  * Right (1) hand closed on the pistol grip, index in the trigger guard; left (0) hand wrapped around the fore-end.
- * `shield`: the hold behind a raised shield, a fist round its handle (left) and one hand on the gun (right).
+ * `shield`: the hold behind a raised shield — true/'shield' for the left fist round the bar or right hand on the
+ * shotgun hip hold, 'pistol' for the right hand on a raised-shield pistol.
  * `role`: the class, which sets the long gun and so the angle of the left wrist.
  * Coordinates are along the barrel, up and right of the palm bone. The long guns share one fore-end size, so one
  * grip fits all: underside at y 0.012-0.019, side walls at z +-0.028. The pistol grip is about 0.019 to each side.
  */
 export function buildHand(side, lite = false, role = 1, shield = false) {
-  const M = shield ? (side ? HIP_FRAME : BAR_FRAME) : side ? GRIP_FRAME : SUPPORT_FRAME[role];
+  const M = shield === 'pistol' && side ? HIP_PISTOL_FRAME : shield ? (side ? HIP_FRAME : BAR_FRAME) : side ? GRIP_FRAME : SUPPORT_FRAME[role];
   const wrist = new THREE.Vector3(0, WRIST_Y, 0).applyMatrix4(M.clone().invert());
   const w = [wrist.x, wrist.y, wrist.z];
   const parts = [];

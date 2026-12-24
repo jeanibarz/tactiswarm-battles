@@ -13,8 +13,8 @@ import * as THREE from '../vendor/three.module.min.js';
 import {
   MID_GUNMETAL, MID_STEEL, MID_WOOD, MID_POLYMER, MID_OPTIC, MID_RUBBER, MID_LEATHER, MID_CORDURA, SIDEARM_SCALE, LONG_GUN_WIDEN,
 } from './ops_constants.js?v=4';
-import { bake } from './ops_gear.js?v=8';
-import { makeKit, mirrorZ, shadeContacts } from './ops_gunkit.js?v=1';
+import { bake } from './ops_gear.js?v=9';
+import { makeKit, mirrorZ, shadeContacts } from './ops_gunkit.js?v=2';
 
 const PI = Math.PI;
 const BORE = 0.052; // barrel axis height shared by the long guns
@@ -539,8 +539,9 @@ function shield(K, add, fin) {
 
 function glock(K, add) {
   add('slide', ANOD, K.solidX(mirrorZ([[0.0195, 0.0330], [0.0195, 0.0640, 0.004], [0.0140, 0.0740, 0.003]]), -0.0420, 0.1960, { b: 0.0026 }));
-  add('slide', VOID, shift(K.solid(rect(0.0500, 0.0530, 0.0920, 0.0700, 0.003), 0.0012, { b: 0 }), 0, 0, 0.0192));
-  add('slide', BARE, shift(K.solid(rect(0.0520, 0.0550, 0.0900, 0.0690, 0.002), 0.0016, { b: 0.0006 }), 0, 0, 0.0194));
+  // Keep port steel and its dark backing on 'body': slide is solid and travels past port length on lock-open/slingshot.
+  add('body', VOID, shift(K.solid(rect(0.0500, 0.0530, 0.0920, 0.0700, 0.003), 0.0012, { b: 0 }), 0, 0, 0.0192));
+  add('body', BARE, shift(K.solid(rect(0.0520, 0.0550, 0.0900, 0.0690, 0.002), 0.0016, { b: 0.0006 }), 0, 0, 0.0194));
   for (const s of [-1, 1]) for (let k = 0; k < 7; k++) add('slide', DARK, shift(K.solid(rect(-0.0360 + k * 0.0060, 0.0370, -0.0335 + k * 0.0060, 0.0650, 0.001), 0.0016, { b: 0.0006, edge: 1.4 }), 0, 0, s * 0.0193));
   add('slide', DARK, K.solid([[0.1780, 0.0730], [0.1900, 0.0730], [0.1890, 0.0815, 0.001], [0.1800, 0.0815, 0.001]], 0.0080, { b: 0.0010 }));
   add('slide', DARK, K.solidX([[-0.0120, 0.0730], [0.0120, 0.0730], [0.0105, 0.0830, 0.001], [0.0030, 0.0830], [0.0030, 0.0785], [-0.0030, 0.0785], [-0.0030, 0.0830], [-0.0105, 0.0830, 0.001]], -0.0340, -0.0240, { b: 0.0010 }));
@@ -566,8 +567,9 @@ function glock(K, add) {
 function makarov(K, add) {
   add('slide', DARK, K.solidX(mirrorZ([[0.0170, 0.0340], [0.0170, 0.0580, 0.006], [0.0100, 0.0690, 0.005]]), -0.0360, 0.1900, { b: 0.0040, edge: 1.7 }));
   add('slide', DARK, K.solid([[-0.0300, 0.0680], [0.1840, 0.0680], [0.1840, 0.0712, 0.001], [-0.0300, 0.0712, 0.001]], 0.0070, { b: 0.0008 }));
-  add('slide', VOID, shift(K.solid(rect(0.0480, 0.0480, 0.0880, 0.0640, 0.003), 0.0012, { b: 0 }), 0, 0, 0.0167));
-  add('slide', BARE, shift(K.solid(rect(0.0500, 0.0500, 0.0860, 0.0625, 0.002), 0.0016, { b: 0.0006 }), 0, 0, 0.0169));
+  // Keep port steel and its dark backing on 'body': slide is solid and travels past port length on lock-open/slingshot.
+  add('body', VOID, shift(K.solid(rect(0.0480, 0.0480, 0.0880, 0.0640, 0.003), 0.0012, { b: 0 }), 0, 0, 0.0167));
+  add('body', BARE, shift(K.solid(rect(0.0500, 0.0500, 0.0860, 0.0625, 0.002), 0.0016, { b: 0.0006 }), 0, 0, 0.0169));
   for (const s of [-1, 1]) for (let k = 0; k < 7; k++) add('slide', PARK, shift(K.solid(rect(-0.0310 + k * 0.0046, 0.0370, -0.0290 + k * 0.0046, 0.0580, 0.0008), 0.0014, { b: 0.0005, edge: 1.4 }), 0, 0, s * 0.0168));
   add('slide', PARK, shift(K.solid([[-0.0320, 0.0480, 0.004], [-0.0100, 0.0500, 0.003], [-0.0100, 0.0560, 0.003], [-0.0320, 0.0600, 0.004]], 0.0036, { b: 0.0012 }), 0, 0, -0.0180));
   add('slide', DARK, K.solid([[0.1690, 0.0700], [0.1830, 0.0700], [0.1810, 0.0775, 0.001], [0.1730, 0.0775, 0.002]], 0.0050, { b: 0.0010 }));

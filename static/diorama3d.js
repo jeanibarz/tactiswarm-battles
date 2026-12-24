@@ -13,9 +13,9 @@
 import * as THREE from './vendor/three.module.min.js';
 import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/common.js?v=25';
 import { createPost, createStudioEnvironment, keepProgramsSettled, maxPixelRatio, probeRendererString } from './diorama/post.js?v=26';
-import { createVfx } from './diorama/vfx.js?v=30';
-import { createEnvironment } from './diorama/environment.js?v=32';
-import { createOperators } from './diorama/operators.js?v=34';
+import { createVfx } from './diorama/vfx.js?v=32';
+import { createEnvironment } from './diorama/environment.js?v=34';
+import { createOperators } from './diorama/operators.js?v=36';
 import { createPbrTextures } from './diorama/pbr_textures.js?v=1';
 import { agentBoreZ, isPointVisibleToSquad, lowCoverOccludesZ, SIGHT_Z_STAND } from './diorama/vlos.js?v=28';
 import {
@@ -430,6 +430,9 @@ export function createDiorama3D(canvas, opts = {}) {
     powerPreference: 'high-performance',
     preserveDrawingBuffer: testMode,
   });
+  // Disable synchronous shader-info log readbacks outside testMode so ANGLE can
+  // compile and link shaders in parallel without stalling the main thread.
+  renderer.debug.checkShaderErrors = testMode;
 
   const gl = renderer.getContext();
   if (!rendererStr) {
@@ -442,6 +445,9 @@ export function createDiorama3D(canvas, opts = {}) {
     try { rendererStr = String(gl.getParameter(gl.RENDERER) || ''); } catch (_) {}
   }
   const isSwiftShader = /swiftshader|llvmpipe|software/i.test(rendererStr);
+  const hasParallelCompile = Boolean(
+    gl && typeof gl.getExtension === 'function' && gl.getExtension('KHR_parallel_shader_compile'),
+  );
   // 'low' | 'medium' | 'high' (?quality= overrides; SwiftShader is always 'low').
   const quality = pickQuality(qualityRequest, isSwiftShader);
 
@@ -741,19 +747,17 @@ export function createDiorama3D(canvas, opts = {}) {
   }
 
   // 3. Lighting rig, static map, bomb sites and atmosphere live in diorama/environment.js.
-  //    mapGroup is created here so the environment can fill it.
+  //    mapGroup is created here so the environment can fill it. Heavy slice builders
+  //    (environment, PBR textures, operators, VFX, studio IBL, initial map bake, shader
+  //    compiles) run in stepped macrotask slices below so first 3D load yields to the
+  //    browser event loop instead of freezing the tab in one long task.
   const mapGroup = new THREE.Group();
   scene.add(mapGroup);
-  const env = createEnvironment({
-    scene,
-    mapGroup,
-    renderer,
-    quality,
-    testMode,
-    createArcGeometry: createArcBufferGeometry,
-  });
-  const { hemiLight, keyLight, rimLight } = env;
-  const warmFillLight = env.fillLight;
+  let env = null;
+  let hemiLight = null;
+  let keyLight = null;
+  let rimLight = null;
+  let warmFillLight = null;
 
   // Track disposable shared resources for clean dispose()
   const disposableGeoms = [];
@@ -765,7 +769,7 @@ export function createDiorama3D(canvas, opts = {}) {
 
   // 4. Shared Architectural Material Handles
   // Thin-cover material handle: render() drives its emissive for the paper-walls rule.
-  const thinCoverMat = env.thinCoverMat;
+  let thinCoverMat = null;
 
   // 5. Bomb sites: see environment.js (updateSite).
 
@@ -785,30 +789,13 @@ export function createDiorama3D(canvas, opts = {}) {
     return prevTiles[ty * curMapW + tx];
   }
 
-  // Procedural seamless PBR micro-textures (DOM-free DataTextures, shared across all operators/weapons/shields)
-  const pbrTextures = createPbrTextures({
-    low: quality === 'low',
-    anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
-  });
+  // Procedural seamless PBR micro-textures (created in stepped init phase 'pbr').
+  let pbrTextures = null;
 
-  // 6. Operators slice (viewer/diorama/operators.js): rigs, corpses (downed pool), ground
-  // decals, see-through silhouettes, constant-pixel HUD bars and team vision cones.
-  const ops = createOperators({
-    scene,
-    renderer,
-    camera,
-    trackGeom,
-    trackMat,
-    isSolidTile,
-    pbrTextures,
-    maxOperators: MAX_OPERATORS,
-    maxDowned: MAX_DOWNED,
-    maxCones: MAX_VISION_CONES,
-    maxRays: MAX_VISION_RAYS,
-    low: quality === 'low',
-  });
+  // 6. Operators slice (created in stepped init phase 'ops').
+  let ops = null;
   function clearDownedPool() {
-    ops.clearDowned();
+    if (ops) ops.clearDowned();
   }
 
   // 7-11, 13, 15. Tracers, muzzle flashes, smoke, flashbangs, heal tethers, drops, belief
@@ -928,58 +915,9 @@ export function createDiorama3D(canvas, opts = {}) {
   let wasReplay = false;
   let disposed = false;
 
-  // All transient / atmospheric VFX live in diorama/vfx.js (particles, tracers, smoke,
-  // decals, flashbangs, bomb drama, drops, ghosts, radio bubbles, rings).
+  // All transient / atmospheric VFX live in diorama/vfx.js (created in stepped init phase 'vfx').
   const vfxMapSize = [MAP_DEFAULT_W, MAP_DEFAULT_H];
-  const vfx = createVfx({
-    scene,
-    camera,
-    quality,
-    maxDynLights: quality === 'low' ? 0 : MAX_MUZZLE_LIGHTS,
-    isVisibleInView,
-    isSolidTile,
-    tileAt,
-    getMapTiles: () => prevTiles,
-    getCorpseInfo: ops.getCorpseInfo,
-    clipPlanes: arenaClipPlanes,
-    dropWeaponGeoms: ops.dropWeaponGeoms,
-    dropWeaponGeomsByTeam: ops.dropWeaponGeomsByTeam,
-    dropWeaponMat: ops.dropWeaponMat,
-    clatterWeaponGeoms: ops.clatterWeaponGeoms,
-    clatterWeaponGeomsByTeam: ops.clatterWeaponGeomsByTeam,
-    helmetPropGeoms: ops.helmetPropGeoms,
-    getViewHeight: () => viewHeight,
-    getMapSize: () => {
-      vfxMapSize[0] = curMapW;
-      vfxMapSize[1] = curMapH;
-      return vfxMapSize;
-    },
-    getBubbleBaseY: (agentId) => {
-      const rig = rigByIdSlot[agentId];
-      return (rig && rig.hud) ? rig.hud.position.y : 1.88;
-    },
-    muzzleOfOwner: (agentId, out) => ops.muzzleOf(agentId, out),
-    // World muzzle of the displayed operator standing at a tracer origin (same team, within
-    // about a tile), so flashes and tracers leave the barrel whatever the shooter's posture.
-    muzzleNear: (x, y, team, out) => {
-      const list = vfxCtx.agents;
-      if (!list) return false;
-      let best = 1.25 * 1.25;
-      let bestId = -1;
-      for (let i = 0; i < vfxCtx.nAgents; i++) {
-        const ag = list[i];
-        if (!ag.alive || ag.downed || (ag.team || 0) !== (team || 0)) continue;
-        const dx = ag.x - x;
-        const dy = ag.y - y;
-        const d2 = dx * dx + dy * dy;
-        if (d2 < best) {
-          best = d2;
-          bestId = ag.id ?? i;
-        }
-      }
-      return bestId >= 0 && ops.muzzleOf(bestId, out);
-    },
-  });
+  let vfx = null;
   const vfxCtx = {
     tick: 0, newTick: false, nowSec: 0, dt: 0, camZoom: 1, viewMode: 'xray', isReplay: false, paused: false, humanActive: false, humanIdx: -1,
     humanSeat: -1, humanAgentId: -1,
@@ -992,11 +930,49 @@ export function createDiorama3D(canvas, opts = {}) {
   function clearTransientVfx() {
     // The module decides what a wipe means: it ignores the per-tick requests of normal
     // replay playback so effects live as long as they do in live play.
-    vfx.requestClear();
+    if (vfx) vfx.requestClear();
   }
 
   function clearStaticMapMeshes() {
-    env.clear();
+    if (env) env.clear();
+  }
+
+  // Stepped first-load state (keeps the tab responsive while heavy builders & shader compiles run).
+  const COMPILE_SLICE_MS = 8;
+  const MAX_PENDING_KILL_EVENTS = 16;
+  let pendingMapPayload = null;
+  let pendingDoorTiles = null;
+  const pendingKillEvents = [];
+  const compileQueue = [];
+  let compileIdx = 0;
+  const compiledMatKeys = new Set();
+  const pendingLinkPrograms = [];
+  let settled = false;
+  let initPhase = 'queued';
+  let initReady = false;
+  let initYields = 0;
+  let initError = null;
+  let initTimer = null;
+  let clearedWhileLoading = false;
+  let remapQueuedDuringCompile = false;
+  let resolveInit = null;
+  const initPromise = new Promise((resolve) => { resolveInit = resolve; });
+  let studioEnv = null;
+  let contextLost = false;
+
+  function finishInitPromise() {
+    if (resolveInit) {
+      const done = resolveInit;
+      resolveInit = null;
+      done();
+    }
+  }
+
+  function clearInitTimer() {
+    if (initTimer !== null) {
+      clearTimeout(initTimer);
+      initTimer = null;
+    }
   }
 
   // ================= PUBLIC API =================
@@ -1016,8 +992,33 @@ export function createDiorama3D(canvas, opts = {}) {
     updateCameraTransform(0, 0);
   }
 
-  function setMap(mapPayload) {
-    if (disposed || !mapPayload || !mapPayload.tiles) return;
+  function updateMapMetadata(mapPayload) {
+    const mapW = mapPayload.w || MAP_DEFAULT_W;
+    const mapH = mapPayload.h || MAP_DEFAULT_H;
+    const tiles = mapPayload.tiles;
+    curMapW = mapW;
+    curMapH = mapH;
+    mapScale = Math.max(1.0, Math.max(curMapW, curMapH) / 64);
+    arenaClipPlanes[1].constant = curMapW;
+    arenaClipPlanes[3].constant = curMapH;
+    if (followAgentId === null) {
+      goalTargetX = curMapW * 0.5;
+      goalTargetZ = curMapH * 0.5;
+      camTargetX = goalTargetX;
+      camTargetZ = goalTargetZ;
+      goalZoom = 1.0;
+      camZoom = 1.0;
+      camVelX = 0;
+      camVelZ = 0;
+      camVelZoom = 0;
+      updateCameraTransform(0, 0);
+    }
+    prevTiles = new Uint8Array(tiles.length);
+    for (let i = 0; i < tiles.length; i++) prevTiles[i] = tiles[i];
+  }
+
+  function applyMap(mapPayload, skipCameraMetadata = false) {
+    if (disposed || !env || !mapPayload || !mapPayload.tiles) return;
     const mapW = mapPayload.w || MAP_DEFAULT_W;
     const mapH = mapPayload.h || MAP_DEFAULT_H;
     const tiles = mapPayload.tiles;
@@ -1038,43 +1039,82 @@ export function createDiorama3D(canvas, opts = {}) {
       return;
     }
 
-    // Full static map rebuild
-    clearStaticMapMeshes();
+    // Same static layout already on the table (e.g. consecutive battles on the same map):
+    // skip clearing and rebuilding walls/floor/roofs/rim/table; just reconcile door leaves.
+    const sameStaticMap = typeof env.matchesMap === 'function' && env.matchesMap(mapPayload);
+    if (!sameStaticMap) clearStaticMapMeshes();
     clearDownedPool();
     clearTransientVfx();
     lastProcessedTick = -1;
 
-    curMapW = mapW;
-    curMapH = mapH;
-    mapScale = Math.max(1.0, Math.max(curMapW, curMapH) / 64);
-    resetAutoCamState();
-    arenaClipPlanes[1].constant = curMapW;
-    arenaClipPlanes[3].constant = curMapH;
-    if (followAgentId === null) {
-      goalTargetX = curMapW * 0.5;
-      goalTargetZ = curMapH * 0.5;
-      camTargetX = goalTargetX;
-      camTargetZ = goalTargetZ;
-      goalZoom = 1.0;
-      camZoom = 1.0;
-      camVelX = 0;
-      camVelZ = 0;
-      camVelZoom = 0;
-      updateCameraTransform(0, 0);
+    if (!skipCameraMetadata) {
+      updateMapMetadata(mapPayload);
+      resetAutoCamState();
     }
-    prevTiles = new Uint8Array(tiles.length);
-    for (let i = 0; i < tiles.length; i++) prevTiles[i] = tiles[i];
 
-    // Floor bake, merged walls, props, frame/plinth/table, light fit.
-    env.build(mapPayload);
+    if (sameStaticMap) {
+      env.syncDoors(tiles, null, false);
+    } else {
+      // Floor bake, merged walls, props, frame/plinth/table, light fit.
+      env.build(mapPayload);
+    }
   }
 
-  function syncDoorTiles(tiles) {
-    if (disposed || !tiles) return;
+  function setMap(mapPayload) {
+    if (disposed || !mapPayload || !mapPayload.tiles) return;
+    if (!initReady || !env) {
+      const mapW = mapPayload.w || MAP_DEFAULT_W;
+      const mapH = mapPayload.h || MAP_DEFAULT_H;
+      if (
+        mapPayload.reason === 'door_breach' &&
+        pendingMapPayload &&
+        (pendingMapPayload.w || MAP_DEFAULT_W) === mapW &&
+        (pendingMapPayload.h || MAP_DEFAULT_H) === mapH
+      ) {
+        pendingMapPayload = {
+          ...pendingMapPayload,
+          ...mapPayload,
+          reason: pendingMapPayload.reason,
+          init_tiles: pendingMapPayload.init_tiles || pendingMapPayload.tiles,
+        };
+        pendingDoorTiles = null;
+        if (prevTiles && prevTiles.length === mapPayload.tiles.length) {
+          for (let i = 0; i < mapPayload.tiles.length; i++) prevTiles[i] = mapPayload.tiles[i];
+        }
+        return;
+      }
+      pendingMapPayload = mapPayload;
+      pendingDoorTiles = null;
+      updateMapMetadata(mapPayload);
+      resetAutoCamState();
+      if (initPhase === 'compile' || initPhase === 'link') {
+        remapQueuedDuringCompile = true;
+        compileQueue.length = 0;
+        compileIdx = 0;
+      }
+      return;
+    }
+    applyMap(mapPayload);
+  }
+
+  function syncDoorTilesNow(tiles) {
+    if (disposed || !env || !tiles) return;
     env.syncDoors(tiles, null, false);
     if (prevTiles && prevTiles.length === tiles.length) {
       for (let i = 0; i < tiles.length; i++) prevTiles[i] = tiles[i];
     }
+  }
+
+  function syncDoorTiles(tiles) {
+    if (disposed || !tiles) return;
+    if (!initReady || !env) {
+      pendingDoorTiles = tiles;
+      if (prevTiles && prevTiles.length === tiles.length) {
+        for (let i = 0; i < tiles.length; i++) prevTiles[i] = tiles[i];
+      }
+      return;
+    }
+    syncDoorTilesNow(tiles);
   }
 
   function onEvent(ev) {
@@ -1087,8 +1127,13 @@ export function createDiorama3D(canvas, opts = {}) {
     if (type === 'kill' || type === 'team_kill' || type === 'he_detonate' || type === 'helmet_break') {
       // Buffer death metadata instead of spawning a premature upright corpse before render():
       // ops.beginFrame() creates the corpse synchronously with tick continuity and paused/done state.
-      ops.bufferKillEvent(ev);
-    } else {
+      if (ops) {
+        ops.bufferKillEvent(ev);
+      } else {
+        if (pendingKillEvents.length >= MAX_PENDING_KILL_EVENTS) pendingKillEvents.shift();
+        pendingKillEvents.push(ev);
+      }
+    } else if (vfx && initReady) {
       vfx.onEvent(type, ev);
     }
   }
@@ -1118,6 +1163,21 @@ export function createDiorama3D(canvas, opts = {}) {
       resetCamera(testMode);
     }
     wasHumanActive = nextHumanActive;
+
+    if (initError) {
+      const err = initError;
+      initError = null;
+      throw err;
+    }
+    if (!initReady) {
+      stepCamera(dt);
+      updateCameraTransform(st.shakeX || 0, st.shakeY || 0);
+      if (!contextLost && !clearedWhileLoading) {
+        renderer.clear();
+        clearedWhileLoading = true;
+      }
+      return;
+    }
 
     if (!frame) {
       stepCamera(dt);
@@ -1475,22 +1535,309 @@ export function createDiorama3D(canvas, opts = {}) {
     window.__dioramaFrames = (window.__dioramaFrames || 0) + 1;
   }
 
+  // Stepped first-load builders & shader compiler. Each phase runs in its own macrotask
+  // slice via setTimeout(..., 0) so the browser event loop services input, layout, paint,
+  // and timers between heavy geometry builds and WebGL program compiles.
+  function initStepEnv() {
+    env = createEnvironment({
+      scene,
+      mapGroup,
+      renderer,
+      quality,
+      testMode,
+      createArcGeometry: createArcBufferGeometry,
+    });
+    ({ hemiLight, keyLight, rimLight } = env);
+    warmFillLight = env.fillLight;
+    thinCoverMat = env.thinCoverMat;
+  }
+
+  function initStepPbr() {
+    pbrTextures = createPbrTextures({
+      low: quality === 'low',
+      anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
+    });
+  }
+
+  function initStepOps() {
+    ops = createOperators({
+      scene,
+      renderer,
+      camera,
+      trackGeom,
+      trackMat,
+      isSolidTile,
+      pbrTextures,
+      maxOperators: MAX_OPERATORS,
+      maxDowned: MAX_DOWNED,
+      maxCones: MAX_VISION_CONES,
+      maxRays: MAX_VISION_RAYS,
+      low: quality === 'low',
+    });
+    while (pendingKillEvents.length > 0) {
+      ops.bufferKillEvent(pendingKillEvents.shift());
+    }
+  }
+
+  function initStepVfx() {
+    vfx = createVfx({
+      scene,
+      camera,
+      quality,
+      maxDynLights: quality === 'low' ? 0 : MAX_MUZZLE_LIGHTS,
+      isVisibleInView,
+      isSolidTile,
+      tileAt,
+      getMapTiles: () => prevTiles,
+      getCorpseInfo: ops.getCorpseInfo,
+      clipPlanes: arenaClipPlanes,
+      dropWeaponGeoms: ops.dropWeaponGeoms,
+      dropWeaponGeomsByTeam: ops.dropWeaponGeomsByTeam,
+      dropWeaponMat: ops.dropWeaponMat,
+      clatterWeaponGeoms: ops.clatterWeaponGeoms,
+      clatterWeaponGeomsByTeam: ops.clatterWeaponGeomsByTeam,
+      helmetPropGeoms: ops.helmetPropGeoms,
+      getViewHeight: () => viewHeight,
+      getMapSize: () => {
+        vfxMapSize[0] = curMapW;
+        vfxMapSize[1] = curMapH;
+        return vfxMapSize;
+      },
+      getBubbleBaseY: (agentId) => {
+        const rig = rigByIdSlot[agentId];
+        return (rig && rig.hud) ? rig.hud.position.y : 1.88;
+      },
+      muzzleOfOwner: (agentId, out) => ops.muzzleOf(agentId, out),
+      // World muzzle of the displayed operator standing at a tracer origin (same team, within
+      // about a tile), so flashes and tracers leave the barrel whatever the shooter's posture.
+      muzzleNear: (x, y, team, out) => {
+        const list = vfxCtx.agents;
+        if (!list) return false;
+        let best = 1.25 * 1.25;
+        let bestId = -1;
+        for (let i = 0; i < vfxCtx.nAgents; i++) {
+          const ag = list[i];
+          if (!ag.alive || ag.downed || (ag.team || 0) !== (team || 0)) continue;
+          const dx = ag.x - x;
+          const dy = ag.y - y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < best) {
+            best = d2;
+            bestId = ag.id ?? i;
+          }
+        }
+        return bestId >= 0 && ops.muzzleOf(bestId, out);
+      },
+    });
+  }
+
   // Procedural studio IBL (PMREM light-box) so metals, helmets and weapons reflect a
   // warm softbox and cool sky. Skipped on 'low' (SwiftShader). Render-target
   // contents die with the GL context, so it is rebuilt on restore.
-  const studioEnv = createStudioEnvironment(renderer);
-  if (quality !== 'low') {
-    scene.environment = studioEnv.build();
-    scene.environmentIntensity = studioEnv.intensity;
+  function initStepStudioEnv() {
+    studioEnv = createStudioEnvironment(renderer);
+    if (quality !== 'low' && !contextLost) {
+      scene.environment = studioEnv.build();
+      scene.environmentIntensity = studioEnv.intensity;
+    }
   }
+
+  function initStepMap() {
+    if (pendingMapPayload) {
+      const mp = pendingMapPayload;
+      pendingMapPayload = null;
+      applyMap(mp, true);
+    }
+    if (pendingDoorTiles) {
+      const dt = pendingDoorTiles;
+      pendingDoorTiles = null;
+      syncDoorTilesNow(dt);
+    }
+  }
+
   // Every pooled object exists by now, so one walk is enough.
-  keepProgramsSettled(scene).forEach(trackMat);
+  function initStepSettle() {
+    if (!settled) {
+      settled = true;
+      keepProgramsSettled(scene).forEach(trackMat);
+    }
+  }
+
+  function collectCompileQueue() {
+    compileQueue.length = 0;
+    compileIdx = 0;
+    const queuedKeys = new Set();
+    scene.traverse((obj) => {
+      if (!(obj.isMesh || obj.isPoints || obj.isLine || obj.isSprite)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : (obj.material ? [obj.material] : null);
+      if (!mats) return;
+      const layer = (obj.layers.isEnabled(OVERLAY_LAYER) && !obj.layers.isEnabled(WORLD_LAYER))
+        ? OVERLAY_LAYER
+        : WORLD_LAYER;
+      const meshKind = obj.isSkinnedMesh ? 'S' : (obj.isInstancedMesh ? 'I' : 'R');
+      for (let i = 0; i < mats.length; i++) {
+        const mat = mats[i];
+        if (!mat || !mat.uuid) continue;
+        const key = `${mat.uuid}|${layer}|${meshKind}`;
+        if (compiledMatKeys.has(key) || queuedKeys.has(key)) continue;
+        queuedKeys.add(key);
+        compileQueue.push({ key, obj, mat, layer });
+      }
+    });
+  }
+
+  function settleCompiledProgram(prog) {
+    if (prog && typeof prog.getUniforms === 'function') {
+      prog.getUniforms();
+    }
+  }
+
+  function initStepCompileSlice() {
+    if (contextLost || typeof renderer.compile !== 'function') {
+      compileIdx = compileQueue.length;
+      return true;
+    }
+    const sliceStart = performance.now();
+    const programs = renderer.info && Array.isArray(renderer.info.programs) ? renderer.info.programs : null;
+    let prevCount = programs ? programs.length : -1;
+    const prevLayer = camera.layers.mask;
+    try {
+      while (compileIdx < compileQueue.length) {
+        const entry = compileQueue[compileIdx++];
+        if (compiledMatKeys.has(entry.key)) continue;
+        camera.layers.set(entry.layer);
+        renderer.compile(entry.obj, camera, scene);
+        compiledMatKeys.add(entry.key);
+        const curCount = programs ? programs.length : -1;
+        const compiledNewProgram = prevCount >= 0 && curCount > prevCount;
+        if (compiledNewProgram) {
+          // Separate program link/info-log readback from the first renderFrame():
+          // with KHR_parallel_shader_compile, poll isReady() in phase 'link'; without it,
+          // resolve this single program's uniforms/logs now before yielding so ANGLE never
+          // drains the whole shader queue inside one blocking first draw.
+          for (let p = prevCount; p < curCount; p++) {
+            const prog = programs[p];
+            if (hasParallelCompile && prog && typeof prog.isReady === 'function') {
+              pendingLinkPrograms.push(prog);
+            } else {
+              settleCompiledProgram(prog);
+            }
+          }
+          return false;
+        }
+        prevCount = curCount;
+        if (performance.now() - sliceStart >= COMPILE_SLICE_MS) {
+          return false;
+        }
+      }
+    } finally {
+      camera.layers.mask = prevLayer;
+    }
+    return true;
+  }
+
+  function initStepLinkSlice() {
+    if (contextLost || pendingLinkPrograms.length === 0) {
+      pendingLinkPrograms.length = 0;
+      return true;
+    }
+    for (let i = 0; i < pendingLinkPrograms.length; i++) {
+      const prog = pendingLinkPrograms[i];
+      if (!prog || typeof prog.isReady !== 'function' || prog.isReady()) {
+        pendingLinkPrograms.splice(i, 1);
+        settleCompiledProgram(prog);
+        return pendingLinkPrograms.length === 0;
+      }
+    }
+    return false;
+  }
+
+  function scheduleNextStep() {
+    if (disposed || initReady || initError || initTimer !== null) return;
+    initYields++;
+    initTimer = setTimeout(() => {
+      initTimer = null;
+      runInitStep();
+    }, 0);
+  }
+
+  function runInitStep() {
+    if (disposed || initReady || initError) return;
+    try {
+      if (initPhase === 'queued' || initPhase === 'env') {
+        initPhase = 'env';
+        initStepEnv();
+        initPhase = 'pbr';
+      } else if (initPhase === 'pbr') {
+        initStepPbr();
+        initPhase = 'ops';
+      } else if (initPhase === 'ops') {
+        initStepOps();
+        initPhase = 'vfx';
+      } else if (initPhase === 'vfx') {
+        initStepVfx();
+        initPhase = 'studio_env';
+      } else if (initPhase === 'studio_env') {
+        initStepStudioEnv();
+        initPhase = pendingMapPayload || pendingDoorTiles ? 'map' : 'settle';
+      } else if (initPhase === 'map') {
+        initStepMap();
+        initPhase = settled ? 'compile' : 'settle';
+        if (initPhase === 'compile') collectCompileQueue();
+      } else if (initPhase === 'settle') {
+        initStepSettle();
+        if (pendingMapPayload) {
+          initPhase = 'map';
+        } else {
+          collectCompileQueue();
+          initPhase = 'compile';
+        }
+      } else if (initPhase === 'compile') {
+        if (remapQueuedDuringCompile || pendingMapPayload) {
+          remapQueuedDuringCompile = false;
+          initPhase = 'map';
+        } else {
+          const done = initStepCompileSlice();
+          if (done) {
+            if (pendingMapPayload) {
+              initPhase = 'map';
+            } else if (pendingLinkPrograms.length > 0) {
+              initPhase = 'link';
+            } else {
+              initPhase = 'ready';
+              initReady = true;
+              finishInitPromise();
+              return;
+            }
+          }
+        }
+      } else if (initPhase === 'link') {
+        if (remapQueuedDuringCompile || pendingMapPayload) {
+          remapQueuedDuringCompile = false;
+          initPhase = 'map';
+        } else if (initStepLinkSlice()) {
+          initPhase = 'ready';
+          initReady = true;
+          finishInitPromise();
+          return;
+        }
+      }
+    } catch (err) {
+      initError = err;
+      initPhase = 'error';
+      clearInitTimer();
+      finishInitPromise();
+      try { console.error('[diorama3d] stepped init failed:', err); } catch (_) {}
+      return;
+    }
+    scheduleNextStep();
+  }
+
   const _postSize = new THREE.Vector2();
-  let contextLost = false;
   function onContextLost() { contextLost = true; }
   function onContextRestored() {
     contextLost = false;
-    if (disposed) return;
+    if (disposed || !studioEnv) return;
     if (quality !== 'low') scene.environment = studioEnv.build();
   }
   canvas.addEventListener('webglcontextlost', onContextLost);
@@ -1699,9 +2046,9 @@ export function createDiorama3D(canvas, opts = {}) {
     return camBoundsOut;
   }
 
-  /** Resolves when the pictures the current map loads in the background have arrived (never rejects). */
+  /** Resolves when stepped build/compile and the current map's background pictures finish (never rejects). */
   function whenReady() {
-    return env.whenReady();
+    return initPromise.then(() => (env ? env.whenReady() : undefined));
   }
 
   function getStats() {
@@ -1714,9 +2061,14 @@ export function createDiorama3D(canvas, opts = {}) {
       geometries: renderer.info.memory.geometries,
       textures: renderer.info.memory.textures,
       pixelRatio: renderer.getPixelRatio(),
-      nameplateCount: typeof vfx.getNameplateCount === 'function' ? vfx.getNameplateCount() : 0,
-      labelTier: typeof vfx.getLabelTier === 'function' ? vfx.getLabelTier() : '',
-      mapBakeMs: Math.round(env.getStats().lastBakeMs),
+      nameplateCount: vfx && typeof vfx.getNameplateCount === 'function' ? vfx.getNameplateCount() : 0,
+      labelTier: vfx && typeof vfx.getLabelTier === 'function' ? vfx.getLabelTier() : '',
+      mapBakeMs: env ? Math.round(env.getStats().lastBakeMs) : 0,
+      initReady,
+      initPhase,
+      initYields,
+      initCompileDone: compileIdx,
+      initCompileTotal: compileQueue.length,
       post: { ...post.info, environment: Boolean(scene.environment) },
     };
   }
@@ -1724,12 +2076,15 @@ export function createDiorama3D(canvas, opts = {}) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    initPhase = 'disposed';
+    clearInitTimer();
+    finishInitPromise();
     canvas.removeEventListener('pointermove', onCamPointerMove);
     canvas.removeEventListener('pointerleave', onCamPointerLeave);
-    env.dispose();
-    vfx.dispose();
-    ops.dispose();
-    pbrTextures.dispose();
+    if (env) env.dispose();
+    if (vfx) vfx.dispose();
+    if (ops) ops.dispose();
+    if (pbrTextures) pbrTextures.dispose();
     for (let i = 0; i < disposableGeoms.length; i++) {
       try { disposableGeoms[i].dispose(); } catch (_) {}
     }
@@ -1741,14 +2096,17 @@ export function createDiorama3D(canvas, opts = {}) {
     }
     canvas.removeEventListener('webglcontextlost', onContextLost);
     canvas.removeEventListener('webglcontextrestored', onContextRestored);
-    if (scene.environment === studioEnv.texture) scene.environment = null;
-    studioEnv.dispose();
+    if (studioEnv) {
+      if (scene.environment === studioEnv.texture) scene.environment = null;
+      studioEnv.dispose();
+    }
     post.dispose();
     renderer.dispose();
   }
 
-  // Initialize viewport size & camera matrix cleanly
+  // Initialize viewport size & camera matrix cleanly, then step through heavy builders & shader compiles.
   resize(viewWidth, viewHeight);
+  scheduleNextStep();
 
   return {
     resize,

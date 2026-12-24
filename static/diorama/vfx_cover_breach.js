@@ -2,7 +2,7 @@
  * Waist-high cover stop & door crossing classifiers, door-breach plank
  * geometry and shared rigid-body debris pool stepper.
  */
-import { TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR } from './env_bake.js?v=28';
+import { TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR } from './env_bake.js?v=29';
 import {
   _magDummy, clamp, vfxChamferBox, mergePropParts, vfxExtrudeXY,
 } from './vfx_ballistics.js?v=3';

@@ -236,7 +236,17 @@ const SUN_SAMPLES = [
 ];
 const SUN_RAYS = SUN_SAMPLES.map(([da, de]) => {
   const az = SUN_AZ + da;
-  return { dx: Math.cos(az), dz: Math.sin(az), slope: Math.tan(SUN_ELEV + de) };
+  const dx = Math.cos(az);
+  const dz = Math.sin(az);
+  return {
+    dx,
+    dz,
+    slope: Math.tan(SUN_ELEV + de),
+    stepX: dx > 0 ? 1 : -1,
+    stepZ: dz > 0 ? 1 : -1,
+    invX: dx !== 0 ? 1 / Math.abs(dx) : Infinity,
+    invZ: dz !== 0 ? 1 / Math.abs(dz) : Infinity,
+  };
 });
 
 /**
@@ -250,14 +260,15 @@ export function makeSunSampler(field) {
   for (let i = 0; i < occH.length; i++) if (occH[i] > maxH) maxH = occH[i];
 
   function blocked(x, z, y0, ray) {
-    const maxT = (maxH - y0) / ray.slope;
+    const slope = ray.slope;
+    const maxT = (maxH - y0) / slope;
     if (maxT <= 0) return false;
     let tx = Math.floor(x);
     let tz = Math.floor(z);
-    const stepX = ray.dx > 0 ? 1 : -1;
-    const stepZ = ray.dz > 0 ? 1 : -1;
-    const invX = ray.dx !== 0 ? 1 / Math.abs(ray.dx) : Infinity;
-    const invZ = ray.dz !== 0 ? 1 / Math.abs(ray.dz) : Infinity;
+    const stepX = ray.stepX;
+    const stepZ = ray.stepZ;
+    const invX = ray.invX;
+    const invZ = ray.invZ;
     let tMaxX = (ray.dx > 0 ? tx + 1 - x : x - tx) * invX;
     let tMaxZ = (ray.dz > 0 ? tz + 1 - z : z - tz) * invZ;
     for (let guard = 0; guard < 16; guard++) {
@@ -272,7 +283,7 @@ export function makeSunSampler(field) {
         tz += stepZ;
       }
       if (t > maxT || tx < 0 || tz < 0 || tx >= w || tz >= h) return false;
-      if (occH[tz * w + tx] > y0 + t * ray.slope + 0.02) return true;
+      if (occH[tz * w + tx] > y0 + t * slope + 0.02) return true;
     }
     return false;
   }
@@ -296,14 +307,12 @@ export function shadowTintFor(vis, out) {
 
 // ---- Small image helpers ----------------------------------------------------
 
-/** Periodic (tileable) multi-octave value noise as a greyscale canvas. */
-export function valueNoiseCanvas(size, cells, rng, octaves = 3, lo = 0, hi = 255) {
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const g = c.getContext('2d');
-  const img = g.createImageData(size, size);
+/** Periodic (tileable) multi-octave value noise normalized to [0, 1]. */
+export function valueNoiseData(size, cells, rng, octaves = 3) {
   const acc = new Float32Array(size * size);
+  const idx0 = new Int32Array(size);
+  const idx1 = new Int32Array(size);
+  const wArr = new Float32Array(size);
   let amp = 1;
   let total = 0;
   let n = cells;
@@ -311,35 +320,55 @@ export function valueNoiseCanvas(size, cells, rng, octaves = 3, lo = 0, hi = 255
     const grid = new Float32Array(n * n);
     for (let i = 0; i < grid.length; i++) grid[i] = rng();
     const scale = n / size;
-    for (let y = 0; y < size; y++) {
-      const fy = y * scale;
-      const y0 = Math.floor(fy);
-      let wy = fy - y0;
-      wy = wy * wy * (3 - 2 * wy);
-      const r0 = (y0 % n) * n;
-      const r1 = ((y0 + 1) % n) * n;
+    for (let k = 0; k < size; k++) {
+      const f = k * scale;
+      const k0 = Math.floor(f);
+      const t = f - k0;
+      idx0[k] = k0 % n;
+      idx1[k] = (k0 + 1) % n;
+      wArr[k] = t * t * (3 - 2 * t);
+    }
+    for (let y = 0, rowOut = 0; y < size; y++, rowOut += size) {
+      const wy = wArr[y];
+      const r0 = idx0[y] * n;
+      const r1 = idx1[y] * n;
       for (let x = 0; x < size; x++) {
-        const fx = x * scale;
-        const x0 = Math.floor(fx);
-        let wx = fx - x0;
-        wx = wx * wx * (3 - 2 * wx);
-        const c0 = x0 % n;
-        const c1 = (x0 + 1) % n;
-        const a = grid[r0 + c0] + (grid[r0 + c1] - grid[r0 + c0]) * wx;
-        const b = grid[r1 + c0] + (grid[r1 + c1] - grid[r1 + c0]) * wx;
-        acc[y * size + x] += (a + (b - a) * wy) * amp;
+        const c0 = idx0[x];
+        const c1 = idx1[x];
+        const wx = wArr[x];
+        const g00 = grid[r0 + c0];
+        const g10 = grid[r1 + c0];
+        const a = g00 + (grid[r0 + c1] - g00) * wx;
+        const b = g10 + (grid[r1 + c1] - g10) * wx;
+        acc[rowOut + x] += (a + (b - a) * wy) * amp;
       }
     }
     total += amp;
     amp *= 0.5;
     n *= 2;
   }
+  const invTotal = 1 / total;
+  for (let i = 0; i < acc.length; i++) acc[i] *= invTotal;
+  return acc;
+}
+
+/** Periodic (tileable) multi-octave value noise as a greyscale canvas. */
+export function valueNoiseCanvas(size, cells, rng, octaves = 3, lo = 0, hi = 255) {
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const g = c.getContext('2d');
+  const img = g.createImageData(size, size);
+  const acc = valueNoiseData(size, cells, rng, octaves);
+  const d = img.data;
+  const span = hi - lo;
   for (let i = 0; i < acc.length; i++) {
-    const v = lo + (hi - lo) * (acc[i] / total);
-    img.data[i * 4] = v;
-    img.data[i * 4 + 1] = v;
-    img.data[i * 4 + 2] = v;
-    img.data[i * 4 + 3] = 255;
+    const v = lo + span * acc[i];
+    const o = i * 4;
+    d[o] = v;
+    d[o + 1] = v;
+    d[o + 2] = v;
+    d[o + 3] = 255;
   }
   g.putImageData(img, 0, 0);
   return c;
@@ -1672,13 +1701,21 @@ export function bakeFloor(canvas, mapPayload, field, sunVis, opts) {
   p.save();
   p.globalCompositeOperation = 'destination-out';
   p.globalAlpha = 0.55;
-  const wear = valueNoiseCanvas(256, 24, rng, 3, 0, 255);
+  const wear = document.createElement('canvas');
+  wear.width = 256;
+  wear.height = 256;
   const wctx = wear.getContext('2d');
-  const wimg = wctx.getImageData(0, 0, 256, 256);
+  const wimg = wctx.createImageData(256, 256);
+  const wdata = valueNoiseData(256, 24, rng, 3);
+  const wd = wimg.data;
   for (let i = 0; i < 256 * 256; i++) {
-    const v = wimg.data[i * 4];
+    const v = Math.round(wdata[i] * 255);
+    const o = i * 4;
+    wd[o] = v;
+    wd[o + 1] = v;
+    wd[o + 2] = v;
     // Alpha only where the noise is high: isolated worn patches.
-    wimg.data[i * 4 + 3] = clamp((v - 138) * 5, 0, 255);
+    wd[o + 3] = clamp((v - 138) * 5, 0, 255);
   }
   wctx.putImageData(wimg, 0, 0);
   p.imageSmoothingEnabled = true;
@@ -1739,9 +1776,9 @@ function speckleAlphaCanvas(size, rng) {
  */
 export function createFloorDetailMaps(rng) {
   const size = 512;
-  const hc = valueNoiseCanvas(size, 48, rng, 4, 0, 255);
-  const hd = hc.getContext('2d').getImageData(0, 0, size, size).data;
-  const height = (x, y) => hd[(((y + size) % size) * size + ((x + size) % size)) * 4] / 255;
+  const hd = valueNoiseData(size, 48, rng, 4);
+  const mask = size - 1;
+  const height = (x, y) => hd[(y & mask) * size + (x & mask)];
 
   const nc = document.createElement('canvas');
   nc.width = size;

@@ -8,11 +8,11 @@ import {
 } from './ops_constants.js?v=4';
 import {
   WRIST_Y, armSurface, beltSide, buildBootLaces, buildBootSole, buildBootUpper, buildHand, buildJacketHem, buildKneePad, buildSleeve, buildTrouserLeg, legSurface, strapBand,
-} from './ops_limbs.js?v=4';
+} from './ops_limbs.js?v=5';
 import {
   CT_SHIRT, CT_TROUSERS, CT_WEB, HOLDS, T_STRAP, band, buildMantle, buildOutfit, buildThighPockets, onCloth, onFace, roundRect, softPad, trunkSurface,
 } from './ops_torso.js?v=3';
-import { SHIELDS, SLUNG_LENGTH, shieldParts } from './ops_shield.js?v=2';
+import { SHIELDS, SLUNG_LENGTH, shieldParts } from './ops_shield.js?v=3';
 import { HOOD_HEX, SKULL, buildHeadGlass, buildHeadgear, wearsHoodMask } from './ops_headgear.js?v=3';
 
 // ---------------- Geometry baking (merged, vertex coloured, skinned, `pbr` attribute) ----------------
@@ -765,10 +765,10 @@ export function buildBodyGeometry(team, role, helmet, backShield, lite = false, 
       mp(fa, chamferBox(0.042, 0.054, 0.036, 0.007), COL.gunDark, 0, MAT_GUN, 0.016, -FARM + 0.128, -0.036, 0, 0, 0, 1, 1, 1, MID_POLYMER);
       mp(fa, chamferBox(0.026, 0.034, 0.008, 0.002), COL.opticTint, 0.25, MAT_OPTIC, 0.018, -FARM + 0.128, -0.053, 0, 0, 0, 1, 1, 1, MID_OPTIC);
     }
-    // A breacher without a shield on the back carries two pairs of hands; `handsFor` picks one
-    for (const hold of twoHolds && role === 0 && !backShield ? ['gun', 'shield'] : [null]) {
+    // A breacher without a shield on the back carries extra hands for the raised shield (and pistol); `handsFor` picks one
+    for (const hold of twoHolds && role === 0 && !backShield ? (side ? ['gun', 'shield', 'pistol'] : ['gun', 'shield']) : [null]) {
       const from = L.length;
-      for (const g of buildHand(side, lite, role, hold === 'shield')) mp(fa, g, colGlove, 0, MAT_LEATHER, 0, 0, 0, 0, 0, 0, 1, 1, 1, MID_LEATHER);
+      for (const g of buildHand(side, lite, role, hold === 'pistol' ? 'pistol' : hold === 'shield')) mp(fa, g, colGlove, 0, MAT_LEATHER, 0, 0, 0, 0, 0, 0, 1, 1, 1, MID_LEATHER);
       for (let i = from; i < L.length; i++) L[i].hold = hold && `${side ? 'right' : 'left'} ${hold}`;
     }
   }

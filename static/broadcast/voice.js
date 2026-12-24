@@ -24,8 +24,8 @@ export const CUT_IN_FADE_S = 0.25;
 export const DEFAULT_LOOKAHEAD_S = 0.14;
 export const DEFAULT_PREFETCH_LOOKAHEAD_S = 8.0;
 export const DEFAULT_MAX_SPEED_FOR_VOICE = 2.5;
-// Raised +4.0 dB from 1.05 (~1.585x -> 1.66) so battle commentators cut clearly through firefights.
-export const VOICE_CLIP_VOLUME = 1.66;
+// Lowered ~3.0 dB from 1.66 (+4.4 dB -> +1.4 dB over unity; -2.96 dB) so commentators balance with shots.
+export const VOICE_CLIP_VOLUME = 1.18;
 export const DEFAULT_VOICE_VOLUME = 1.0;
 export const VOICE_TARGET_ACTIVE_RMS_DB = -20.5;
 export const VOICE_LEVEL_MAX_DB = 4.0;

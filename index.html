@@ -51,8 +51,10 @@
 <meta name="twitter:description" content="One recorded season of a 5v5 tactical league between self-play reinforcement-learning teams and scripted bots, one map per matchday, replayed in the real browser viewer.">
 <meta name="twitter:image" content="https://www.jean-ibarz.com/tactiswarm/static/og-card.png">
 <meta name="twitter:image:alt" content="A 5v5 TactiSwarm League round replayed in the 2.5D browser viewer.">
+<link rel="modulepreload" href="./static/vendor/three.module.min.js">
+<link rel="modulepreload" href="./static/diorama3d.js?v=35">
 <script src="./static/league/league_common.js?v=1"></script>
-<script src="./static/static_replay_shim.js?v=1"></script>
+<script src="./static/static_replay_shim.js?v=2"></script>
 <script src="./static/league/league_overlay.js?v=1"></script>
 </head>
 <body>
@@ -289,7 +291,7 @@
             <input type="range" id="radioVolume" min="0" max="100" step="1" value="85" aria-label="Operator radio volume">
             <output id="radioVolumeVal" for="radioVolume">85%</output>
           </label>
-          <label class="vol-ctl" title="Battle commentator voice volume (+4.4 dB boost, clip-leveled)">
+          <label class="vol-ctl" title="Battle commentator voice volume (+1.4 dB boost, clip-leveled)">
             <span>Casters</span>
             <input type="range" id="commentaryVolume" min="0" max="100" step="1" value="100" aria-label="Commentary voice volume">
             <output id="commentaryVolumeVal" for="commentaryVolume">100%</output>
@@ -1084,7 +1086,7 @@ import {
   mergeVoiceDurationsIntoCommentary,
   saveVoiceMuted,
   saveVoiceVolume,
-} from "./static/broadcast/voice.js?v=1";
+} from "./static/broadcast/voice.js?v=2";
 import {
   CALLOUT_CATALOG,
   createCommsState,
@@ -1888,6 +1890,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
   let voiceScheduler = null;
 
   // ================= MODULE DEPENDENCY CONTAINER =================
+  let deferInitial2DBake = false;
   const deps = {
     // -- Host constants, imports, DOM refs & local helpers (index.html) --
     CALLOUT_CATALOG,
@@ -2295,7 +2298,10 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
     ammoCqbOn: (...args) => dropinInput.ammoCqbOn(...args),
     applyReplayFrame: (...args) => replayEngine.applyReplayFrame(...args),
     applyStateUI: (...args) => hudStateCtrl.applyStateUI(...args),
-    bakeStaticMap: (...args) => mapBaker.bakeStaticMap(...args),
+    bakeStaticMap: (...args) => {
+      if (deferInitial2DBake) return;
+      return mapBaker.bakeStaticMap(...args);
+    },
     cancelClutchSlowMo: (...args) => vfxIngest.cancelClutchSlowMo(...args),
     clearReplayAudioDedupe: (...args) => replayEngine.clearReplayAudioDedupe(...args),
     clearRoundVfx: (...args) => momentsUi.clearRoundVfx(...args),
@@ -2491,6 +2497,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
   function fallbackFromWebGL(reasonMsg) {
     const prev = diorama;
     diorama = null;
+    deferInitial2DBake = false;
     const wasActive = !dioramaUnavailable || prev !== null || renderMode === "2.5d";
     dioramaUnavailable = true;
     dioramaRenderIdx = 0;
@@ -2564,7 +2571,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
     if (dioramaLoading) return dioramaLoading;
     dioramaLoading = (async () => {
       try {
-        const mod = await import("./static/diorama3d.js?v=34");
+        const mod = await import("./static/diorama3d.js?v=35");
         if (dioramaUnavailable) return null;
         if (!mod || typeof mod.createDiorama3D !== "function") {
           throw new Error("createDiorama3D export missing");
@@ -3436,10 +3443,14 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
               SFX.setSpectatorCamera(acam.targetX, acam.targetZ, acam.zoom, mapData.w || MAP_W, mapData.h || MAP_H, mapData.tiles || null);
             }
           }
-          // Ring buffer of diorama.render() CPU ms, read by window.__dioramaPerf().
-          dioramaRenderMs[dioramaRenderIdx++ % dioramaRenderMs.length] = performance.now() - t0;
-          renderedDioramaFrameCount++;
-          renderedFrameCount++;
+          // Only count frames once stepped init is ready and the 3D canvas actually drew.
+          const dStats = typeof diorama.getStats === "function" ? diorama.getStats() : null;
+          if (dStats && dStats.initReady === true && dStats.drawCalls > 0) {
+            // Ring buffer of diorama.render() CPU ms, read by window.__dioramaPerf().
+            dioramaRenderMs[dioramaRenderIdx++ % dioramaRenderMs.length] = performance.now() - t0;
+            renderedDioramaFrameCount++;
+            renderedFrameCount++;
+          }
         } catch (_) {
           fallbackFromWebGL("WebGL render error — switched to 2D Radar");
         }
@@ -4422,7 +4433,24 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
     updateReplayBarUI();
     resizeArena();
     requestAnimationFrame(render);
+    let preDiorama = null;
     try {
+      // Kick off 2.5D module import + WebGL setup in parallel with /api/state and /api/map
+      // so the module waterfall and battle decompression overlap on initial load.
+      if (wantInitial25D && !dioramaUnavailable) {
+        deferInitial2DBake = true;
+        const rect = arenaCanvasSlot.getBoundingClientRect();
+        frameW3D = Math.max(240, Math.floor(rect.width));
+        frameH3D = Math.max(200, Math.floor(rect.height));
+        canvasFrame.style.width = frameW3D + "px";
+        canvasFrame.style.height = frameH3D + "px";
+        canvas3d.style.display = "block";
+        canvas3d.width = Math.floor(frameW3D * dpr);
+        canvas3d.height = Math.floor(frameH3D * dpr);
+        lastDioramaW = 0;
+        lastDioramaH = 0;
+        preDiorama = ensureDiorama();
+      }
       const [st, mp] = await Promise.all([
         fetch("/api/state").then((r) => r.json()),
         fetch("/api/map").then((r) => r.json()),
@@ -4445,9 +4473,20 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
           .catch(() => {});
       }
       if (wantInitial25D) {
-        await setRenderMode("2.5d");
+        if (preDiorama) await preDiorama;
+        deferInitial2DBake = false;
+        if (!dioramaUnavailable) await setRenderMode("2.5d");
       }
     } catch (err) {
+      deferInitial2DBake = false;
+      if (renderMode !== "2.5d") {
+        canvas3d.style.display = "";
+        if (preDiorama && diorama) {
+          try { diorama.dispose(); } catch (_) {}
+          diorama = null;
+          lastDioramaMapVersion = -1;
+        }
+      }
       if (document.documentElement.dataset.mode === "showcase") {
         console.error("Showcase replay boot failed:", err);
         setConnStatus("REPLAY FAILED", false);

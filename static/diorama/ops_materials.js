@@ -1018,11 +1018,15 @@ void main() {
   float fanStreaks = smoothstep(0.56, 0.78, rayN) * smoothstep(1.35, 0.35, fanR) * (0.65 + 0.35 * styleHead + 0.5 * styleBlast);
   float spatterMask = inFan * clamp(fanStreaks + fanDrops, 0.0, 1.0) * fanReveal;
 
-  // Satellite micro-droplets scattered around the pool perimeter
+  // Single drops around the pool, each off the middle of its cell and of its own size, so that no grid shows
   vec2 satGrid = vQ * 4.8 + sd * 0.5;
-  float satH = sHash(floor(satGrid));
-  float satD = length(fract(satGrid) - 0.5);
-  float satMask = smoothstep(0.24, 0.06, satD) * step(mix(0.84, 0.70, styleBlast), satH) * smoothstep(1.85, 0.45, r) * fanReveal * 0.85;
+  vec2 satCell = floor(satGrid);
+  float satH = sHash(satCell);
+  vec2 satOff = vec2(sHash(satCell + 17.3), sHash(satCell + 41.9)) - 0.5;
+  float satS = sHash(satCell + 7.7);
+  float satR = mix(0.05, 0.19, satS * satS);
+  float satD = length(fract(satGrid) - 0.5 - satOff * 0.6);
+  float satMask = smoothstep(satR, satR * 0.45, satD) * step(mix(0.80, 0.66, styleBlast), satH) * smoothstep(1.85, 0.45, r) * fanReveal * 0.85;
 
   float blood = clamp(max(max(poolMask, lobe2Mask), max(max(trailMask, origMask), max(spatterMask, satMask))), 0.0, 1.0);
   // Meniscus thickening & depth shading: dark venous core, rich wet crimson body, glossy highlight toward NW sun

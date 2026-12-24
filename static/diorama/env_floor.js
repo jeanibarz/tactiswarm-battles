@@ -12,7 +12,7 @@
  */
 import * as THREE from '../vendor/three.module.min.js';
 import { makeRng } from './common.js?v=25';
-import { TILE_WALL, TILE_THIN_COVER, TILE_SITE_A, TILE_SITE_B, TILE_SPAWN_BLUE, TILE_SPAWN_RED, TILE_LOW_COVER, TILE_DOOR, speckleCanvas, valueNoiseCanvas } from './env_bake.js?v=28';
+import { TILE_WALL, TILE_THIN_COVER, TILE_SITE_A, TILE_SITE_B, TILE_SPAWN_BLUE, TILE_SPAWN_RED, TILE_LOW_COVER, TILE_DOOR, speckleCanvas, valueNoiseCanvas } from './env_bake.js?v=29';
 
 /** How far a spill's blobs reach from its centre, as a multiple of its `r`. */
 export const OIL_REACH = 2.1;
@@ -247,26 +247,40 @@ function settTile(tp, rng) {
 /** Value noise around 0 (about -90 to 90), `size` texels a side. In JS: reading a canvas back would stall on the GPU. */
 function blotches(cells, rng, size = 512) {
   const sum = new Float32Array(size * size);
+  const idx = new Int32Array(size);
+  const wArr = new Float32Array(size);
   let total = 0;
   for (let n = cells, amp = 1; amp > 0.2 && n < size; n *= 2, amp *= 0.5) {
-    const grid = Float32Array.from({ length: (n + 1) * (n + 1) }, rng);
-    const cut = Array.from({ length: size }, (_, i) => {
-      const f = (i * n) / size, k = Math.floor(f), t = f - k;
-      return [k, t * t * (3 - 2 * t)];
-    });
+    const stride = n + 1;
+    const grid = new Float32Array(stride * stride);
+    for (let i = 0; i < grid.length; i++) grid[i] = rng();
+    const scale = n / size;
+    for (let i = 0; i < size; i++) {
+      const f = i * scale;
+      const k = Math.floor(f);
+      const t = f - k;
+      idx[i] = k;
+      wArr[i] = t * t * (3 - 2 * t);
+    }
     for (let y = 0, i = 0; y < size; y++) {
-      const [ky, ty] = cut[y];
-      const a = ky * (n + 1), b = a + n + 1;
+      const ty = wArr[y];
+      const a = idx[y] * stride;
+      const b = a + stride;
       for (let x = 0; x < size; x++, i++) {
-        const [kx, tx] = cut[x];
-        const top = grid[a + kx] + (grid[a + kx + 1] - grid[a + kx]) * tx;
-        const low = grid[b + kx] + (grid[b + kx + 1] - grid[b + kx]) * tx;
+        const kx = idx[x];
+        const tx = wArr[x];
+        const g00 = grid[a + kx];
+        const g10 = grid[b + kx];
+        const top = g00 + (grid[a + kx + 1] - g00) * tx;
+        const low = g10 + (grid[b + kx + 1] - g10) * tx;
         sum[i] += (top + (low - top) * ty) * amp;
       }
     }
     total += amp;
   }
-  return sum.map((v) => (v / total) * 255 - 128);
+  const scaleOut = 255 / total;
+  for (let i = 0; i < sum.length; i++) sum[i] = sum[i] * scaleOut - 128;
+  return sum;
 }
 
 /**
@@ -329,21 +343,38 @@ export function paintYard(g, { field, tp, outRgb, seed, speckle = false, style =
   // Soft marks are painted apart and then eaten away by noise, so none has a clean edge. `spread` enlarges the noise;
   // below 1 it would end before the map does and cut the marks off along a line.
   const field512 = blotches(Math.max(1, Math.round(dim / 1.5)), rng);
+  const maskCanvas = document.createElement('canvas');
+  maskCanvas.width = maskCanvas.height = 512;
+  const maskCtx = maskCanvas.getContext('2d');
+  const maskImg = maskCtx.createImageData(512, 512);
+  const maskData = maskImg.data;
+  const wornPool = new Map();
   const worn = (res, spread, hard, keep, paint) => {
-    const c = document.createElement('canvas');
-    c.width = Math.round((res * w) / dim);
-    c.height = Math.round((res * h) / dim);
+    const cw = Math.round((res * w) / dim);
+    const ch = Math.round((res * h) / dim);
+    const key = `${cw}x${ch}`;
+    let c = wornPool.get(key);
+    if (!c) {
+      c = document.createElement('canvas');
+      c.width = cw;
+      c.height = ch;
+      wornPool.set(key, c);
+    }
     const s = c.getContext('2d');
+    s.save();
+    s.setTransform(1, 0, 0, 1, 0, 0);
+    s.globalCompositeOperation = 'source-over';
+    s.clearRect(0, 0, cw, ch);
     s.scale(res / dim, res / dim);
     paint(s);
     s.globalCompositeOperation = 'destination-in';
-    const mask = document.createElement('canvas');
-    mask.width = mask.height = 512;
-    const m = mask.getContext('2d');
-    const img = m.createImageData(512, 512);
-    for (let i = 0; i < field512.length; i++) img.data[i * 4 + 3] = Math.max(0, Math.min(255, field512[i] * hard + keep));
-    m.putImageData(img, 0, 0);
-    s.drawImage(mask, 0, 0, dim * spread, dim * spread);
+    for (let i = 0; i < field512.length; i++) {
+      const a = field512[i] * hard + keep;
+      maskData[i * 4 + 3] = a < 0 ? 0 : a > 255 ? 255 : a;
+    }
+    maskCtx.putImageData(maskImg, 0, 0);
+    s.drawImage(maskCanvas, 0, 0, dim * spread, dim * spread);
+    s.restore();
     g.drawImage(c, 0, 0, w, h);
   };
 
@@ -687,7 +718,7 @@ export function createYardGrain(style, anisotropy = 1) {
     }
   })();
 
-  function dress(mat, field) {
+  function updateMask(field) {
     const { w, h } = field;
     const yard = yardTiles(field);
     const n = MASK_PER_METRE, mw = w * n;
@@ -702,6 +733,10 @@ export function createYardGrain(style, anisotropy = 1) {
     swap(uniforms.tYardMask, mask);
     uniforms.uYard.value.x = w;
     uniforms.uYard.value.y = h;
+  }
+
+  function dress(mat, field) {
+    updateMask(field);
     mat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms);
       shader.fragmentShader = shader.fragmentShader
@@ -748,6 +783,7 @@ normal = normalize(tbn * mix(mapN, yardN, yardMask));`);
   return {
     ready,
     dress,
+    updateMask,
     dispose() {
       gone = true;
       for (const u of [uniforms.tYardGrain, uniforms.tYardNormal, uniforms.tYardMask]) swap(u, null);

@@ -381,7 +381,8 @@ void main() {
 
 // Decal kinds: 0 wall pock (S/N flush, E/W camera-facing), 1 ground scorch, 2 ground debris specks, 3 ground pock,
 // 4 directional arterial blood splatter fan, 5 irregular organic blood pool,
-// 6 blood drag smear / skid trail, 7 wall blood splat (gravity-down drips).
+// 6 blood drag smear / skid trail, 7 wall blood splat (gravity-down drips),
+// 8 blast mark: burnt centre with a chipped crater, soot thrown out in rays, scratches of fragments.
 export const DECAL_FRAG = /* glsl */ `
 uniform vec3 uSun;
 uniform vec2 uArena;
@@ -480,6 +481,29 @@ void main() {
     float drip = smoothstep(0.35, -0.85, p.y) * smoothstep(0.42, 0.05, abs(p.x)) * smoothstep(0.44, 0.72, vnoise(vec2(p.x * 11.0 + seed * 29.0, p.y * 2.2)));
     a = clamp(max(core, drip * 0.85) * smoothstep(1.0, 0.78, r), 0.0, 1.0);
     col = mix(col * 1.1, col * 0.48, core * 0.65);
+  } else if (kind == 8) {
+    vec2 dir = uv * 2.0 / max(r, 1e-3);
+    vec2 sd = vec2(seed * 31.0, seed * 17.0);
+    float n = fbm(uv * 9.0 + sd);
+    float ray = vnoise(dir * 3.1 + sd) * 0.55 + vnoise(dir * 9.5 - sd) * 0.45;
+    float len = 0.24 + 0.80 * ray * ray * ray + (n - 0.5) * 0.16;
+    float soot = smoothstep(len, len * 0.18, r) * (0.62 + 0.55 * n);
+    float haze = 0.30 * smoothstep(0.85, 0.1, r + (n - 0.5) * 0.5);
+    // Fragment scratches: short grooves pointing away from the centre, fewer further out.
+    float grooves = 0.0;
+    for (int i = 0; i < 2; i++) {
+      float cells = i == 0 ? 38.0 : 61.0;
+      float ang = r > 1e-3 ? atan(dir.y, dir.x) / 6.2831853 + 0.5 : 0.5;
+      vec2 g = vec2(ang * cells, r * (i == 0 ? 7.0 : 11.0) + float(i) * 0.37);
+      vec2 id = vec2(mod(floor(g.x), cells), floor(g.y)) + sd + float(i) * 13.0;
+      vec2 f = fract(g) - 0.5 - (vec2(hash21(id), hash21(id + 7.3)) - 0.5) * vec2(0.6, 0.5);
+      float hit = step(hash21(id + 3.1), 0.42 * (1.0 - r) * (1.0 - r)) * step(0.14, r);
+      grooves = max(grooves, hit * smoothstep(0.030, 0.0, abs(f.x) * r * 6.2831853 / cells * 4.0) * smoothstep(0.26, 0.05, abs(f.y)));
+    }
+    float crater = smoothstep(0.10, 0.03, r + (n - 0.5) * 0.16);
+    a = clamp(max(soot * 0.92, haze), 0.0, 1.0);
+    col = mix(col * (0.7 + 0.7 * n), vec3(0.17, 0.16, 0.15) * (0.25 + 1.0 * n), max(crater * 0.6, grooves * 0.55));
+    a = max(a, max(crater, grooves * 0.5)) * smoothstep(1.0, 0.86, r);
   } else {
     float n = vnoise(uv * 7.0 + seed * 19.0);
     float pit = smoothstep(0.52, 0.22, r + (n - 0.5) * 0.25);

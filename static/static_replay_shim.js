@@ -220,47 +220,130 @@
     return !decoded.startsWith("/") && !decoded.includes("\\") && !/(^|\/)\.\.(\/|$)/.test(decoded);
   }
 
-  async function loadBattleVoice(meta, bundle) {
+  async function fetchVoiceCues(cuesRel) {
+    const safeCuesRel = isSafeRelativePath(cuesRel) ? cuesRel : "";
+    if (!safeCuesRel) return null;
+    try {
+      const init =
+        typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+          ? { signal: AbortSignal.timeout(4000) }
+          : undefined;
+      const res = await realFetch(new URL(`battles/${safeCuesRel}`, BASE), init);
+      if (res.ok) {
+        const fetched = await res.json();
+        if (fetched && typeof fetched === "object" && Array.isArray(fetched.cues)) {
+          return fetched;
+        }
+      }
+    } catch (_) {
+      // Best-effort: missing, unreachable, or slow voice cue file never blocks battle playback.
+    }
+    return null;
+  }
+
+  function resolveVoiceDoc(meta, bundle, prefetchedCues, prefetchedRel) {
     const fallback = bundle && bundle.voice && typeof bundle.voice === "object" ? bundle.voice : null;
     const cuesRel =
       (meta && typeof meta.voice_cues === "string" && meta.voice_cues) ||
       (fallback && typeof fallback.cues_file === "string" && fallback.cues_file) ||
       "";
     const safeCuesRel = isSafeRelativePath(cuesRel) ? cuesRel : "";
-    let doc = fallback;
-    if (safeCuesRel) {
-      try {
-        const init =
-          typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
-            ? { signal: AbortSignal.timeout(4000) }
-            : undefined;
-        const res = await realFetch(new URL(`battles/${safeCuesRel}`, BASE), init);
-        if (res.ok) {
-          const fetched = await res.json();
-          if (fetched && typeof fetched === "object" && Array.isArray(fetched.cues)) {
-            doc = fetched;
-          }
-        }
-      } catch (_) {
-        // Best-effort: missing, unreachable, or slow voice cue file never blocks battle playback.
-      }
-    }
+    const doc = prefetchedCues || fallback;
     if (!doc || !Array.isArray(doc.cues) || doc.cues.length === 0) return null;
     const baseDir =
       (typeof doc.base_dir === "string" && isSafeRelativePath(doc.base_dir) && doc.base_dir) ||
+      (prefetchedRel && prefetchedRel.includes("/") ? prefetchedRel.slice(0, prefetchedRel.lastIndexOf("/")) : "") ||
       (safeCuesRel.includes("/") ? safeCuesRel.slice(0, safeCuesRel.lastIndexOf("/")) : "");
     const baseUrl = baseDir ? new URL(`battles/${baseDir}/`, BASE).href : new URL("battles/", BASE).href;
     return { ...doc, baseUrl };
   }
 
-  async function loadBattle(pos) {
-    const target = ((pos % player.order.length) + player.order.length) % player.order.length;
-    const meta = player.manifest.battles[player.order[target]];
+  async function fetchBattleData(battleIdx) {
+    const meta = player.manifest.battles[battleIdx];
     if (!meta || !isSafeRelativePath(meta.file)) {
       throw new Error(`Unsafe battle file path: ${meta ? meta.file : meta}`);
     }
-    const bundle = await loadJson(`battles/${meta.file}`);
-    const voice = await loadBattleVoice(meta, bundle);
+    const metaCuesRel =
+      meta && typeof meta.voice_cues === "string" && isSafeRelativePath(meta.voice_cues)
+        ? meta.voice_cues
+        : "";
+    const bundlePromise = loadJson(`battles/${meta.file}`);
+    const cuesPromise = metaCuesRel ? fetchVoiceCues(metaCuesRel) : Promise.resolve(null);
+    const [bundle, metaCuesDoc] = await Promise.all([bundlePromise, cuesPromise]);
+    let cuesDoc = metaCuesDoc;
+    let cuesRelUsed = metaCuesRel;
+    if (!cuesDoc) {
+      const fbRel =
+        bundle && bundle.voice && typeof bundle.voice === "object" && typeof bundle.voice.cues_file === "string"
+          ? bundle.voice.cues_file
+          : "";
+      if (fbRel && fbRel !== metaCuesRel && isSafeRelativePath(fbRel)) {
+        cuesDoc = await fetchVoiceCues(fbRel);
+        cuesRelUsed = fbRel;
+      }
+    }
+    const voice = resolveVoiceDoc(meta, bundle, cuesDoc, cuesRelUsed);
+    return { meta, bundle, voice };
+  }
+
+  // 1-slot background prefetch for the next battle in playback order so automatic
+  // transitions and Next clicks skip network latency, gzip decompression, and JSON parsing.
+  // Uses requestIdleCallback when available, with a short setTimeout fallback in browsers.
+  let prefetched = null; // { battleIdx, promise }
+  let prefetchHandle = null;
+  let prefetchIsIdle = false;
+
+  function cancelPrefetchSchedule() {
+    if (prefetchHandle === null) return;
+    if (prefetchIsIdle && typeof cancelIdleCallback === "function") {
+      cancelIdleCallback(prefetchHandle);
+    } else if (typeof clearTimeout === "function") {
+      clearTimeout(prefetchHandle);
+    }
+    prefetchHandle = null;
+  }
+
+  function startPrefetchNext() {
+    prefetchHandle = null;
+    if (!player.manifest || !player.battle || player.order.length <= 1) return;
+    if (!Array.isArray(player.battle.steps) || player.battle.steps.length === 0) return;
+    if (Number.isFinite(player.pauseAt)) return;
+    const nextPos = (player.pos + 1) % player.order.length;
+    const nextIdx = player.order[nextPos];
+    if (prefetched && prefetched.battleIdx === nextIdx) return;
+    const promise = fetchBattleData(nextIdx);
+    prefetched = { battleIdx: nextIdx, promise };
+    promise.catch(() => {
+      if (prefetched && prefetched.promise === promise) prefetched = null;
+    });
+  }
+
+  function schedulePrefetchNext() {
+    cancelPrefetchSchedule();
+    if (!player.manifest || !player.battle || player.order.length <= 1) return;
+    if (!Array.isArray(player.battle.steps) || player.battle.steps.length === 0) return;
+    if (Number.isFinite(player.pauseAt)) return;
+    if (typeof requestIdleCallback === "function") {
+      prefetchIsIdle = true;
+      prefetchHandle = requestIdleCallback(startPrefetchNext, { timeout: 3000 });
+    } else if (typeof requestAnimationFrame === "function" && typeof setTimeout === "function") {
+      prefetchIsIdle = false;
+      prefetchHandle = setTimeout(startPrefetchNext, 600);
+    }
+  }
+
+  async function loadBattle(pos) {
+    const target = ((pos % player.order.length) + player.order.length) % player.order.length;
+    const battleIdx = player.order[target];
+    let dataPromise;
+    if (prefetched && prefetched.battleIdx === battleIdx) {
+      dataPromise = prefetched.promise;
+      prefetched = null;
+    } else {
+      prefetched = null;
+      dataPromise = fetchBattleData(battleIdx);
+    }
+    const { meta, bundle, voice } = await dataPromise;
     // Move only once the battle has loaded: a failed load keeps the battle on screen, so a
     // retry of next() loads the same battle instead of skipping one.
     player.pos = target;
@@ -418,6 +501,7 @@
   function startTimer() {
     stopTimer();
     player.timer = setInterval(tick, 1000 / (POLICY_HZ * player.speed));
+    schedulePrefetchNext();
   }
 
   function stopTimer() {
@@ -452,6 +536,7 @@
   async function nextBattle(delta = 1) {
     navGeneration++;
     cancelNextRetry();
+    cancelPrefetchSchedule();
     await ready;
     stopTimer();
     player.paused = false;
