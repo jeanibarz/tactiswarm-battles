@@ -13,7 +13,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/common.js?v=25';
 import { createPost, createStudioEnvironment, keepProgramsSettled, maxPixelRatio, probeRendererString } from './diorama/post.js?v=26';
-import { createVfx } from './diorama/vfx.js?v=32';
+import { createVfx } from './diorama/vfx.js?v=33';
 import { createEnvironment } from './diorama/environment.js?v=34';
 import { createOperators } from './diorama/operators.js?v=36';
 import { createPbrTextures } from './diorama/pbr_textures.js?v=1';

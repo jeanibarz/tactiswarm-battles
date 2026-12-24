@@ -53,6 +53,7 @@ import {
 } from './vfx_blood_decals.js?v=5';
 import { createSmokeSystem } from './vfx_smoke.js?v=2';
 import { BLAST_KINDS, createBlastSystem } from './vfx_blast.js?v=1';
+import { GUNFIRE_SPECS, createGunfireSystem, isDullCarbineShot } from './vfx_gunfire.js?v=1';
 
 export {
   CANISTER_FUSE_TICKS, CANISTER_REST_Y, CANISTER_RELEASE_Y, canisterLandTick, canisterHeight, createCanisterTracker,
@@ -427,19 +428,88 @@ export function createVfx(deps) {
   const layerAdd = makeLayer(low ? 1024 : 3072, true, 17);
   const layerAlpha = makeLayer(low ? 768 : 2048, false, 15);
 
+  // Track particle slots emitted for owned gunfire so pause and slow-motion keep
+  // body/armor/shield/ricochet/death effects locked to uGunTime (zero allocations).
+  let simEmitDepth = 0;
+  let prevSimWallNow = -1;
+  const MAX_SIM_TRACK = 3072;
+  function makeSimTrack(layer) {
+    return {
+      layer,
+      slots: new Int32Array(MAX_SIM_TRACK),
+      t0s: new Float32Array(MAX_SIM_TRACK),
+      ends: new Float32Array(MAX_SIM_TRACK),
+      born: new Int32Array(MAX_SIM_TRACK),
+      count: 0,
+      write: 0,
+    };
+  }
+  const simTrackAdd = makeSimTrack(layerAdd);
+  const simTrackAlpha = makeSimTrack(layerAlpha);
+  const victimOwnedHit = new Uint8Array(32);
+
+  function recordSimSlot(L, idx, t0, life) {
+    const tr = L === layerAdd ? simTrackAdd : L === layerAlpha ? simTrackAlpha : null;
+    if (!tr) return;
+    let k;
+    if (tr.count < MAX_SIM_TRACK) {
+      k = tr.count++;
+    } else {
+      k = tr.write;
+      tr.write = (tr.write + 1) % MAX_SIM_TRACK;
+    }
+    tr.slots[k] = idx;
+    tr.t0s[k] = t0;
+    tr.ends[k] = t0 + life;
+    tr.born[k] = frameNo;
+  }
+
+  function shiftSimTrack(tr, shiftDt) {
+    if (tr.count === 0) return;
+    const L = tr.layer;
+    const d = L.data;
+    let out = 0;
+    for (let k = 0; k < tr.count; k++) {
+      const idx = tr.slots[k];
+      const o = idx * STRIDE;
+      const curT0 = d[o + 3];
+      // Skip slots overwritten by unrelated particles.
+      if (Math.abs(curT0 - tr.t0s[k]) > 1e-4) continue;
+      let nextT0 = curT0;
+      let nextEnd = tr.ends[k];
+      if (tr.born[k] < frameNo && shiftDt !== 0) {
+        nextT0 = curT0 + shiftDt;
+        nextEnd += shiftDt;
+        d[o + 3] = nextT0;
+        if (L.dirtyLo < 0) { L.dirtyLo = idx; L.dirtyHi = idx; }
+        else if (idx < L.dirtyLo) L.wrapped = true;
+        else if (idx > L.dirtyHi) L.dirtyHi = idx;
+      }
+      if (now >= nextEnd) continue;
+      tr.slots[out] = idx;
+      tr.t0s[out] = nextT0;
+      tr.ends[out] = nextEnd;
+      tr.born[out] = tr.born[k];
+      out++;
+    }
+    tr.count = out;
+  }
+
   function emit(L, kind, x, y, z, vx, vy, vz, life, c, gain, alpha, s0, s1, grav, drag, seed, spin, aux, delay) {
     const i = L.cursor;
     const o = i * STRIDE;
     const d = L.data;
-    d[o] = x; d[o + 1] = y; d[o + 2] = z; d[o + 3] = now + (delay || 0);
+    const t0 = now + (delay || 0);
+    d[o] = x; d[o + 1] = y; d[o + 2] = z; d[o + 3] = t0;
     d[o + 4] = vx; d[o + 5] = vy; d[o + 6] = vz; d[o + 7] = life;
     d[o + 8] = c[0] * gain; d[o + 9] = c[1] * gain; d[o + 10] = c[2] * gain; d[o + 11] = alpha;
     d[o + 12] = s0; d[o + 13] = s1; d[o + 14] = grav; d[o + 15] = drag;
     d[o + 16] = kind; d[o + 17] = seed; d[o + 18] = spin; d[o + 19] = aux;
     if (L.dirtyLo < 0) { L.dirtyLo = i; L.dirtyHi = i; }
     else if (i < L.dirtyLo) L.wrapped = true;
-    else L.dirtyHi = i;
+    else if (i > L.dirtyHi) L.dirtyHi = i;
     L.cursor = (i + 1) % L.capacity;
+    if (simEmitDepth > 0) recordSimSlot(L, i, t0, life);
   }
   function flushLayer(L) {
     if (L.dirtyLo < 0) return;
@@ -715,6 +785,23 @@ export function createVfx(deps) {
     uniforms: { uTime, uArena, uSun, uKeyCol, uSkyCol },
   });
 
+  // Gunfire system for owned tracers: flash cards, short streak, vapour thread, smoke wisps, impact jet/grit.
+  const gunfire = createGunfireSystem({
+    scene, low, tg, tm, quadIndex, quadPos,
+    uniforms: { uPx, uArena, uKeyCol, uSkyCol },
+  });
+  const gunShotSeq = new Uint8Array(32);
+  const _gunShot = {
+    sx: 0, sy: 0, sz: 0, ex: 0, ey: 0, ez: 0, fx: 0, fy: 0, fz: 0, ux: 1, uz: 0,
+    weapon: 1, team: 0, hitKind: 0, owner: 0, tick: 0, segIdx: 0,
+    visMask: 0, isCont: false, emitMuzzle: false, segDelay: 0, travel: 0.05,
+    intensity: 1, widthScale: 1, teamR: 1, teamG: 1, teamB: 1,
+  };
+  const _gunImp = {
+    x: 0, y: 0, z: 0, nx: 0, ny: 0, nz: 0,
+    weapon: 1, hitKind: 0, surface: 'concrete', owner: 0, tick: 0, segIdx: 0, delay: 0,
+  };
+
   // ---------- Dynamic pooled PointLights (zero shader recompiles: always visible = true) ----------
   const maxDynLights = Number.isFinite(deps.maxDynLights) ? Math.max(0, Math.min(4, deps.maxDynLights | 0)) : 0;
   const dynLights = [];
@@ -724,20 +811,21 @@ export function createVfx(deps) {
     light.visible = true;
     light.position.set(0, -100, 0);
     scene.add(light);
-    dynLights.push({ light, t0: -1e9, life: 0, baseIntensity: 0, priority: 0, flicker: 0 });
+    dynLights.push({ light, t0: -1e9, life: 0, baseIntensity: 0, priority: 0, flicker: 0, useSimClock: false, fresh: false });
   }
-  function spawnDynLight(x, y, z, hex, intensity, distance, life, priority, delay = 0, flicker = 0) {
+  function spawnDynLight(x, y, z, hex, intensity, distance, life, priority, delay = 0, flicker = 0, useSimClock = false) {
     if (dynLights.length === 0) return;
     let pick = -1;
     let worstPri = Infinity;
     let worstEnergy = Infinity;
     for (let i = 0; i < dynLights.length; i++) {
       const s = dynLights[i];
-      if (now >= s.t0 + s.life) {
+      const sNow = s.useSimClock ? gunfire.uGunTime.value : now;
+      if (sNow >= s.t0 + s.life) {
         pick = i;
         break;
       }
-      const age = Math.max(0, now - s.t0);
+      const age = Math.max(0, sNow - s.t0);
       const u = s.life > 1e-4 ? clamp(age / s.life, 0, 1) : 1;
       const energy = s.baseIntensity * Math.pow(1 - u, 1.9);
       if (s.priority < worstPri || (s.priority === worstPri && energy < worstEnergy)) {
@@ -748,20 +836,28 @@ export function createVfx(deps) {
     }
     if (pick < 0) return;
     const s = dynLights[pick];
-    if (now < s.t0 + s.life && priority < s.priority) return;
+    const sNow = s.useSimClock ? gunfire.uGunTime.value : now;
+    if (sNow < s.t0 + s.life && priority < s.priority) return;
     s.light.color.setHex(hex);
     s.light.distance = distance;
     s.light.position.set(x, Math.max(0.42, y), z);
-    s.t0 = now + Math.max(0, delay);
+    s.t0 = (useSimClock ? gunfire.uGunTime.value : now) + Math.max(0, delay);
     s.life = Math.max(0.02, life);
     s.baseIntensity = intensity;
     s.priority = priority;
     s.flicker = flicker;
+    s.useSimClock = useSimClock;
+    s.fresh = useSimClock;
   }
-  function stepDynLights() {
+  function stepDynLights(gunStepDt = 0) {
+    const gunNow = gunfire.uGunTime.value;
     for (let i = 0; i < dynLights.length; i++) {
       const s = dynLights[i];
-      const age = now - s.t0;
+      if (s.useSimClock && s.fresh) {
+        if (gunStepDt > 0) s.t0 += gunStepDt;
+        s.fresh = false;
+      }
+      const age = (s.useSimClock ? gunNow : now) - s.t0;
       if (age < 0 || age >= s.life) {
         s.light.intensity = 0;
         continue;
@@ -779,6 +875,8 @@ export function createVfx(deps) {
       s.life = 0;
       s.baseIntensity = 0;
       s.priority = 0;
+      s.useSimClock = false;
+      s.fresh = false;
       s.light.intensity = 0;
       s.light.position.set(0, -100, 0);
     }
@@ -1041,7 +1139,7 @@ export function createVfx(deps) {
       sparks(ix, syHit, iz, nx, nz, n(11), C.shield, C.fireCore, HDR.spark, 7.5, delay);
       emit(layerAdd, K_STAR, ix, syHit, iz, 0, 0, 0, 0.1, C.shield, HDR.spark, 1, 0.16, 0.55, 0, 0, Math.random(), 0, 6, delay);
       emit(layerAdd, K_POOL, ix, 0.045, iz, 0, 0, 0, 0.14, C.shield, 0.6, 1, 1.6, 2.0, 0, 0, 0, 0, 0, delay);
-      spawnDynLight(ix, syHit, iz, PALETTE.teamBlue, 6, 3.2, 0.08, 0, delay);
+      spawnDynLight(ix, syHit, iz, PALETTE.teamBlue, 6, 3.2, 0.08, 0, delay, 0, simEmitDepth > 0);
     } else if (hitKind === 8) {
       // Allied-body bullet block (M6): muted visual stop with no wall chips, sparks, or decals.
       emit(layerAlpha, K_PUFF, ix, TRACER_Y, iz, nx * 0.5, 0.25, nz * 0.5, 0.22, C.powder, 0.45, 0.35, 0.08, 0.24, 0, 2.5, Math.random(), 0, 0, delay);
@@ -1092,10 +1190,11 @@ export function createVfx(deps) {
     ey: TRACER_Y,
     delay: 0,
     dist: 0,
+    vicVisible: false,
   };
   function spawnTracer(
     x0, y0, x1, y1, weapon, hitKind, team, agents, nAgents, owner,
-    isContinuation = false, baseDelay = 0, baseDist = 0, contStartY = TRACER_Y, prevOut = null,
+    isContinuation = false, baseDelay = 0, baseDist = 0, contStartY = TRACER_Y, prevOut = null, contStartVisible = true,
   ) {
     if (weapon === 4 || hitKind === 9 || hitKind === 10) return;
     const dx = x1 - x0;
@@ -1144,7 +1243,9 @@ export function createVfx(deps) {
     const vicTarget = vicAg || SIGHT_Z_STAND;
     // Check shooter & impact visibility BEFORE computing posture-dependent heights so
     // unseen shooters and victims never leak hidden posture through the 2.5D beam slope.
-    const shooterVisible = isVisibleInView(x0, y0, team, PRONE_MUZZLE_FLASH_Z);
+    // Continuation segments inherit the prior impact's visibility rather than trusting the
+    // shooter team at the hidden enemy's coordinates in an honest team view.
+    const shooterVisible = isContinuation ? Boolean(contStartVisible) : isVisibleInView(x0, y0, team, PRONE_MUZZLE_FLASH_Z);
     const vicVisible = isVisibleInView(x1, y1, hitsBody ? 1 - team : team, vicTarget);
 
     // The round leaves the shooter's real muzzle when a posed operator stands at the tracer
@@ -1213,10 +1314,15 @@ export function createVfx(deps) {
     // A round stopped by waist-high cover ends on the barrier's face, below its top (0.9 m),
     // not in the air short of it where the sim ends the segment.
     const stop = hitKind === 2 ? classifyCoverStop(tileAt, x1, y1, ux, uz) : null;
+    const useGunfire = Number.isInteger(owner) && owner >= 0;
+    const detEySeed = (Math.imul(curTick | 0, 0x9e3779b1) ^ Math.imul((owner | 0) + 1, 0x85ebca6b) ^ Math.imul((hitKind | 0) + 5, 0xc2b2ae35)) >>> 0;
     let ey;
     let bodyHitY = NaN;
     if (stop) {
-      ey = rnd(stop.surface === 'crate' ? 0.3 : 0.38, stop.surface === 'crate' ? 0.78 : 0.74);
+      const hEy = useGunfire ? bloodHash01(x1, y1, detEySeed) : Math.random();
+      const lo = stop.surface === 'crate' ? 0.3 : 0.38;
+      const hi = stop.surface === 'crate' ? 0.78 : 0.74;
+      ey = lo + hEy * (hi - lo);
     } else if (hitsBody && vicAg && vicVisible) {
       const ms = deps.getMapSize ? deps.getMapSize() : [64, 64];
       bodyHitY = computeBodyHitY(getMapTiles(), ms[0], ms[1], x0, y0, originZ, x1, y1, vicAg, hitKind, TRACER_Y);
@@ -1230,24 +1336,18 @@ export function createVfx(deps) {
       const clampedTravel = segDelay + Math.min(travel, 0.15);
       victimImpactDelay[vicId] = victimImpactDelay[vicId] < 0 ? clampedTravel : Math.min(victimImpactDelay[vicId], clampedTravel);
     }
-    const bx = (stop ? stop.x + stop.nx * 0.02 : x1) - sx;
+    const endX = stop ? stop.x + stop.nx * 0.02 : x1;
+    const endZ = stop ? stop.z + stop.nz * 0.02 : y1;
+    const bx = endX - sx;
     const by = ey - sy;
-    const bz = (stop ? stop.z + stop.nz * 0.02 : y1) - sz;
+    const bz = endZ - sz;
 
     // Head colour keeps the hit-kind semantics; the tail carries the shooter's team.
     const head = hitKind === 8 ? C.powder : hitKind === 7 ? C.shield : hitKind === 6 ? C.silver : hitKind === 4 ? C.crimson : weapon === 0 ? C.fireEdge : C.fireCore;
     const tail = team === 1 ? C.blue : C.red;
-    const headLen = weapon === 2 ? 3.4 : weapon === 0 ? 1.5 : isPistol ? 1.2 : 2.4;
-    const tailLen = weapon === 2 ? 15 : weapon === 0 ? 5 : isPistol ? 3.2 : 9;
-    const width = (weapon === 2 ? 0.085 : weapon === 0 ? 0.055 : isPistol ? 0.045 : 0.07) * fade.widthScale;
-    const tailGain = (weapon === 0 ? 1.0 : isPistol ? 0.85 : 1.5) * fade.gainScale;
-    const headGain = (isPistol ? HDR.tracer * 0.75 : HDR.tracer) * fade.gainScale;
-    const beamAlpha = fade.alphaScale;
-    emit(layerAdd, K_BEAM, sx, sy, sz, bx, by, bz, travel + (isPistol ? 0.2 : 0.3), tail, tailGain, beamAlpha, width * 1.25, 0, travel, 0, 0, 0, tailLen, segDelay);
-    emit(layerAdd, K_BEAM, sx, sy, sz, bx, by, bz, travel + 0.03, head, headGain, beamAlpha, width, headLen, travel, 0, 0, 0, 0, segDelay);
 
-    // Muzzle end and impact end are fog-tested separately: seeing a shooter must not
-    // reveal what the round hit behind a wall, and vice versa.
+    // Muzzle dedup: one flash + smoke per shooter per tick (all shotgun pellets still get streaks & threads).
+    let emitMuzzle = false;
     if (!isContinuation && shooterVisible) {
       let dup = false;
       for (let i = 0; i < MAX_RECENT_MUZZLES; i++) {
@@ -1265,15 +1365,129 @@ export function createVfx(deps) {
         const o = recentMuzzleCursor * 4;
         recentMuzzles[o] = x0; recentMuzzles[o + 1] = y0; recentMuzzles[o + 2] = curTick; recentMuzzles[o + 3] = shooterId;
         recentMuzzleCursor = (recentMuzzleCursor + 1) % MAX_RECENT_MUZZLES;
-        muzzleFlash(fx, fy, fz, ux, uz, weapon);
+        emitMuzzle = true;
       }
     }
-    if (vicVisible) {
-      if (stop) coverImpact(stop, ey, weapon, segDelay + travel);
-      else {
-        const prevArmorVal = (vicId >= 0 && vicId < 32) ? prevArmor[vicId] : -1;
-        const passHitY = hitsBody ? bodyHitY : ((isContinuation || (shooterAg && shooterVisible)) ? ey : NaN);
-        impact(hitKind, x1, y1, ux, uz, weapon, segDelay + travel, passHitY, vicAg, prevArmorVal, vicId);
+
+    if (useGunfire) {
+      const seqOwner = owner < 32 ? owner : -1;
+      const segIdx = seqOwner >= 0 ? gunShotSeq[seqOwner]++ : 0;
+      const visMask = (shooterVisible ? 1 : 0) | (vicVisible ? 2 : 0);
+      _gunShot.sx = sx; _gunShot.sy = sy; _gunShot.sz = sz;
+      _gunShot.ex = endX; _gunShot.ey = ey; _gunShot.ez = endZ;
+      _gunShot.fx = fx; _gunShot.fy = fy; _gunShot.fz = fz;
+      _gunShot.ux = ux; _gunShot.uz = uz;
+      _gunShot.weapon = weapon; _gunShot.team = team; _gunShot.hitKind = hitKind;
+      _gunShot.owner = owner; _gunShot.tick = curTick; _gunShot.segIdx = segIdx;
+      _gunShot.visMask = visMask; _gunShot.isCont = isContinuation; _gunShot.emitMuzzle = emitMuzzle;
+      _gunShot.segDelay = segDelay; _gunShot.travel = travel;
+      _gunShot.intensity = fade.intensity; _gunShot.widthScale = fade.widthScale;
+      _gunShot.teamR = tail[0]; _gunShot.teamG = tail[1]; _gunShot.teamB = tail[2];
+      gunfire.spawnShot(_gunShot);
+
+      if (emitMuzzle) {
+        const ep = computeEjectionPort(fx, fy, fz, ux, uz, weapon, _ejectPort);
+        const spec = GUNFIRE_SPECS[weapon] || GUNFIRE_SPECS[1];
+        const mSeed = (detEySeed ^ Math.imul((weapon | 0) + 3, 0x27d4eb2f)) >>> 0;
+        if (weapon === 0) {
+          spawnDynLight(fx, fy + 0.10, fz, PALETTE.fireEdge, spec.lightIntensity, spec.lightDist, spec.lightLife, 0, 0, 0, true);
+          spawnShotgunHull(ep, ux, uz, mSeed);
+        } else if (weapon === 1) {
+          const dull = isDullCarbineShot(1, curTick, owner);
+          spawnDynLight(fx, fy + 0.10, fz, PALETTE.fireCore, dull ? 0.8 : spec.lightIntensity, spec.lightDist, spec.lightLife, 0, 0, 0, true);
+          spawnBrassCasing(ep, ux, uz, 1, mSeed);
+        } else if (weapon === 2) {
+          spawnBrassCasing(ep, ux, uz, 2, mSeed);
+        } else if (weapon === 3) {
+          spawnBrassCasing(ep, ux, uz, 3, mSeed);
+        }
+      }
+
+      if (vicId >= 0 && vicId < 32 && hitsBody) victimOwnedHit[vicId] = 1;
+      if (vicVisible) {
+        const arrDelay = segDelay + travel;
+        const impSeed = (detEySeed ^ Math.imul(segIdx + 1, 0x9e3779b1) ^ Math.imul(Math.round(x1 * 16) | 0, 0x85ebca6b)) >>> 0;
+        const h0 = bloodHash01(x1, y1, impSeed + 3);
+        const h1 = bloodHash01(y1, x1, impSeed + 7);
+        const heavy = weapon === 2 ? 1.3 : weapon === 3 ? 0.7 : 1.0;
+        if (stop) {
+          const ix = stop.x + stop.nx * 0.04;
+          const iz = stop.z + stop.nz * 0.04;
+          _gunImp.x = ix; _gunImp.y = ey; _gunImp.z = iz;
+          _gunImp.nx = stop.nx; _gunImp.ny = 0; _gunImp.nz = stop.nz;
+          _gunImp.weapon = weapon; _gunImp.hitKind = 2; _gunImp.surface = stop.surface;
+          _gunImp.owner = owner; _gunImp.tick = curTick; _gunImp.segIdx = segIdx; _gunImp.delay = arrDelay;
+          gunfire.spawnImpact(_gunImp);
+          if (stop.surface === 'jersey') {
+            addDetDecal(0, ix, ey, iz, (0.08 + 0.04 * h0) * heavy, C.soot, 0.9, 0.85, impSeed + 11, stop.nx, 0, stop.nz, 0.88);
+            addDetDecal(2, ix + stop.nx * 0.32, 0.041, iz + stop.nz * 0.32, 0.25 + 0.11 * h1, C.concreteDust, 0.3, 0.55, impSeed + 17);
+          } else {
+            addDetDecal(0, ix, ey, iz, (0.06 + 0.03 * h0) * heavy, C.soot, 0.8, 0.9, impSeed + 11, stop.nx, 0, stop.nz, 0.88);
+            addDetDecal(2, ix + stop.nx * 0.28, 0.041, iz + stop.nz * 0.28, 0.18 + 0.08 * h1, C.polymer, 0.6, 0.5, impSeed + 17);
+          }
+        } else if (hitKind === 0 || hitKind === 1 || hitKind === 2 || hitKind === 5) {
+          const nx = -ux;
+          const nz = -uz;
+          const ix = hitKind === 0 ? x1 : x1 + nx * 0.08;
+          const iz = hitKind === 0 ? y1 : y1 + nz * 0.08;
+          const passHitY = (isContinuation || (shooterAg && shooterVisible)) ? ey : TRACER_Y;
+          _gunImp.x = ix; _gunImp.y = hitKind === 0 ? 0.12 : passHitY; _gunImp.z = iz;
+          _gunImp.nx = hitKind === 0 ? nx * 0.4 : nx; _gunImp.ny = hitKind === 0 ? 0.85 : 0; _gunImp.nz = hitKind === 0 ? nz * 0.4 : nz;
+          _gunImp.weapon = weapon; _gunImp.hitKind = hitKind; _gunImp.surface = hitKind === 2 ? 'wood' : 'concrete';
+          _gunImp.owner = owner; _gunImp.tick = curTick; _gunImp.segIdx = segIdx; _gunImp.delay = arrDelay;
+          gunfire.spawnImpact(_gunImp);
+          if (hitKind === 1 || hitKind === 5) {
+            const ws = snapWallDecalToFace(x1 + nx * 0.25, y1 + nz * 0.25, ux, uz, 0.75, ix, iz);
+            const wy = clamp(passHitY + (h0 - 0.5) * 0.55, 0.25, ws.maxY > 0 ? ws.maxY - 0.10 : 1.72);
+            addDetDecal(0, ws.wx, wy, ws.wz, (0.10 + 0.05 * h1) * heavy, C.concreteDust, 0.5, 0.95, impSeed + 11, ws.nx, 0, ws.nz, ws.maxY);
+            addDetDecal(2, ix + nx * 0.3, 0.041, iz + nz * 0.3, 0.30 + 0.15 * h0, C.concreteDust, 0.3, 0.55, impSeed + 17);
+            if (hitKind === 5) {
+              simEmitDepth++;
+              try {
+                detRicochetSparks(ix, passHitY, iz, nx, nz, n(low ? 2 : 4), C.fireCore, C.fireEdge, HDR.spark * 0.9, 10.5, arrDelay, impSeed + 29);
+              } finally {
+                simEmitDepth--;
+              }
+            }
+          } else if (hitKind === 2) {
+            const ws = snapWallDecalToFace(x1 + nx * 0.25, y1 + nz * 0.25, ux, uz, 0.75, ix, iz);
+            const wy = clamp(passHitY + (h0 - 0.5) * 0.5, 0.25, ws.maxY > 0 ? ws.maxY - 0.10 : 1.35);
+            addDetDecal(0, ws.wx, wy, ws.wz, 0.09 + 0.04 * h1, C.woodLight, 0.6, 0.95, impSeed + 11, ws.nx, 0, ws.nz, ws.maxY);
+            addDetDecal(2, ix + nx * 0.3, 0.041, iz + nz * 0.3, 0.28 + 0.12 * h0, C.woodLight, 0.36, 0.6, impSeed + 17);
+          } else {
+            addDetDecal(3, x1, 0.041, y1, 0.08 + 0.04 * h0, C.concreteDust, 0.4, 0.85, impSeed + 11);
+          }
+        } else {
+          const prevArmorVal = (vicId >= 0 && vicId < 32) ? prevArmor[vicId] : -1;
+          const passHitY = hitsBody ? bodyHitY : ((isContinuation || (shooterAg && shooterVisible)) ? ey : NaN);
+          simEmitDepth++;
+          try {
+            impact(hitKind, x1, y1, ux, uz, weapon, arrDelay, passHitY, vicAg, prevArmorVal, vicId);
+          } finally {
+            simEmitDepth--;
+          }
+        }
+      }
+    } else {
+      const headLen = weapon === 2 ? 3.4 : weapon === 0 ? 1.5 : isPistol ? 1.2 : 2.4;
+      const tailLen = weapon === 2 ? 15 : weapon === 0 ? 5 : isPistol ? 3.2 : 9;
+      const width = (weapon === 2 ? 0.085 : weapon === 0 ? 0.055 : isPistol ? 0.045 : 0.07) * fade.widthScale;
+      const tailGain = (weapon === 0 ? 1.0 : isPistol ? 0.85 : 1.5) * fade.gainScale;
+      const headGain = (isPistol ? HDR.tracer * 0.75 : HDR.tracer) * fade.gainScale;
+      const beamAlpha = fade.alphaScale;
+      emit(layerAdd, K_BEAM, sx, sy, sz, bx, by, bz, travel + (isPistol ? 0.2 : 0.3), tail, tailGain, beamAlpha, width * 1.25, 0, travel, 0, 0, 0, tailLen, segDelay);
+      emit(layerAdd, K_BEAM, sx, sy, sz, bx, by, bz, travel + 0.03, head, headGain, beamAlpha, width, headLen, travel, 0, 0, 0, 0, segDelay);
+
+      // Muzzle end and impact end are fog-tested separately: seeing a shooter must not
+      // reveal what the round hit behind a wall, and vice versa.
+      if (emitMuzzle) muzzleFlash(fx, fy, fz, ux, uz, weapon);
+      if (vicVisible) {
+        if (stop) coverImpact(stop, ey, weapon, segDelay + travel);
+        else {
+          const prevArmorVal = (vicId >= 0 && vicId < 32) ? prevArmor[vicId] : -1;
+          const passHitY = hitsBody ? bodyHitY : ((isContinuation || (shooterAg && shooterVisible)) ? ey : NaN);
+          impact(hitKind, x1, y1, ux, uz, weapon, segDelay + travel, passHitY, vicAg, prevArmorVal, vicId);
+        }
       }
     }
     // Door wallbang VFX: spawn entry/exit wood splinters & sawdust on the first intact TILE_DOOR
@@ -1310,6 +1524,7 @@ export function createVfx(deps) {
       prevOut.ey = ey;
       prevOut.delay = segDelay + travel;
       prevOut.dist = cumDist;
+      prevOut.vicVisible = vicVisible;
     }
   }
 
@@ -1712,10 +1927,13 @@ export function createVfx(deps) {
   const hullState = makeDebrisState(MAX_HULLS, 5.5);
   let hullCursor = 0;
 
-  function spawnShotgunHull(ep, ux, uz) {
+  function spawnShotgunHull(ep, ux, uz, seed = -1) {
+    const det = seed >= 0;
+    let k = 0;
+    const r = (lo, hi) => (det ? lo + bloodHash01(ep.x, ep.z, (seed + (k++) * 17) >>> 0) * (hi - lo) : rnd(lo, hi));
     const h = hullState[hullCursor];
     hullCursor = (hullCursor + 1) % MAX_HULLS;
-    const side = rnd(1.6, 2.8);
+    const side = r(1.6, 2.8);
     h.active = true;
     h.bounced = false;
     h.settled = false;
@@ -1723,15 +1941,15 @@ export function createVfx(deps) {
     h.x = ep.x;
     h.y = ep.y;
     h.z = ep.z;
-    h.vx = -uz * side + ux * rnd(-0.45, 0.35);
-    h.vy = rnd(2.0, 3.2);
-    h.vz = ux * side + uz * rnd(-0.45, 0.35);
-    h.rx = rnd(0, 6.2832);
-    h.ry = rnd(0, 6.2832);
-    h.rz = rnd(0, 6.2832);
-    h.vrx = rnd(-18, 18);
-    h.vry = rnd(-12, 12);
-    h.vrz = rnd(-18, 18);
+    h.vx = -uz * side + ux * r(-0.45, 0.35);
+    h.vy = r(2.0, 3.2);
+    h.vz = ux * side + uz * r(-0.45, 0.35);
+    h.rx = r(0, 6.2832);
+    h.ry = r(0, 6.2832);
+    h.rz = r(0, 6.2832);
+    h.vrx = r(-18, 18);
+    h.vry = r(-12, 12);
+    h.vrz = r(-18, 18);
     h.age = 0;
     h.maxAge = 5.5;
   }
@@ -1756,7 +1974,10 @@ export function createVfx(deps) {
   const brassCasingState = makeDebrisState(maxCasings, 3.6);
   let brassCasingCursor = 0;
 
-  function spawnBrassCasing(ep, ux, uz, weapon) {
+  function spawnBrassCasing(ep, ux, uz, weapon, seed = -1) {
+    const det = seed >= 0;
+    let k = 0;
+    const r = (lo, hi) => (det ? lo + bloodHash01(ep.x, ep.z, (seed + (k++) * 19) >>> 0) * (hi - lo) : rnd(lo, hi));
     const c = brassCasingState[brassCasingCursor];
     brassCasingCursor = (brassCasingCursor + 1) % maxCasings;
     const rx = -uz;
@@ -1767,15 +1988,15 @@ export function createVfx(deps) {
     let vrMax;
     if (weapon === 2) {
       c.sx = 1.24; c.sy = 1.28; c.sz = 1.24; c.floorY = 0.048;
-      vSide = rnd(2.2, 3.3); vFwd = rnd(-0.6, 0.2); vy = rnd(2.0, 2.8);
+      vSide = r(2.2, 3.3); vFwd = r(-0.6, 0.2); vy = r(2.0, 2.8);
       vrMax = 20; c.maxAge = 4.2;
     } else if (weapon === 3) {
       c.sx = 1.05; c.sy = 0.58; c.sz = 1.05; c.floorY = 0.046;
-      vSide = rnd(1.9, 3.0); vFwd = rnd(-0.8, -0.1); vy = rnd(2.3, 3.3);
+      vSide = r(1.9, 3.0); vFwd = r(-0.8, -0.1); vy = r(2.3, 3.3);
       vrMax = 30; c.maxAge = 3.2;
     } else {
       c.sx = 1.04; c.sy = 1.04; c.sz = 1.04; c.floorY = 0.046;
-      vSide = rnd(2.6, 4.0); vFwd = rnd(-0.9, -0.2); vy = rnd(2.2, 3.2);
+      vSide = r(2.6, 4.0); vFwd = r(-0.9, -0.2); vy = r(2.2, 3.2);
       vrMax = 26; c.maxAge = 3.6;
     }
     c.active = true;
@@ -1787,12 +2008,12 @@ export function createVfx(deps) {
     c.vx = rx * vSide + ux * vFwd;
     c.vy = vy;
     c.vz = rz * vSide + uz * vFwd;
-    c.rx = rnd(0, 6.2832);
-    c.ry = rnd(0, 6.2832);
-    c.rz = rnd(0, 6.2832);
-    c.vrx = rnd(-vrMax, vrMax);
-    c.vry = rnd(-vrMax, vrMax);
-    c.vrz = rnd(-vrMax, vrMax);
+    c.rx = r(0, 6.2832);
+    c.ry = r(0, 6.2832);
+    c.rz = r(0, 6.2832);
+    c.vrx = r(-vrMax, vrMax);
+    c.vry = r(-vrMax, vrMax);
+    c.vrz = r(-vrMax, vrMax);
     c.age = 0;
   }
 
@@ -2253,6 +2474,21 @@ export function createVfx(deps) {
       emit(layerAdd, K_SPARK, x, y, z,
         nx * spd * 0.7 + Math.cos(ang) * spd * 0.75, 0.6 + h2 * 3.0, nz * spd * 0.7 + Math.sin(ang) * spd * 0.75,
         0.16 + h1 * 0.20, (k & 1) === 0 ? cA : cB, gain, 1, 0.028, 0.011, 13, 3.2, h0, 0, 0.034, delay || 0);
+    }
+  }
+
+  function detRicochetSparks(x, y, z, nx, nz, count, cA, cB, gain, speed, delay, seed) {
+    for (let k = 0; k < count; k++) {
+      const h0 = bloodHash01(x, z, seed + k * 19 + 3);
+      const h1 = bloodHash01(z, x, seed + k * 29 + 7);
+      const h2 = bloodHash01(x + z, y, seed + k * 37 + 11);
+      const spread = (h0 - 0.5) * 1.4;
+      const cs = Math.cos(spread);
+      const sn = Math.sin(spread);
+      const spd = speed * (0.65 + h1 * 0.45);
+      emit(layerAdd, K_SPARK, x, y, z,
+        (nx * cs - nz * sn) * spd, 0.4 + h2 * 2.1, (nx * sn + nz * cs) * spd,
+        0.09 + h1 * 0.07, (k & 1) === 0 ? cA : cB, gain, 1, 0.014, 0.006, 15, 2.6, h0, 0, 0.042, delay || 0);
     }
   }
 
@@ -3552,6 +3788,11 @@ export function createVfx(deps) {
     recentMuzzleCursor = 0;
     for (let i = 0; i < MAX_RECENT_MUZZLES; i++) { recentMuzzles[i * 4 + 2] = -1; recentMuzzles[i * 4 + 3] = -1; }
     if (blasts) blasts.clear();
+    gunfire.clear();
+    simTrackAdd.count = 0; simTrackAdd.write = 0;
+    simTrackAlpha.count = 0; simTrackAlpha.write = 0;
+    victimOwnedHit.fill(0);
+    prevSimWallNow = now;
     clearDynLights();
     helmetDinkedThisTick.fill(0);
     victimImpactDelay.fill(-1);
@@ -3598,6 +3839,8 @@ export function createVfx(deps) {
     // after the last sim tick, so a paused sim shows tracers frozen in flight.
     if (HOLD_SEC >= 0) now = Math.min(now, lastTickClock + HOLD_SEC);
     uTime.value = now;
+    const simWallDt = prevSimWallNow < 0 ? 0 : Math.max(0, now - prevSimWallNow);
+    prevSimWallNow = now;
     const dt = ctx.dt;
     const gibDt = HOLD_SEC >= 0 ? Math.max(0, now - prevNow) : dt;
     prevNow = now;
@@ -3654,6 +3897,12 @@ export function createVfx(deps) {
     if (newRound || viewMode !== prevView) {
       // New round, or the fog-of-war view changed: marks seen in one view must not leak into another.
       if (blasts) blasts.clear();
+      gunfire.clear();
+      clearDynLights();
+      simTrackAdd.count = 0; simTrackAdd.write = 0;
+      simTrackAlpha.count = 0; simTrackAlpha.write = 0;
+      victimOwnedHit.fill(0);
+      prevSimWallNow = now;
       clearDecals();
       clearSpentMags();
       clearShotgunHulls();
@@ -3698,6 +3947,8 @@ export function createVfx(deps) {
       armorBrokenThisTick.fill(0);
       helmetDinkedThisTick.fill(0);
       victimImpactDelay.fill(-1);
+      victimOwnedHit.fill(0);
+      gunShotSeq.fill(0);
       tickSpan = 0.05 * clamp(step, 1, 3);
       const fTracers = frame.tracers || [];
       _prevTracer.valid = false;
@@ -3711,18 +3962,22 @@ export function createVfx(deps) {
           spawnSlash(tr.x0, tr.y0, tr.x1, tr.y1, weapon, hitKind, team, agents, nAgents, tr.owner);
           continue;
         }
-        if (!isVisibleInView(tr.x0, tr.y0, team, PRONE_MUZZLE_FLASH_Z) && !isVisibleInView(tr.x1, tr.y1, team, SIGHT_Z_STAND)) {
+        const isOwned = Number.isInteger(tr.owner) && tr.owner >= 0;
+        const endTeam = (isOwned && (hitKind === 3 || hitKind === 4 || hitKind === 6 || hitKind === 7)) ? 1 - team : team;
+        const isCont = isTracerContinuation(_prevTracer, tr.owner, weapon, team, hitKind, tr.x0, tr.y0);
+        const contStartVisible = isCont ? _prevTracer.vicVisible : true;
+        const startVis = isCont ? contStartVisible : isVisibleInView(tr.x0, tr.y0, team, PRONE_MUZZLE_FLASH_Z);
+        if (!startVis && !isVisibleInView(tr.x1, tr.y1, endTeam, SIGHT_Z_STAND)) {
           _prevTracer.valid = false;
           continue;
         }
-        const isCont = isTracerContinuation(_prevTracer, tr.owner, weapon, team, hitKind, tr.x0, tr.y0);
         const baseDelay = isCont ? _prevTracer.delay : 0;
         const baseDist = isCont ? _prevTracer.dist : 0;
         const contStartY = isCont ? _prevTracer.ey : TRACER_Y;
         _prevTracer.valid = false;
         spawnTracer(
           tr.x0, tr.y0, tr.x1, tr.y1, weapon, hitKind, team, agents, nAgents, tr.owner,
-          isCont, baseDelay, baseDist, contStartY, _prevTracer,
+          isCont, baseDelay, baseDist, contStartY, _prevTracer, contStartVisible,
         );
       }
     }
@@ -4129,7 +4384,16 @@ export function createVfx(deps) {
             ag, cInfo, fEventsPerAg, fTracersPerAg,
             heBlastXZ, tickHeBlastCount, prevHelmet[id], prevWeapon[id],
           );
-          spawnDeathImpactVfx(ag, cls, cInfo, victimImpactDelay[id] > 0 ? victimImpactDelay[id] : 0);
+          if (victimOwnedHit[id]) {
+            simEmitDepth++;
+            try {
+              spawnDeathImpactVfx(ag, cls, cInfo, victimImpactDelay[id] > 0 ? victimImpactDelay[id] : 0);
+            } finally {
+              simEmitDepth--;
+            }
+          } else {
+            spawnDeathImpactVfx(ag, cls, cInfo, victimImpactDelay[id] > 0 ? victimImpactDelay[id] : 0);
+          }
 
           // Zero-duplicate weapon-clatter detach: if a newly spawned pickable primary drop matches
           // this victim on this tile, animate dropPool clatter-in instead of spawning a second mesh.
@@ -4463,6 +4727,11 @@ export function createVfx(deps) {
     if (ctx.newTick || !smallStep || prevArmed < 0) prevArmed = armed;
 
     if (blasts) blasts.step(now);
+    const gunStepDt = (!vfxPaused && Number.isFinite(simPhysStep) && simPhysStep > 0) ? simPhysStep : 0;
+    gunfire.step(gunStepDt);
+    const simShiftDt = simWallDt - gunStepDt;
+    shiftSimTrack(simTrackAdd, simShiftDt);
+    shiftSimTrack(simTrackAlpha, simShiftDt);
 
     // ---- Smoke ----
     updateSmoke(frame, dt, honestTeam >= 0, vfxPaused, Boolean(ctx.newTick && smallStep && step > 0));
@@ -5148,7 +5417,7 @@ export function createVfx(deps) {
       decalDirtyHi = -1;
       decalWrapped = false;
     }
-    stepDynLights();
+    stepDynLights(gunStepDt);
     flushLayer(layerAdd);
     flushLayer(layerAlpha);
     prevTick = tick;
@@ -5170,6 +5439,7 @@ export function createVfx(deps) {
       if (typeof dynLights[i].light.dispose === 'function') dynLights[i].light.dispose();
     }
     dynLights.length = 0;
+    gunfire.dispose();
     for (let i = 0; i < geoms.length; i++) geoms[i].dispose();
     for (let i = 0; i < mats.length; i++) mats[i].dispose();
     for (let i = 0; i < texs.length; i++) texs[i].dispose();
