@@ -51,7 +51,7 @@ import {
   DECAL_VERT, DECAL_FRAG,
   buildGibHeadGeometry, buildGibArmGeometry, buildGibLegGeometry, buildGibTorsoGeometry, buildGibFleshGeometry,
 } from './vfx_blood_decals.js?v=5';
-import { createSmokeSystem } from './vfx_smoke.js?v=2';
+import { createSmokeSystem } from './vfx_smoke.js?v=3';
 import { BLAST_KINDS, createBlastSystem } from './vfx_blast.js?v=1';
 import { GUNFIRE_SPECS, createGunfireSystem, isDullCarbineShot } from './vfx_gunfire.js?v=1';
 
@@ -4734,7 +4734,11 @@ export function createVfx(deps) {
     shiftSimTrack(simTrackAlpha, simShiftDt);
 
     // ---- Smoke ----
-    updateSmoke(frame, dt, honestTeam >= 0, vfxPaused, Boolean(ctx.newTick && smallStep && step > 0));
+    updateSmoke(
+      frame, dt, honestTeam >= 0, vfxPaused,
+      Boolean(ctx.newTick && smallStep && step > 0),
+      smallStep, tickGap, ctx.newTick ? step : 0,
+    );
 
     // ---- Heal tethers & field-medic triage ----
     if (!smallStep) {

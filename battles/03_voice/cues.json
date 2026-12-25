@@ -6,80 +6,80 @@
  "bitrate": "64k",
  "voice_version": "v2",
  "synthesis_mode": "voice_clone",
- "total_audio_s": 36.48,
- "total_bytes": 297192,
+ "total_audio_s": 28.64,
+ "total_bytes": 234792,
  "cues": [
   {
    "id": "r1_l001",
    "file": "r1_l001.mp3",
    "t_start": 0.8,
-   "duration_s": 12.96,
+   "duration_s": 4.32,
    "speaker": "colour",
    "emotion": "calm",
-   "bytes": 104301
+   "bytes": 35373
   },
   {
    "id": "r1_l002",
    "file": "r1_l002.mp3",
-   "t_start": 9.35,
-   "duration_s": 3.76,
-   "speaker": "colour",
-   "emotion": "calm",
-   "bytes": 30765
+   "t_start": 7.5,
+   "duration_s": 2.16,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 17901
   },
   {
    "id": "r1_l003",
    "file": "r1_l003.mp3",
-   "t_start": 12.9,
-   "duration_s": 3.84,
+   "t_start": 9.96,
+   "duration_s": 3.44,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 31341
+   "bytes": 28269
   },
   {
    "id": "r1_l004",
    "file": "r1_l004.mp3",
-   "t_start": 17.45,
-   "duration_s": 3.04,
+   "t_start": 13.3,
+   "duration_s": 3.68,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 25005
+   "bytes": 30189
   },
   {
    "id": "r1_l005",
    "file": "r1_l005.mp3",
-   "t_start": 19.62,
-   "duration_s": 3.28,
+   "t_start": 15.76,
+   "duration_s": 2.64,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 26925
+   "bytes": 21741
   },
   {
    "id": "r1_l006",
    "file": "r1_l006.mp3",
-   "t_start": 21.79,
-   "duration_s": 3.04,
+   "t_start": 17.94,
+   "duration_s": 3.52,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 25005
+   "bytes": 28845
   },
   {
    "id": "r1_l007",
    "file": "r1_l007.mp3",
-   "t_start": 23.96,
-   "duration_s": 2.72,
-   "speaker": "pbp",
-   "emotion": "hype",
-   "bytes": 22509
+   "t_start": 21.52,
+   "duration_s": 5.68,
+   "speaker": "colour",
+   "emotion": "tense",
+   "bytes": 46125
   },
   {
    "id": "r1_l008",
    "file": "r1_l008.mp3",
-   "t_start": 25.85,
-   "duration_s": 3.84,
+   "t_start": 26.45,
+   "duration_s": 3.2,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 31341
+   "bytes": 26349
   }
  ]
 }
