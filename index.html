@@ -1091,14 +1091,14 @@ import {
   CALLOUT_CATALOG,
   createCommsState,
   formatAllyStatusBadges,
-} from "./static/ui/team_comms.js?v=1";
+} from "./static/ui/team_comms.js?v=2";
 import {
   createCommsAudio,
   loadRadioVoiceEnabled,
   loadRadioVolume,
   saveRadioVoiceEnabled,
   saveRadioVolume,
-} from "./static/ui/comms_audio.js?v=1";
+} from "./static/ui/comms_audio.js?v=2";
 import {
   formatRosterRowLabel,
   resolveRosterRowHighlight,
@@ -1701,8 +1701,8 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
   let last2DNameplateCount = 0;
   let last2DLabelTier = "";
 
-  // Client Replay Ring Buffer & Freeze Protection (max 700 frames)
-  const MAX_REPLAY_FRAMES = 700;
+  // Client Replay Ring Buffer & Freeze Protection (covers largest map + 22s fuse)
+  const MAX_REPLAY_FRAMES = 2048;
   let liveReplayBuf = [];          // { frame, mapVersion, events }
   let liveReplayMarkers = [];      // { idx, tick, color, label }
   const mapTilesByVersion = new Map(); // Map<number, number[]>

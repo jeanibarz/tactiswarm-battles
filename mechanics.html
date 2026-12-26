@@ -185,10 +185,10 @@
     <section class="block" id="roles">
       <div class="sec-head">
         <h2>1. Objective, Squad Roles &amp; Firearms <span class="pill live">LIVE IN ENGINE</span></h2>
-        <span class="pill">60 Hz Physics · 20 Hz Policy · 700-tick (35.0 s) Rounds</span>
+        <span class="pill">60 Hz Physics · 20 Hz Policy · 700–1500t (35–75 s) Rounds</span>
       </div>
       <div class="callout emerald" style="margin-bottom:14px;">
-        <strong>Round Objective:</strong> <strong>Red (Terrorists · Attack)</strong> arms Site A or B (<code>80 ticks = 4.0 s</code> uncontested, +35% faster per extra teammate) and protects the <code>440-tick (22.0 s)</code> fuse—or eliminates Blue. <strong>Blue (Counter-Terrorists · Defend)</strong> runs down the <code>35.0 s</code> clock, eliminates Red pre-plant, or defuses an armed site in <code>180 ticks (9.0 s)</code> solo (+35% per extra defender, capped at <code>100 ticks / 5.0 s</code> minimum: <code>6.7 s</code> for 2, <code>5.3 s</code> for 3, <code>5.0 s</code> for 4+). Legacy opt-out <code>TS_RULE_LEGACY_DEFUSE</code> (bit 17) restores the old <code>240-tick (12.0 s)</code> fuse and uncapped <code>60-tick (3.0 s)</code> defuse bit-for-bit.
+        <strong>Round Objective:</strong> <strong>Red (Terrorists · Attack)</strong> arms Site A or B (<code>80 ticks = 4.0 s</code> uncontested, +35% faster per extra teammate) and protects the <code>440-tick (22.0 s)</code> fuse—or eliminates Blue. <strong>Blue (Counter-Terrorists · Defend)</strong> runs down the round clock (<code>700 ticks / 35.0 s</code> on 64×64 maps; <code>1000–1500 ticks / 50–75 s</code> on large 96×96–128×128 maps: Agency 50 s, Vertigo Deck 60 s, Bella Italia / Corporate / Overpass Park / Cobblestone / Ziggurat 65 s, Mirage Grand / Inferno Manor 70 s, Dust Valley 75 s; custom maps fall back to <code>700 + 10×(dim−64)</code> rounded up to 5 s), eliminates Red pre-plant, or defuses an armed site in <code>180 ticks (9.0 s)</code> solo (+35% per extra defender, capped at <code>100 ticks / 5.0 s</code> minimum: <code>6.7 s</code> for 2, <code>5.3 s</code> for 3, <code>5.0 s</code> for 4+). Legacy opt-out <code>TS_RULE_LEGACY_DEFUSE</code> (bit 17) restores the old <code>240-tick (12.0 s)</code> fuse and uncapped <code>60-tick (3.0 s)</code> defuse bit-for-bit.
       </div>
       <div class="role-grid">
         <div class="card">
@@ -388,6 +388,17 @@
               <tr><td><code>29</code></td><td><code>TS_RULE_LEGACY_ACOUSTICS</code></td><td>Opt-out</td><td>Restores unoccluded omnidirectional hearing through walls and closed doors.</td></tr>
               <tr><td><code>30</code></td><td><code>TS_RULE_LEGACY_FLASH</code></td><td>Opt-out</td><td>Restores legacy flat <code>40</code>-tick (<code>&plusmn;80&deg;</code> / <code>14.0 m</code>) / <code>18</code>-tick (<code>5.0 m</code>) flashbangs and binary <code>3.0 m</code> vision clamp.</td></tr>
 <!-- END:RULE_FLAGS_TABLE -->
+          </tbody>
+        </table>
+      </div>
+      <div class="table-wrap" style="margin-top:16px">
+        <table>
+          <thead><tr><th>Bit</th><th>Map Flag (<code>TSMutatorSpec.map_flags</code>)</th><th>Default</th><th>Effect (Layout Diversity Only; 64-byte ABI Unchanged)</th></tr></thead>
+          <tbody>
+            <tr><td><code>0</code></td><td><code>TS_MAPF_CANONICAL</code></td><td>Opt-in</td><td>Suppresses per-seed cover jitter on authored maps <code>&ge; 1</code>.</td></tr>
+            <tr><td><code>1–3</code></td><td><code>TS_MAPF_FLIP_X</code> / <code>FLIP_Y</code> / <code>TRANSPOSE</code></td><td>Opt-in</td><td>D4 dihedral reflection/transposition within logical <code>[0..dim)</code> (<code>--map-d4-sym</code> during PPO training).</td></tr>
+            <tr><td><code>4</code></td><td><code>TS_MAPF_PROC_TOPOLOGY</code></td><td>Opt-in</td><td>Generates a deterministic 4-archetype procedural tactical layout (compound + 2-door rooms, U-pocket courtyard, partitioned multi-room grid, zig-zag switchback) at logical <code>dim &isin; {64, 96, 112, 128}</code> from <code>map_seed</code> and <code>map_id</code> (<code>--proc-topology-prob</code> during PPO training; eval and held-out maps stay untouched).</td></tr>
+            <tr><td><code>5</code></td><td><code>TS_MAPF_SWAP_SITES</code></td><td>Opt-in</td><td>Exchanges Site A and Site B labels, coordinates, radii, and site tiles within logical <code>[0..dim)</code> (<code>--swap-sites-prob</code> during PPO training; commutes with D4 and <code>TS_MAPF_PROC_TOPOLOGY</code>, leaves geometry and spawns untouched).</td></tr>
           </tbody>
         </table>
       </div>

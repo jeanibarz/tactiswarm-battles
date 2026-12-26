@@ -139,6 +139,9 @@ export function formatCommsCall(ev) {
   } else if (code === "ENEMY_DOWN") {
     text = "ENEMY DOWN";
     spoken = "Enemy down!";
+  } else if (code === "CLEAR") {
+    text = "CLEAR";
+    spoken = "Area clear!";
   } else if (code === "NEED_HEAL") {
     text = "NEED HEAL";
     spoken = "Need heal!";
