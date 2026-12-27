@@ -6,7 +6,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import {
   BODY_SCALE, SPINE, SHOULDER_Y, NECK_Y, ANKLE_H, HIP_W, H_STAND, H_KNEEL, B_PELVIS, B_CHEST, B_HEAD, B_THIGH_L, B_SHIN_L, B_FOOT_L, B_THIGH_R, B_SHIN_R, B_FOOT_R, B_UARM_L, B_FARM_L, B_UARM_R, B_FARM_R, DC_STD, DC_SG, DC_DMR, DC_MELEE, DC_HEADSHOT, DC_HE, DC_PRONE, DC_FLANK, DC_NAMES, corpseSeed, clamp, lerp, wrapPi, N_BONES,
 } from './ops_constants.js?v=4';
-import { DECAL_VS, STAIN_FS, STAIN_MUL_FS } from './ops_materials.js?v=8';
+import { DECAL_VS, STAIN_FS, STAIN_MUL_FS, applyWoundMarks, clearWoundMarks } from './ops_materials.js?v=9';
 import { _hit, _killEv, solveTorso, applyPose } from './ops_pose_ik.js?v=8';
 import { makeRagdoll, startFrom, keepRoll, push, advance, poseBones, PT, STEP } from './ops_ragdoll.js?v=2';
 
@@ -14,7 +14,7 @@ export function createCorpseSystem(ctx) {
   const {
     scene, trackGeom, trackMat, MAX_DOWNED, ORDER_BODY, castShadows, isSolidTile, getMapSize,
     teamCol, bodyGeom, visorGeom, matDead, makeDeadMat, matVisor, stainGeom,
-    makeSkeleton, makeSkinned, motion, resetAllMotion, clock, pose, liveBones,
+    makeSkeleton, makeSkinned, motion, resetAllMotion, clock, pose, liveBones, woundLog, woundMarks,
   } = ctx;
   const makeCorpseMat = typeof makeDeadMat === 'function' ? makeDeadMat : (t) => matDead[t];
 
@@ -263,7 +263,24 @@ export function createCorpseSystem(ctx) {
       u.uWoundPos2.value.set(0, 0.2, 0, -1);
       u.uWoundAge.value.set(0, 0);
       u.uWoundMeta.value.set(1, 0, 0, 0);
+      clearWoundMarks(u);
     }
+    slot.woundAid = -1;
+    slot.woundTick = -1;
+    slot.woundRev = -1;
+  }
+  function applyCorpseWounds(slot, tickOpt) {
+    if (!woundLog || !woundMarks || !slot.active || slot.agentId < 0) return;
+    const u = slot.skin.material && slot.skin.material.userData && slot.skin.material.userData.u;
+    if (!u || !u.uMarkN) return;
+    const curTick = Number.isFinite(tickOpt)
+      ? tickOpt
+      : (clock.woundTick >= 0 ? clock.woundTick : (clock.lastTick >= 0 ? clock.lastTick : 0));
+    woundLog.select(slot.agentId, curTick, woundMarks);
+    applyWoundMarks(u, woundMarks);
+    slot.woundAid = slot.agentId;
+    slot.woundTick = curTick;
+    slot.woundRev = clock.woundRev;
   }
   function configureCorpseWound(slot) {
     const inAng = wrapPi(slot.fallAng - slot.aim) + Math.PI;
@@ -464,6 +481,7 @@ export function createCorpseSystem(ctx) {
     scene.add(group);
     corpses.push({
       active: false, agentId: -1, group, body, bones, skin, skinGlass, stumpCaps, deadMats,
+      woundAid: -1, woundTick: -1, woundRev: -1,
       stain, stainMul, stainU, rag: makeRagdoll(), lookRag: makeRagdoll(), born: 0, simAge: 0, animate: false, laidDown: false, pendingDir: false,
       bloodKnown: false, deathTick: 0, bloodTick: 0, bloodSub: 0, bloodBase: 0, bloodAge: 0, bloodSynced: false, bloodDirty: false,
       wallSet: false, wallAtRest: false, wallLocked: false, wallX: 0, wallZ: 0, poolLocked: false, lookInit: false, lookReady: false, poolWX: 0, poolWZ: 0,
@@ -1081,7 +1099,8 @@ export function createCorpseSystem(ctx) {
     return clamp(0.25 * (1 - Math.exp(-since / 0.8)) + 0.75 * (1 - Math.exp(-since / 18.0)), 0, 1);
   }
   // Moves the fall on to the age of the corpse and draws it. Blood age is decoupled from the fall so rewinds keep exact uA/uDry.
-  function poseCorpse(slot) {
+  function poseCorpse(slot, tickOpt) {
+    applyCorpseWounds(slot, tickOpt);
     slot.bloodDirty = false;
     const r = slot.rag;
     // Once posed at rest with locked pool and resting wall clip, only uA/uDry still change for 78 s.
@@ -1223,7 +1242,7 @@ export function createCorpseSystem(ctx) {
     const curTick = Number.isFinite(curTickOpt) ? curTickOpt : (frame && Number.isFinite(frame.tick) ? frame.tick : (clock.lastTick >= 0 ? clock.lastTick : 0));
     setupCorpse(slot, agentId, x, y, aim, team, animate, deathTickKnownOpt, curTick);
     if (frame) {
-      resolveFallDir(slot, frame, x, y);
+      resolveFallDir(slot, frame, x, y, curTick);
     } else {
       slot.pendingDir = true;
     }
@@ -1317,7 +1336,7 @@ export function createCorpseSystem(ctx) {
     return _killEv;
   }
 
-  function resolveFallDir(slot, frame, x, y) {
+  function resolveFallDir(slot, frame, x, y, tickOpt) {
     slot.pendingDir = false;
     const m = motion[slot.agentId & 31];
     const t = slot.info.team === 1 ? 1 : 0;
@@ -1363,7 +1382,7 @@ export function createCorpseSystem(ctx) {
       configureCorpseWound(slot);
       hitBody(slot, power);
       resetLookAhead(slot);
-      poseCorpse(slot);
+      poseCorpse(slot, tickOpt);
       return;
     }
 
@@ -1456,7 +1475,7 @@ export function createCorpseSystem(ctx) {
     hitBody(slot, clamp(1.35 - slot.hitDist / 10, 0.48, 1.25));
     slot.wallSet = false;
     resetLookAhead(slot);
-    poseCorpse(slot);
+    poseCorpse(slot, tickOpt);
   }
 
   function clearDowned() {
@@ -1520,7 +1539,7 @@ export function createCorpseSystem(ctx) {
   }
 
   return {
-    corpses, clearEventHints, bufferKillEvent, findCorpse, getCorpseInfo, syncBloodAge,
+    corpses, clearEventHints, bufferKillEvent, findCorpse, getCorpseInfo, syncBloodAge, applyCorpseWounds,
     recordDowned, hitDirAt, resolveFallDir, poseCorpse, clearDowned, reconcileDowned,
   };
 }

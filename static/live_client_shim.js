@@ -14,6 +14,39 @@
   const realFetch = (window.__TS_REAL_FETCH || window.fetch).bind(window);
   const RealEventSource = window.__TS_REAL_ES || window.EventSource;
   const ALLOWED_BOT_LABELS = new Set(["tactical", "rush", "hold"]);
+  const DEFAULT_LIVE_ASSETS = {
+    worker: "./static/live_worker.js?v=ccf3d8209b93",
+    frameBuilder: "./static/live_frame_builder.js?v=db26bbac44c5",
+    simJs: "./static/wasm/sim.js?v=099f00656dc0",
+    simWasm: "./static/wasm/sim.wasm?v=2ea68498d7b5",
+  };
+  const LIVE_VERSION_META_NAME = "tactiswarm-live-v";
+  const SAFE_VERSION_TOKEN_RE = /^[A-Za-z0-9._-]{1,64}$/;
+
+  function readLiveAssetVersions() {
+    const out = {};
+    if (typeof document.querySelector !== "function") return out;
+    const meta = document.querySelector(`meta[name="${LIVE_VERSION_META_NAME}"]`);
+    const raw = meta && typeof meta.getAttribute === "function" ? meta.getAttribute("content") : "";
+    if (!raw) return out;
+    for (const part of String(raw).split(",")) {
+      const eq = part.indexOf("=");
+      if (eq <= 0) continue;
+      const k = part.slice(0, eq).trim();
+      const v = part.slice(eq + 1).trim();
+      if (!Object.prototype.hasOwnProperty.call(DEFAULT_LIVE_ASSETS, k)) continue;
+      if (!SAFE_VERSION_TOKEN_RE.test(v)) continue;
+      out[k] = v;
+    }
+    return out;
+  }
+
+  function defaultAssetUrl(key, metaVersions) {
+    const u = new URL(DEFAULT_LIVE_ASSETS[key], BASE);
+    const v = metaVersions && metaVersions[key];
+    if (v) u.searchParams.set("v", v);
+    return u.href;
+  }
 
   function sanitizeBotLabel(raw, fallback = "tactical") {
     const s = typeof raw === "string" ? raw : "";
@@ -23,7 +56,7 @@
   const state = {
     active: false,
     worker: null,
-    workerUrl: new URL("./static/live_worker.js", BASE).href,
+    workerUrl: defaultAssetUrl("worker", readLiveAssetVersions()),
     readyPromise: null,
     readyResolve: null,
     readyReject: null,
@@ -249,12 +282,17 @@
     const o = opts && typeof opts === "object" ? opts : {};
     // Security: never accept script/WASM URLs from the untrusted URL query string;
     // asset paths come only from caller `opts` (or same-origin defaults).
-    const workerUrl = o.workerUrl ? resolveAssetUrl(o.workerUrl) : new URL("./static/live_worker.js", BASE).href;
+    const metaVersions = readLiveAssetVersions();
+    const workerUrl = o.workerUrl ? resolveAssetUrl(o.workerUrl) : defaultAssetUrl("worker", metaVersions);
     const frameBuilderUrl = o.frameBuilderUrl
       ? resolveAssetUrl(o.frameBuilderUrl)
-      : new URL("./static/live_frame_builder.js", BASE).href;
-    const simJsUrl = o.simJsUrl ? resolveAssetUrl(o.simJsUrl) : new URL("./static/wasm/sim.js", BASE).href;
-    const simWasmUrl = o.simWasmUrl ? resolveAssetUrl(o.simWasmUrl) : "";
+      : defaultAssetUrl("frameBuilder", metaVersions);
+    const simJsUrl = o.simJsUrl ? resolveAssetUrl(o.simJsUrl) : defaultAssetUrl("simJs", metaVersions);
+    const simWasmUrl = o.simWasmUrl
+      ? resolveAssetUrl(o.simWasmUrl)
+      : o.simJsUrl
+        ? ""
+        : defaultAssetUrl("simWasm", metaVersions);
     const presetRaw = o.presetId !== undefined ? o.presetId : parseInt(q.get("preset") || "0", 10);
     const mapRaw = o.mapId !== undefined ? o.mapId : parseInt(q.get("map") || "0", 10);
     const seedRaw = o.mapSeed !== undefined ? o.mapSeed : parseInt(q.get("seed") || "42", 10);
@@ -331,7 +369,9 @@
   }
 
   function showLiveUnavailableBanner(errMsg) {
+    document.documentElement.dataset.liveUnavailable = "1";
     const render = () => {
+      if (document.documentElement.dataset.liveUnavailable !== "1") return;
       const banner = document.getElementById("engineBanner");
       if (!banner) return;
       const msg = document.createElement("span");
@@ -344,14 +384,23 @@
       banner.classList.add("visible");
     };
     if (document.readyState === "loading") {
-      window.addEventListener("DOMContentLoaded", () => setTimeout(render, 0), { once: true });
+      window.addEventListener("DOMContentLoaded", render, { once: true });
     } else {
-      setTimeout(render, 0);
+      render();
     }
   }
 
   function start(opts) {
     if (state.active && state.readyPromise) return state.readyPromise;
+    if (document.documentElement.dataset.liveUnavailable === "1") {
+      delete document.documentElement.dataset.liveUnavailable;
+      const existingBanner =
+        typeof document.getElementById === "function" ? document.getElementById("engineBanner") : null;
+      if (existingBanner) {
+        existingBanner.classList.remove("visible");
+        existingBanner.replaceChildren();
+      }
+    }
     document.documentElement.dataset.mode = "live-client";
     injectExitLiveLink();
     const resolved = resolveConfig(opts);
@@ -374,8 +423,8 @@
       const rej = state.readyReject;
       state.readyReject = null;
       state.readyResolve = null;
-      cleanupFailedStart(null);
       showLiveUnavailableBanner(errMsg);
+      cleanupFailedStart(null);
       if (rej) rej(errObj);
       return p;
     }
@@ -390,8 +439,8 @@
       state.readyReject = null;
       state.readyResolve = null;
       if (rej) {
-        cleanupFailedStart(worker);
         showLiveUnavailableBanner(state.lastError);
+        cleanupFailedStart(worker);
         rej(new Error(errMsg));
       }
     };
@@ -413,8 +462,8 @@
         state.readyReject = null;
         state.readyResolve = null;
         state.lastError = String((err && err.message) || err);
-        cleanupFailedStart(worker);
         showLiveUnavailableBanner(state.lastError);
+        cleanupFailedStart(worker);
         if (rej) rej(err);
       }
     );

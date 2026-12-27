@@ -22,6 +22,13 @@ const ROUND_END_HOLD_MS = 2200;
 const DEFAULT_ORT_BATCH = 5;
 const HUMAN_FIRE_BUFFER_TICKS = 2;
 const HUMAN_SLOT_REQUEST_TICKS = 20;
+// Token type indices, role, and rule flags mirroring sim/contract.py (sim/tactiswarm_core.h).
+const TOK_ALLY = 0;
+const TOK_ENEMY_MEM = 2;
+const TOK_PING = 5;
+const ROLE_SMOKER = 1;
+const RULE_SYMMETRIC_SITES = 1 << 6;
+const ALLY_MATCH_R2 = 0.65 * 0.65;
 
 let F = null; // TSLiveFrameBuilder
 let simMod = null;
@@ -82,6 +89,8 @@ const session = {
   prevSnap: null,
   latestFrame: null,
   ghostTracker: null,
+  commsCalloutTracker: null,
+  lastRawComms: null,
   roundEndWallMs: null,
   blueDirective: "",
   redDirective: "",
@@ -179,6 +188,7 @@ function ensureFrameBuilder(url) {
   F = globalThis.TSLiveFrameBuilder;
   if (!F) throw new Error("TSLiveFrameBuilder failed to load");
   session.ghostTracker = new F.MemoryGhostTracker();
+  session.commsCalloutTracker = typeof F.CommsCalloutTracker === "function" ? new F.CommsCalloutTracker() : null;
 }
 
 async function ensureSimWasm() {
@@ -207,6 +217,18 @@ async function ensureSimWasm() {
       throw new Error(
         `sim.wasm struct size mismatch: snap=${snapSz}/${F.SIZEOF_SNAPSHOT} ev=${evSz}/${F.SIZEOF_EVENT} stats=${stSz}/${F.SIZEOF_STATS}`
       );
+    }
+    if (
+      typeof simMod._ts_wasm_sizeof_comms_event === "function" &&
+      typeof simMod._ts_wasm_sizeof_comms_stats === "function"
+    ) {
+      const cevSz = simMod._ts_wasm_sizeof_comms_event();
+      const cstSz = simMod._ts_wasm_sizeof_comms_stats();
+      if (cevSz !== F.SIZEOF_COMMS_EVENT || cstSz !== F.SIZEOF_COMMS_STATS) {
+        throw new Error(
+          `sim.wasm comms struct size mismatch: cev=${cevSz}/${F.SIZEOF_COMMS_EVENT} cst=${cstSz}/${F.SIZEOF_COMMS_STATS}`
+        );
+      }
     }
     simPtrs = {
       move: simMod._malloc(F.MAX_AGENTS * 4),
@@ -851,6 +873,31 @@ function readEventsFromWasm() {
   return F.parseEvents(simMod.HEAPU8.subarray(ptr, ptr + cnt * F.SIZEOF_EVENT), 0, cnt);
 }
 
+function isCommsSupported() {
+  return Boolean(
+    simMod &&
+    typeof simMod._ts_wasm_get_comms_events === "function" &&
+    typeof simMod._ts_wasm_get_comms_event_count === "function" &&
+    typeof simMod._ts_wasm_get_comms_stats === "function"
+  );
+}
+
+function readCommsEventsFromWasm() {
+  if (!isCommsSupported()) return [];
+  const cnt = simMod._ts_wasm_get_comms_event_count();
+  if (cnt <= 0) return [];
+  const ptr = simMod._ts_wasm_get_comms_events();
+  if (!ptr) return [];
+  return F.parseCommsEvents(simMod.HEAPU8.subarray(ptr, ptr + cnt * F.SIZEOF_COMMS_EVENT), 0, cnt);
+}
+
+function readCommsStatsFromWasm() {
+  if (!isCommsSupported()) return null;
+  const ptr = simMod._ts_wasm_get_comms_stats();
+  if (!ptr) return null;
+  return F.parseCommsStats(simMod.HEAPU8.subarray(ptr, ptr + F.SIZEOF_COMMS_STATS), 0);
+}
+
 function readTilesFromWasm(mapDim) {
   const ptr = simMod._ts_wasm_get_map_tiles();
   if (!ptr) return [];
@@ -919,13 +966,515 @@ function getMapPayload(reason) {
   });
 }
 
-function composeFrame(snap, events, ghosts) {
+function roundN(x, n) {
+  const v = Number(x);
+  if (!Number.isFinite(v)) return 0;
+  const f = Math.pow(10, n);
+  return Math.round(v * f) / f;
+}
+
+function clamp01(x) {
+  const v = Number(x);
+  if (!Number.isFinite(v)) return 0;
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function hasSelfObs(obs, agentIdx) {
+  if (!obs || !obs.selfObs || F.SELF_OBS_DIM < 69 || agentIdx < 0 || agentIdx >= F.MAX_AGENTS) {
+    return false;
+  }
+  return (agentIdx + 1) * F.SELF_OBS_DIM <= obs.selfObs.length;
+}
+
+function hasTokenRow(obs, agentIdx) {
+  if (!obs || !obs.tokens || !obs.tokenMask || agentIdx < 0 || agentIdx >= F.MAX_AGENTS) {
+    return false;
+  }
+  const maskBase = agentIdx * F.MAX_TOKENS;
+  const tokBase = maskBase * F.TOKEN_DIM;
+  return (
+    maskBase + F.MAX_TOKENS <= obs.tokenMask.length &&
+    tokBase + F.MAX_TOKENS * F.TOKEN_DIM <= obs.tokens.length
+  );
+}
+
+function readCommsObsIfReady() {
+  if (
+    !simMod ||
+    typeof simMod._ts_wasm_get_self_obs !== "function" ||
+    typeof simMod._ts_wasm_get_ray_obs !== "function" ||
+    typeof simMod._ts_wasm_get_tokens !== "function" ||
+    typeof simMod._ts_wasm_get_token_mask !== "function" ||
+    typeof simMod._ts_wasm_get_nav_obs !== "function" ||
+    typeof simMod._ts_wasm_get_rule_card !== "function" ||
+    typeof simMod._ts_wasm_get_callout_mask !== "function"
+  ) {
+    return null;
+  }
+  if (
+    !simMod._ts_wasm_get_self_obs() ||
+    !simMod._ts_wasm_get_tokens() ||
+    !simMod._ts_wasm_get_token_mask() ||
+    !simMod._ts_wasm_get_callout_mask()
+  ) {
+    return null;
+  }
+  return readObsViews();
+}
+
+function extractStandingFromTokens(obs, agentIdx) {
+  if (!hasTokenRow(obs, agentIdx)) return [0, "", 0];
+  const maxTok = F.MAX_TOKENS;
+  const tDim = F.TOKEN_DIM;
+  const maskBase = agentIdx * maxTok;
+  const tokRowBase = maskBase * tDim;
+  const tokens = obs.tokens;
+  const tokenMask = obs.tokenMask;
+  const calloutNames = F.CALLOUT_NAMES || [];
+  for (let k = 0; k < maxTok; k++) {
+    if (!tokenMask[maskBase + k]) continue;
+    const b = tokRowBase + k * tDim;
+    if (tokens[b + TOK_PING] > 0.5 && tokens[b + 11] > 0.25 && tokens[b + 11] < 0.75) {
+      const kd = Math.round(tokens[b + 12] * 19.0);
+      const isStanding =
+        (kd === 7 || kd === 8 || kd === 9 || kd === 10 || kd === 11) && tokens[b + 15] >= 0.99;
+      if (isStanding && (tDim <= 19 || tokens[b + 19] > 0.5)) {
+        const pay = kd === 10 ? Math.round(tokens[b + 13] * 2.0) : 0;
+        const name = kd >= 0 && kd < calloutNames.length ? calloutNames[kd] : "";
+        return [kd, name, pay];
+      }
+    }
+  }
+  return [0, "", 0];
+}
+
+function deriveChannelingAgentIds(snap, prevSnap, obs) {
+  const out = new Set();
+  if (!snap || !prevSnap) return out;
+  const curTick = snap.tick | 0;
+  const prevTick = prevSnap.tick | 0;
+  if (curTick !== prevTick + 1) return out;
+  const rf = (snap.rule_flags !== undefined ? snap.rule_flags : session.ruleFlags) >>> 0;
+  const realismOn = (rf & F.RULES.TACTICAL_REALISM) !== 0;
+  const symSitesOn = (rf & RULE_SYMMETRIC_SITES) !== 0;
+  const prevArmed = prevSnap.armed_site | 0;
+  const curArmed = snap.armed_site | 0;
+  const saInc =
+    prevArmed === 0 &&
+    (curArmed === 1 || Number(snap.site_a_prog || 0) > Number(prevSnap.site_a_prog || 0) + 1e-6);
+  const sbInc =
+    prevArmed === 0 &&
+    curArmed !== 1 &&
+    (curArmed === 2 || Number(snap.site_b_prog || 0) > Number(prevSnap.site_b_prog || 0) + 1e-6);
+  const defInc =
+    prevArmed !== 0 &&
+    curArmed === prevArmed &&
+    Number(snap.defuse_prog || 0) > Number(prevSnap.defuse_prog || 0) + 1e-6;
+  const symInc =
+    prevArmed === 0 &&
+    curArmed === 0 &&
+    symSitesOn &&
+    Number(snap.defuse_prog || 0) > Number(prevSnap.defuse_prog || 0) + 1e-6;
+  if (!saInc && !sbInc && !defInc && !symInc) return out;
+
+  const siteA = Array.isArray(snap.site_a) ? snap.site_a : [];
+  const siteB = Array.isArray(snap.site_b) ? snap.site_b : [];
+  const inSite = (ag, site) => {
+    if (site.length < 3) return false;
+    const dx = (Number(ag.x) || 0) - Number(site[0]);
+    const dy = (Number(ag.y) || 0) - Number(site[1]);
+    // site_* is rounded to 2 decimals and agent x/y to 3 (~0.012 m max combined error).
+    const r = Number(site[2]) + 0.015;
+    return dx * dx + dy * dy <= r * r;
+  };
+  const canChan = (ag) => {
+    // Note: snapshot does not expose pending posture_request == PRONE (ts_posture_locked).
+    if (ag.prone || ag.posture_shift) return false;
+    if (!realismOn) return true;
+    const lastAct = ag.last_act | 0;
+    if (ag.vaulting || lastAct === 1 || lastAct === 2 || lastAct === 5 || lastAct === 6) {
+      return false;
+    }
+    const aid = ag.id | 0;
+    if (hasSelfObs(obs, aid)) {
+      const base = aid * F.SELF_OBS_DIM;
+      const vxS = obs.selfObs[base + 2];
+      const vyS = obs.selfObs[base + 3];
+      if (vxS * vxS + vyS * vyS > 0.0401) return false;
+    }
+    return true;
+  };
+
+  const agents = (snap && snap.agents) || [];
+  const blueA = [];
+  const redA = [];
+  const blueB = [];
+  const redB = [];
+  for (let i = 0; i < agents.length; i++) {
+    const ag = agents[i];
+    if (!ag || !ag.alive) continue;
+    const team = ag.team | 0;
+    if (inSite(ag, siteA)) {
+      if (team === 0) blueA.push(ag);
+      else if (team === 1) redA.push(ag);
+    }
+    if (inSite(ag, siteB)) {
+      if (team === 0) blueB.push(ag);
+      else if (team === 1) redB.push(ag);
+    }
+  }
+  const markEligible = (list) => {
+    for (let i = 0; i < list.length; i++) {
+      if (canChan(list[i])) out.add(list[i].id | 0);
+    }
+  };
+  if (saInc && redA.length === 0) markEligible(blueA);
+  if (sbInc && redB.length === 0) markEligible(blueB);
+  if (symInc) {
+    if (blueA.length === 0) markEligible(redA);
+    if (blueB.length === 0) markEligible(redB);
+  }
+  if (defInc) {
+    if (prevArmed === 1 && blueA.length === 0) markEligible(redA);
+    else if (prevArmed === 2 && blueB.length === 0) markEligible(redB);
+  }
+  return out;
+}
+
+function spectatorLowAmmo(ag, rf, magMultQ4 = 16) {
+  // Match sim/core_obs.inc:ts_fill_k3_ally_extras tok[21] (scaled primary reserve threshold).
+  if ((rf & F.RULES.AMMO_CQB) === 0) return false;
+  const rawPw = ag && ag.primary_weapon !== undefined ? (ag.primary_weapon | 0) : 0;
+  const pw = rawPw >= 0 && rawPw < 3 ? rawPw : 0;
+  const defaultMag = F && F.DEFAULT_WEAPON_MAG ? Number(F.DEFAULT_WEAPON_MAG[pw]) : NaN;
+  const baseMag = Number.isFinite(defaultMag) && defaultMag > 0 ? defaultMag : 8;
+  const mq4 = magMultQ4 > 0 ? (magMultQ4 | 0) : 16;
+  const pmagCap = Math.max(1, Math.min(255, Math.floor((baseMag * mq4 + 8) / 16)));
+  const primaryReserve = ag && ag.primary_reserve !== undefined ? (ag.primary_reserve | 0) : 0;
+  return primaryReserve < pmagCap;
+}
+
+function projectCommsPayload(snap, rawEvents, rawStats, rawCallouts, obs, prevSnap = null) {
+  const rf = (snap && snap.rule_flags !== undefined ? snap.rule_flags : session.ruleFlags) >>> 0;
+  const agents = (snap && snap.agents) || [];
+  const humanId = resolveHumanAgentId(session.humanSeat, snap);
+  const hAgent = humanId >= 0 ? agents.find((a) => a && a.id === humanId) : null;
+  const honestHuman = Boolean(hAgent && hAgent.alive);
+  const humanTeam = honestHuman ? (hAgent.team | 0) : -1;
+  const visEvents = honestHuman
+    ? rawEvents.filter((ev) => (ev.team | 0) === humanTeam)
+    : rawEvents;
+  const visCallouts = honestHuman
+    ? rawCallouts.filter((c) => (c.team | 0) === humanTeam)
+    : rawCallouts;
+
+  // Mirror viewer/server.py:_build_comms_payload_locked with strict Honest-View gating.
+  let humanInfo = null;
+  if (honestHuman && hasSelfObs(obs, humanId)) {
+    const soBase = humanId * F.SELF_OBS_DIM;
+    const so = obs.selfObs;
+    const [standingKind, standingName, standingPayload] = extractStandingFromTokens(obs, humanId);
+    const numCallouts = F.NUM_CALLOUT_ACTS;
+    const maskList = new Array(numCallouts);
+    const cmBase = humanId * numCallouts;
+    if (obs.calloutMask && cmBase + numCallouts <= obs.calloutMask.length) {
+      for (let c = 0; c < numCallouts; c++) {
+        maskList[c] = obs.calloutMask[cmBase + c] > 0 ? 1 : 0;
+      }
+    } else {
+      maskList.fill(0);
+      maskList[0] = 1;
+    }
+    const txVal = Number(so[soBase + 63]);
+    const txStatus = txVal >= 0.9 ? "tx" : txVal >= 0.4 ? "queued" : "idle";
+    humanInfo = {
+      agent_id: humanId | 0,
+      team: humanTeam,
+      net_busy: so[soBase + 62] > 0.001,
+      net_busy_frac: roundN(clamp01(so[soBase + 62]), 3),
+      tx_status: txStatus,
+      last_outcome: roundN(so[soBase + 64], 2),
+      is_caller: so[soBase + 65] > 0.5,
+      caller_optin: Boolean(session.humanCallerOptin),
+      standing_kind: standingKind,
+      standing_name: standingName,
+      standing_payload: standingPayload,
+      since_last_call_norm: roundN(clamp01(so[soBase + 67]), 3),
+      bomb_armed_anywhere: so[soBase + 68] > 0.5,
+      callout_mask: maskList,
+    };
+  }
+
+  const sharedContacts = [];
+  const allyStatuses = [];
+  const nets = {};
+  const maxTok = F.MAX_TOKENS;
+  const tDim = F.TOKEN_DIM;
+
+  if (honestHuman && hAgent) {
+    const hx = Number(hAgent.x) || 0;
+    const hy = Number(hAgent.y) || 0;
+    if (hasTokenRow(obs, humanId)) {
+      const maskBase = humanId * maxTok;
+      const tokRowBase = maskBase * tDim;
+      const tokens = obs.tokens;
+      const tokenMask = obs.tokenMask;
+      for (let k = 0; k < maxTok; k++) {
+        if (!tokenMask[maskBase + k]) continue;
+        const b = tokRowBase + k * tDim;
+        if (tokens[b + TOK_ENEMY_MEM] > 0.5) {
+          sharedContacts.push({
+            x: roundN(hx + tokens[b + 6] * 32.0, 2),
+            y: roundN(hy + tokens[b + 7] * 32.0, 2),
+            team: humanTeam,
+            age_norm: roundN(clamp01(tokens[b + 15]), 3),
+            shared: tokens[b + 13] > 0.5,
+          });
+        } else if (tokens[b + TOK_ALLY] > 0.5 && tDim >= 24) {
+          const hasUtil =
+            tokens[b + 18] > 0.5 || tokens[b + 19] > 0.5 || tokens[b + 20] > 0.5;
+          allyStatuses.push({
+            x: roundN(hx + tokens[b + 6] * 32.0, 2),
+            y: roundN(hy + tokens[b + 7] * 32.0, 2),
+            team: humanTeam,
+            hp_norm: roundN(clamp01(tokens[b + 11]), 3),
+            reloading: tokens[b + 16] > 0.5,
+            flashed: tokens[b + 17] > 0.5,
+            low_ammo: tokens[b + 21] > 0.5,
+            util_ready: hasUtil,
+            is_medic: tokens[b + 23] > 0.5,
+            channeling: tokens[b + 22] > 0.5,
+            is_caller: false,
+            has_utility: hasUtil,
+          });
+        }
+      }
+    }
+    if (humanInfo !== null) {
+      nets[String(humanTeam)] = {
+        net_busy: humanInfo.net_busy,
+        tx_status: humanInfo.tx_status,
+        standing_kind: humanInfo.standing_kind,
+        standing_name: humanInfo.standing_name,
+        standing_payload: humanInfo.standing_payload,
+      };
+    }
+  } else {
+    const derivedChanneling = deriveChannelingAgentIds(snap, prevSnap, obs);
+    const magMultQ4 = 16; // ts_wasm_init uses ts_preset_mutator, which fixes mag_mult_q4 = 16.
+    const seenMem = new Set();
+    for (const teamId of [0, 1]) {
+      const teamAlive = [];
+      for (let i = 0; i < agents.length; i++) {
+        const ag = agents[i];
+        if (ag && ag.alive && (ag.team | 0) === teamId) teamAlive.push(ag);
+      }
+      // Recover live K3 channeling flag (tok[22]) from teammates' TOK_ALLY tokens when available.
+      // Because visible tokens use leaned eye offsets (up to 0.70 m opposing lean) and radio tokens
+      // lag up to 10 ticks (ally->radio_x/y), validate live K3 fields (hp_norm, reloading, flashed,
+      // has_utility, low_ammo, is_medic), skip ambiguous multi-candidate matches, and drop
+      // conflicting votes.
+      const tok22ById = new Map();
+      if (tDim >= 24) {
+        for (let oi = 0; oi < teamAlive.length; oi++) {
+          const obsAg = teamAlive[oi];
+          const obsId = obsAg.id | 0;
+          if (!hasTokenRow(obs, obsId)) continue;
+          const ox = Number(obsAg.x) || 0;
+          const oy = Number(obsAg.y) || 0;
+          const maskBase = obsId * maxTok;
+          const tokRowBase = maskBase * tDim;
+          const tokens = obs.tokens;
+          const tokenMask = obs.tokenMask;
+          for (let k = 0; k < maxTok; k++) {
+            if (!tokenMask[maskBase + k]) continue;
+            const b = tokRowBase + k * tDim;
+            if (tokens[b + TOK_ALLY] <= 0.5) continue;
+            const tx = ox + tokens[b + 6] * 32.0;
+            const ty = oy + tokens[b + 7] * 32.0;
+            const tkHp = tokens[b + 11];
+            const tkRld = tokens[b + 16] > 0.5;
+            const tkFl = tokens[b + 17] > 0.5;
+            const tkUtil = tokens[b + 18] > 0.5 || tokens[b + 19] > 0.5 || tokens[b + 20] > 0.5;
+            const tkLowAmmo = tokens[b + 21] > 0.5;
+            const tkMed = tokens[b + 23] > 0.5;
+            let matchedId = -1;
+            let ambiguous = false;
+            for (let ci = 0; ci < teamAlive.length; ci++) {
+              const cand = teamAlive[ci];
+              const cid = cand.id | 0;
+              if (cid === obsId) continue;
+              const dx = tx - (Number(cand.x) || 0);
+              const dy = ty - (Number(cand.y) || 0);
+              if (dx * dx + dy * dy > ALLY_MATCH_R2) continue;
+              const cHp = clamp01(
+                (cand.hp !== undefined ? Number(cand.hp) : 100.0) /
+                  Math.max(1.0, cand.max_hp !== undefined ? Number(cand.max_hp) : 100.0)
+              );
+              const cRld = Number(cand.reload_prog || 0) > 0;
+              const cFl = (cand.blind_ticks | 0) > 0;
+              const cUtil = ((cand.smokes !== undefined ? cand.smokes : 0) | 0) > 0;
+              const cLowAmmo = spectatorLowAmmo(cand, rf, magMultQ4);
+              const cMed = (cand.role | 0) === ROLE_SMOKER;
+              if (
+                Math.abs(tkHp - cHp) > 0.02 ||
+                tkRld !== cRld ||
+                tkFl !== cFl ||
+                tkUtil !== cUtil ||
+                tkLowAmmo !== cLowAmmo ||
+                tkMed !== cMed
+              ) {
+                continue;
+              }
+              if (matchedId >= 0) {
+                ambiguous = true;
+                break;
+              }
+              matchedId = cid;
+            }
+            if (matchedId >= 0 && !ambiguous) {
+              const ch = tokens[b + 22] > 0.5;
+              if (!tok22ById.has(matchedId)) {
+                tok22ById.set(matchedId, ch);
+              } else {
+                const prevVote = tok22ById.get(matchedId);
+                if (prevVote !== null && prevVote !== ch) {
+                  // Real observers agree on live comms_flags; conflict signals a radio-lag collision.
+                  tok22ById.set(matchedId, null);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      for (let i = 0; i < teamAlive.length; i++) {
+        const ag = teamAlive[i];
+        const aid = ag.id | 0;
+        const ax = Number(ag.x) || 0;
+        const ay = Number(ag.y) || 0;
+        const netKey = String(teamId);
+        if (!Object.prototype.hasOwnProperty.call(nets, netKey) && hasSelfObs(obs, aid)) {
+          const [sk, sn, spay] = extractStandingFromTokens(obs, aid);
+          nets[netKey] = {
+            net_busy: obs.selfObs[aid * F.SELF_OBS_DIM + 62] > 0.001,
+            standing_kind: sk,
+            standing_name: sn,
+            standing_payload: spay,
+          };
+        }
+        const isCaller = hasSelfObs(obs, aid) && obs.selfObs[aid * F.SELF_OBS_DIM + 65] > 0.5;
+        const hp = ag.hp !== undefined ? Number(ag.hp) : 100.0;
+        const maxHp = Math.max(1.0, ag.max_hp !== undefined ? Number(ag.max_hp) : 100.0);
+        const smokes = (ag.smokes !== undefined ? ag.smokes : 0) | 0;
+        const hasUtility = smokes > 0;
+        const smokeReady = hasSelfObs(obs, aid)
+          ? obs.selfObs[aid * F.SELF_OBS_DIM + 15] <= 0.0
+          : true;
+        const tokVote = tok22ById.get(aid);
+        const channeling = tokVote !== undefined && tokVote !== null
+          ? tokVote
+          : derivedChanneling.has(aid);
+        allyStatuses.push({
+          agent_id: aid,
+          x: roundN(ax, 2),
+          y: roundN(ay, 2),
+          team: teamId,
+          hp_norm: roundN(clamp01(hp / maxHp), 3),
+          reloading: Number(ag.reload_prog || 0) > 0,
+          flashed: ((ag.blind_ticks | 0) > 0),
+          low_ammo: spectatorLowAmmo(ag, rf, magMultQ4),
+          util_ready: hasUtility && smokeReady,
+          is_medic: ((ag.role | 0) === ROLE_SMOKER),
+          channeling,
+          is_caller: isCaller,
+          has_utility: hasUtility,
+        });
+        if (hasTokenRow(obs, aid)) {
+          const maskBase = aid * maxTok;
+          const tokRowBase = maskBase * tDim;
+          const tokens = obs.tokens;
+          const tokenMask = obs.tokenMask;
+          for (let k = 0; k < maxTok; k++) {
+            if (!tokenMask[maskBase + k] || tokens[tokRowBase + k * tDim + TOK_ENEMY_MEM] <= 0.5) {
+              continue;
+            }
+            const b = tokRowBase + k * tDim;
+            const cx = roundN(ax + tokens[b + 6] * 32.0, 2);
+            const cy = roundN(ay + tokens[b + 7] * 32.0, 2);
+            const cellKey = `${teamId}:${Math.round(cx * 0.5)}:${Math.round(cy * 0.5)}`;
+            if (seenMem.has(cellKey)) continue;
+            seenMem.add(cellKey);
+            sharedContacts.push({
+              x: cx,
+              y: cy,
+              team: teamId,
+              age_norm: roundN(clamp01(tokens[b + 15]), 3),
+              shared: tokens[b + 13] > 0.5,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    comms: {
+      enabled: true,
+      supported: true,
+      voice_only: (rf & F.RULES.COMMS_VOICE_ONLY) !== 0,
+      honest_human_view: honestHuman,
+      events: visEvents,
+      stats: honestHuman ? null : (rawStats || null),
+      human: humanInfo,
+      shared_contacts: sharedContacts,
+      ally_statuses: allyStatuses,
+      nets,
+    },
+    radioCallouts: visCallouts,
+  };
+}
+
+function composeFrame(snap, events, ghosts, commsEvents, commsStats, radioCallouts, obs, prevSnap = null) {
+  const supported = isCommsSupported();
+  const rf = (snap && snap.rule_flags !== undefined ? snap.rule_flags : session.ruleFlags) >>> 0;
+  const commsOn = (rf & F.RULES.TEAM_COMMS) !== 0;
+  let commsPayload;
+  let outCallouts = [];
+  if (!supported) {
+    session.lastRawComms = null;
+    commsPayload = { enabled: false, supported: false };
+  } else if (!commsOn) {
+    session.lastRawComms = null;
+    commsPayload = { enabled: false, supported: true };
+  } else {
+    const rawEvents = commsEvents !== undefined
+      ? (Array.isArray(commsEvents) ? commsEvents : [])
+      : readCommsEventsFromWasm();
+    const rawStats = commsStats !== undefined ? commsStats : readCommsStatsFromWasm();
+    let rawCallouts;
+    if (radioCallouts !== undefined) {
+      rawCallouts = Array.isArray(radioCallouts) ? radioCallouts : [];
+    } else {
+      if (!session.commsCalloutTracker && F && typeof F.CommsCalloutTracker === "function") {
+        session.commsCalloutTracker = new F.CommsCalloutTracker();
+      }
+      rawCallouts = session.commsCalloutTracker
+        ? session.commsCalloutTracker.update(snap, rawEvents)
+        : [];
+    }
+    const obsView = obs !== undefined ? obs : readCommsObsIfReady();
+    session.lastRawComms = { events: rawEvents, stats: rawStats, callouts: rawCallouts };
+    const projected = projectCommsPayload(snap, rawEvents, rawStats, rawCallouts, obsView, prevSnap);
+    commsPayload = projected.comms;
+    outCallouts = projected.radioCallouts;
+  }
   return F.buildFramePayload({
     snap,
     events,
     ghosts,
-    radioCallouts: [],
-    comms: { enabled: false, supported: false },
+    radioCallouts: outCallouts,
+    comms: commsPayload,
     serverTs: Math.round((nowMs() / 1000) * 10000) / 10000,
     mapVersion: session.mapVersion,
     presetId: session.presetId,
@@ -983,12 +1532,18 @@ function resetHumanQueues() {
 
 function syncHumanSeatInWasm(prevAgentId, nextAgentId) {
   if (!simMod) return;
+  let changed = false;
   if (prevAgentId >= 0 && prevAgentId !== nextAgentId) {
     simMod._ts_wasm_set_manual_posture(prevAgentId, 0);
     simMod._ts_wasm_set_human_seat(prevAgentId, 0, 0);
+    changed = true;
   }
   if (nextAgentId >= 0 && (session.ruleFlags & F.RULES.TEAM_COMMS) !== 0) {
     simMod._ts_wasm_set_human_seat(nextAgentId, 1, session.humanCallerOptin ? 1 : 0);
+    changed = true;
+  }
+  if (changed && (session.ruleFlags & F.RULES.TEAM_COMMS) !== 0 && typeof simMod._ts_wasm_observe === "function") {
+    simMod._ts_wasm_observe();
   }
   session.humanPostureId = nextAgentId;
 }
@@ -1006,6 +1561,8 @@ function initSim(presetId, mapId, mapSeed, bumpMap) {
   if (bumpMap) session.mapVersion += 1;
   session.tiles = readTilesFromWasm(session.mapDim);
   if (session.ghostTracker) session.ghostTracker.reset();
+  if (session.commsCalloutTracker) session.commsCalloutTracker.reset();
+  session.lastRawComms = null;
   resetPolicyState(teamPolicies[0], null);
   resetPolicyState(teamPolicies[1], null);
   session.roundEndWallMs = null;
@@ -1017,7 +1574,11 @@ function initSim(presetId, mapId, mapSeed, bumpMap) {
   }
   session.prevSnap = snap;
   syncHumanSeatInWasm(-1, resolveHumanAgentId(session.humanSeat, snap));
-  const frame = composeFrame(snap, [], []);
+  const initCommsStats =
+    ((snap.rule_flags & F.RULES.TEAM_COMMS) !== 0 && isCommsSupported())
+      ? readCommsStatsFromWasm()
+      : null;
+  const frame = composeFrame(snap, [], [], [], initCommsStats, []);
   session.latestFrame = frame;
   session.ready = true;
   session.engineError = null;
@@ -1036,6 +1597,8 @@ function resetRound(newSeed, bumpMap) {
   if (bumpMap) session.mapVersion += 1;
   session.tiles = readTilesFromWasm(session.mapDim);
   if (session.ghostTracker) session.ghostTracker.reset();
+  if (session.commsCalloutTracker) session.commsCalloutTracker.reset();
+  session.lastRawComms = null;
   resetPolicyState(teamPolicies[0], null);
   resetPolicyState(teamPolicies[1], null);
   session.roundEndWallMs = null;
@@ -1043,7 +1606,11 @@ function resetRound(newSeed, bumpMap) {
   const snap = readSnapshotFromWasm();
   session.prevSnap = snap;
   session.humanPostureId = resolveHumanAgentId(session.humanSeat, snap);
-  const frame = composeFrame(snap, [], []);
+  const resetCommsStats =
+    ((snap.rule_flags & F.RULES.TEAM_COMMS) !== 0 && isCommsSupported())
+      ? readCommsStatsFromWasm()
+      : null;
+  const frame = composeFrame(snap, [], [], [], resetCommsStats, []);
   session.latestFrame = frame;
   session.engineError = null;
   session.metrics.resets += 1;
@@ -1293,7 +1860,14 @@ async function stepOnce() {
     const ghosts = session.ghostTracker
       ? session.ghostTracker.update(curSnap, session.tiles, { 0: true, 1: true }, session.mapDim, session.mapDim)
       : [];
-    const frame = composeFrame(curSnap, events, ghosts);
+    const commsReady = ((curSnap.rule_flags & F.RULES.TEAM_COMMS) !== 0) && isCommsSupported();
+    const commsEvents = commsReady ? readCommsEventsFromWasm() : [];
+    const commsStats = commsReady ? readCommsStatsFromWasm() : null;
+    const radioCallouts = commsReady && session.commsCalloutTracker
+      ? session.commsCalloutTracker.update(curSnap, commsEvents)
+      : [];
+    const postObs = commsReady ? readCommsObsIfReady() : undefined;
+    const frame = composeFrame(curSnap, events, ghosts, commsEvents, commsStats, radioCallouts, postObs, session.prevSnap);
     session.prevSnap = curSnap;
     session.latestFrame = frame;
     const buildMs = nowMs() - tBuild0;
@@ -1477,9 +2051,30 @@ function applyControl(body) {
   const mp = mapChanged ? getMapPayload(needReinit ? "control" : "reset") : null;
   if (mp) post({ type: "map", payload: mp });
   post({ type: "state", payload: { type: "state", state: st } });
-  if ((needReinit || needReset || humanSeatChanged) && session.latestFrame) {
-    if (humanSeatChanged && !needReinit && !needReset) {
-      session.latestFrame = { ...session.latestFrame, human_seat: session.humanSeat, paused: session.paused };
+  const humanViewChanged = humanSeatChanged || (humanOptinChanged && session.humanSeat >= 0);
+  if ((needReinit || needReset || humanViewChanged) && session.latestFrame) {
+    if (humanViewChanged && !needReinit && !needReset) {
+      const prevF = session.latestFrame;
+      let nextComms = prevF.comms;
+      let nextCallouts = prevF.radio_callouts;
+      if (isCommsSupported() && prevF.comms && prevF.comms.enabled && session.lastRawComms) {
+        const projected = projectCommsPayload(
+          session.prevSnap,
+          session.lastRawComms.events,
+          session.lastRawComms.stats,
+          session.lastRawComms.callouts,
+          readCommsObsIfReady()
+        );
+        nextComms = projected.comms;
+        nextCallouts = projected.radioCallouts;
+      }
+      session.latestFrame = {
+        ...prevF,
+        human_seat: session.humanSeat,
+        paused: session.paused,
+        comms: nextComms,
+        radio_callouts: nextCallouts,
+      };
     }
     post({ type: "frame", payload: session.latestFrame });
   }

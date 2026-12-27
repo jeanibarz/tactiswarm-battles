@@ -1266,10 +1266,32 @@ export function createVfx(deps) {
     const fade = computeTracerDragFade(weapon, cumDist, _dragFade);
 
     // Resolve shooter (exact owner when present) & body-hit victim in one zero-alloc pass.
+    // Match victim armor classification against frame.raw when present so live/instant-replay
+    // blending cannot hide armor breaks or trigger false breaks on late alpha > 1 frames.
     const hitsBody = hitKind === 3 || hitKind === 4 || hitKind === 6 || hitKind === 7;
     let shooterAg = null;
     let vicAg = null;
+    let clsVicAg = null;
     let vicId = -1;
+    let rawMatchedVic = false;
+    if (hitsBody && rawAgents && nRawAgents > 0) {
+      let bestRawVicD2 = 0.75 * 0.75;
+      for (let i = 0; i < nRawAgents; i++) {
+        const ra = rawAgents[i];
+        if (!ra || !Number.isFinite(ra.x) || !Number.isFinite(ra.y)) continue;
+        if ((ra.team || 0) === team) continue;
+        const dxv = ra.x - x1;
+        const dyv = ra.y - y1;
+        const d2 = dxv * dxv + dyv * dyv;
+        if (d2 <= bestRawVicD2) {
+          bestRawVicD2 = d2;
+          clsVicAg = ra;
+          const rid = ra.id ?? i;
+          vicId = (rid >= 0 && rid < 32) ? rid : -1;
+          rawMatchedVic = true;
+        }
+      }
+    }
     if (agents && nAgents > 0) {
       const hasOwner = Number.isInteger(owner) && owner >= 0 && owner < 32;
       let bestAttD2 = 1.25 * 1.25;
@@ -1288,14 +1310,19 @@ export function createVfx(deps) {
             if (d2 <= bestAttD2) { bestAttD2 = d2; shooterAg = ag; }
           }
         } else if (hitsBody && (ag.team || 0) !== team) {
-          const dxv = ag.x - x1;
-          const dyv = ag.y - y1;
-          const d2 = dxv * dxv + dyv * dyv;
-          if (d2 <= bestVicD2) { bestVicD2 = d2; vicAg = ag; vicId = (id >= 0 && id < 32) ? id : -1; }
+          if (rawMatchedVic) {
+            if (vicId >= 0 && id === vicId) vicAg = ag;
+          } else {
+            const dxv = ag.x - x1;
+            const dyv = ag.y - y1;
+            const d2 = dxv * dxv + dyv * dyv;
+            if (d2 <= bestVicD2) { bestVicD2 = d2; vicAg = ag; vicId = (id >= 0 && id < 32) ? id : -1; }
+          }
         }
       }
     }
-    const vicTarget = vicAg || SIGHT_Z_STAND;
+    if (!rawMatchedVic) clsVicAg = (vicId >= 0 && rawById[vicId]) ? rawById[vicId] : vicAg;
+    const vicTarget = vicAg || clsVicAg || SIGHT_Z_STAND;
     // Check shooter & impact visibility BEFORE computing posture-dependent heights so
     // unseen shooters and victims never leak hidden posture through the 2.5D beam slope.
     // Continuation segments inherit the prior impact's visibility rather than trusting the
@@ -1517,7 +1544,7 @@ export function createVfx(deps) {
           const passHitY = hitsBody ? bodyHitY : ((isContinuation || (shooterAg && shooterVisible)) ? ey : NaN);
           simEmitDepth++;
           try {
-            impact(hitKind, x1, y1, ux, uz, weapon, arrDelay, passHitY, vicAg, prevArmorVal, vicId);
+            impact(hitKind, x1, y1, ux, uz, weapon, arrDelay, passHitY, clsVicAg, prevArmorVal, vicId);
           } finally {
             simEmitDepth--;
           }
@@ -1541,7 +1568,7 @@ export function createVfx(deps) {
         else {
           const prevArmorVal = (vicId >= 0 && vicId < 32) ? prevArmor[vicId] : -1;
           const passHitY = hitsBody ? bodyHitY : ((isContinuation || (shooterAg && shooterVisible)) ? ey : NaN);
-          impact(hitKind, x1, y1, ux, uz, weapon, segDelay + travel, passHitY, vicAg, prevArmorVal, vicId);
+          impact(hitKind, x1, y1, ux, uz, weapon, segDelay + travel, passHitY, clsVicAg, prevArmorVal, vicId);
         }
       }
     }
@@ -1736,11 +1763,13 @@ export function createVfx(deps) {
             const ag = agents[i];
             if (!ag || ag.team === team) continue;
             if (!Number.isFinite(ag.x) || !Number.isFinite(ag.y)) continue;
-            const d = Math.hypot(ag.x - x1, ag.y - y1);
+            const id = ag.id ?? i;
+            const rawAg = (id >= 0 && id < 32 && rawById[id]) ? rawById[id] : ag;
+            const d = Math.hypot(rawAg.x - x1, rawAg.y - y1);
             if (!(d <= 0.6)) continue;
             if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
-            const id = ag.id ?? i;
-            const hpNow = (ag.hp || 0) + (ag.armor || 0);
+            if (rawAg !== ag && (!Number.isFinite(rawAg.x) || !Number.isFinite(rawAg.y) || !isVisibleInView(rawAg.x, rawAg.y, rawAg.team, rawAg))) continue;
+            const hpNow = (rawAg.hp || 0) + (rawAg.armor || 0);
             const hasPrev = id >= 0 && id < 32 && prevHp[id] >= 0;
             if (hasPrev ? !(hpNow < prevHp[id] - 1e-3) : !(d <= 0.3 && ag.alive && !ag.downed)) continue;
             cut = true;
@@ -3738,6 +3767,9 @@ export function createVfx(deps) {
   const prevHp = new Float32Array(32).fill(-1);
   const prevArmor = new Float32Array(32).fill(-1);
   const prevShieldHp = new Float32Array(32).fill(-1);
+  const rawById = new Array(32).fill(null);
+  let rawAgents = null;
+  let nRawAgents = 0;
   const armorBrokenThisTick = new Uint8Array(32);
   const helmetDinkedThisTick = new Uint8Array(32);
   const victimImpactDelay = new Float32Array(32).fill(-1);
@@ -3926,6 +3958,17 @@ export function createVfx(deps) {
     const agents = ctx.agents;
     const nAgents = ctx.nAgents;
     curTick = tick;
+    rawById.fill(null);
+    rawAgents = (frame && frame.raw && Array.isArray(frame.raw.agents)) ? frame.raw.agents : null;
+    nRawAgents = rawAgents
+      ? (Number.isFinite(frame.raw.n_agents) ? Math.min(frame.raw.n_agents, rawAgents.length) : rawAgents.length)
+      : 0;
+    for (let i = 0; i < nRawAgents; i++) {
+      const ra = rawAgents[i];
+      if (!ra) continue;
+      const rid = ra.id ?? i;
+      if (rid >= 0 && rid < 32) rawById[rid] = ra;
+    }
 
     const mapSize = deps.getMapSize();
     uArena.value.set(mapSize[0], mapSize[1]);
@@ -4378,6 +4421,13 @@ export function createVfx(deps) {
       const reloading = (Boolean(ag.reloading) || reloadProg > 0.01) ? 1 : 0;
       const visAg = isVisibleInView(ag.x, ag.y, ag.team, ag);
       curAgVis[id] = visAg ? 1 : 0;
+      const rawAg = rawById[id] || ag;
+      const rawVisAg = rawAg === ag
+        ? visAg
+        : (Number.isFinite(rawAg.x) && Number.isFinite(rawAg.y) && isVisibleInView(rawAg.x, rawAg.y, rawAg.team, rawAg));
+      const bothVisAg = visAg && rawVisAg;
+      const rawArmor = Number.isFinite(rawAg.armor) ? rawAg.armor : 0;
+      const rawShieldHp = Number.isFinite(rawAg.shield_hp) ? rawAg.shield_hp : 0;
       if (ctx.newTick && smallStep && step > 0) {
         // Wounded operator bleeding trail: badly injured operators (< 38% HP) leave small passive drips
         if (alive && visAg && Number.isFinite(prevX[id]) && Number.isFinite(prevY[id])) {
@@ -4424,8 +4474,7 @@ export function createVfx(deps) {
           spawnPoppedHelmet(ag.x, dinkY, ag.y, ag.x, ag.y, ag.team || 0, ag.role, hitAng, 'dink', dinkSeed);
         }
         // Armor shatter fallback (HE / melee / non-tracer armor break): deduplicated via armorBrokenThisTick.
-        const curArmor = Number.isFinite(ag.armor) ? ag.armor : 0;
-        if (alive && visAg && prevArmor[id] > 0.5 && curArmor <= 0.5 && !armorBrokenThisTick[id]) {
+        if (alive && bothVisAg && prevArmor[id] > 0.5 && rawArmor <= 0.5 && !armorBrokenThisTick[id]) {
           armorBrokenThisTick[id] = 1;
           const aim = ag.aim || 0;
           const shY = ag.prone ? 0.28 : ag.crouched ? 0.72 : 1.08;
@@ -4433,8 +4482,7 @@ export function createVfx(deps) {
           spawnArmorShatter(ag.x, shY, ag.y, -Math.cos(aim), -Math.sin(aim), 1, 0, shSeed);
         }
         // Ballistic shield shatter (polycarbonate guard-break burst at shield front).
-        const curShieldHp = Number.isFinite(ag.shield_hp) ? ag.shield_hp : 0;
-        if (alive && visAg && prevShieldHp[id] > 0.5 && curShieldHp <= 0.5) {
+        if (alive && bothVisAg && prevShieldHp[id] > 0.5 && rawShieldHp <= 0.5) {
           const aim = ag.aim || 0;
           const ca = Math.cos(aim);
           const sa = Math.sin(aim);
@@ -4571,9 +4619,9 @@ export function createVfx(deps) {
         if (alive && visAg) evadeFx(ag, id);
       }
       prevAlive[id] = alive;
-      prevHp[id] = (ag.hp || 0) + (ag.armor || 0);
-      prevArmor[id] = alive ? (visAg ? (Number.isFinite(ag.armor) ? ag.armor : 0) : -1) : 0;
-      prevShieldHp[id] = alive ? (visAg ? (Number.isFinite(ag.shield_hp) ? ag.shield_hp : 0) : -1) : 0;
+      prevHp[id] = (rawAg.hp || 0) + rawArmor;
+      prevArmor[id] = alive ? (bothVisAg ? rawArmor : -1) : 0;
+      prevShieldHp[id] = alive ? (bothVisAg ? rawShieldHp : -1) : 0;
       prevHelmet[id] = alive ? (ag.has_helmet ? 1 : 0) : 0;
       prevWeapon[id] = (alive && validWeaponId(ag.weapon) >= 0) ? ag.weapon : -1;
       const shown = alive && !ag.downed && visAg;

@@ -61,14 +61,15 @@ import {
 } from './ops_weapons.js?v=8';
 import { SLUNG_LENGTH, buildShieldPane } from './ops_shield.js?v=3';
 import {
-  OPS_ENV_FALLBACK_GLSL, disposeFallbackDataTex, makeOpsDepthMaterial, makeRigMaterial, makeVisorMaterial, makePropMaterial, SIL_VS, SIL_FS, HUD_VS, HUD_FS, CONE_VS, CONE_FS, DECAL_VS, DECAL_FS,
-} from './ops_materials.js?v=8';
+  OPS_ENV_FALLBACK_GLSL, disposeFallbackDataTex, makeOpsDepthMaterial, makeRigMaterial, makeVisorMaterial, makePropMaterial, applyWoundMarks, SIL_VS, SIL_FS, HUD_VS, HUD_FS, CONE_VS, CONE_FS, DECAL_VS, DECAL_FS,
+} from './ops_materials.js?v=9';
 import {
   _qEv, _qYaw, _evAxis, _evAnchor, bodyToWorld, _vx, _vy, _vz, _agById, _frPelvis, _frChest, _frHead, _farmHint, makePose, solveTorso, applyPose, plantFeet, stepGait, _evPiv, _hit, setBoneXY,
   PTT_DUR, PTT_COOLDOWN, PTT_LOCAL_X, PTT_LOCAL_Y, PTT_LOCAL_Z, _pttEntry, _pttSeen, evalPttEnvelope, collectPttCallouts, stepPttState,
 } from './ops_pose_ik.js?v=8';
 import { runSway, runWeight } from './motion_run.js?v=1';
-import { createCorpseSystem } from './ops_death.js?v=12';
+import { createCorpseSystem } from './ops_death.js?v=13';
+import { createWoundLog, makeWoundMarks } from './ops_wounds.js?v=1';
 
 export {
   FLINCH_NONE, FLINCH_ARMOR_GRAZE, FLINCH_ARMOR_BREAK, FLINCH_FLESH_HEAVY, FLINCH_SHIELD_SHATTER,
@@ -218,7 +219,7 @@ export function createOperators(o) {
   matShieldGlass.customProgramCacheKey = () => 'opsShieldGlassV1';
 
   // Corpse materials (desaturated, no rim) shared per team
-  const matDead = [0, 1].map((t) => trackMat(makeRigMaterial(t === 1 ? PALETTE.teamBlue : PALETTE.teamRed, 0, true, pbrTextures, sharedDetail, t)));
+  const matDead = [0, 1].map((t) => trackMat(makeRigMaterial(t === 1 ? PALETTE.teamBlue : PALETTE.teamRed, 0, true, pbrTextures, sharedDetail, t, liteGuns)));
 
   // See-through silhouettes (drawn only where something nearer hides the operator).
   // An articulated body hides parts of itself (a knee in front of the far ankle, the weapon
@@ -275,7 +276,7 @@ export function createOperators(o) {
       vaultPrev: 0, landT: 9,
       // context evade: kind, phase 0..1, duration (ticks), last evade_ticks seen, travel direction (world yaw)
       evKind: 0, evU: 0, evDur: 7, evPrevT: 0, evDir: 0,
-      hurtK: 0, healK: 0, healPh: 0, healedK: 0, healDx: 1, healDy: -0.35, healDz: 0, suppK: 0, covK: 0, exhK: 0, idleK: 0, breathPh: 0,
+      hurtK: 0, limpSide: 0, healK: 0, healPh: 0, healedK: 0, healDx: 1, healDy: -0.35, healDz: 0, suppK: 0, covK: 0, exhK: 0, idleK: 0, breathPh: 0,
       pistolK: 0, knifeK: 0, drawK: 0, slashK: 0, slashU: 0, slashTargetPrev: -1,
       pttT: 9, pttCd: 0, pttHas: false, pttCode: -1, pttLabel: '', pttTtl: 0,
       prevDispW: -1, prevWIdx: -1, magOut: false, backShield: false,
@@ -340,6 +341,7 @@ export function createOperators(o) {
     m.evU = 0;
     m.evPrevT = 0;
     m.hurtK = 0;
+    m.limpSide = 0;
     m.healK = 0;
     m.healPh = 0;
     m.healedK = 0;
@@ -434,7 +436,7 @@ export function createOperators(o) {
     const root = new THREE.Group();
     root.visible = false;
 
-    const mat = trackMat(makeRigMaterial(PALETTE.teamBlue, 0.55, false, pbrTextures, sharedDetail, 1));
+    const mat = trackMat(makeRigMaterial(PALETTE.teamBlue, 0.55, false, pbrTextures, sharedDetail, 1, liteGuns));
 
     const decalU = {
       uTeam: { value: new THREE.Color() },
@@ -585,6 +587,7 @@ export function createOperators(o) {
       // radio bubbles (diorama3d.js) read rig.hudSprite.position.y as a world height
       hudSprite: hudTop,
       aid: -1, geomKey: -1, team: -1, dispW: -1, throwKindShown: 0,
+      woundAid: -1, woundTick: -1, woundRev: -1,
     });
   }
 
@@ -614,6 +617,8 @@ export function createOperators(o) {
   scene.add(wedgeBatchMesh);
 
 
+  const woundLog = createWoundLog();
+  const _woundMarks = makeWoundMarks();
   const clock = {
     sec: 0,
     lastTick: -1,
@@ -621,7 +626,13 @@ export function createOperators(o) {
     corpseBudget: 0,
     corpseRate: 1,
     corpseTickWall: -1,
+    woundTick: -1,
+    woundRev: 0,
   };
+  function setWoundSource(src) {
+    woundLog.load(src);
+    clock.woundRev++;
+  }
   // The skeleton of a soldier as last drawn, or null when they were not on screen: a fall starts from it.
   function liveBones(agentId) {
     for (const rig of pool) {
@@ -632,14 +643,14 @@ export function createOperators(o) {
     return null;
   }
   const {
-    corpses, clearEventHints, bufferKillEvent, findCorpse, getCorpseInfo, syncBloodAge,
+    corpses, clearEventHints, bufferKillEvent, findCorpse, getCorpseInfo, syncBloodAge, applyCorpseWounds,
     recordDowned, hitDirAt, resolveFallDir, poseCorpse, clearDowned, reconcileDowned,
   } = createCorpseSystem({
     scene, trackGeom, trackMat, MAX_DOWNED, ORDER_BODY, castShadows, isSolidTile, getMapSize,
     teamCol, bodyGeom, visorGeom, matDead,
-    makeDeadMat: (t) => trackMat(makeRigMaterial(t === 1 ? PALETTE.teamBlue : PALETTE.teamRed, 0, true, pbrTextures, sharedDetail, t)),
+    makeDeadMat: (t) => trackMat(makeRigMaterial(t === 1 ? PALETTE.teamBlue : PALETTE.teamRed, 0, true, pbrTextures, sharedDetail, t, liteGuns)),
     matVisor, stainGeom,
-    makeSkeleton, makeSkinned, motion, resetAllMotion, clock, pose, liveBones,
+    makeSkeleton, makeSkinned, motion, resetAllMotion, clock, pose, liveBones, woundLog, woundMarks: _woundMarks,
   });
 
 
@@ -648,6 +659,7 @@ export function createOperators(o) {
   const shotThisTick = new Uint8Array(32);
   const blindFlashThisTick = new Uint8Array(32);
   const blindFlashBestD2 = new Float64Array(32);
+  const rawById = new Array(32).fill(null);
   function triggerRecoil(m, weapon) {
     const w = clamp(weapon | 0, 0, 4);
     if (w === 4) return;
@@ -701,13 +713,16 @@ export function createOperators(o) {
       const ag = agents[i];
       const aid = ag.id ?? i;
       if (aid < 0 || aid >= 32) continue;
+      const rawAg = rawById[aid] || ag;
       const m = motion[aid];
       const aliveNow = Boolean(ag.alive) && !ag.downed;
       let hitAng = NaN;
       let tookDmg = false;
-      const hpDrop = m.hpPrev >= 0 ? Math.max(0, m.hpPrev - (ag.hp || 0)) : 0;
-      const arDrop = m.armorPrev >= 0 ? Math.max(0, m.armorPrev - (ag.armor || 0)) : 0;
-      const curShHp = ag.shield_hp ?? 0;
+      const curHp = rawAg.hp || 0;
+      const curAr = rawAg.armor || 0;
+      const hpDrop = m.hpPrev >= 0 ? Math.max(0, m.hpPrev - curHp) : 0;
+      const arDrop = m.armorPrev >= 0 ? Math.max(0, m.armorPrev - curAr) : 0;
+      const curShHp = rawAg.shield_hp ?? 0;
       const shieldShatter = m.shieldHpPrev > 0.5 && curShHp <= 0.5;
       if ((m.hpPrev >= 0 && (hpDrop > 0.5 || arDrop > 0.5)) || shieldShatter) {
         tookDmg = hpDrop > 0.5 || arDrop > 0.5;
@@ -716,7 +731,7 @@ export function createOperators(o) {
         classifyRigImpact(
           hpDrop,
           arDrop,
-          ag.armor || 0,
+          curAr,
           Math.max(0, m.armorPrev),
           m.shieldHpPrev,
           curShHp,
@@ -977,12 +992,27 @@ export function createOperators(o) {
    * Per-frame bookkeeping that must run before anything reads corpses: tick continuity,
    * shot/hit detection, corpse creation (falls animate only on a live alive->dead step).
    */
-  function beginFrame(frame, agents, nAgents, tick, agentByIdSlot, doReconcile, nowSec, isReplay = false, isPaused = false) {
+  function beginFrame(frame, agents, nAgents, tick, agentByIdSlot, doReconcile, nowSec, isReplay = false, isPaused = false, liveBuf = null) {
     clock.sec = nowSec;
+    clock.woundTick = tick;
     const newTick = tick !== clock.lastTick;
     const cont = clock.lastTick >= 0 && tick >= clock.lastTick && tick - clock.lastTick <= 4;
     if (doReconcile) reconcileDowned(agentByIdSlot);
+    if (woundLog.step(frame, agents, nAgents, tick, liveBuf)) {
+      clock.woundRev++;
+    }
     if (newTick) {
+      rawById.fill(null);
+      const rawAgents = (frame && frame.raw && Array.isArray(frame.raw.agents)) ? frame.raw.agents : null;
+      if (rawAgents) {
+        const nRawAgents = Number.isFinite(frame.raw.n_agents) ? Math.min(frame.raw.n_agents, rawAgents.length) : rawAgents.length;
+        for (let i = 0; i < nRawAgents; i++) {
+          const ra = rawAgents[i];
+          if (!ra) continue;
+          const rid = ra.id ?? i;
+          if (rid >= 0 && rid < 32) rawById[rid] = ra;
+        }
+      }
       if (!cont) {
         const isForwardJump = clock.lastTick >= 0 && tick > clock.lastTick;
         const skipSec = isForwardJump ? (tick - clock.lastTick) / 20 : 0;
@@ -993,7 +1023,10 @@ export function createOperators(o) {
           const s = corpses[i];
           if (!s.active) continue;
           if (isForwardJump) {
-            if (s.done) continue;
+            if (s.done) {
+              applyCorpseWounds(s, tick);
+              continue;
+            }
             s.simAge += skipSec;
           } else {
             s.animate = false;
@@ -1084,17 +1117,19 @@ export function createOperators(o) {
         const ag = agents[i];
         const aid = ag.id ?? i;
         if (aid < 0 || aid >= 32) continue;
+        const rawAg = rawById[aid] || ag;
         const m = motion[aid];
         const aliveNow = Boolean(ag.alive) && !ag.downed;
         m.alivePrev = aliveNow;
         m.blindPrev = aliveNow && (ag.blind_ticks || 0) > 0;
-        m.hpPrev = ag.hp || 0;
-        m.armorPrev = ag.armor || 0;
+        m.hpPrev = rawAg.hp || 0;
+        m.armorPrev = rawAg.armor || 0;
         m.smokesPrev = ag.smoke_ammo ?? ag.smokes ?? -1;
         m.lastActPrev = ag.last_act || 0;
-        m.shieldHpPrev = ag.shield_hp ?? -1;
+        m.shieldHpPrev = rawAg.shield_hp ?? -1;
         m.helmetPrev = Boolean(ag.has_helmet);
       }
+      rawById.fill(null);
       clock.lastTick = tick;
       clock.lastCont = cont;
     }
@@ -1437,6 +1472,15 @@ export function createOperators(o) {
         m.hpLag = clamp((ag.hp || 0) / Math.max(1, ag.max_hp || 100), 0, 1);
         m.armorLag = (ag.max_armor || 0) > 0 ? clamp((ag.armor || 0) / ag.max_armor, 0, 1) : 0;
         m.lagHold = 0;
+      }
+      const curWoundTick = clock.woundTick >= 0 ? clock.woundTick : (frame.tick | 0);
+      if (fresh || rig.woundAid !== aid || rig.woundTick !== curWoundTick || rig.woundRev !== clock.woundRev) {
+        woundLog.select(aid, curWoundTick, _woundMarks);
+        applyWoundMarks(rig.mat.userData.u, _woundMarks);
+        m.limpSide = _woundMarks.limpSide;
+        rig.woundAid = aid;
+        rig.woundTick = curWoundTick;
+        rig.woundRev = clock.woundRev;
       }
       const dxp = ag.x - m.x;
       const dzp = ag.y - m.y;
@@ -1940,7 +1984,10 @@ export function createOperators(o) {
       }
       const dd = m.dinkDir;
       const limp = m.hurtK * mvK * up * (1 - spr);
-      const fav = Math.max(0, sg);
+      // stepGait: when sg > 0 (gph in 0..0.5), s=0 (left, -Z) is in stance (q < duty) and s=1 (right, +Z) swings.
+      // Negative pRoll leans left (-Z); limpSide is -1 left, +1 right, 0 keeps the existing left side.
+      const limpDir = m.limpSide > 0 ? 1 : -1;
+      const fav = Math.max(0, -limpDir * sg);
       let flP = 0; // differentiated flinch: chest pitch/roll/yaw, pelvis offset, head, weapon & support hand
       let flR = 0;
       let flCY = 0;
@@ -2126,7 +2173,7 @@ export function createOperators(o) {
       P.pYaw = (relLeg * 0.55 - 0.13 * sgW * mvK) * up - 0.09 * sg * sneak - 0.1 * scr + 0.16 * strafe + (ikB > 0 ? _idle[2] * ikB : 0);
       P.pPitch = lerp(lerp(0.03 + 0.05 * run * fwd + 0.08 * runLean + 0.14 * spr, lerp(0.05, lerp(0.32, 0.38, crouchSp), mvK), cK) + 0.3 * vs, 1.47, peP)
         + 0.14 * lk + 0.11 * aFwd - 0.22 * bFwd * brake + 0.05 * m.backW * mvK * up * (1 - cK) + 0.08 * rk * up * (1 - cK);
-      P.pRoll = (0.04 * sgW * mvK + 0.055 * piv) * up + 0.035 * sg * sneak + 0.13 * le - 0.11 * fav * limp + 0.08 * aLat + 0.065 * strafe
+      P.pRoll = (0.04 * sgW * mvK + 0.055 * piv) * up + 0.035 * sg * sneak + 0.13 * le + 0.11 * limpDir * fav * limp + 0.08 * aLat + 0.065 * strafe
         - 0.10 * bLat * brake - 0.06 * downBraceW - 0.08 * upBraceW
         + (roleW > 0 ? idHipBias * (role === 1 ? 0.045 : 0.025) * roleW : 0) + (ikB > 0 ? _idle[3] * ikB : 0);
       if (evCrollW > 0.001) P.py -= 0.08 * evCrollW;
@@ -3936,9 +3983,16 @@ export function createOperators(o) {
     wedgeBatchMesh.visible = wedgeCount > 0;
 
     // corpses: advance falls and blood in lockstep with sim-time (freezes on pause, syncs on tick boundaries)
+    const curWoundTick = clock.woundTick >= 0 ? clock.woundTick : (frame.tick | 0);
     for (let i = 0; i < MAX_DOWNED; i++) {
       const s = corpses[i];
-      if (!s.active || s.done) continue;
+      if (!s.active) continue;
+      if (s.done) {
+        if (s.woundAid !== s.agentId || s.woundTick !== curWoundTick || s.woundRev !== clock.woundRev) {
+          applyCorpseWounds(s, curWoundTick);
+        }
+        continue;
+      }
       if (simStep > 0) {
         if (s.animate) s.simAge += simStep;
         if (s.bloodSynced) {
@@ -3947,12 +4001,15 @@ export function createOperators(o) {
           s.bloodSub += simStep;
           s.bloodAge = s.bloodBase + s.bloodSub;
         }
-        poseCorpse(s);
+        poseCorpse(s, curWoundTick);
       } else if (s.bloodDirty) {
         s.bloodSynced = false;
-        poseCorpse(s);
+        poseCorpse(s, curWoundTick);
       } else {
         s.bloodSynced = false;
+        if (s.woundAid !== s.agentId || s.woundTick !== curWoundTick || s.woundRev !== clock.woundRev) {
+          applyCorpseWounds(s, curWoundTick);
+        }
       }
     }
     return humanAgent;
@@ -4024,7 +4081,7 @@ export function createOperators(o) {
   }
 
   return {
-    beginFrame, update, recordDowned, bufferKillEvent, clearDowned, reconcileDowned, muzzleOf, getCorpseInfo, dispose,
+    beginFrame, update, recordDowned, bufferKillEvent, clearDowned, reconcileDowned, setWoundSource, muzzleOf, getCorpseInfo, dispose,
     dropWeaponGeoms, dropWeaponGeomsByTeam, dropWeaponMat, clatterWeaponGeoms, clatterWeaponGeomsByTeam, helmetPropGeoms,
   };
 }

@@ -103,7 +103,9 @@
     }
     window.EventSource = DeferredLiveEventSource;
     const showLiveFallbackBanner = (errMsg) => {
+      document.documentElement.dataset.liveUnavailable = "1";
       const render = () => {
+        if (document.documentElement.dataset.liveUnavailable !== "1") return;
         const banner = document.getElementById("engineBanner");
         if (!banner || typeof document.createElement !== "function") return;
         const msg = document.createElement("span");
@@ -116,9 +118,9 @@
         banner.classList.add("visible");
       };
       if (document.readyState === "loading") {
-        window.addEventListener("DOMContentLoaded", () => setTimeout(render, 0), { once: true });
+        window.addEventListener("DOMContentLoaded", render, { once: true });
       } else {
-        setTimeout(render, 0);
+        render();
       }
     };
     const restoreGlobals = () => {
@@ -161,23 +163,23 @@
           .then(
             () => resolveShim(),
             (err) => {
-              restoreGlobals();
               const msg = String((err && err.message) || err);
               showLiveFallbackBanner(msg);
+              restoreGlobals();
               rejectShim(err);
             }
           );
       } else {
-        restoreGlobals();
         const err = new Error("live_client_shim.js loaded without TactiSwarmLive");
         showLiveFallbackBanner(err.message);
+        restoreGlobals();
         rejectShim(err);
       }
     };
     s.onerror = () => {
-      restoreGlobals();
       const err = new Error("Failed to load live_client_shim.js");
       showLiveFallbackBanner(err.message);
+      restoreGlobals();
       rejectShim(err);
     };
     (document.head || document.documentElement).appendChild(s);

@@ -1,5 +1,218 @@
 // Extracted from viewer/index.html (Wave 2-A ES-module split).
 // Pure structural extraction: zero behavior change; explicit dependencies via `deps`.
+
+const ALLY_BADGE_PRIORITY = {
+  channeling: 60,
+  flashed: 50,
+  reloading: 40,
+  low_ammo: 30,
+  caller: 20,
+  medic: 15,
+  util_ready: 10,
+};
+
+/**
+ * Convert `postureBoxes2D` entries (which `placePosturePill2D` pre-inflates by
+ * `1.5 * dpr` per side) into `{ x, y, halfW, halfH }` obstacles for
+ * `resolveNameplateLayout` without double-padding.
+ */
+export function postureBoxesToObstacles(boxes, count, dpr = 1) {
+  const out = [];
+  if (!Array.isArray(boxes) || !Number.isFinite(count) || count <= 0) return out;
+  const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  const inset = 1.5 * safeDpr;
+  const limit = Math.min(boxes.length, Math.floor(count));
+  for (let i = 0; i < limit; i++) {
+    const b = boxes[i];
+    if (!b) continue;
+    const x0 = b.x0 + inset;
+    const y0 = b.y0 + inset;
+    const x1 = b.x1 - inset;
+    const y1 = b.y1 - inset;
+    out.push({
+      x: (x0 + x1) * 0.5,
+      y: (y0 + y1) * 0.5,
+      halfW: Math.max(0.5, (x1 - x0) * 0.5),
+      halfH: Math.max(0.5, (y1 - y0) * 0.5),
+    });
+  }
+  return out;
+}
+
+/**
+ * Match a K3 `ally_statuses` entry to its rendered operator object.
+ * Uses `agent_id` when present; in `honest_human` drop-in payloads where
+ * `viewer/server.py` omits `agent_id` and rounds coords to 2 decimals, falls
+ * back to the nearest alive non-downed teammate within `maxDistTiles`.
+ */
+export function matchAllyStatusAgent(st, agents, agentById, maxDistTiles = 0.75) {
+  if (!st) return null;
+  if (st.agent_id !== undefined && st.agent_id !== null && agentById && typeof agentById.get === "function") {
+    const direct = agentById.get(st.agent_id);
+    if (direct) return direct;
+  }
+  if (!Array.isArray(agents) || !Number.isFinite(st.x) || !Number.isFinite(st.y)) return null;
+  let best = null;
+  let bestDist = maxDistTiles;
+  for (let i = 0; i < agents.length; i++) {
+    const ag = agents[i];
+    if (!ag || !ag.alive || ag.downed) continue;
+    if (st.team !== undefined && st.team !== null && ag.team !== st.team) continue;
+    if (!Number.isFinite(ag.x) || !Number.isFinite(ag.y)) continue;
+    const d = Math.hypot(ag.x - st.x, ag.y - st.y);
+    if (d < bestDist - 1e-6 || (Math.abs(d - bestDist) <= 1e-6 && best !== null && (ag.id ?? 0) < (best.id ?? 0))) {
+      bestDist = d;
+      best = ag;
+    }
+  }
+  return best;
+}
+
+/**
+ * Compute the ideal top-edge Y for a K3 ally status badge below an operator,
+ * accounting for stacked `RLD` and `CRCH`/`PRNE` posture pills (exact height
+ * parity with `drawOperator`) and `st.reloading` fallback when `ag` is missing.
+ */
+export function computeAllyBadgeAnchorY({
+  stY,
+  tile,
+  dpr = 1,
+  rad,
+  ag = null,
+  st = null,
+  shieldDown = 0,
+}) {
+  const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  const cy = stY * tile;
+  let baseTopY = cy + Math.max(10 * safeDpr, tile * 0.72, rad * 1.22 + 2 * safeDpr, shieldDown);
+  const isReloading = Boolean((ag && (ag.reload_prog || 0) > 0.005) || (st && st.reloading));
+  const isCrouched = Boolean(ag && (ag.crouched || ag.prone));
+  if (isReloading || isCrouched) {
+    let pillBottomY = cy + rad + 4 * safeDpr;
+    if (isReloading) {
+      const rldFont = Math.max(7.5, Math.round(7.8 * safeDpr));
+      pillBottomY += (rldFont + 3.5 * safeDpr) + 2 * safeDpr;
+    }
+    if (isCrouched) {
+      const postFont = Math.max(7, Math.round(7.2 * safeDpr));
+      pillBottomY += (postFont + 3 * safeDpr) + 2 * safeDpr;
+    }
+    if (pillBottomY > baseTopY) baseTopY = pillBottomY;
+  }
+  return baseTopY;
+}
+
+/**
+ * Compute a K3 badge leader-line segment connecting the outer edge of the
+ * operator dot (`agentRad * 1.15`) to the nearest point on the badge box.
+ * Returns `null` when the badge is within `leaderThresh` or overlaps the dot.
+ */
+export function computeBadgeLeaderSegment({
+  posX,
+  posY,
+  width,
+  height,
+  agentX,
+  agentY,
+  agentRad,
+  anchorX,
+  anchorY,
+  leaderThresh,
+}) {
+  if (Math.hypot(posX - anchorX, posY - anchorY) <= leaderThresh) return null;
+  const halfW = width * 0.5;
+  const halfH = height * 0.5;
+  const bx = Math.max(posX - halfW, Math.min(posX + halfW, agentX));
+  const by = Math.max(posY - halfH, Math.min(posY + halfH, agentY));
+  const dx = bx - agentX;
+  const dy = by - agentY;
+  const dist = Math.hypot(dx, dy);
+  const startR = Math.max(0, agentRad * 1.15);
+  if (!Number.isFinite(dist) || dist <= startR + 1e-3) return null;
+  const inv = 1 / dist;
+  return {
+    x0: agentX + dx * inv * startR,
+    y0: agentY + dy * inv * startR,
+    x1: bx,
+    y1: by,
+  };
+}
+
+/**
+ * Pure per-frame layout pass for K3 ally status badges on the 2D radar.
+ * Collapses secondary `·TAG` suffixes when zoomed out or when allied badge
+ * owners are stacked closer than `stackDistPx` CSS pixels, then delegates
+ * downward/outward collision avoidance to `resolveLayout` with `upDir: 1`.
+ */
+export function layoutAllyStatusBadges(items, resolveLayout, options = {}) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const dpr = Number.isFinite(options.dpr) && options.dpr > 0 ? options.dpr : 1;
+  const pxPerTile = Number.isFinite(options.pxPerTile) ? options.pxPerTile : 12;
+  const stackDistPx = Number.isFinite(options.stackDistPx) ? options.stackDistPx : 18;
+  const zoomCollapsePx = Number.isFinite(options.zoomCollapsePx) ? options.zoomCollapsePx : 10;
+  const stackDistDev = stackDistPx * dpr;
+  const zoomedOut = pxPerTile < zoomCollapsePx;
+
+  const layoutInputs = new Array(items.length);
+  const chosen = new Array(items.length);
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    let stacked = false;
+    if (!zoomedOut && it.hasSecondary) {
+      for (let j = 0; j < items.length; j++) {
+        if (i === j) continue;
+        const other = items[j];
+        if (Math.hypot(it.agentX - other.agentX, it.agentY - other.agentY) < stackDistDev) {
+          stacked = true;
+          break;
+        }
+      }
+    }
+    const collapsed = Boolean(it.hasSecondary && (zoomedOut || stacked));
+    const text = collapsed ? it.primaryText : it.fullText;
+    const width = collapsed ? it.primaryW : it.fullW;
+    chosen[i] = { text, width, collapsed };
+    layoutInputs[i] = {
+      id: it.id,
+      anchorX: it.anchorX,
+      anchorY: it.anchorY,
+      width,
+      height: it.height,
+      priority: Number.isFinite(it.priority) ? it.priority : 0,
+    };
+  }
+
+  const placed = resolveLayout(layoutInputs, {
+    upDir: 1,
+    padX: Number.isFinite(options.padX) ? options.padX : 2.5 * dpr,
+    padY: Number.isFinite(options.padY) ? options.padY : 1.5 * dpr,
+    minX: options.minX,
+    maxX: options.maxX,
+    minY: options.minY,
+    maxY: options.maxY,
+    obstacles: Array.isArray(options.obstacles) ? options.obstacles : [],
+  });
+
+  const out = new Array(items.length);
+  for (let i = 0; i < items.length; i++) {
+    const p = placed[i];
+    const c = chosen[i];
+    out[i] = {
+      id: items[i].id,
+      text: c.text,
+      collapsed: c.collapsed,
+      x: p.x,
+      y: p.y,
+      width: c.width,
+      height: items[i].height,
+      anchorX: p.anchorX,
+      anchorY: p.anchorY,
+      nudged: p.nudged,
+    };
+  }
+  return out;
+}
+
 export function createRadar2D(deps) {
   const {
     EMPTY_DASH,
@@ -809,7 +1022,7 @@ export function createRadar2D(deps) {
       }
     }
 
-    // 13a. Team Communication Overlays (K2 shared contacts w/ age ring, K8 map callout icons, K3 ally status badges)
+    // 13a. Team Communication Overlays (K2 shared contacts w/ age ring, K8 map callout icons)
     if (!isPiP && displayFrame.comms && displayFrame.comms.enabled) {
       drawTeamComms2D(ctx, displayFrame, tile, now);
     }
@@ -830,6 +1043,11 @@ export function createRadar2D(deps) {
       );
     } else if (!isPiP) {
       deps.last2DNameplateCount = 0;
+    }
+
+    // 13c. K3 Ally Status Badges (collision-avoidant against operator dots, callsigns, and each other)
+    if (!isPiP && displayFrame.comms && displayFrame.comms.enabled) {
+      drawAllyStatusBadges2D(ctx, displayFrame, agents, tile, w, h, isVisibleInView);
     }
 
     // 14. Dramatic Floating Callouts (live only, nudged clear of placedBoxes2D & each other)
@@ -2559,7 +2777,7 @@ export function createRadar2D(deps) {
     const barH = Math.max(3, deps.dpr * 2.8);
     const haloW = Math.max(2, 2.6 * deps.dpr);
 
-    // Operator body keep-out obstacles so nudging never covers any visible operator
+    // Operator body + flipped posture-pill keep-out obstacles so nudging never covers them
     const obstacles = [];
     for (let i = 0; i < agents.length; i++) {
       const ag = agents[i];
@@ -2569,6 +2787,8 @@ export function createRadar2D(deps) {
       const rad = baseRad * stanceScale;
       obstacles.push({ x: ag.x * tile, y: ag.y * tile, halfW: rad * 1.22, halfH: rad * 1.22 });
     }
+    const postureObs = postureBoxesToObstacles(deps.postureBoxes2D, deps.postureBoxes2DCount, deps.dpr);
+    for (let i = 0; i < postureObs.length; i++) obstacles.push(postureObs[i]);
 
     c.save();
     const shown = [];
@@ -2720,9 +2940,13 @@ export function createRadar2D(deps) {
       c.stroke();
 
       if (sc.shared) {
-        c.font = `700 ${Math.round(8.5 * deps.dpr)}px var(--mono, monospace)`;
+        c.font = `700 ${Math.round(8.5 * deps.dpr)}px ui-monospace, monospace`;
         c.textAlign = "center";
         c.textBaseline = "bottom";
+        c.lineJoin = "round";
+        c.strokeStyle = "rgba(4, 7, 13, 0.9)";
+        c.lineWidth = Math.max(2, 2.8 * deps.dpr);
+        c.strokeText("SHARED", px, py - r - 2 * deps.dpr);
         c.fillStyle = "#fed7aa";
         c.fillText("SHARED", px, py - r - 2 * deps.dpr);
       }
@@ -2754,13 +2978,13 @@ export function createRadar2D(deps) {
       c.stroke();
 
       c.fillStyle = col;
-      c.font = `800 ${Math.round(9.5 * deps.dpr)}px var(--mono, monospace)`;
+      c.font = `800 ${Math.round(9.5 * deps.dpr)}px ui-monospace, monospace`;
       c.textAlign = "center";
       c.textBaseline = "middle";
       c.fillText(mk.icon || "!", px, py + 0.5 * deps.dpr);
 
       if (mk.text) {
-        c.font = `700 ${Math.round(8.5 * deps.dpr)}px var(--mono, monospace)`;
+        c.font = `700 ${Math.round(8.5 * deps.dpr)}px ui-monospace, monospace`;
         c.textBaseline = "top";
         c.strokeStyle = "rgba(4, 7, 13, 0.92)";
         c.lineWidth = 3 * deps.dpr;
@@ -2770,29 +2994,172 @@ export function createRadar2D(deps) {
       }
       c.restore();
     }
+  }
 
-    // 3. K3 Ally Status Text Badges (compact voiced tags next to allied operators)
+  function drawAllyStatusBadges2D(c, displayFrame, agents, tile, canvasW, canvasH, isVisibleInView) {
+    const comms = displayFrame && displayFrame.comms;
+    if (!comms || !comms.enabled) return;
     const statuses = Array.isArray(comms.ally_statuses) ? comms.ally_statuses : [];
+    if (statuses.length === 0) return;
+
+    const dpr = Math.max(1, deps.dpr);
+    const pxPerTile = tile / dpr;
+    const fontPx = Math.max(7, Math.round(8 * dpr));
+    const haloW = Math.max(2, 2.8 * dpr);
+    const boxH = fontPx * 1.15 + haloW;
+    const baseRad = Math.max(4.5, tile * 0.58);
+    const barH = Math.max(3, dpr * 2.8);
+    const barW = Math.max(18, baseRad * 2.5);
+    const marginX = 4 * dpr;
+    const marginY = 4 * dpr;
+
+    const agentById = new Map();
+    const obstacles = [];
+    for (let i = 0; i < agents.length; i++) {
+      const ag = agents[i];
+      if (!ag) continue;
+      agentById.set(ag.id, ag);
+      if (!ag.alive || ag.downed) continue;
+      if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
+      const stanceScale = ag.vaulting ? 1.22 : (ag.prone ? 0.78 : (ag.crouched ? 0.90 : 1.0));
+      const rad = baseRad * stanceScale;
+      const maxArmor = ag.max_armor || 0;
+      const maxShieldHp = ag.max_shield_hp || 0;
+      const shieldHp = ag.shield_hp || 0;
+      const armH = maxArmor > 0 ? Math.max(1.8, dpr * 1.6) : 0;
+      const shdH = (maxShieldHp > 0 && shieldHp > 0) ? Math.max(1.8, dpr * 1.6) : 0;
+      const topY = ag.y * tile - rad - barH * 2.4 - (maxArmor > 0 ? armH + dpr * 1.2 : 0) - (shdH > 0 ? shdH + dpr * 1.1 : 0);
+      const botY = ag.y * tile + rad * 1.22;
+      obstacles.push({
+        x: ag.x * tile,
+        y: (topY + botY) * 0.5,
+        halfW: Math.max(rad * 1.22, barW * 0.5),
+        halfH: (botY - topY) * 0.5,
+      });
+    }
+
+    // Also keep clear of already-placed callsign/nameplate boxes (step 13b) and posture pills (step 8).
+    for (let i = 0; i < deps.placedBoxCount2D; i++) {
+      const b = placedBoxes2D[i];
+      obstacles.push({
+        x: (b.x0 + b.x1) * 0.5,
+        y: (b.y0 + b.y1) * 0.5,
+        halfW: Math.max(0.5, (b.x1 - b.x0) * 0.5),
+        halfH: Math.max(0.5, (b.y1 - b.y0) * 0.5),
+      });
+    }
+    const postureObs = postureBoxesToObstacles(deps.postureBoxes2D, deps.postureBoxes2DCount, dpr);
+    for (let i = 0; i < postureObs.length; i++) obstacles.push(postureObs[i]);
+
+    c.save();
+    c.font = `700 ${fontPx}px ui-monospace, monospace`;
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.lineJoin = "round";
+
+    const items = [];
+    const meta = [];
     for (let i = 0; i < statuses.length; i++) {
       const st = statuses[i];
       if (deps.viewMode === "blue" && st.team !== 1) continue;
       if (deps.viewMode === "red" && st.team !== 0) continue;
       const badges = formatAllyStatusBadges(st);
       if (badges.length === 0) continue;
-      const tagStr = badges.slice(0, 2).map((b) => b.text).join("·");
-      const px = st.x * tile;
-      const py = st.y * tile + Math.max(10 * deps.dpr, tile * 0.72);
+      const primaryText = badges[0].text;
+      const hasSecondary = badges.length > 1;
+      const fullText = badges.slice(0, 2).map((b) => b.text).join("·");
+      const primaryW = c.measureText(primaryText).width + haloW * 1.8;
+      const fullW = hasSecondary ? c.measureText(fullText).width + haloW * 1.8 : primaryW;
+
+      const ag = matchAllyStatusAgent(st, agents, agentById);
+      const stanceScale = ag && ag.vaulting ? 1.22 : (ag && ag.prone ? 0.78 : (ag && ag.crouched ? 0.90 : 1.0));
+      const rad = baseRad * stanceScale;
+      const shieldDown = ag && ag.shield_up && Math.sin(ag.aim || 0) > 0.3 ? rad * 1.48 + 2 * dpr : 0;
+      const baseTopY = computeAllyBadgeAnchorY({ stY: st.y, tile, dpr, rad, ag, st, shieldDown });
+      const tone = badges[0].tone;
+      const fill = tone === "danger" ? "#fca5a5" : (tone === "warn" ? "#fde047" : (tone === "good" ? "#86efac" : "#bae6fd"));
+
+      items.push({
+        id: ag ? ag.id : (st.agent_id ?? i),
+        anchorX: st.x * tile,
+        anchorY: baseTopY + boxH * 0.5,
+        agentX: st.x * tile,
+        agentY: st.y * tile,
+        agentRad: rad,
+        primaryText,
+        fullText,
+        hasSecondary,
+        primaryW,
+        fullW,
+        height: boxH,
+        priority: ALLY_BADGE_PRIORITY[badges[0].key] || 0,
+      });
+      meta.push({ fill, tone });
+    }
+
+    if (items.length === 0) {
+      c.restore();
+      return;
+    }
+
+    const placed = layoutAllyStatusBadges(items, resolveNameplateLayout, {
+      dpr,
+      pxPerTile,
+      stackDistPx: 18,
+      zoomCollapsePx: 10,
+      padX: 2.5 * dpr,
+      padY: 1.5 * dpr,
+      minX: marginX,
+      maxX: Math.max(marginX + 1, canvasW - marginX),
+      minY: marginY,
+      maxY: Math.max(marginY + 1, canvasH - marginY),
+      obstacles,
+    });
+
+    const leaderThresh = Math.max(6 * dpr, boxH * 0.65);
+    // Pass 1: register placed boxes and draw all leader lines underneath badge text.
+    for (let i = 0; i < placed.length; i++) {
+      const pos = placed[i];
+      const { fill } = meta[i];
+      const it = items[i];
+      pushPlacedBox2D(pos.x - pos.width * 0.5, pos.y - pos.height * 0.5, pos.x + pos.width * 0.5, pos.y + pos.height * 0.5);
+
+      if (!pos.nudged) continue;
+      const seg = computeBadgeLeaderSegment({
+        posX: pos.x,
+        posY: pos.y,
+        width: pos.width,
+        height: pos.height,
+        agentX: it.agentX,
+        agentY: it.agentY,
+        agentRad: it.agentRad,
+        anchorX: pos.anchorX,
+        anchorY: pos.anchorY,
+        leaderThresh,
+      });
+      if (!seg) continue;
       c.save();
-      c.font = `700 ${Math.round(8 * deps.dpr)}px var(--mono, monospace)`;
-      c.textAlign = "center";
-      c.textBaseline = "top";
-      c.strokeStyle = "rgba(4, 7, 13, 0.9)";
-      c.lineWidth = 2.8 * deps.dpr;
-      c.strokeText(tagStr, px, py);
-      c.fillStyle = badges[0].tone === "danger" ? "#fca5a5" : (badges[0].tone === "warn" ? "#fde047" : (badges[0].tone === "good" ? "#86efac" : "#bae6fd"));
-      c.fillText(tagStr, px, py);
+      c.globalAlpha = 0.4;
+      c.strokeStyle = fill;
+      c.lineWidth = Math.max(0.8, 0.85 * dpr);
+      c.beginPath();
+      c.moveTo(seg.x0, seg.y0);
+      c.lineTo(seg.x1, seg.y1);
+      c.stroke();
       c.restore();
     }
+
+    // Pass 2: draw all haloed badge labels above leader lines.
+    c.strokeStyle = "rgba(4, 7, 13, 0.9)";
+    c.lineWidth = haloW;
+    for (let i = 0; i < placed.length; i++) {
+      const pos = placed[i];
+      const { fill } = meta[i];
+      c.strokeText(pos.text, pos.x, pos.y);
+      c.fillStyle = fill;
+      c.fillText(pos.text, pos.x, pos.y);
+    }
+    c.restore();
   }
 
   function drawReticle(c, x, y, scale) {

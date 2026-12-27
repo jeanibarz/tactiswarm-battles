@@ -56,6 +56,7 @@
 <script src="./static/league/league_common.js?v=1"></script>
 <script src="./static/static_replay_shim.js?v=2"></script>
 <script src="./static/league/league_overlay.js?v=1"></script>
+<meta name="tactiswarm-live-v" content="worker=ccf3d8209b93,frameBuilder=db26bbac44c5,simJs=099f00656dc0,simWasm=2ea68498d7b5">
 <meta name="tactiswarm-live" content="1">
 </head>
 <body>
@@ -1121,7 +1122,7 @@ import { createVfxIngest } from "./static/app/vfx_ingest.js?v=1";
 import { createMomentsUi } from "./static/app/moments_ui.js?v=1";
 import { createReplayEngine } from "./static/app/replay_engine.js?v=1";
 import { createRosterUi } from "./static/app/roster_ui.js?v=1";
-import { createRadar2D } from "./static/app/radar_2d.js?v=1";
+import { createRadar2D } from "./static/app/radar_2d.js?v=3";
 import { createHudStateController } from "./static/app/hud_state.js?v=1";
 import { createNetworkController } from "./static/app/network.js?v=1";
 import { createDropinInput } from "./static/app/dropin_input.js?v=1";
@@ -1779,7 +1780,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
 
   // VFX transient & round-persistent pools
   const floatingTexts = [];  // {x, y, text, color, scale, born, dur}
-  const MAX_PLACED_BOXES_2D = 48;
+  const MAX_PLACED_BOXES_2D = 64;
   const placedBoxes2D = Array.from({ length: MAX_PLACED_BOXES_2D }, () => ({ x0: 0, y0: 0, x1: 0, y1: 0 }));
   let placedBoxCount2D = 0;
   function pushPlacedBox2D(x0, y0, x1, y1) {
@@ -1795,7 +1796,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
   }
   const PIP_DASH = [0, 0];
   const EMPTY_DASH = [];
-  const MAX_POSTURE_BOXES_2D = 24;
+  const MAX_POSTURE_BOXES_2D = 48;
   const postureBoxes2D = Array.from({ length: MAX_POSTURE_BOXES_2D }, () => ({ x0: 0, y0: 0, x1: 0, y1: 0 }));
   let postureBoxes2DCount = 0;
   function placePosturePill2D(cx, ty, tw, th, flipY) {
@@ -2018,6 +2019,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
     panState,
     placePosturePill2D,
     placedBoxes2D,
+    postureBoxes2D,
     planMomentBanners,
     planQuietLabel,
     predictFrameWinProb,
@@ -3366,6 +3368,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
       if (displayFrame) {
         const interpFrame = {
           ...displayFrame,
+          raw: displayFrame,
           tick: displayFrame.tick || 0,
           agents,
           tracers: displayFrame.tracers || [],
@@ -3412,6 +3415,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
           shakeY: replayState.active ? 0 : shakeState.y3d,
           ruleFlags: displayFrame.rule_flags || 0,
           isReplay: replayState.active,
+          liveReplayBuf: replayState.active ? null : liveReplayBuf,
           paused: Boolean(replayState.active ? (!replayState.playing && !replayAutoEnded) : ((serverState && serverState.paused) || displayFrame.paused)),
           autoCam: autoCamEnabled && !autoCamPaused && !(replayState.isInstantReplay && !instantReplayCamUnlocked && instantReplayLastCam),
           autoCamTick,
@@ -4437,6 +4441,10 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
     updateReplayBarUI();
     resizeArena();
     requestAnimationFrame(render);
+    if (document.documentElement.dataset.liveUnavailable === "1") {
+      setConnStatus("LIVE UNAVAILABLE", false);
+      return;
+    }
     let preDiorama = null;
     try {
       // Kick off 2.5D module import + WebGL setup in parallel with /api/state and /api/map
@@ -4491,15 +4499,18 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
           lastDioramaMapVersion = -1;
         }
       }
-      if (document.documentElement.dataset.mode === "showcase") {
+      if (document.documentElement.dataset.liveUnavailable === "1") {
+        setConnStatus("LIVE UNAVAILABLE", false);
+      } else if (document.documentElement.dataset.mode === "showcase") {
         console.error("Showcase replay boot failed:", err);
         setConnStatus("REPLAY FAILED", false);
         ui.engineBanner.textContent = "Failed to load recorded replay. Please refresh the page.";
+        ui.engineBanner.classList.add("visible");
       } else {
         setConnStatus("SERVER OFFLINE", false);
         ui.engineBanner.textContent = "Failed to connect to viewer server: " + err;
+        ui.engineBanner.classList.add("visible");
       }
-      ui.engineBanner.classList.add("visible");
     }
   }
 

@@ -15,7 +15,7 @@ import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/c
 import { createPost, createStudioEnvironment, keepProgramsSettled, maxPixelRatio, probeRendererString } from './diorama/post.js?v=26';
 import { createVfx } from './diorama/vfx.js?v=36';
 import { createEnvironment } from './diorama/environment.js?v=34';
-import { createOperators } from './diorama/operators.js?v=39';
+import { createOperators } from './diorama/operators.js?v=40';
 import { createPbrTextures } from './diorama/pbr_textures.js?v=1';
 import { agentBoreZ, isPointVisibleToSquad, lowCoverOccludesZ, SIGHT_Z_STAND } from './diorama/vlos.js?v=28';
 import {
@@ -555,6 +555,7 @@ export function createDiorama3D(canvas, opts = {}) {
   }
   function setReplayAutoCamSource(source) {
     const next = Array.isArray(source) && source.length >= 2 ? source : null;
+    if (ops) ops.setWoundSource(next);
     const nextLen = next ? next.length : 0;
     const nextFirst = next ? next[0] : null;
     const nextLast = next ? next[nextLen - 1] : null;
@@ -1258,7 +1259,8 @@ export function createDiorama3D(canvas, opts = {}) {
     const isPaused = st.paused !== undefined ? Boolean(st.paused) : Boolean(frame.paused);
 
     // Corpses (round-persistent, reconciled on replay/rewind), shot/hit detection per tick
-    ops.beginFrame(frame, agents, nAgents, tick, agentByIdSlot, isReplay || tickRewound, nowSec, isReplay, isPaused);
+    const liveBuf = (!isReplay && Array.isArray(st.liveReplayBuf)) ? st.liveReplayBuf : null;
+    ops.beginFrame(frame, agents, nAgents, tick, agentByIdSlot, isReplay || tickRewound, nowSec, isReplay, isPaused, liveBuf);
     wasReplay = isReplay;
 
     // Camera follow steering & smooth pan/zoom interpolation (strictly respects honest-view FoW)
@@ -1600,6 +1602,7 @@ export function createDiorama3D(canvas, opts = {}) {
       maxRays: MAX_VISION_RAYS,
       low: quality === 'low',
     });
+    if (replayCamSource) ops.setWoundSource(replayCamSource);
     while (pendingKillEvents.length > 0) {
       ops.bufferKillEvent(pendingKillEvents.shift());
     }
