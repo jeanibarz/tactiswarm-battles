@@ -174,7 +174,7 @@ export function createDropinInput(deps) {
         e.preventDefault();
         return;
       }
-      if (replayState.isInstantReplay && instantReplayMachine.getState().active) {
+      if (replayState.isInstantReplay && instantReplayMachine.getState().active && !document.querySelector(".lg-veil")) {
         e.preventDefault();
         skipInstantReplay();
         return;

@@ -27,7 +27,15 @@ export const DEFAULT_MIN_FRAMES = 20;
 export const DEFAULT_TAIL_HOLD_FRAMES = 6;
 export const DEFAULT_POLICY_HZ = POLICY_HZ || 20;
 export const REPLAY_CAM_SIN_PITCH = Math.sin((48 * Math.PI) / 180);
+export const REPLAY_CAM_COS_PITCH = Math.cos((48 * Math.PI) / 180);
+export const REPLAY_CAM_COT_PITCH = REPLAY_CAM_COS_PITCH / REPLAY_CAM_SIN_PITCH;
 export const REPLAY_CAM_BASE_HALF_EXTENT = 26.8;
+const REPLAY_NAMEPLATE_HEIGHT = 2.95;
+const REPLAY_TOP_PROJ_Z = REPLAY_NAMEPLATE_HEIGHT * REPLAY_CAM_COT_PITCH; // ~2.66m North shift at 48° pitch
+const REPLAY_FEET_PAD_Z = 0.75; // operator hitbox/body radius slack past tracer impact point
+// sim/tactiswarm_core.h:169-176 — enemy-contact tracers vs non-enemy geometry hits.
+const ENEMY_HIT_KINDS = new Set([3, 4, 6, 7, 9, 10]); // FLESH, FLANK_FLESH, HELMET_DINK, SHIELD_CLANG, MELEE_SLASH, MELEE_BACKSTAB
+const NON_ENEMY_HIT_KINDS = new Set([0, 1, 2, 5, 8, 11]); // MISS, WALL, THIN_COVER, RICOCHET_WALL, ALLY_BLOCK, MELEE_MISS
 
 const SITE_CENTRIC_TITLES = new Set(["BUZZER DEFUSE", "NINJA DEFUSE"]);
 const DEFUSE_TITLES = new Set(["BUZZER DEFUSE", "NINJA DEFUSE"]);
@@ -667,10 +675,47 @@ function siteCoordFrom(raw) {
   return { x, y };
 }
 
+function collectMomentVictimIds(ev, csMap) {
+  const ids = new Set();
+  if (!ev || typeof ev !== "object" || !(csMap instanceof Map)) return ids;
+  const addName = (raw) => {
+    const vn = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    if (vn && csMap.has(vn)) ids.add(csMap.get(vn));
+  };
+  if (Array.isArray(ev.victims)) {
+    for (let i = 0; i < ev.victims.length; i++) addName(ev.victims[i]);
+  }
+  if (typeof ev.victim === "string") addName(ev.victim);
+  return ids;
+}
+
+function isActorShotTracer(tr, actor) {
+  if (!tr || !actor) return false;
+  if (tr.owner === actor.id) return true;
+  if (tr.owner !== undefined && tr.owner !== null) return false;
+  if (tr.team !== undefined && tr.team !== null && tr.team !== actor.team) return false;
+  const x0 = finiteNum(tr.x0);
+  const y0 = finiteNum(tr.y0);
+  if (x0 === null || y0 === null) return false;
+  return Math.hypot(x0 - actor.x, y0 - actor.y) <= 1.5;
+}
+
+function isEnemyHitTracer(tr) {
+  const hk = tr ? tr.hit_kind : undefined;
+  return hk === undefined || hk === null || ENEMY_HIT_KINDS.has(hk);
+}
+
+function isNonEnemyHitTracer(tr) {
+  const hk = tr ? tr.hit_kind : undefined;
+  return hk !== undefined && hk !== null && NON_ENEMY_HIT_KINDS.has(hk);
+}
+
 function computeReplayZoomAndTarget(anchorX, anchorZ, spanX, spanZ, mapW, mapH, aspect, soundHintVisible, lastAnchor, anchorKind, zoomOpts = null) {
   const safeAspect = Number.isFinite(aspect) && aspect > 0.2 ? aspect : 1.6;
   const isPortrait = safeAspect < 1.0;
-  const mapScale = zoomOpts && zoomOpts.scaleHalfByMap
+  // Always match diorama3d.js curBaseHalfExtent() (scales with map size >= 64) unless explicitly overridden.
+  const useMapScale = !(zoomOpts && zoomOpts.scaleHalfByMap === false);
+  const mapScale = useMapScale
     ? Math.max(1, Math.max(mapW, mapH) / 64)
     : 1.0;
   const baseHalf = REPLAY_CAM_BASE_HALF_EXTENT * mapScale;
@@ -690,7 +735,8 @@ function computeReplayZoomAndTarget(anchorX, anchorZ, spanX, spanZ, mapW, mapH, 
 
   const fitX = (2 * halfW0) / Math.max(8, spanX);
   const fitZ = (2 * halfZ0 * safeFracY) / Math.max(8, spanZ);
-  const minZoom = zoomOpts && Number.isFinite(zoomOpts.minZoom) ? zoomOpts.minZoom : (isPortrait ? 1.85 : 1.55);
+  // Allow zoom down to 1.0x when wide duels (up to ~50m) require overview framing to keep both operators visible.
+  const minZoom = zoomOpts && Number.isFinite(zoomOpts.minZoom) ? zoomOpts.minZoom : 1.0;
   const maxZoom = zoomOpts && Number.isFinite(zoomOpts.maxZoom) ? zoomOpts.maxZoom : (isPortrait ? 2.65 : 2.35);
   let zoom = clamp(Math.min(fitX, fitZ), minZoom, maxZoom);
   zoom = clamp(zoom, 1.0, 3.5);
@@ -710,14 +756,41 @@ function computeReplayZoomAndTarget(anchorX, anchorZ, spanX, spanZ, mapW, mapH, 
   // Positive (topFrac - botFrac) shifts camera North (-Z) so subject drops clear of top header.
   // Negative (mobile w/ bottom .sound-hint) shifts camera South (+Z) so subject rises clear of bottom pills.
   const targetZ = anchorZ - (topFrac - botFrac) * halfZ;
+  // Match diorama3d.js setCameraTarget hard clamp bounds ([padX, mapW - padX], [padZ, mapH - padZ])
+  // so the renderer never silently re-clamps away from the safe framing we computed.
+  const hardPadX = Math.min(4, mapW * 0.5);
+  const hardPadZ = Math.min(4, mapH * 0.5);
   const rim = 1.0;
 
-  const x = halfW >= mapW * 0.5
-    ? mapW * 0.5
-    : clamp(anchorX, Math.max(0, halfW - rim), Math.min(mapW, mapW - halfW + rim));
-  const z = halfZ >= mapH * 0.5
-    ? mapH * 0.5
-    : clamp(targetZ, Math.max(0, halfZ - rim), Math.min(mapH, mapH - halfZ + rim));
+  const loX = Math.max(hardPadX, halfW - rim);
+  const hiX = Math.min(mapW - hardPadX, mapW - halfW + rim);
+  let x = loX > hiX ? mapW * 0.5 : clamp(anchorX, loX, hiX);
+
+  const loZ = Math.max(hardPadZ, halfZ - rim);
+  const hiZ = Math.min(mapH - hardPadZ, mapH - halfZ + rim);
+  let z = loZ > hiZ ? mapH * 0.5 : clamp(targetZ, loZ, hiZ);
+
+  // If the rim clamp pushed an edge action/nameplate into .ir-header / .ir-footer, relax toward hardPadZ.
+  if (zoomOpts && Number.isFinite(zoomOpts.visMinZ) && Number.isFinite(zoomOpts.visMaxZ)) {
+    const safeTopZ = z - (1 - 2 * topFrac) * halfZ;
+    const safeBotZ = z + (1 - 2 * botFrac) * halfZ;
+    if (zoomOpts.visMaxZ > safeBotZ && zoomOpts.visMinZ >= safeTopZ) {
+      z = clamp(zoomOpts.visMaxZ - (1 - 2 * botFrac) * halfZ, hardPadZ, mapH - hardPadZ);
+    } else if (zoomOpts.visMinZ < safeTopZ && zoomOpts.visMaxZ <= safeBotZ) {
+      z = clamp(zoomOpts.visMinZ + (1 - 2 * topFrac) * halfZ, hardPadZ, mapH - hardPadZ);
+    } else if (zoomOpts.visMaxZ > safeBotZ || zoomOpts.visMinZ < safeTopZ) {
+      z = clamp(anchorZ - (topFrac - botFrac) * halfZ, hardPadZ, mapH - hardPadZ);
+    }
+  }
+  if (zoomOpts && Number.isFinite(zoomOpts.visMinX) && Number.isFinite(zoomOpts.visMaxX)) {
+    const safeLeftX = x - halfW;
+    const safeRightX = x + halfW;
+    if (zoomOpts.visMaxX > safeRightX && zoomOpts.visMinX >= safeLeftX) {
+      x = clamp(zoomOpts.visMaxX - halfW, hardPadX, mapW - hardPadX);
+    } else if (zoomOpts.visMinX < safeLeftX && zoomOpts.visMaxX <= safeRightX) {
+      x = clamp(zoomOpts.visMinX + halfW, hardPadX, mapW - hardPadX);
+    }
+  }
 
   if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(zoom)) return null;
   return { x, z, zoom, anchorKind };
@@ -791,9 +864,14 @@ export function resolveInstantReplayCameraFrame(moment, frames, frameIdx, opts =
   else if (sa && (finiteNum(frame.site_a_prog) || 0) > 0.04 && safeVis(sa.x, sa.y, -1, null)) sitePt = sa;
   else if (sb && (finiteNum(frame.site_b_prog) || 0) > 0.04 && safeVis(sb.x, sb.y, -1, null)) sitePt = sb;
 
-  // Helper: collect recent visible death locations inside [idx - 8, idx]
+  const mapScale = Math.max(1, Math.max(mapW, mapH) / 64);
+  const mapDiag = Math.hypot(mapW, mapH);
+  const isPortrait = aspect < 1.0;
+  const victimIds = collectMomentVictimIds(ev, csMap);
+
+  // Helper: collect recent visible death locations inside [idx - 40, idx] (2.0s at 20Hz)
   const recentDeaths = [];
-  const winStart = Math.max(1, idx - 8);
+  const winStart = Math.max(1, idx - 40);
   for (let k = winStart; k <= idx; k++) {
     const prev = getFrameObj(frames[k - 1]);
     const curr = getFrameObj(frames[k]);
@@ -812,15 +890,26 @@ export function resolveInstantReplayCameraFrame(moment, frames, frameIdx, opts =
   if (isSiteCentric && sitePt) {
     if (actorVisibleAlive) {
       const dist = Math.hypot(actor.x - sitePt.x, actor.y - sitePt.y);
-      if (dist <= 16) {
-        const ax = sitePt.x * 0.55 + actor.x * 0.45;
-        const az = sitePt.y * 0.55 + actor.y * 0.45;
-        const spanX = clamp(Math.abs(actor.x - sitePt.x) * 1.5 + 14, 20, 34);
-        const spanZ = clamp(Math.abs(actor.y - sitePt.y) * 1.5 + 14, 18, 30);
-        return computeReplayZoomAndTarget(ax, az, spanX, spanZ, mapW, mapH, aspect, soundHintVisible, lastAnchor, "site");
+      if (dist <= Math.max(24, 18 * mapScale)) {
+        const mnX = Math.min(actor.x, sitePt.x);
+        const mxX = Math.max(actor.x, sitePt.x);
+        const mnZ = Math.min(actor.y, sitePt.y);
+        const mxZ = Math.max(actor.y, sitePt.y);
+        const visMinZ = mnZ - REPLAY_TOP_PROJ_Z;
+        const visMaxZ = mxZ + REPLAY_FEET_PAD_Z;
+        const ax = 0.5 * (mnX + mxX);
+        const az = 0.5 * (visMinZ + visMaxZ);
+        const spanX = Math.max(20, (mxX - mnX) + 12);
+        const spanZ = Math.max(18, (visMaxZ - visMinZ) + 12);
+        return computeReplayZoomAndTarget(ax, az, spanX, spanZ, mapW, mapH, aspect, soundHintVisible, lastAnchor, "site", {
+          visMinX: mnX, visMaxX: mxX, visMinZ, visMaxZ,
+        });
       }
     }
-    return computeReplayZoomAndTarget(sitePt.x, sitePt.y, 22, 20, mapW, mapH, aspect, soundHintVisible, lastAnchor, "site");
+    const visMinZ = sitePt.y - REPLAY_TOP_PROJ_Z;
+    return computeReplayZoomAndTarget(sitePt.x, 0.5 * (visMinZ + sitePt.y), 22, 20, mapW, mapH, aspect, soundHintVisible, lastAnchor, "site", {
+      visMinX: sitePt.x, visMaxX: sitePt.x, visMinZ, visMaxZ: sitePt.y,
+    });
   }
 
   // 2. Actor-centric duel / solo lock (TRIPLE, QUAD, ACE, kill POTR, live CLUTCH)
@@ -830,33 +919,54 @@ export function resolveInstantReplayCameraFrame(moment, frames, frameIdx, opts =
     let targetX = null;
     let targetY = null;
 
-    // 2a. Active tracer fired by the hero (current frame first, then +/- 2 frames)
-    const tracers = Array.isArray(frame.tracers) ? frame.tracers : [];
-    for (let i = 0; i < tracers.length; i++) {
-      const tr = tracers[i];
-      if (!tr || typeof tr !== "object") continue;
-      const x0 = finiteNum(tr.x0);
-      const y0 = finiteNum(tr.y0);
-      const x1 = finiteNum(tr.x1);
-      const y1 = finiteNum(tr.y1);
-      if (x0 === null || y0 === null || x1 === null || y1 === null) continue;
-      const isActorShot = tr.owner === actor.id || Math.hypot(x0 - ax, y0 - ay) <= 1.5;
-      if (isActorShot && safeVis(x1, y1, -1, null)) {
-        targetX = x1;
-        targetY = y1;
-        break;
+    // 2a. Active enemy-hit tracer fired by the hero (current frame first, then backward-only [idx-2, idx-1]; never future frames)
+    let fallbackTracerPt = null;
+    const tStart = Math.max(0, idx - 2);
+    for (let k = idx; k >= tStart && targetX === null; k--) {
+      const kf = getFrameObj(frames[k]);
+      const tracers = kf && Array.isArray(kf.tracers) ? kf.tracers : [];
+      for (let i = 0; i < tracers.length; i++) {
+        const tr = tracers[i];
+        if (!tr || typeof tr !== "object" || !isActorShotTracer(tr, actor)) continue;
+        const x0 = finiteNum(tr.x0);
+        const y0 = finiteNum(tr.y0);
+        const x1 = finiteNum(tr.x1);
+        const y1 = finiteNum(tr.y1);
+        if (x0 === null || y0 === null || x1 === null || y1 === null) continue;
+        if (!safeVis(x1, y1, -1, null)) continue;
+        const dist = Math.hypot(x1 - ax, y1 - ay);
+        if (dist > mapDiag) continue;
+        if (isEnemyHitTracer(tr)) {
+          targetX = x1;
+          targetY = y1;
+          break;
+        }
+        if (fallbackTracerPt === null && !isNonEnemyHitTracer(tr) && dist <= 22) {
+          fallbackTracerPt = { x: x1, y: y1 };
+        } else if (fallbackTracerPt === null && k === idx && dist <= 22) {
+          fallbackTracerPt = { x: x1, y: y1 };
+        }
       }
     }
 
-    // 2b. Recently killed enemy (closest to current frame, within 22 m)
+    // 2b. Recently killed enemy (prioritize named victims, then recency, then distance)
     if (targetX === null) {
+      let bestNamed = false;
       let bestAge = Infinity;
       let bestD = Infinity;
+      const genericMaxD = Math.max(40, mapDiag * 0.65);
       for (let i = 0; i < recentDeaths.length; i++) {
         const d = recentDeaths[i];
         if (d.team === actor.team) continue;
         const dist = Math.hypot(d.x - ax, d.y - ay);
-        if (dist <= 22 && (d.age < bestAge || (d.age === bestAge && dist < bestD))) {
+        const isNamed = victimIds.has(d.id);
+        const cap = isNamed ? mapDiag : genericMaxD;
+        if (dist > cap) continue;
+        const better =
+          (isNamed && !bestNamed) ||
+          (isNamed === bestNamed && (d.age < bestAge || (d.age === bestAge && dist < bestD)));
+        if (better) {
+          bestNamed = isNamed;
           bestAge = d.age;
           bestD = dist;
           targetX = d.x;
@@ -865,16 +975,21 @@ export function resolveInstantReplayCameraFrame(moment, frames, frameIdx, opts =
       }
     }
 
-    // 2c. Named moment victims that are still alive & visible within 24 m
-    if (targetX === null && Array.isArray(ev.victims) && Array.isArray(frame.agents)) {
-      let bestD = 24;
-      for (let i = 0; i < ev.victims.length; i++) {
-        const vName = typeof ev.victims[i] === "string" ? ev.victims[i].trim().toLowerCase() : "";
-        const vId = vName && csMap.has(vName) ? csMap.get(vName) : null;
-        const vag = findAgentById(frame, vId);
-        if (!isAliveAgent(vag) || vag.team === actor.team || !safeVis(vag.x, vag.y, vag.team, vag)) continue;
+    // 2c. Named moment victims (ev.victims array OR singular ev.victim), alive or already dead if visible
+    if (targetX === null && victimIds.size > 0 && Array.isArray(frame.agents)) {
+      let bestAlive = false;
+      let bestD = Infinity;
+      for (let i = 0; i < frame.agents.length; i++) {
+        const vag = frame.agents[i];
+        if (!vag || !victimIds.has(vag.id) || vag.team === actor.team) continue;
+        if (finiteNum(vag.x) === null || finiteNum(vag.y) === null) continue;
+        if (!safeVis(vag.x, vag.y, vag.team, vag)) continue;
         const dist = Math.hypot(vag.x - ax, vag.y - ay);
-        if (dist <= bestD) {
+        if (dist > mapDiag) continue;
+        const aliveNow = isAliveAgent(vag);
+        const better = (aliveNow && !bestAlive) || (aliveNow === bestAlive && dist < bestD);
+        if (better) {
+          bestAlive = aliveNow;
           bestD = dist;
           targetX = vag.x;
           targetY = vag.y;
@@ -882,9 +997,9 @@ export function resolveInstantReplayCameraFrame(moment, frames, frameIdx, opts =
       }
     }
 
-    // 2d. Nearest visible alive enemy within 22 m
+    // 2d. Nearest visible alive enemy (fallback radius scales with map size)
     if (targetX === null && Array.isArray(frame.agents)) {
-      let bestD = 22;
+      let bestD = Math.max(36, 28 * mapScale);
       for (let i = 0; i < frame.agents.length; i++) {
         const en = frame.agents[i];
         if (!isAliveAgent(en) || en.team === actor.team || !safeVis(en.x, en.y, en.team, en)) continue;
@@ -897,34 +1012,46 @@ export function resolveInstantReplayCameraFrame(moment, frames, frameIdx, opts =
       }
     }
 
+    // 2e. Final fallback: non-enemy-hit visible tracer from current frame (<=22m)
+    if (targetX === null && fallbackTracerPt !== null) {
+      targetX = fallbackTracerPt.x;
+      targetY = fallbackTracerPt.y;
+    }
+
     if (targetX !== null && targetY !== null) {
-      let dx = targetX - ax;
-      let dy = targetY - ay;
-      const dist = Math.hypot(dx, dy);
-      const maxOffset = 16;
-      if (dist > maxOffset && dist > 1e-4) {
-        const s = maxOffset / dist;
-        dx *= s;
-        dy *= s;
-      }
-      // Bias toward the actor (0.62) so camera stays inside the hero's LOS corridor (cleaner acoustics).
-      const anchorX = ax + dx * 0.38;
-      const anchorZ = ay + dy * 0.38;
-      const spanX = clamp(Math.abs(dx) * 1.45 + 12, 20, 40);
-      const spanZ = clamp(Math.abs(dy) * 1.45 + 12, 18, 34);
-      return computeReplayZoomAndTarget(anchorX, anchorZ, spanX, spanZ, mapW, mapH, aspect, soundHintVisible, lastAnchor, "actor_duel");
+      const mnX = Math.min(ax, targetX);
+      const mxX = Math.max(ax, targetX);
+      const mnZ = Math.min(ay, targetY);
+      const mxZ = Math.max(ay, targetY);
+      const visMinZ = mnZ - REPLAY_TOP_PROJ_Z;
+      const visMaxZ = mxZ + REPLAY_FEET_PAD_Z;
+      // Exact 50/50 projected midpoint so neither killer nor victim is clipped off-screen.
+      const anchorX = 0.5 * (mnX + mxX);
+      const anchorZ = 0.5 * (visMinZ + visMaxZ);
+      const padX = 9.0;
+      const padZ = isPortrait ? 10.0 : 9.0;
+      const spanX = Math.max(20, (mxX - mnX) + padX);
+      const spanZ = Math.max(18, (visMaxZ - visMinZ) + padZ);
+      return computeReplayZoomAndTarget(anchorX, anchorZ, spanX, spanZ, mapW, mapH, aspect, soundHintVisible, lastAnchor, "actor_duel", {
+        visMinX: mnX, visMaxX: mxX, visMinZ, visMaxZ,
+      });
     }
 
     const aim = finiteNum(actor.aim);
     const lead = 1.0;
     const anchorX = aim !== null ? ax + Math.cos(aim) * lead : ax;
-    const anchorZ = aim !== null ? ay + Math.sin(aim) * lead : ay;
-    return computeReplayZoomAndTarget(anchorX, anchorZ, 20, 18, mapW, mapH, aspect, soundHintVisible, lastAnchor, "actor");
+    const visMinZ = ay - REPLAY_TOP_PROJ_Z;
+    return computeReplayZoomAndTarget(anchorX, 0.5 * (visMinZ + ay), 20, 18, mapW, mapH, aspect, soundHintVisible, lastAnchor, "actor", {
+      visMinX: ax, visMaxX: ax, visMinZ, visMaxZ: ay,
+    });
   }
 
   // 3. Dead/absent actor with an armed objective (catches CLUTCH detonation climax!)
   if (sitePt && (siteAArmed || siteBArmed)) {
-    return computeReplayZoomAndTarget(sitePt.x, sitePt.y, 22, 20, mapW, mapH, aspect, soundHintVisible, lastAnchor, "site");
+    const visMinZ = sitePt.y - REPLAY_TOP_PROJ_Z;
+    return computeReplayZoomAndTarget(sitePt.x, 0.5 * (visMinZ + sitePt.y), 22, 20, mapW, mapH, aspect, soundHintVisible, lastAnchor, "site", {
+      visMinX: sitePt.x, visMaxX: sitePt.x, visMinZ, visMaxZ: sitePt.y,
+    });
   }
 
   // 4. Combat cluster / ghosts fallback (covers COMEBACK ops=[] and post-death kill endings)
@@ -977,11 +1104,15 @@ export function resolveInstantReplayCameraFrame(moment, frames, frameIdx, opts =
   }
 
   if (wSum <= 0 || !Number.isFinite(mnX)) return null;
-  const cx = wxSum / wSum;
-  const cy = wySum / wSum;
-  const spanX = clamp((mxX - mnX) + 12, 22, 42);
-  const spanZ = clamp((mxY - mnY) + 12, 20, 38);
-  return computeReplayZoomAndTarget(cx, cy, spanX, spanZ, mapW, mapH, aspect, soundHintVisible, lastAnchor, "cluster");
+  const visMinZ = mnY - REPLAY_TOP_PROJ_Z;
+  const visMaxZ = mxY + REPLAY_FEET_PAD_Z;
+  const cx = 0.5 * (mnX + mxX);
+  const cz = 0.5 * (visMinZ + visMaxZ);
+  const spanX = Math.max(22, (mxX - mnX) + 12);
+  const spanZ = Math.max(20, (visMaxZ - visMinZ) + 12);
+  return computeReplayZoomAndTarget(cx, cz, spanX, spanZ, mapW, mapH, aspect, soundHintVisible, lastAnchor, "cluster", {
+    visMinX: mnX, visMaxX: mxX, visMinZ, visMaxZ,
+  });
 }
 
 /**
@@ -1032,13 +1163,8 @@ export function resolveInstantReplayFixedCamera(moment, frames, windowBounds, op
   const isSiteCentric = SITE_CENTRIC_TITLES.has(title) || ev.event_kind === "armed";
   const actorName = ops.length > 0 && typeof ops[0] === "string" ? ops[0].trim().toLowerCase() : "";
   const actorId = actorName && csMap.has(actorName) ? csMap.get(actorName) : null;
-  const victimIds = new Set();
-  if (Array.isArray(ev.victims)) {
-    for (let i = 0; i < ev.victims.length; i++) {
-      const vn = typeof ev.victims[i] === "string" ? ev.victims[i].trim().toLowerCase() : "";
-      if (vn && csMap.has(vn)) victimIds.add(csMap.get(vn));
-    }
-  }
+  const mapDiag = Math.hypot(mapW, mapH);
+  const victimIds = collectMomentVictimIds(ev, csMap);
 
   let mnX = Infinity;
   let mxX = -Infinity;
@@ -1085,6 +1211,20 @@ export function resolveInstantReplayFixedCamera(moment, frames, windowBounds, op
 
   if (count === 0 && actorId !== null) {
     let sawDuel = false;
+    // Track each named victim's death frame so dead corpses don't pin zoom out after the hero walks away.
+    const victimDeathIdx = new Map();
+    if (victimIds.size > 0) {
+      for (let k = startIdx; k <= endIdx; k++) {
+        const f = getFrameObj(frames[k]);
+        if (!f || !Array.isArray(f.agents)) continue;
+        for (let i = 0; i < f.agents.length; i++) {
+          const ag = f.agents[i];
+          if (!ag || !victimIds.has(ag.id) || victimDeathIdx.has(ag.id)) continue;
+          if (!ag.alive || ag.downed) victimDeathIdx.set(ag.id, k);
+        }
+      }
+    }
+    let prevFrameObj = startIdx > 0 ? getFrameObj(frames[startIdx - 1]) : null;
     for (let k = startIdx; k <= endIdx; k++) {
       const f = getFrameObj(frames[k]);
       if (!f) continue;
@@ -1097,20 +1237,20 @@ export function resolveInstantReplayFixedCamera(moment, frames, windowBounds, op
           addPt(sp.x, sp.y);
           sawDuel = true;
         }
+        prevFrameObj = f;
         continue;
       }
       addPt(actor.x, actor.y);
       const tracers = Array.isArray(f.tracers) ? f.tracers : [];
       for (let i = 0; i < tracers.length; i++) {
         const tr = tracers[i];
-        if (!tr || typeof tr !== "object") continue;
-        const x0 = finiteNum(tr.x0);
-        const y0 = finiteNum(tr.y0);
+        if (!tr || typeof tr !== "object" || !isActorShotTracer(tr, actor)) continue;
         const x1 = finiteNum(tr.x1);
         const y1 = finiteNum(tr.y1);
-        if (x0 === null || y0 === null || x1 === null || y1 === null) continue;
-        const isActorShot = tr.owner === actor.id || Math.hypot(x0 - actor.x, y0 - actor.y) <= 1.5;
-        if (isActorShot && Math.hypot(x1 - actor.x, y1 - actor.y) <= 22 && safeVis(x1, y1, -1, null)) {
+        if (x1 === null || y1 === null) continue;
+        const dist = Math.hypot(x1 - actor.x, y1 - actor.y);
+        if (dist > mapDiag || !safeVis(x1, y1, -1, null)) continue;
+        if (isEnemyHitTracer(tr) || (!isNonEnemyHitTracer(tr) && dist <= 22)) {
           addPt(x1, y1);
           sawDuel = true;
         }
@@ -1119,13 +1259,38 @@ export function resolveInstantReplayFixedCamera(moment, frames, windowBounds, op
         for (let i = 0; i < f.agents.length; i++) {
           const ag = f.agents[i];
           if (!ag || !victimIds.has(ag.id) || ag.team === actor.team) continue;
+          const dIdx = victimDeathIdx.get(ag.id);
+          // Skip corpses after their death frame and skip far-earlier pre-engagement rotations.
+          if (dIdx !== undefined && (k > dIdx || k < Math.max(startIdx, dIdx - 12))) continue;
           if (!safeVis(ag.x, ag.y, ag.team, ag)) continue;
-          if (Math.hypot(ag.x - actor.x, ag.y - actor.y) <= 22) {
+          if (Math.hypot(ag.x - actor.x, ag.y - actor.y) <= mapDiag) {
             addPt(ag.x, ag.y);
             sawDuel = true;
           }
         }
       }
+      // Capture enemy death transitions (covers HE/grenade/untraced kills with empty ev.victims).
+      // Restrict to named victims (or close deaths when ev.victims is empty) so simultaneous cross-map
+      // teammate kills in 5v5/8v8 don't collapse the clip to overview zoom.
+      if (prevFrameObj && Array.isArray(prevFrameObj.agents) && Array.isArray(f.agents)) {
+        const deathCap = Math.max(40, 28 * Math.max(1, Math.max(mapW, mapH) / 64));
+        for (let i = 0; i < f.agents.length; i++) {
+          const ca = f.agents[i];
+          if (!ca || ca.alive || ca.downed || ca.team === actor.team) continue;
+          const isNamed = victimIds.has(ca.id);
+          if (!isNamed && victimIds.size > 0) continue;
+          const pa = findAgentById(prevFrameObj, ca.id);
+          if (isAliveAgent(pa) && safeVis(ca.x, ca.y, ca.team, ca)) {
+            const dx = finiteNum(ca.x) ?? pa.x;
+            const dy = finiteNum(ca.y) ?? pa.y;
+            if (Math.hypot(dx - actor.x, dy - actor.y) <= (isNamed ? mapDiag : deathCap)) {
+              addPt(dx, dy);
+              sawDuel = true;
+            }
+          }
+        }
+      }
+      prevFrameObj = f;
     }
     if (count > 0) anchorKind = sawDuel ? "actor_duel" : "actor";
   }
@@ -1180,12 +1345,15 @@ export function resolveInstantReplayFixedCamera(moment, frames, windowBounds, op
   }
 
   if (count === 0 || !Number.isFinite(mnX)) return null;
+  const visMinZ = mnZ - REPLAY_TOP_PROJ_Z;
+  const visMaxZ = mxZ + REPLAY_FEET_PAD_Z;
   const cx = 0.5 * (mnX + mxX);
-  const cz = 0.5 * (mnZ + mxZ);
-  // Tight framing padding so short highlight clips lock at maximal safe zoom with zero motion.
-  const pad = isPortrait ? 10.0 : 9.0;
-  const spanX = Math.max(8, (mxX - mnX) + pad);
-  const spanZ = Math.max(8, (mxZ - mnZ) + pad);
+  const cz = 0.5 * (visMinZ + visMaxZ);
+  // Tight framing padding including 48°-projected operator/nameplate height so northern labels clear .ir-header.
+  const padX = isPortrait ? 10.0 : 9.0;
+  const padZ = isPortrait ? 10.0 : 9.0;
+  const spanX = Math.max(8, (mxX - mnX) + padX);
+  const spanZ = Math.max(8, (visMaxZ - visMinZ) + padZ);
   return computeReplayZoomAndTarget(
     cx,
     cz,
@@ -1197,6 +1365,14 @@ export function resolveInstantReplayFixedCamera(moment, frames, windowBounds, op
     soundHintVisible,
     null,
     anchorKind,
-    { minZoom: 1.0, maxZoom: isPortrait ? 3.25 : 2.95, scaleHalfByMap: true },
+    {
+      minZoom: 1.0,
+      maxZoom: isPortrait ? 3.25 : 2.95,
+      scaleHalfByMap: true,
+      visMinX: mnX,
+      visMaxX: mxX,
+      visMinZ,
+      visMaxZ,
+    },
   );
 }

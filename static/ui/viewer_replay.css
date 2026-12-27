@@ -243,6 +243,9 @@
 .arena-stage.is-instant-replay #captionOverlay {
   display: none !important;
 }
+body:has(.is-instant-replay) .lg-topplay-pill {
+  display: none !important;
+}
 @media (max-width: 899px) {
   .arena-stage.is-instant-replay .arena-meta,
   .arena-stage.is-instant-replay .arena-top-right,

@@ -133,6 +133,14 @@ export function createSettingsController(deps) {
   }
   syncInstantReplayToggleUI();
 
+  let lastIrActiveBroadcast = false;
+  let pendingNextRetryTimer = null;
+  function clearPendingNextRetry() {
+    if (pendingNextRetryTimer !== null) {
+      clearTimeout(pendingNextRetryTimer);
+      pendingNextRetryTimer = null;
+    }
+  }
   function syncInstantReplayUi() {
     const st = instantReplayMachine.getState();
     const active = Boolean(st.active && replayState.isInstantReplay);
@@ -143,6 +151,12 @@ export function createSettingsController(deps) {
       active ? st : { phase: st.phase, active: false },
       { onSkip: skipInstantReplay }
     );
+    if (active !== lastIrActiveBroadcast) {
+      lastIrActiveBroadcast = active;
+      try {
+        window.dispatchEvent(new CustomEvent("tactiswarm:instant-replay-state", { detail: { active } }));
+      } catch (_) {}
+    }
   }
 
   function isMidSeriesShowcaseRound(detail) {
@@ -177,9 +191,11 @@ export function createSettingsController(deps) {
       })
     );
     if (proceed && typeof S.next === "function") {
+      clearPendingNextRetry();
       S.next(1).catch((err) => {
         console.error("Next battle failed to load:", err);
-        setTimeout(() => {
+        pendingNextRetryTimer = setTimeout(() => {
+          pendingNextRetryTimer = null;
           if (typeof S.pos === "function" && saved.pos !== undefined && S.pos() !== saved.pos) return;
           if (saved.battleKey && deps.instantReplayBattleKey && saved.battleKey !== deps.instantReplayBattleKey) return;
           S.next(1).catch(() => {});
@@ -276,6 +292,7 @@ export function createSettingsController(deps) {
   }
 
   function abortInstantReplay({ resetBattleKey = null } = {}) {
+    if (resetBattleKey !== null) clearPendingNextRetry();
     const wasActive = replayState.isInstantReplay || instantReplayMachine.getState().active;
     // Preserve pending battle-end on manual inspect (step/scrub/marker) so leaving replay
     // (LIVE / KeyL / reaching end) still delivers markWatched/.lg-card/autoplay (B1).
@@ -286,6 +303,7 @@ export function createSettingsController(deps) {
     }
     replayState.isInstantReplay = false;
     replayState.speedOverride = null;
+    replayState.irEndHoldAccum = 0;
     if (wasActive || resetBattleKey !== null) {
       clearReplayAudioDedupe();
       resetLegacyRadioState({ suppressFirst: true });
@@ -305,6 +323,7 @@ export function createSettingsController(deps) {
     if (!res.shouldHandoff) return;
     replayState.isInstantReplay = false;
     replayState.speedOverride = null;
+    replayState.irEndHoldAccum = 0;
     clearReplayAudioDedupe();
     resetLegacyRadioState({ suppressFirst: true });
     deps.SFX.resetReplayTrackers();
@@ -321,6 +340,7 @@ export function createSettingsController(deps) {
     const saved = instantReplayMachine.takePendingEnd();
     replayState.isInstantReplay = false;
     replayState.speedOverride = null;
+    replayState.irEndHoldAccum = 0;
     clearReplayAudioDedupe();
     resetLegacyRadioState({ suppressFirst: true });
     deps.SFX.resetReplayTrackers();
@@ -386,11 +406,22 @@ export function createSettingsController(deps) {
     try {
       replayState.isInstantReplay = true;
       replayState.speedOverride = startRes.speed;
+      replayState.irEndHoldAccum = 0;
       enterReplayMode(startRes.window.startIdx);
       replayState.playing = true;
       replayState.playAccum = 0;
+    } catch (err) {
+      instantReplayMachine.takePendingEnd();
+      abortInstantReplay();
+      console.error("Failed to enter instant replay:", err);
+      return false;
     } finally {
       deps.instantReplayEntering = false;
+    }
+    if (!replayState.active) {
+      instantReplayMachine.takePendingEnd();
+      abortInstantReplay();
+      return false;
     }
 
     // Lock the replay camera after enterReplayMode() updates mapData.tiles, and sync
@@ -433,6 +464,13 @@ export function createSettingsController(deps) {
 
   function onShowcaseBattleEndCapture(ev) {
     if (ev && ev.detail && ev.detail.instantReplayDone === true) return;
+    // Swallow duplicate battle-end events while instant replay owns the stage so
+    // league_overlay.js never mounts .lg-veil or advances the battle mid-replay.
+    if (replayState.isInstantReplay || instantReplayMachine.getState().active) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      return;
+    }
     if (!startInstantReplayForEvent(ev)) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();

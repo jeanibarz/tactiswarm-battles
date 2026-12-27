@@ -13,8 +13,9 @@
   const COUNTDOWN_S = 8;
   const PLAY_LEAD_S = 3;
   const END_HOLD_MS = 2800;
-  const END_HOLD_AFTER_REPLAY_MS = 600;
+  const END_HOLD_AFTER_REPLAY_MS = 750;
   const END_HOLD_TOP_PLAY_MS = 3200;
+  const IR_DEFER_POLL_MS = 120;
   const FOCUS = "#f59e0b";
 
   const css = `
@@ -527,6 +528,28 @@
     toastTimer = setTimeout(() => t.remove(), 4500);
   }
 
+  function isInstantReplayActive() {
+    try {
+      const dbg = window.__instantReplayDebug;
+      if (dbg && typeof dbg.getState === "function") {
+        const st = dbg.getState();
+        if (st && (st.active || st.isInstantReplay)) return true;
+      }
+    } catch (_) {}
+    try {
+      if (typeof document !== "undefined" && typeof document.querySelector === "function") {
+        return Boolean(document.querySelector(".instant-replay-overlay.is-active"));
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function onInstantReplayState(ev) {
+    if (ev && ev.detail && ev.detail.active) {
+      clearPendingCard();
+    }
+  }
+
   function scheduleEndCard(showFn, pos, detail) {
     clearPendingCard();
     const isTopPlay = isOpenedAtTopPlay();
@@ -535,7 +558,7 @@
       ? END_HOLD_AFTER_REPLAY_MS
       : (isTopPlay ? END_HOLD_TOP_PLAY_MS : END_HOLD_MS);
     pendingCardPos = pos;
-    pendingCardTimer = setTimeout(() => {
+    const fire = () => {
       const expected = pendingCardPos;
       pendingCardTimer = null;
       pendingCardPos = null;
@@ -544,14 +567,26 @@
         endedFromTopPlay = false;
         return;
       }
+      // Never cover an active instant replay with the match-result / next-match card.
+      if (isInstantReplayActive()) {
+        pendingCardPos = expected;
+        pendingCardTimer = setTimeout(fire, IR_DEFER_POLL_MS);
+        return;
+      }
       hideTopPlayPill();
       showFn();
-    }, delayMs);
+    };
+    pendingCardTimer = setTimeout(fire, delayMs);
   }
 
   function onBattleEnd(ev) {
     if (!idx) return;
     const detail = ev.detail || {};
+    // Defense-in-depth: never mark watched or mount end card while instant replay owns the stage.
+    if (!detail.instantReplayDone && isInstantReplayActive()) {
+      ev.preventDefault();
+      return;
+    }
     const pos = detail.pos;
     const meta = detail.meta || null;
     if (isExhibition(meta)) {
@@ -1039,6 +1074,7 @@
   window.addEventListener("tactiswarm:showcase-battle", onBattle);
   window.addEventListener("tactiswarm:showcase-battle-end", onBattleEnd);
   window.addEventListener("tactiswarm:showcase-topplay", onTopPlayEvent);
+  window.addEventListener("tactiswarm:instant-replay-state", onInstantReplayState);
   window.addEventListener("keydown", onPendingCancelKey);
   document.addEventListener("click", onUserInspectClick, true);
   const start = () => {
