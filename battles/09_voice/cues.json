@@ -1,0 +1,103 @@
+{
+ "schema_version": 1,
+ "schema_id": "tactiswarm.broadcast.voice_cues.v1",
+ "battle_file": "09.json.gz",
+ "audio_format": "mp3",
+ "bitrate": "64k",
+ "voice_version": "v2",
+ "synthesis_mode": "voice_clone",
+ "total_audio_s": 35.199,
+ "total_bytes": 288450,
+ "cues": [
+  {
+   "id": "r1_l001",
+   "file": "r1_l001.mp3",
+   "t_start": 0.8,
+   "duration_s": 4.0,
+   "speaker": "colour",
+   "emotion": "calm",
+   "bytes": 32685
+  },
+  {
+   "id": "r1_l002",
+   "file": "r1_l002.mp3",
+   "t_start": 5.92,
+   "duration_s": 4.035,
+   "speaker": "colour",
+   "emotion": "calm",
+   "bytes": 33069
+  },
+  {
+   "id": "r1_l003",
+   "file": "r1_l003.mp3",
+   "t_start": 9.15,
+   "duration_s": 1.304,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 11181
+  },
+  {
+   "id": "r1_l004",
+   "file": "r1_l004.mp3",
+   "t_start": 10.75,
+   "duration_s": 2.489,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 20589
+  },
+  {
+   "id": "r1_l005",
+   "file": "r1_l005.mp3",
+   "t_start": 13.49,
+   "duration_s": 2.133,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 17709
+  },
+  {
+   "id": "r1_l006",
+   "file": "r1_l006.mp3",
+   "t_start": 15.38,
+   "duration_s": 3.6,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 29421
+  },
+  {
+   "id": "r1_l007",
+   "file": "r1_l007.mp3",
+   "t_start": 19.8,
+   "duration_s": 3.04,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 25005
+  },
+  {
+   "id": "r1_l008",
+   "file": "r1_l008.mp3",
+   "t_start": 22.61,
+   "duration_s": 5.078,
+   "speaker": "colour",
+   "emotion": "tense",
+   "bytes": 41325
+  },
+  {
+   "id": "r1_l009",
+   "file": "r1_l009.mp3",
+   "t_start": 28.11,
+   "duration_s": 4.32,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 35181
+  },
+  {
+   "id": "r1_l010",
+   "file": "r1_l010.mp3",
+   "t_start": 32.07,
+   "duration_s": 5.2,
+   "speaker": "colour",
+   "emotion": "hype",
+   "bytes": 42285
+  }
+ ]
+}

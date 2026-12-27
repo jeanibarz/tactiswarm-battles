@@ -1,0 +1,112 @@
+{
+ "schema_version": 1,
+ "schema_id": "tactiswarm.broadcast.voice_cues.v1",
+ "battle_file": "17.json.gz",
+ "audio_format": "mp3",
+ "bitrate": "64k",
+ "voice_version": "v2",
+ "synthesis_mode": "voice_clone",
+ "total_audio_s": 40.228,
+ "total_bytes": 329583,
+ "cues": [
+  {
+   "id": "r1_l001",
+   "file": "r1_l001.mp3",
+   "t_start": 0.8,
+   "duration_s": 4.8,
+   "speaker": "colour",
+   "emotion": "calm",
+   "bytes": 39021
+  },
+  {
+   "id": "r1_l002",
+   "file": "r1_l002.mp3",
+   "t_start": 7.07,
+   "duration_s": 4.4,
+   "speaker": "colour",
+   "emotion": "calm",
+   "bytes": 35949
+  },
+  {
+   "id": "r1_l003",
+   "file": "r1_l003.mp3",
+   "t_start": 12.8,
+   "duration_s": 4.16,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 34029
+  },
+  {
+   "id": "r1_l004",
+   "file": "r1_l004.mp3",
+   "t_start": 18.3,
+   "duration_s": 4.48,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 36525
+  },
+  {
+   "id": "r1_l005",
+   "file": "r1_l005.mp3",
+   "t_start": 22.65,
+   "duration_s": 6.08,
+   "speaker": "colour",
+   "emotion": "calm",
+   "bytes": 49389
+  },
+  {
+   "id": "r1_l006",
+   "file": "r1_l006.mp3",
+   "t_start": 31.3,
+   "duration_s": 2.074,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 17325
+  },
+  {
+   "id": "r1_l007",
+   "file": "r1_l007.mp3",
+   "t_start": 33.47,
+   "duration_s": 2.504,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 20781
+  },
+  {
+   "id": "r1_l008",
+   "file": "r1_l008.mp3",
+   "t_start": 35.99,
+   "duration_s": 3.2,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 26349
+  },
+  {
+   "id": "r1_l009",
+   "file": "r1_l009.mp3",
+   "t_start": 52.65,
+   "duration_s": 2.37,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 19629
+  },
+  {
+   "id": "r1_l010",
+   "file": "r1_l010.mp3",
+   "t_start": 54.82,
+   "duration_s": 3.12,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 25581
+  },
+  {
+   "id": "r1_l011",
+   "file": "r1_l011.mp3",
+   "t_start": 58.01,
+   "duration_s": 3.04,
+   "speaker": "colour",
+   "emotion": "hype",
+   "bytes": 25005
+  }
+ ]
+}

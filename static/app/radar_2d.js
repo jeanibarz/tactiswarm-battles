@@ -177,6 +177,110 @@ export function computeSiteFusePillBox2D({
 }
 
 /**
+ * Shared operator bar-stack & blind-icon geometry helper — single source of truth
+ * called directly by `drawOperator`, `shouldShowDroppedWeaponTag`, `opKeepOutAll`,
+ * and `drawAllyStatusBadges2D` so edge clamps and top-edge bar flips never drift.
+ */
+function computeOperatorHudMetrics(ag, rawAg, tile, dpr = 1, isHuman = false, canvasW = Infinity, canvasH = Infinity) {
+  const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  const edgeM = 2 * safeDpr;
+  const hasW = Number.isFinite(canvasW) && canvasW > 0;
+  const hasH = Number.isFinite(canvasH) && canvasH > 0;
+  const cx = ag.x * tile;
+  const cy = ag.y * tile;
+  const isVaulting = Boolean(ag.vaulting);
+  const isCrouched = Boolean(ag.crouched) && !isVaulting;
+  const isProne = Boolean(ag.prone) && !isVaulting;
+  const stanceScale = isVaulting ? 1.22 : isProne ? 0.78 : isCrouched ? 0.90 : 1.0;
+  const baseRad = Math.max(4.5, tile * 0.58);
+  const rad = baseRad * stanceScale;
+  const maxArmor = (rawAg && Number.isFinite(rawAg.max_armor))
+    ? Math.max(0, rawAg.max_armor)
+    : (Number.isFinite(ag.max_armor) ? Math.max(0, ag.max_armor) : 0);
+  const maxShieldHp = (rawAg && Number.isFinite(rawAg.max_shield_hp))
+    ? Math.max(0, rawAg.max_shield_hp)
+    : (Number.isFinite(ag.max_shield_hp) ? Math.max(0, ag.max_shield_hp) : 0);
+  const shieldHp = (rawAg && Number.isFinite(rawAg.shield_hp))
+    ? Math.max(0, rawAg.shield_hp)
+    : (Number.isFinite(ag.shield_hp) ? Math.max(0, ag.shield_hp) : 0);
+  const barW = Math.max(18, baseRad * 2.5);
+  const barH = Math.max(3, safeDpr * 2.8);
+  const armH = maxArmor > 0 ? Math.max(1.8, safeDpr * 1.6) : 0;
+  const shdH = (maxShieldHp > 0 && shieldHp > 0) ? Math.max(1.8, safeDpr * 1.6) : 0;
+  const stH = Math.max(1.6, safeDpr * 1.4);
+  const numUtilityPips = ag.smokes || 0;
+  const pipsW = numUtilityPips > 0 ? (numUtilityPips * 3.2 + 1.3) * safeDpr : 0;
+  const stackH = barH
+    + (maxArmor > 0 ? safeDpr * 1.1 + armH + safeDpr * 1.0 : safeDpr * 1.1)
+    + (shdH > 0 ? shdH + safeDpr * 1.0 : 0)
+    + stH;
+  const bxRaw = cx - barW * 0.5;
+  const byRaw = cy - rad - barH * 2.4 - (maxArmor > 0 ? armH + safeDpr * 1.2 : 0) - (shdH > 0 ? shdH + safeDpr * 1.1 : 0);
+  const bx = hasW
+    ? Math.max(edgeM + 1, Math.min(Math.max(edgeM + 1, canvasW - edgeM - barW - 1 - pipsW), bxRaw))
+    : bxRaw;
+  const barsFlipped = hasH && byRaw < edgeM + 1;
+  const byUnclamped = barsFlipped ? cy + rad + 3 * safeDpr : byRaw;
+  const by = hasH
+    ? Math.max(edgeM + 1, Math.min(Math.max(edgeM + 1, canvasH - edgeM - stackH), byUnclamped))
+    : byUnclamped;
+  const blindTicks = Math.max(0, ag.blind_ticks ?? 0);
+  const er = Math.max(3.6, safeDpr * 3.8);
+  const blindPadR = er * 1.25;
+  const blindOffset = safeDpr * (isHuman ? 12.5 : 6.2);
+  const blindXRaw = cx;
+  const blindYRaw = barsFlipped ? (by + stackH + blindPadR + 2 * safeDpr) : (by - blindOffset);
+  const blindX = hasW
+    ? Math.max(edgeM + blindPadR, Math.min(Math.max(edgeM + blindPadR, canvasW - edgeM - blindPadR), blindXRaw))
+    : blindXRaw;
+  const blindY = hasH
+    ? Math.max(edgeM + blindPadR, Math.min(Math.max(edgeM + blindPadR, canvasH - edgeM - blindPadR), blindYRaw))
+    : blindYRaw;
+  const blindClearTop = (!barsFlipped && blindTicks >= 4)
+    ? blindOffset + blindPadR + 2 * safeDpr
+    : 0;
+  const youYRaw = barsFlipped ? (by + stackH + (blindTicks >= 4 ? blindPadR * 2 + 8 * safeDpr : 7 * safeDpr)) : (by - safeDpr * 4.5);
+  const x0 = Math.min(cx - rad * 1.18, bx - 1, blindTicks >= 4 ? blindX - blindPadR : Infinity);
+  const x1 = Math.max(cx + rad * 1.18, bx + barW + pipsW + 1, blindTicks >= 4 ? blindX + blindPadR : -Infinity);
+  const y0 = Math.min(cy - rad * 1.15, by - 1, blindTicks >= 4 ? blindY - blindPadR : Infinity);
+  const y1 = Math.max(cy + rad * 1.18, by + stackH + 1, blindTicks >= 4 ? blindY + blindPadR : -Infinity);
+  return {
+    cx,
+    cy,
+    edgeM,
+    hasW,
+    hasH,
+    baseRad,
+    rad,
+    maxArmor,
+    maxShieldHp,
+    shieldHp,
+    barW,
+    barH,
+    armH,
+    shdH,
+    stH,
+    numUtilityPips,
+    pipsW,
+    stackH,
+    bx,
+    by,
+    barsFlipped,
+    blindTicks,
+    er,
+    blindPadR,
+    blindX,
+    blindY,
+    blindClearTop,
+    youYRaw,
+    x0,
+    y0,
+    x1,
+    y1,
+  };
+}
+
+/**
  * Decide whether a dropped floor weapon's `SG`/`AR`/`DMR` text micro-tag should
  * render. Callers MUST pass only currently visible alive non-downed operators
  * (filtered through `isVisibleInView`) so unseen enemies can never suppress a
@@ -193,6 +297,10 @@ export function shouldShowDroppedWeaponTag({
   combatRadiusTiles = 2.0,
   combatMinOps = 2,
   standOnTiles = 0.85,
+  canvasW = Infinity,
+  canvasH = Infinity,
+  rawAgentById = null,
+  humanAgentId = null,
 }) {
   if (!tagBox || !Number.isFinite(tile) || tile <= 0) return true;
   if (
@@ -204,7 +312,7 @@ export function shouldShowDroppedWeaponTag({
   ) {
     return false;
   }
-  const baseRad = Math.max(4.5, tile * 0.58);
+  const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
   let nearbyOps = 0;
   if (Array.isArray(agents)) {
     for (let i = 0; i < agents.length; i++) {
@@ -217,11 +325,12 @@ export function shouldShowDroppedWeaponTag({
         nearbyOps++;
         if (nearbyOps >= combatMinOps) return false;
       }
-      const stanceScale = ag.vaulting ? 1.22 : (ag.prone ? 0.78 : (ag.crouched ? 0.90 : 1.0));
-      const half = baseRad * stanceScale * 1.15;
-      const ox = ag.x * tile;
-      const oy = ag.y * tile;
-      if (rectsOverlap2D(tagBox.x0, tagBox.y0, tagBox.x1, tagBox.y1, ox - half, oy - half, ox + half, oy + half)) {
+      const rawAg = rawAgentById && typeof rawAgentById.get === "function"
+        ? (rawAgentById.get(ag.id) || ag)
+        : ag;
+      const isHum = humanAgentId !== null && ag.id === humanAgentId;
+      const m = computeOperatorHudMetrics(ag, rawAg, tile, safeDpr, isHum, canvasW, canvasH);
+      if (rectsOverlap2D(tagBox.x0, tagBox.y0, tagBox.x1, tagBox.y1, m.x0, m.y0, m.x1, m.y1)) {
         return false;
       }
     }
@@ -230,11 +339,13 @@ export function shouldShowDroppedWeaponTag({
 }
 
 /**
- * Pure non-mutating Y resolver for `RLD`/`CRCH`/`PRNE` posture pills.
+ * Pure non-mutating X/Y resolver for `RLD`/`CRCH`/`PRNE` posture pills.
  * Tests vertical slots below and above the operator against `existingBoxes`
  * (pre-inflated `postureBoxes2D`) and `keepOutBoxes` (raw/un-inflated rects
- * such as the armed bomb fuse pill), clamps within `[minY, maxY - th]`, and
- * picks the minimum-overlap candidate when every slot collides.
+ * such as the armed bomb fuse pill or neighboring operator body/HP bars),
+ * clamps strictly within `[minX, maxX - tw] × [minY, maxY - th]`, tries
+ * deterministically ordered lateral nudges when all vertical slots collide,
+ * and picks the minimum-overlap candidate (preferring vertical slots on ties).
  */
 export function resolvePosturePillY({
   cx,
@@ -248,6 +359,8 @@ export function resolvePosturePillY({
   dpr = 1,
   minY = 0,
   maxY = Infinity,
+  minX = -Infinity,
+  maxX = Infinity,
 }) {
   const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
   const pad = 1.5 * safeDpr;
@@ -258,7 +371,14 @@ export function resolvePosturePillY({
     const lo = y < safeMinY ? safeMinY : y;
     return lo > safeMaxTop ? safeMaxTop : lo;
   };
-  const candidates = [
+  const safeMinX = Number.isFinite(minX) ? minX : -Infinity;
+  const safeMaxLeft = Number.isFinite(maxX) ? Math.max(safeMinX, maxX - tw) : Infinity;
+  const clampX = (l) => {
+    const lo = l < safeMinX ? safeMinX : l;
+    return lo > safeMaxLeft ? safeMaxLeft : lo;
+  };
+  const baseLeft = clampX(cx - tw * 0.5);
+  const verticalYs = [
     clampY(ty),
     clampY(ty + step),
     clampY(ty + 2 * step),
@@ -266,20 +386,72 @@ export function resolvePosturePillY({
     clampY(flipY - step),
     clampY(ty + 3 * step),
   ];
+  const candidates = [];
+  const seen = new Set();
+  const pushCand = (left, top, isLateral = false) => {
+    const key = `${Math.round(left * 10)},${Math.round(top * 10)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    candidates.push([left, top, isLateral]);
+  };
+  for (let a = 0; a < verticalYs.length; a++) {
+    pushCand(baseLeft, verticalYs[a], false);
+  }
   const nExisting = Math.min(
     Array.isArray(existingBoxes) ? existingBoxes.length : 0,
     Math.max(0, Math.floor(existingCount || 0))
   );
   const nKeepOut = Array.isArray(keepOutBoxes) ? keepOutBoxes.length : 0;
-  const x0 = cx - tw * 0.5 - pad;
-  const x1 = cx + tw * 0.5 + pad;
+  const hasHorizontalBounds = Number.isFinite(minX) && Number.isFinite(maxX);
+  const maxLateral = tw * 2.2;
+  if (hasHorizontalBounds) {
+    // Gather all lateral + flush-snap candidates and sort deterministically by
+    // distance from baseLeft so placement never depends on keepOutBoxes order.
+    const lateralCands = [];
+    const shiftYs = [clampY(ty), clampY(flipY)];
+    const shifts = [-tw * 0.65, tw * 0.65, -tw * 1.15, tw * 1.15];
+    for (let s = 0; s < shifts.length; s++) {
+      const candLeft = clampX(baseLeft + shifts[s]);
+      for (let yIdx = 0; yIdx < shiftYs.length; yIdx++) {
+        lateralCands.push([candLeft, shiftYs[yIdx], yIdx]);
+      }
+    }
+    for (let i = 0; i < nKeepOut; i++) {
+      const b = keepOutBoxes[i];
+      if (!b) continue;
+      for (let yIdx = 0; yIdx < shiftYs.length; yIdx++) {
+        const sy = shiftYs[yIdx];
+        if (sy - pad >= b.y1 || sy + th + pad <= b.y0) continue;
+        const leftClear = clampX(b.x0 - tw - pad);
+        const rightClear = clampX(b.x1 + pad);
+        if (Math.abs(leftClear - baseLeft) <= maxLateral) lateralCands.push([leftClear, sy, yIdx]);
+        if (Math.abs(rightClear - baseLeft) <= maxLateral) lateralCands.push([rightClear, sy, yIdx]);
+      }
+    }
+    lateralCands.sort((a, b) => {
+      const da = Math.abs(a[0] - baseLeft);
+      const db = Math.abs(b[0] - baseLeft);
+      if (Math.abs(da - db) > 1e-6) return da - db;
+      if (Math.abs(a[0] - b[0]) > 1e-6) return a[0] - b[0];
+      if (a[2] !== b[2]) return a[2] - b[2];
+      return a[1] - b[1];
+    });
+    for (let k = 0; k < lateralCands.length; k++) {
+      pushCand(lateralCands[k][0], lateralCands[k][1], true);
+    }
+  }
 
-  let bestY = candidates[0];
-  let bestArea = Infinity;
+  let bestLeft = candidates[0][0];
+  let bestY = candidates[0][1];
+  let bestScore = Infinity;
   let foundClean = false;
 
   for (let a = 0; a < candidates.length; a++) {
-    const candY = candidates[a];
+    const candLeft = candidates[a][0];
+    const candY = candidates[a][1];
+    const isLateral = candidates[a][2];
+    const x0 = candLeft - pad;
+    const x1 = candLeft + tw + pad;
     const y0 = candY - pad;
     const y1 = candY + th + pad;
     let overlapArea = 0;
@@ -294,20 +466,31 @@ export function resolvePosturePillY({
       overlapArea += rectOverlapArea2D(x0, y0, x1, y1, b.x0, b.y0, b.x1, b.y1);
     }
     if (overlapArea === 0) {
+      bestLeft = candLeft;
       bestY = candY;
-      bestArea = 0;
+      bestScore = 0;
       foundClean = true;
       break;
     }
-    if (overlapArea < bestArea) {
-      bestArea = overlapArea;
+    // Slight tie-break penalty on sideways displacement so crowded fallback stays near its owner
+    const score = overlapArea + (isLateral ? Math.abs(candLeft - baseLeft) * 0.5 : 0);
+    if (score < bestScore) {
+      bestScore = score;
+      bestLeft = candLeft;
       bestY = candY;
     }
   }
 
   return {
+    x: bestLeft + tw * 0.5,
+    left: bestLeft,
     y: bestY,
-    box: { x0, y0: bestY - pad, x1, y1: bestY + th + pad },
+    box: {
+      x0: bestLeft - pad,
+      y0: bestY - pad,
+      x1: bestLeft + tw + pad,
+      y1: bestY + th + pad,
+    },
     collided: !foundClean,
   };
 }
@@ -967,6 +1150,7 @@ export function createRadar2D(deps) {
 
     // 6a. Dropped Floor Weapons (scavengable SG / AR / DMR with subtle amber shimmer)
     // Filter visible alive operators ONCE so drop-tag suppression never leaks FOW presence.
+    const rawAgentById = indexRawAgents(displayFrame);
     const drops = displayFrame.drops || [];
     let visibleAliveOpsForDrops = null;
     if (drops.length > 0) {
@@ -978,10 +1162,11 @@ export function createRadar2D(deps) {
         visibleAliveOpsForDrops.push(ag);
       }
     }
+    const dropHumanId = (!replayState.active && humanState.active) ? humanAgentId : null;
     for (let i = 0; i < drops.length; i++) {
       const dr = drops[i];
       if (!honestObservers || isPointVisibleToSquad(dr.x, dr.y, honestObservers, fovDeg, visRange)) {
-        drawDroppedWeapon(ctx, dr, tile, now, visibleAliveOpsForDrops, fusePillBox);
+        drawDroppedWeapon(ctx, dr, tile, now, visibleAliveOpsForDrops, fusePillBox, w, h, rawAgentById, dropHumanId);
       }
     }
 
@@ -1038,14 +1223,29 @@ export function createRadar2D(deps) {
     }
 
     // 8. Tactical Operators (Red Attack vs Blue Defend) with Weapon Silhouettes, Spread Wedge & Reload Arc
-    // Index raw displayFrame.agents so armor/shield bars and nameplate clearance never flicker on alpha overshoot.
-    const rawAgentById = indexRawAgents(displayFrame);
-    deps.postureBoxes2DCount = 0;
+    // Reuse rawAgentById so armor/shield bars and nameplate clearance never flicker on alpha overshoot.
+    const opKeepOutAll = [];
+    const visibleOpsForStep8 = [];
     for (let i = 0; i < agents.length; i++) {
       const ag = agents[i];
       if (!ag.alive) continue;
       if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
-      drawOperator(ctx, ag, !replayState.active && humanState.active && ag.id === humanAgentId, tile, now, deps.followAgentId !== null && ag.id === deps.followAgentId, ruleFlags, rawAgentFor(rawAgentById, ag), fuseKeepOut);
+      const rawAg = rawAgentFor(rawAgentById, ag);
+      const isHum = !replayState.active && humanState.active && ag.id === humanAgentId;
+      visibleOpsForStep8.push({ ag, rawAg, isHum });
+      if (!ag.downed) {
+        const hm = computeOperatorHudMetrics(ag, rawAg, tile, deps.dpr, isHum, w, h);
+        opKeepOutAll.push({ agentId: ag.id, x0: hm.x0, y0: hm.y0, x1: hm.x1, y1: hm.y1 });
+      }
+    }
+    deps.postureBoxes2DCount = 0;
+    for (let i = 0; i < visibleOpsForStep8.length; i++) {
+      const { ag, rawAg, isHum } = visibleOpsForStep8[i];
+      const pillKeepOut = fuseKeepOut ? fuseKeepOut.slice() : [];
+      for (let j = 0; j < opKeepOutAll.length; j++) {
+        if (opKeepOutAll[j].agentId !== ag.id) pillKeepOut.push(opKeepOutAll[j]);
+      }
+      drawOperator(ctx, ag, isHum, tile, now, deps.followAgentId !== null && ag.id === deps.followAgentId, ruleFlags, rawAg, pillKeepOut, w, h);
     }
 
     // 9. Incandescent Supersonic Hitscan Tracers
@@ -1328,7 +1528,7 @@ export function createRadar2D(deps) {
 
     // 13c. K3 Ally Status Badges (collision-avoidant against operator dots, callsigns, and each other)
     if (!isPiP && displayFrame.comms && displayFrame.comms.enabled) {
-      drawAllyStatusBadges2D(ctx, displayFrame, agents, tile, w, h, isVisibleInView, rawAgentById, fusePillBox);
+      drawAllyStatusBadges2D(ctx, displayFrame, agents, tile, w, h, isVisibleInView, rawAgentById, fusePillBox, humanAgentId);
     }
 
     // 13d. Armed Bomb Fuse Countdown Pill (late high-priority HUD pass above operators/drops/smoke/fog)
@@ -2181,7 +2381,7 @@ export function createRadar2D(deps) {
     c.restore();
   }
 
-  function drawDroppedWeapon(c, dr, tile, now, visibleAliveOps = null, fusePillBox = null) {
+  function drawDroppedWeapon(c, dr, tile, now, visibleAliveOps = null, fusePillBox = null, canvasW = Infinity, canvasH = Infinity, rawAgentById = null, humanAgentId = null) {
     const cx = dr.x * tile;
     const cy = dr.y * tile;
     const w = dr.weapon ?? 1;
@@ -2239,8 +2439,16 @@ export function createRadar2D(deps) {
     c.textBaseline = "middle";
     const tw = c.measureText(label).width + 5 * deps.dpr;
     const th = fontSz + 3 * deps.dpr;
-    const ly = cy - shimmerR * 1.08;
-    const tagBox = { x0: cx - tw * 0.5, y0: ly - th * 0.5, x1: cx + tw * 0.5, y1: ly + th * 0.5 };
+    const m = 2 * deps.dpr;
+    const rawTx = cx - tw * 0.5;
+    const rawTy = cy - shimmerR * 1.08 - th * 0.5;
+    const tx = Number.isFinite(canvasW) && canvasW > 0
+      ? clamp(rawTx, m, Math.max(m, canvasW - m - tw))
+      : rawTx;
+    const ty = Number.isFinite(canvasH) && canvasH > 0
+      ? clamp(rawTy, m, Math.max(m, canvasH - m - th))
+      : rawTy;
+    const tagBox = { x0: tx, y0: ty, x1: tx + tw, y1: ty + th };
     if (shouldShowDroppedWeaponTag({
       dropX: dr.x,
       dropY: dr.y,
@@ -2249,6 +2457,10 @@ export function createRadar2D(deps) {
       fusePillBox,
       tile,
       dpr: deps.dpr,
+      canvasW,
+      canvasH,
+      rawAgentById,
+      humanAgentId,
     })) {
       c.fillStyle = "rgba(8, 14, 24, 0.88)";
       c.fillRect(tagBox.x0, tagBox.y0, tw, th);
@@ -2256,7 +2468,7 @@ export function createRadar2D(deps) {
       c.lineWidth = Math.max(0.8, deps.dpr * 0.8);
       c.strokeRect(tagBox.x0, tagBox.y0, tw, th);
       c.fillStyle = "#fde68a";
-      c.fillText(label, cx, ly + deps.dpr * 0.3);
+      c.fillText(label, tx + tw * 0.5, ty + th * 0.5 + deps.dpr * 0.3);
     }
     c.restore();
   }
@@ -2438,7 +2650,7 @@ export function createRadar2D(deps) {
     c.restore();
   }
 
-  function drawOperator(c, ag, isHuman, tile, now, isFollowed, ruleFlags = 0, rawAg = ag, fuseKeepOut = null) {
+  function drawOperator(c, ag, isHuman, tile, now, isFollowed, ruleFlags = 0, rawAg = ag, fuseKeepOut = null, canvasW = Infinity, canvasH = Infinity) {
     const cx = ag.x * tile;
     const cy = ag.y * tile;
     const isVaulting = Boolean(ag.vaulting);
@@ -2755,16 +2967,34 @@ export function createRadar2D(deps) {
       c.restore();
     }
 
-    // Pre-compute floating HP/armor/shield top Y so crowded posture pills can flip cleanly above bars
-    const barW = Math.max(18, baseRad * 2.5);
-    const barH = Math.max(3, deps.dpr * 2.8);
-    const armH = maxArmor > 0 ? Math.max(1.8, deps.dpr * 1.6) : 0;
-    const shdH = (maxShieldHp > 0 && shieldHp > 0) ? Math.max(1.8, deps.dpr * 1.6) : 0;
-    const bx = cx - barW / 2;
-    const by = cy - rad - barH * 2.4 - (maxArmor > 0 ? armH + deps.dpr * 1.2 : 0) - (shdH > 0 ? shdH + deps.dpr * 1.1 : 0);
+    // Reuse shared HUD metrics (single source of truth with opKeepOutAll & drop-tag & K3 obstacles)
+    const hm = computeOperatorHudMetrics(ag, rawAg, tile, deps.dpr, isHuman, canvasW, canvasH);
+    const {
+      edgeM, hasW, hasH, barW, barH, armH, shdH, stH,
+      numUtilityPips, pipsW, stackH, bx, by, barsFlipped,
+      er, blindPadR, blindX, blindY, blindClearTop, youYRaw,
+    } = hm;
+    const pillFlipTop = barsFlipped ? cy - rad - 3 * deps.dpr : by - blindClearTop - 3 * deps.dpr;
+    const pillClampPad = 1.5 * deps.dpr;
+    const resolvePillPos = (tyRaw, tw, th) => {
+      const placed = placePosturePill2D(cx, tyRaw, tw, th, pillFlipTop - th, fuseKeepOut);
+      if (placed && typeof placed === "object" && Number.isFinite(placed.y)) {
+        const left = Number.isFinite(placed.left)
+          ? placed.left
+          : (hasW ? clamp((Number.isFinite(placed.x) ? placed.x : cx) - tw * 0.5, pillClampPad, Math.max(pillClampPad, canvasW - pillClampPad - tw)) : cx - tw * 0.5);
+        return { left, y: placed.y };
+      }
+      const py = Number.isFinite(placed) ? placed : tyRaw;
+      const left = hasW
+        ? clamp(cx - tw * 0.5, pillClampPad, Math.max(pillClampPad, canvasW - pillClampPad - tw))
+        : cx - tw * 0.5;
+      return { left, y: py };
+    };
 
-    // Track bottom micro-tag offset so RLD and CRCH stack cleanly without overlapping
-    let bottomTagY = cy + rad + 4 * deps.dpr;
+    // Track bottom micro-tag offset so RLD, CRCH, and flipped top-edge blind icon stack cleanly
+    let bottomTagY = barsFlipped
+      ? (blindTicks >= 4 ? blindY + blindPadR + 2 * deps.dpr : by + stackH + 3 * deps.dpr)
+      : cy + rad + 4 * deps.dpr;
 
     // 360° Draining Amber Reload Progress Ring + crisp RLD micro-tag
     if (reloadProg > 0.005) {
@@ -2784,25 +3014,25 @@ export function createRadar2D(deps) {
       c.arc(cx, cy, rRing, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * rem);
       c.stroke();
 
-      // Crisp RLD micro-tag below operator (anti-overlap against neighboring posture pills)
+      // Crisp RLD micro-tag below operator (edge-clamped & anti-overlap against neighboring posture pills/ops)
       const tagFont = Math.max(7.5, Math.round(7.8 * deps.dpr));
       c.font = `900 ${tagFont}px ui-monospace, monospace`;
       const tw = c.measureText("RLD").width + 5 * deps.dpr;
       const th = tagFont + 3.5 * deps.dpr;
-      const ty = placePosturePill2D(cx, bottomTagY, tw, th, by - th - 3 * deps.dpr, fuseKeepOut);
-      if (ty >= bottomTagY) bottomTagY = ty + th + 2 * deps.dpr;
+      const pPos = resolvePillPos(bottomTagY, tw, th);
+      if (pPos.y >= bottomTagY) bottomTagY = pPos.y + th + 2 * deps.dpr;
       c.fillStyle = "rgba(12, 18, 30, 0.9)";
-      c.fillRect(cx - tw * 0.5, ty, tw, th);
+      c.fillRect(pPos.left, pPos.y, tw, th);
       c.strokeStyle = "rgba(251, 191, 36, 0.75)";
       c.lineWidth = Math.max(0.8, deps.dpr * 0.8);
-      c.strokeRect(cx - tw * 0.5, ty, tw, th);
+      c.strokeRect(pPos.left, pPos.y, tw, th);
       c.fillStyle = "#fde047";
       c.textAlign = "center";
       c.textBaseline = "middle";
-      c.fillText("RLD", cx, ty + th * 0.52);
+      c.fillText("RLD", pPos.left + tw * 0.5, pPos.y + th * 0.52);
     }
 
-    // Crisp CRCH / PRNE / CNCL / RVLD micro-indicator below a crouched or prone operator (anti-overlap)
+    // Crisp CRCH / PRNE / CNCL / RVLD micro-indicator below a crouched or prone operator (edge-clamped & anti-overlap)
     if (isCrouched) {
       const canShowConceal2d = canShowConcealTag(deps.viewMode, ag.team, !replayState.active && humanState.active);
       const isRvld = isProne && Boolean(ag.prone_revealed);
@@ -2812,18 +3042,18 @@ export function createRadar2D(deps) {
       c.font = `900 ${tagFont}px ui-monospace, monospace`;
       const tw = c.measureText(postureTag).width + 5 * deps.dpr;
       const th = tagFont + 3 * deps.dpr;
-      const ty = placePosturePill2D(cx, bottomTagY, tw, th, by - th - 3 * deps.dpr, fuseKeepOut);
+      const pPos = resolvePillPos(bottomTagY, tw, th);
       c.fillStyle = "rgba(12, 18, 30, 0.88)";
-      c.fillRect(cx - tw * 0.5, ty, tw, th);
+      c.fillRect(pPos.left, pPos.y, tw, th);
       c.strokeStyle = isRvld
         ? "rgba(251, 191, 36, 0.85)"
         : (isCncl ? "rgba(52, 211, 153, 0.82)" : "rgba(148, 163, 184, 0.65)");
       c.lineWidth = Math.max(0.8, deps.dpr * 0.75);
-      c.strokeRect(cx - tw * 0.5, ty, tw, th);
+      c.strokeRect(pPos.left, pPos.y, tw, th);
       c.fillStyle = isRvld ? "#fde047" : (isCncl ? "#6ee7b7" : "#cbd5e1");
       c.textAlign = "center";
       c.textBaseline = "middle";
-      c.fillText(postureTag, cx, ty + th * 0.52);
+      c.fillText(postureTag, pPos.left + tw * 0.5, pPos.y + th * 0.52);
     }
 
     // Floating Mini HP + Kevlar Armor + Ballistic Shield + Stamina Bars above operator
@@ -2865,53 +3095,57 @@ export function createRadar2D(deps) {
     }
 
     // Thin stamina bar underneath Armor/HP
-    const stH = Math.max(1.6, deps.dpr * 1.4);
     c.fillStyle = "rgba(4, 7, 13, 0.72)";
     c.fillRect(bx, nextBarY, barW, stH);
     c.fillStyle = "rgba(56, 189, 248, 0.85)";
     c.fillRect(bx, nextBarY, barW * clamp(ag.stamina || 0, 0, 1), stH);
 
-    // Crisp White Eye-Slash Blind Icon above blinded operators
+    // Crisp White Eye-Slash Blind Icon (above bars, or below flipped top-edge bars; canvas-edge clamped)
     if (blindTicks >= 4) {
-      const ex = cx;
-      const ey = by - deps.dpr * (isHuman ? 12.5 : 6.2);
-      const er = Math.max(3.6, deps.dpr * 3.8);
       c.save();
       c.fillStyle = "rgba(8, 14, 24, 0.82)";
       c.beginPath();
-      c.arc(ex, ey, er * 1.25, 0, Math.PI * 2);
+      c.arc(blindX, blindY, blindPadR, 0, Math.PI * 2);
       c.fill();
       // Stylized eye outline
       c.strokeStyle = "#ffffff";
       c.lineWidth = Math.max(1.1, deps.dpr * 1.15);
       c.beginPath();
-      c.ellipse(ex, ey, er * 0.95, er * 0.52, 0, 0, Math.PI * 2);
+      c.ellipse(blindX, blindY, er * 0.95, er * 0.52, 0, 0, Math.PI * 2);
       c.stroke();
       // Diagonal slash across eye
       c.strokeStyle = "#f8fafc";
       c.lineWidth = Math.max(1.4, deps.dpr * 1.4);
       c.beginPath();
-      c.moveTo(ex - er * 0.9, ey + er * 0.75);
-      c.lineTo(ex + er * 0.9, ey - er * 0.75);
+      c.moveTo(blindX - er * 0.9, blindY + er * 0.75);
+      c.lineTo(blindX + er * 0.9, blindY - er * 0.75);
       c.stroke();
       c.restore();
     }
 
     // Tiny utility charge pips beside HP bar (crimson for Scout HE under RULE_HE_GRENADES)
     const isHeCarrier = ((ruleFlags & RULE_HE_GRENADES) !== 0) && ag.role === 2;
-    for (let s = 0; s < (ag.smokes || 0); s++) {
+    const pipR = deps.dpr * 1.3;
+    for (let s = 0; s < numUtilityPips; s++) {
+      const pipXRaw = bx + barW + (s + 1) * deps.dpr * 3.2;
+      const pipX = hasW
+        ? clamp(pipXRaw, edgeM + pipR, Math.max(edgeM + pipR, canvasW - edgeM - pipR))
+        : pipXRaw;
       c.fillStyle = isHeCarrier ? "#ef4444" : "#cbd5e1";
       c.beginPath();
-      c.arc(bx + barW + (s + 1) * deps.dpr * 3.2, by + barH * 0.5, deps.dpr * 1.3, 0, Math.PI * 2);
+      c.arc(pipX, by + barH * 0.5, pipR, 0, Math.PI * 2);
       c.fill();
     }
 
-    // Diegetic Cover Shield Pip: crisp tiny cyan shield chevron badge beside operator
+    // Diegetic Cover Shield Pip: crisp tiny cyan shield chevron badge beside operator (flipped/clamped near edges)
     if (inCover) {
-      const sx = cx + rad * 1.24;
-      const sy = cy - rad * 0.55;
       const sw = Math.max(4.6, rad * 0.62);
       const sh = Math.max(5.4, rad * 0.74);
+      const sxRight = cx + rad * 1.24;
+      const sxRaw = (hasW && sxRight + sw * 0.6 > canvasW - edgeM) ? cx - rad * 1.24 : sxRight;
+      const sx = hasW ? clamp(sxRaw, edgeM + sw * 0.6, Math.max(edgeM + sw * 0.6, canvasW - edgeM - sw * 0.6)) : sxRaw;
+      const syRaw = cy - rad * 0.55;
+      const sy = hasH ? clamp(syRaw, edgeM + sh * 0.6, Math.max(edgeM + sh * 0.6, canvasH - edgeM - sh * 0.6)) : syRaw;
       c.save();
       c.translate(sx, sy);
       // Dark tactical shield silhouette
@@ -2942,9 +3176,13 @@ export function createRadar2D(deps) {
     }
 
     if (isHuman && !deps.showNameplates) {
+      const youFont = Math.max(8, Math.round(8.5 * deps.dpr));
       c.fillStyle = "#fde047";
-      c.font = `900 ${Math.max(8, Math.round(8.5 * deps.dpr))}px ui-monospace, monospace`;
-      c.fillText("YOU", cx, by - deps.dpr * 4.5);
+      c.font = `900 ${youFont}px ui-monospace, monospace`;
+      const youW = c.measureText("YOU").width;
+      const yx = hasW ? clamp(cx, edgeM + youW * 0.5, Math.max(edgeM + youW * 0.5, canvasW - edgeM - youW * 0.5)) : cx;
+      const yy = hasH ? clamp(youYRaw, edgeM + youFont * 0.5, Math.max(edgeM + youFont * 0.5, canvasH - edgeM - youFont * 0.5)) : youYRaw;
+      c.fillText("YOU", yx, yy);
     }
 
     c.restore();
@@ -3304,7 +3542,7 @@ export function createRadar2D(deps) {
     }
   }
 
-  function drawAllyStatusBadges2D(c, displayFrame, agents, tile, canvasW, canvasH, isVisibleInView, rawAgentById = null, fusePillBox = null) {
+  function drawAllyStatusBadges2D(c, displayFrame, agents, tile, canvasW, canvasH, isVisibleInView, rawAgentById = null, fusePillBox = null, humanAgentId = -1) {
     const comms = displayFrame && displayFrame.comms;
     if (!comms || !comms.enabled) return;
     const statuses = Array.isArray(comms.ally_statuses) ? comms.ally_statuses : [];
@@ -3316,8 +3554,6 @@ export function createRadar2D(deps) {
     const haloW = Math.max(2, 2.8 * dpr);
     const boxH = fontPx * 1.15 + haloW;
     const baseRad = Math.max(4.5, tile * 0.58);
-    const barH = Math.max(3, dpr * 2.8);
-    const barW = Math.max(18, baseRad * 2.5);
     const marginX = 4 * dpr;
     const marginY = 4 * dpr;
 
@@ -3329,21 +3565,14 @@ export function createRadar2D(deps) {
       agentById.set(ag.id, ag);
       if (!ag.alive || ag.downed) continue;
       if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
-      const stanceScale = ag.vaulting ? 1.22 : (ag.prone ? 0.78 : (ag.crouched ? 0.90 : 1.0));
-      const rad = baseRad * stanceScale;
       const rawAg = rawAgentFor(rawAgentById, ag);
-      const maxArmor = finiteDefenseValue(rawAg, ag, "max_armor");
-      const maxShieldHp = finiteDefenseValue(rawAg, ag, "max_shield_hp");
-      const shieldHp = finiteDefenseValue(rawAg, ag, "shield_hp");
-      const armH = maxArmor > 0 ? Math.max(1.8, dpr * 1.6) : 0;
-      const shdH = (maxShieldHp > 0 && shieldHp > 0) ? Math.max(1.8, dpr * 1.6) : 0;
-      const topY = ag.y * tile - rad - barH * 2.4 - (maxArmor > 0 ? armH + dpr * 1.2 : 0) - (shdH > 0 ? shdH + dpr * 1.1 : 0);
-      const botY = ag.y * tile + rad * 1.22;
+      const isHum = !replayState.active && humanState.active && ag.id === humanAgentId;
+      const hm = computeOperatorHudMetrics(ag, rawAg, tile, dpr, isHum, canvasW, canvasH);
       obstacles.push({
-        x: ag.x * tile,
-        y: (topY + botY) * 0.5,
-        halfW: Math.max(rad * 1.22, barW * 0.5),
-        halfH: (botY - topY) * 0.5,
+        x: (hm.x0 + hm.x1) * 0.5,
+        y: (hm.y0 + hm.y1) * 0.5,
+        halfW: Math.max(0.5, (hm.x1 - hm.x0) * 0.5),
+        halfH: Math.max(0.5, (hm.y1 - hm.y0) * 0.5),
       });
     }
 

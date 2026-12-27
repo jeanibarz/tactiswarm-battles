@@ -74,7 +74,7 @@
 <link rel="modulepreload" href="./static/app/moments_ui.js?v=1">
 <link rel="modulepreload" href="./static/app/replay_engine.js?v=1">
 <link rel="modulepreload" href="./static/app/roster_ui.js?v=1">
-<link rel="modulepreload" href="./static/app/radar_2d.js?v=4">
+<link rel="modulepreload" href="./static/app/radar_2d.js?v=5">
 <link rel="modulepreload" href="./static/app/hud_state.js?v=1">
 <link rel="modulepreload" href="./static/app/network.js?v=1">
 <link rel="modulepreload" href="./static/app/dropin_input.js?v=1">
@@ -1237,7 +1237,7 @@ import { createVfxIngest } from "./static/app/vfx_ingest.js?v=1";
 import { createMomentsUi } from "./static/app/moments_ui.js?v=1";
 import { createReplayEngine } from "./static/app/replay_engine.js?v=1";
 import { createRosterUi } from "./static/app/roster_ui.js?v=1";
-import { createRadar2D, resolvePosturePillY } from "./static/app/radar_2d.js?v=4";
+import { createRadar2D, resolvePosturePillY } from "./static/app/radar_2d.js?v=5";
 import { createHudStateController } from "./static/app/hud_state.js?v=1";
 import { createNetworkController } from "./static/app/network.js?v=1";
 import { createDropinInput } from "./static/app/dropin_input.js?v=1";
@@ -1926,6 +1926,8 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
       existingCount: postureBoxes2DCount,
       keepOutBoxes: keepOutBoxes || [],
       dpr,
+      minX: (canvas && canvas.width > 0 ? pad : -Infinity),
+      maxX: (canvas && canvas.width > 0 ? canvas.width - pad : Infinity),
       minY: pad,
       maxY: (canvas && canvas.height > 0 ? canvas.height - pad : Infinity),
     });
@@ -1936,7 +1938,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
       dst.x1 = res.box.x1;
       dst.y1 = res.box.y1;
     }
-    return res.y;
+    return { x: res.x, y: res.y, left: res.left };
   }
   const muzzleFlashes = [];  // {x, y, aim, team, weapon, born, dur, seed}
   const activeTracers = [];  // {x0, y0, x1, y1, hit_kind, weapon, team, born, dur}
