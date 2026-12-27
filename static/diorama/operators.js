@@ -660,6 +660,18 @@ export function createOperators(o) {
   const blindFlashThisTick = new Uint8Array(32);
   const blindFlashBestD2 = new Float64Array(32);
   const rawById = new Array(32).fill(null);
+  function indexRawAgents(frame) {
+    rawById.fill(null);
+    const rawAgents = (frame && frame.raw && Array.isArray(frame.raw.agents)) ? frame.raw.agents : null;
+    if (!rawAgents) return;
+    const nRawAgents = Number.isFinite(frame.raw.n_agents) ? Math.min(frame.raw.n_agents, rawAgents.length) : rawAgents.length;
+    for (let i = 0; i < nRawAgents; i++) {
+      const ra = rawAgents[i];
+      if (!ra) continue;
+      const rid = ra.id ?? i;
+      if (rid >= 0 && rid < 32) rawById[rid] = ra;
+    }
+  }
   function triggerRecoil(m, weapon) {
     const w = clamp(weapon | 0, 0, 4);
     if (w === 4) return;
@@ -1001,18 +1013,8 @@ export function createOperators(o) {
     if (woundLog.step(frame, agents, nAgents, tick, liveBuf)) {
       clock.woundRev++;
     }
+    indexRawAgents(frame);
     if (newTick) {
-      rawById.fill(null);
-      const rawAgents = (frame && frame.raw && Array.isArray(frame.raw.agents)) ? frame.raw.agents : null;
-      if (rawAgents) {
-        const nRawAgents = Number.isFinite(frame.raw.n_agents) ? Math.min(frame.raw.n_agents, rawAgents.length) : rawAgents.length;
-        for (let i = 0; i < nRawAgents; i++) {
-          const ra = rawAgents[i];
-          if (!ra) continue;
-          const rid = ra.id ?? i;
-          if (rid >= 0 && rid < 32) rawById[rid] = ra;
-        }
-      }
       if (!cont) {
         const isForwardJump = clock.lastTick >= 0 && tick > clock.lastTick;
         const skipSec = isForwardJump ? (tick - clock.lastTick) / 20 : 0;
@@ -1090,6 +1092,7 @@ export function createOperators(o) {
       const ag = agents[i];
       const aid = ag.id ?? i;
       if (aid < 0 || aid >= 32) continue;
+      const rawAg = rawById[aid] || ag;
       const m = motion[aid];
       const alive = Boolean(ag.alive) && !ag.downed;
       const agW = (ag.weapon === 0 || ag.weapon === 1 || ag.weapon === 2 || ag.weapon === 3 || ag.weapon === 4) ? ag.weapon : -1;
@@ -1099,14 +1102,14 @@ export function createOperators(o) {
         m.weapon = agW >= 0 ? agW : (ag.role ?? 1);
         m.helmet = Boolean(ag.has_helmet);
         const shDrawn = (m.init && m.shieldK > 0.05) || Boolean(ag.shield_up);
-        m.backShield = Boolean(m.role === 0 && !shDrawn && (ag.shield_hp ?? 1) > 0);
+        m.backShield = Boolean(m.role === 0 && !shDrawn && (rawAg.shield_hp ?? 1) > 0);
       } else if (!findCorpse(aid)) {
         if (!m.alivePrev && m.hpPrev < 0) {
           m.team = ag.team || 0;
           m.role = ag.role ?? m.role;
           if (agW >= 0) m.weapon = agW;
           m.helmet = Boolean(ag.has_helmet);
-          m.backShield = Boolean(m.role === 0 && !Boolean(ag.shield_up) && (ag.shield_hp ?? 1) > 0);
+          m.backShield = Boolean(m.role === 0 && !Boolean(ag.shield_up) && (rawAg.shield_hp ?? 1) > 0);
         }
         const knownDeath = Boolean(newTick && cont && m.alivePrev);
         recordDowned(aid, ag.x, ag.y, ag.aim || 0, ag.team || 0, knownDeath && !pausedScrub, frame, knownDeath, tick);
@@ -1129,10 +1132,10 @@ export function createOperators(o) {
         m.shieldHpPrev = rawAg.shield_hp ?? -1;
         m.helmetPrev = Boolean(ag.has_helmet);
       }
-      rawById.fill(null);
       clock.lastTick = tick;
       clock.lastCont = cont;
     }
+    rawById.fill(null);
   }
 
   // ---- vision cones
@@ -1341,6 +1344,7 @@ export function createOperators(o) {
       }
     }
 
+    indexRawAgents(frame);
     for (let i = 0; i < MAX_OPS; i++) {
       const rig = pool[i];
       if (i >= nAgents) {
@@ -1699,7 +1703,8 @@ export function createOperators(o) {
       // Switch between gun and shield hand holds at the post-decay midpoint so raising and lowering stay aligned with the arm.
       const hipHold = shieldDrawn && m.shieldK > 0.5;
       const rightHold = hipHold ? (wIdx === 3 ? 'pistol' : 'shield') : 'gun';
-      const backShield = role === 0 && !shieldDrawn && (ag.shield_hp ?? 1) > 0;
+      const rawAg = (aid >= 0 && aid < 32 && rawById[aid]) || ag;
+      const backShield = role === 0 && !shieldDrawn && (rawAg.shield_hp ?? 1) > 0;
       // Keep motion state matched to the displayed rig so a corpse spawned next frame never lags across the 0.05 cutoff.
       m.backShield = backShield;
       const gk = (team * 3 + role) * 32 + (helmet ? 16 : 0) + (backShield ? 8 : 0) + (shieldDrawn ? 4 : 0) + (rightHold === 'pistol' ? 2 : rightHold === 'shield' ? 1 : 0);
@@ -4012,6 +4017,7 @@ export function createOperators(o) {
         }
       }
     }
+    rawById.fill(null);
     return humanAgent;
   }
 

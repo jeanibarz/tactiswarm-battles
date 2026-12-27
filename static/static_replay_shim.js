@@ -153,8 +153,24 @@
         return undefined;
       }
     };
+    const readLiveShimVersion = () => {
+      if (typeof document.querySelector !== "function") return "1";
+      const meta = document.querySelector('meta[name="tactiswarm-live-v"]');
+      const raw = meta && typeof meta.getAttribute === "function" ? meta.getAttribute("content") : "";
+      if (!raw) return "1";
+      for (const part of String(raw).split(",")) {
+        const eq = part.indexOf("=");
+        if (eq <= 0) continue;
+        if (part.slice(0, eq).trim() !== "shim") continue;
+        const v = part.slice(eq + 1).trim();
+        return /^[A-Za-z0-9._-]{1,64}$/.test(v) ? v : "1";
+      }
+      return "1";
+    };
     const s = document.createElement("script");
-    s.src = new URL("./static/live_client_shim.js", liveBase).href;
+    const shimUrl = new URL("./static/live_client_shim.js", liveBase);
+    shimUrl.searchParams.set("v", readLiveShimVersion());
+    s.src = shimUrl.href;
     s.async = false;
     s.onload = () => {
       if (window.TactiSwarmLive && typeof window.TactiSwarmLive.start === "function") {

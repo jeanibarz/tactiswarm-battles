@@ -360,21 +360,45 @@ export function createHudStateController(deps) {
         ammoBold.textContent = armsHud ? armsHud.ammoText : `${ammo}/${maxAmmo}`;
         ui.humanAmmoText.replaceChildren(ammoBold);
       }
-      const armVal = Math.round(hAg.armor ?? 0);
-      const hasHelm = Boolean(hAg.has_helmet);
+      const rawAgents = f.raw && Array.isArray(f.raw.agents) ? f.raw.agents : null;
+      let rawHAg = hAg;
+      if (rawAgents) {
+        const rawById = hAg.id !== undefined
+          ? rawAgents.find((a) => a && a.team === 0 && a.id === hAg.id)
+          : null;
+        if (rawById) {
+          rawHAg = rawById;
+        } else {
+          const rawReds = rawAgents.filter((a) => a && a.team === 0);
+          if (rawReds[f.human_seat]) rawHAg = rawReds[f.human_seat];
+        }
+      }
+      const rawArmor = Number.isFinite(rawHAg.armor)
+        ? rawHAg.armor
+        : (Number.isFinite(hAg.armor) ? hAg.armor : 0);
+      const armEmpty = rawArmor <= 0;
+      const armVal = armEmpty ? 0 : Math.max(1, Math.round(rawArmor));
+      const hasHelm = Boolean(rawHAg.has_helmet ?? hAg.has_helmet);
       ui.humanArmor.textContent = armVal;
       ui.humanHelmet.textContent = hasHelm ? "HLM" : "NO HLM";
-      ui.humanArmorPill.classList.toggle("no-helm", !hasHelm && armVal <= 0);
-      const maxShd = Math.round(hAg.max_shield_hp ?? 0);
-      const shdVal = Math.round(hAg.shield_hp ?? 0);
-      const shdUp = Boolean(hAg.shield_up);
+      ui.humanArmorPill.classList.toggle("no-helm", !hasHelm && armEmpty);
+      const rawMaxShd = Number.isFinite(rawHAg.max_shield_hp)
+        ? rawHAg.max_shield_hp
+        : (Number.isFinite(hAg.max_shield_hp) ? hAg.max_shield_hp : 0);
+      const maxShd = Math.max(0, Math.round(rawMaxShd));
+      const rawShd = Number.isFinite(rawHAg.shield_hp)
+        ? rawHAg.shield_hp
+        : (Number.isFinite(hAg.shield_hp) ? hAg.shield_hp : 0);
+      const shdBroken = rawShd <= 0;
+      const shdVal = shdBroken ? 0 : Math.max(1, Math.round(rawShd));
+      const shdUp = Boolean(rawHAg.shield_up ?? hAg.shield_up);
       if (ui.humanShieldPill) {
         if (maxShd > 0) {
           ui.humanShieldPill.style.display = "inline-flex";
           ui.humanShield.textContent = `${shdVal}/${maxShd}`;
-          ui.humanShieldState.textContent = shdVal <= 0 ? "BRK" : shdUp ? "UP" : "DOWN";
-          ui.humanShieldPill.classList.toggle("broken", shdVal <= 0);
-          ui.humanShieldPill.classList.toggle("down", shdVal > 0 && !shdUp);
+          ui.humanShieldState.textContent = shdBroken ? "BRK" : shdUp ? "UP" : "DOWN";
+          ui.humanShieldPill.classList.toggle("broken", shdBroken);
+          ui.humanShieldPill.classList.toggle("down", !shdBroken && !shdUp);
         } else {
           ui.humanShieldPill.style.display = "none";
         }
