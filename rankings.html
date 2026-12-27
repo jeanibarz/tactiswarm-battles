@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TactiSwarm AI Ladder — anchored Elo rankings</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1322'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='bold' font-size='14' fill='%2338bdf8'%3ETS%3C/text%3E%3C/svg%3E" />
+<meta name="description" content="Anchored, side-aware Bradley-Terry Elo rankings, progression curves, and head-to-head uncertainty for TactiSwarm AI models.">
+<link rel="stylesheet" href="./static/rankings/rankings.css?v=1">
+<link rel="canonical" href="https://www.jean-ibarz.com/tactiswarm/rankings.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="TactiSwarm League">
+<meta property="og:title" content="TactiSwarm AI Ladder — anchored Elo rankings">
+<meta property="og:description" content="Anchored, side-aware Bradley-Terry Elo rankings, progression curves, and head-to-head uncertainty for TactiSwarm AI models.">
+<meta property="og:url" content="https://www.jean-ibarz.com/tactiswarm/rankings.html">
+<meta property="og:image" content="https://www.jean-ibarz.com/tactiswarm/static/og-card.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A 5v5 TactiSwarm League round replayed in the 2.5D browser viewer.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="TactiSwarm AI Ladder — anchored Elo rankings">
+<meta name="twitter:description" content="Anchored, side-aware Bradley-Terry Elo rankings, progression curves, and head-to-head uncertainty for TactiSwarm AI models.">
+<meta name="twitter:image" content="https://www.jean-ibarz.com/tactiswarm/static/og-card.png">
+<meta name="twitter:image:alt" content="A 5v5 TactiSwarm League round replayed in the 2.5D browser viewer.">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="mark" aria-hidden="true">TS</div>
+    <b>TactiSwarm <span>AI Ladder</span></b>
+    <span class="pill" id="ladderMetaPill">ANCHORED BT-MLE</span>
+  </div>
+  <nav class="top" aria-label="Site">
+    <a class="btn primary" href="./">Watch battles</a>
+    <a class="btn" href="./league.html">Season hub</a>
+    <a class="btn" href="./mechanics.html">Game guide</a>
+    <a class="btn" href="./league.html#train">Train an AI</a>
+    <a class="btn" href="https://github.com/jeanibarz/tactiswarm-train" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+  </nav>
+</header>
+
+<main id="app" aria-busy="true">
+  <section class="intro">
+    <span class="kicker">Anchored side-aware Bradley-Terry ratings</span>
+    <h1>Model Elo Ladder &amp; Progression Curves</h1>
+    <p class="lead">Direct head-to-head AI ratings calibrated against frozen staircase anchors (<code>bot:tactical = 1400</code> pinned outside competitive rank). Competitive ordering uses <code>rank_score = Elo − 2·SE<sub>local</sub></code>; each physics era resets its own axis.</p>
+  </section>
+
+  <section id="spoilerBanner" class="banner spoiler-banner" role="region" aria-label="Season 1 spoiler guard" hidden>
+    <div class="banner-body">
+      <strong>Season 1 spoiler guard active.</strong>
+      <span>Active Season 1 team ratings, lineages, progression points, and head-to-head cells are hidden because showing their anchored Elo reveals relative team strength.</span>
+    </div>
+    <label class="toggle" for="revealSeason1">
+      <input type="checkbox" id="revealSeason1">
+      <span>Show Season 1 teams (spoilers)</span>
+    </label>
+  </section>
+
+  <section id="statusCard" class="panel status-card" role="status" aria-live="polite" hidden></section>
+
+  <div id="trackTabs" class="track-tabs" role="tablist" aria-label="Rating tracks" hidden></div>
+
+  <section id="trackPanel" class="track-panel" role="tabpanel" hidden></section>
+</main>
+
+<footer class="site-foot" aria-label="Methodology and site links">
+  <div class="foot-method">
+    <strong>Methodology:</strong> Batch, order-invariant, anchored, side-aware Bradley-Terry MLE (<code>λ = 1e-4</code>, per-map <code>β<sub>T,m</sub></code>, quasi-likelihood overdispersion <code>φ = √max(1, G²/df)</code>). <code>SE<sub>local</sub></code> holds anchor rungs fixed and drives <code>Confirmed</code>/<code>Provisional</code> badges plus <code>rank_score = Elo − 2·SE<sub>local</sub></code>; <code>SE<sub>anchor</sub></code> reports absolute-scale uncertainty vs <code>bot:tactical = 1400</code>. Pairwise cells report <code>ΔElo ± 1.96·SE<sub>diff</sub></code> from the full covariance matrix. No BO3 outcomes, brackets, or replay links appear on this page.
+  </div>
+  <div class="site-foot-links">
+    <a href="./league.html">Season hub</a>
+    <a href="./mechanics.html">Game guide</a>
+    <a href="./join.txt">join.txt</a>
+  </div>
+</footer>
+
+<script src="./static/ui/analytics.js?v=1" defer></script>
+<script src="./static/league/league_common.js?v=1"></script>
+<script src="./static/rankings/rankings.js?v=1"></script>
+</body>
+</html>
