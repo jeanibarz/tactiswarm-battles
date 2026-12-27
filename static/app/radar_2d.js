@@ -39,6 +39,131 @@ export function postureBoxesToObstacles(boxes, count, dpr = 1) {
   return out;
 }
 
+const CALLOUT_CANDIDATE_OFFSETS = [
+  [0, 0],
+  [0, -1],
+  [0, 1],
+  [0, -2],
+  [0, 2],
+  [-1, 0],
+  [1, 0],
+  [-1, -1],
+  [1, -1],
+  [-1, 1],
+  [1, 1],
+  [0, -3],
+  [0, 3],
+  [-1.6, 0],
+  [1.6, 0],
+  [-1, -2],
+  [1, -2],
+  [-1, 2],
+  [1, 2],
+];
+
+/**
+ * Pure zero-allocation deterministic slot resolver for 2D floating combat callouts.
+ * Searches ring-ordered vertical, lateral, and diagonal offsets around `(anchorX, anchorY)`,
+ * clamps strictly inside `[minX, maxX] × [minY, maxY]`, enforces `maxDriftPx`, and rejects
+ * any overlap with `obstacles[0..obstacleCount-1]` or `placed[0..placedCount-1]`.
+ * Returns `{ visible: false }` (hard suppress) when no clear slot exists.
+ */
+export function resolveFloatingCalloutPos({
+  anchorX,
+  anchorY,
+  tw,
+  th,
+  obstacles = [],
+  obstacleCount = 0,
+  placed = [],
+  placedCount = 0,
+  dpr = 1,
+  minX = 0,
+  maxX = Infinity,
+  minY = 0,
+  maxY = Infinity,
+  maxDriftPx = null,
+  out = null,
+}) {
+  const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  const padX = 2 * safeDpr;
+  const padY = 2 * safeDpr;
+  const safeTw = Number.isFinite(tw) && tw > 0 ? tw : 0;
+  const safeTh = Number.isFinite(th) && th > 0 ? th : 0;
+  const halfW = safeTw * 0.5 + padX;
+  const topOff = safeTh * 0.85 + padY;
+  const botOff = safeTh * 0.25 + padY;
+  const hasMinX = Number.isFinite(minX);
+  const hasMaxX = Number.isFinite(maxX);
+  const hasMinY = Number.isFinite(minY);
+  const hasMaxY = Number.isFinite(maxY);
+  const loX = hasMinX ? minX + halfW : -Infinity;
+  const hiX = hasMaxX ? Math.max(loX, maxX - halfW) : Infinity;
+  const loY = hasMinY ? minY + topOff : -Infinity;
+  const hiY = hasMaxY ? Math.max(loY, maxY - botOff) : Infinity;
+  const driftLimit = Number.isFinite(maxDriftPx) && maxDriftPx >= 0 ? maxDriftPx : 72 * safeDpr;
+  const res = out && typeof out === "object" ? out : {
+    visible: false, x: 0, y: 0, x0: 0, y0: 0, x1: 0, y1: 0, nudged: false,
+  };
+  const clampVal = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+  const baseX = clampVal(anchorX, loX, hiX);
+  const baseY = clampVal(anchorY, loY, hiY);
+  const stepY = safeTh + 3 * safeDpr;
+  const stepX = Math.max(safeTw * 0.72, 22 * safeDpr);
+  const obsLim = Math.max(0, Math.min(Array.isArray(obstacles) ? obstacles.length : 0, Math.floor(obstacleCount || 0)));
+  const plLim = Math.max(0, Math.min(Array.isArray(placed) ? placed.length : 0, Math.floor(placedCount || 0)));
+
+  for (let i = 0; i < CALLOUT_CANDIDATE_OFFSETS.length; i++) {
+    const off = CALLOUT_CANDIDATE_OFFSETS[i];
+    const dxMul = off[0];
+    const dyMul = off[1];
+    const fx = clampVal(baseX + dxMul * stepX, loX, hiX);
+    const fy = clampVal(baseY + dyMul * stepY, loY, hiY);
+    if (i > 0 && Math.hypot(fx - baseX, fy - baseY) > driftLimit) continue;
+    const x0 = fx - halfW;
+    const x1 = fx + halfW;
+    const y0 = fy - topOff;
+    const y1 = fy + botOff;
+    let blocked = false;
+    for (let j = 0; j < obsLim; j++) {
+      const b = obstacles[j];
+      if (b && x0 < b.x1 && x1 > b.x0 && y0 < b.y1 && y1 > b.y0) {
+        blocked = true;
+        break;
+      }
+    }
+    if (!blocked) {
+      for (let j = 0; j < plLim; j++) {
+        const b = placed[j];
+        if (b && x0 < b.x1 && x1 > b.x0 && y0 < b.y1 && y1 > b.y0) {
+          blocked = true;
+          break;
+        }
+      }
+    }
+    if (!blocked) {
+      res.visible = true;
+      res.x = fx;
+      res.y = fy;
+      res.x0 = x0;
+      res.y0 = y0;
+      res.x1 = x1;
+      res.y1 = y1;
+      res.nudged = i > 0;
+      return res;
+    }
+  }
+  res.visible = false;
+  res.x = baseX;
+  res.y = baseY;
+  res.x0 = baseX - halfW;
+  res.y0 = baseY - topOff;
+  res.x1 = baseX + halfW;
+  res.y1 = baseY + botOff;
+  res.nudged = false;
+  return res;
+}
+
 /**
  * Match a K3 `ally_statuses` entry to its rendered operator object.
  * Uses `agent_id` when present; in `honest_human` drop-in payloads where
@@ -219,7 +344,7 @@ function computeOperatorHudMetrics(ag, rawAg, tile, dpr = 1, isHuman = false, ca
   const bx = hasW
     ? Math.max(edgeM + 1, Math.min(Math.max(edgeM + 1, canvasW - edgeM - barW - 1 - pipsW), bxRaw))
     : bxRaw;
-  const barsFlipped = hasH && byRaw < edgeM + 1;
+  const barsFlipped = hasH && byRaw < edgeM + 2 * safeDpr;
   const byUnclamped = barsFlipped ? cy + rad + 3 * safeDpr : byRaw;
   const by = hasH
     ? Math.max(edgeM + 1, Math.min(Math.max(edgeM + 1, canvasH - edgeM - stackH), byUnclamped))
@@ -670,6 +795,29 @@ export function createRadar2D(deps) {
     0: { canvas: null, ctx: null, lastKey: "" },
     1: { canvas: null, ctx: null, lastKey: "" },
   };
+  const MAX_CALLOUT_OBSTACLES_2D = 192;
+  const calloutObstacles2D = Array.from({ length: MAX_CALLOUT_OBSTACLES_2D }, () => ({ x0: 0, y0: 0, x1: 0, y1: 0 }));
+  let calloutObstacleCount2D = 0;
+  const MAX_PLACED_CALLOUTS_2D = 32;
+  const placedCallouts2D = Array.from({ length: MAX_PLACED_CALLOUTS_2D }, () => ({ x0: 0, y0: 0, x1: 0, y1: 0 }));
+  const calloutSortBuf2D = [];
+  const calloutSlotScratch2D = { visible: false, x: 0, y: 0, x0: 0, y0: 0, x1: 0, y1: 0, nudged: false };
+  function pushCalloutObstacle2D(x0, y0, x1, y1) {
+    if (calloutObstacleCount2D >= MAX_CALLOUT_OBSTACLES_2D) return;
+    const b = calloutObstacles2D[calloutObstacleCount2D++];
+    b.x0 = x0;
+    b.y0 = y0;
+    b.x1 = x1;
+    b.y1 = y1;
+  }
+  function defaultCalloutPriority(ft) {
+    if (ft && Number.isFinite(ft.priority)) return ft.priority;
+    const t = ft && typeof ft.text === "string" ? ft.text : "";
+    if (t === "TEAM KILL" || t === "BREACH!") return 1;
+    if (t === "DINK!" || t === "BLOCK!") return 2;
+    if (t.includes("FLANK") || t === "ELIMINATED") return 3;
+    return 4;
+  }
 
   function decodeBeliefB64(b64) {
     try {
@@ -1226,6 +1374,7 @@ export function createRadar2D(deps) {
     // Reuse rawAgentById so armor/shield bars and nameplate clearance never flicker on alpha overshoot.
     const opKeepOutAll = [];
     const visibleOpsForStep8 = [];
+    calloutObstacleCount2D = 0;
     for (let i = 0; i < agents.length; i++) {
       const ag = agents[i];
       if (!ag.alive) continue;
@@ -1236,6 +1385,7 @@ export function createRadar2D(deps) {
       if (!ag.downed) {
         const hm = computeOperatorHudMetrics(ag, rawAg, tile, deps.dpr, isHum, w, h);
         opKeepOutAll.push({ agentId: ag.id, x0: hm.x0, y0: hm.y0, x1: hm.x1, y1: hm.y1 });
+        pushCalloutObstacle2D(hm.x0, hm.y0, hm.x1, hm.y1);
       }
     }
     deps.postureBoxes2DCount = 0;
@@ -1537,54 +1687,78 @@ export function createRadar2D(deps) {
       drawSiteFusePill2D(ctx, fusePillBox, deps.dpr);
     }
 
-    // 14. Dramatic Floating Callouts (live only, nudged clear of placedBoxes2D & each other)
-    if (!replayState.active) {
+    // 14. Dramatic Floating Callouts (live only; priority-sorted, collision-free vs operators/pills/nameplates/each other, hard-dropped past maxDriftPx)
+    if (!replayState.active && !isPiP) {
+      // Register posture pills (un-padded to match resolveNameplateLayout) and Step 13b/13c/13d placed boxes
+      const pInset = 1.5 * deps.dpr;
+      const pCount = Math.min(Array.isArray(deps.postureBoxes2D) ? deps.postureBoxes2D.length : 0, Math.max(0, Math.floor(deps.postureBoxes2DCount || 0)));
+      for (let i = 0; i < pCount; i++) {
+        const pb = deps.postureBoxes2D[i];
+        if (pb) pushCalloutObstacle2D(pb.x0 + pInset, pb.y0 + pInset, pb.x1 - pInset, pb.y1 - pInset);
+      }
+      const plCount = Math.min(Array.isArray(placedBoxes2D) ? placedBoxes2D.length : 0, Math.max(0, Math.floor(deps.placedBoxCount2D || 0)));
+      for (let i = 0; i < plCount; i++) {
+        const pb = placedBoxes2D[i];
+        if (pb) pushCalloutObstacle2D(pb.x0, pb.y0, pb.x1, pb.y1);
+      }
+
+      calloutSortBuf2D.length = 0;
       for (let i = floatingTexts.length - 1; i >= 0; i--) {
         const ft = floatingTexts[i];
         const p = (now - ft.born) / ft.dur;
-        if (p >= 1) { floatingTexts.splice(i, 1); continue; }
+        if (!Number.isFinite(p) || p >= 1) { floatingTexts.splice(i, 1); continue; }
+        calloutSortBuf2D.push(ft);
+      }
+      calloutSortBuf2D.sort((a, b) => (defaultCalloutPriority(a) - defaultCalloutPriority(b)) || ((b.born || 0) - (a.born || 0)));
+
+      let placedCalloutCount = 0;
+      const padEdge = 4 * deps.dpr;
+      const maxDrift = 72 * deps.dpr;
+      for (let i = 0; i < calloutSortBuf2D.length; i++) {
+        const ft = calloutSortBuf2D[i];
+        const p = clamp((now - ft.born) / ft.dur, 0, 1);
         const ease = 1 - Math.pow(1 - p, 3);
         const alphaTxt = p < 0.7 ? 1 : (1 - p) / 0.3;
-        const sz = Math.max(10, Math.round(12 * deps.dpr * ft.scale));
+        const sz = Math.max(10, Math.round(12 * deps.dpr * (ft.scale || 1)));
         ctx.save();
         ctx.globalAlpha = clamp(alphaTxt, 0, 1);
         ctx.font = `900 ${sz}px ui-monospace, monospace`;
         ctx.textAlign = "center";
         const tw = ctx.measureText(ft.text).width;
         const th = sz * 1.15;
-        const padX = 2 * deps.dpr;
-        const padY = 2 * deps.dpr;
-        const fx = clamp(ft.x * tile, tw * 0.5 + 4 * deps.dpr, Math.max(tw * 0.5 + 4 * deps.dpr, w - tw * 0.5 - 4 * deps.dpr));
-        const minFy = th + 4 * deps.dpr;
-        const maxFy = Math.max(minFy, h - 4 * deps.dpr);
-        let fy = clamp((ft.y - ease * 2.1) * tile, minFy, maxFy);
-        for (let pass = 0; pass < 3; pass++) {
-          let moved = false;
-          const ax0 = fx - tw * 0.5 - padX;
-          const ax1 = fx + tw * 0.5 + padX;
-          const ay0 = fy - th * 0.85 - padY;
-          const ay1 = fy + th * 0.25 + padY;
-          for (let bIdx = 0; bIdx < deps.placedBoxCount2D; bIdx++) {
-            const b = placedBoxes2D[bIdx];
-            if (boxesOverlap2D(ax0, ay0, ax1, ay1, b.x0, b.y0, b.x1, b.y1)) {
-              const upFy = b.y0 - th * 0.25 - padY;
-              if (upFy >= minFy) {
-                fy = upFy;
-              } else {
-                fy = clamp(b.y1 + th * 0.85 + padY, minFy, maxFy);
-              }
-              moved = true;
-              break;
-            }
-          }
-          if (!moved) break;
+        const slot = resolveFloatingCalloutPos({
+          anchorX: ft.x * tile,
+          anchorY: (ft.y - ease * 1.6) * tile,
+          tw,
+          th,
+          obstacles: calloutObstacles2D,
+          obstacleCount: calloutObstacleCount2D,
+          placed: placedCallouts2D,
+          placedCount: placedCalloutCount,
+          dpr: deps.dpr,
+          minX: padEdge,
+          maxX: w - padEdge,
+          minY: padEdge,
+          maxY: h - padEdge,
+          maxDriftPx: maxDrift,
+          out: calloutSlotScratch2D,
+        });
+        if (!slot.visible) {
+          ctx.restore();
+          continue;
         }
-        pushPlacedBox2D(fx - tw * 0.5 - padX, fy - th * 0.85 - padY, fx + tw * 0.5 + padX, fy + th * 0.25 + padY);
+        if (placedCalloutCount < MAX_PLACED_CALLOUTS_2D) {
+          const pc = placedCallouts2D[placedCalloutCount++];
+          pc.x0 = slot.x0;
+          pc.y0 = slot.y0;
+          pc.x1 = slot.x1;
+          pc.y1 = slot.y1;
+        }
         ctx.lineWidth = Math.max(2.5, deps.dpr * 2.2);
         ctx.strokeStyle = "rgba(4, 7, 13, 0.92)";
-        ctx.strokeText(ft.text, fx, fy);
+        ctx.strokeText(ft.text, slot.x, slot.y);
         ctx.fillStyle = ft.color;
-        ctx.fillText(ft.text, fx, fy);
+        ctx.fillText(ft.text, slot.x, slot.y);
         ctx.restore();
       }
     }
@@ -3314,15 +3488,21 @@ export function createRadar2D(deps) {
     const barH = Math.max(3, deps.dpr * 2.8);
     const haloW = Math.max(2, 2.6 * deps.dpr);
 
-    // Operator body + flipped posture-pill keep-out obstacles so nudging never covers them
+    // Operator body + full HP/armor/shield/stamina stack + flipped posture-pill keep-out obstacles so nudging never covers them
     const obstacles = [];
     for (let i = 0; i < agents.length; i++) {
       const ag = agents[i];
       if (!ag || !ag.alive || ag.downed) continue;
       if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
-      const stanceScale = ag.vaulting ? 1.22 : (ag.prone ? 0.78 : (ag.crouched ? 0.90 : 1.0));
-      const rad = baseRad * stanceScale;
-      obstacles.push({ x: ag.x * tile, y: ag.y * tile, halfW: rad * 1.22, halfH: rad * 1.22 });
+      const rawAg = rawAgentFor(rawAgentById, ag);
+      const isHum = humanActiveNow && ag.id === humanAgentId;
+      const hm = computeOperatorHudMetrics(ag, rawAg, tile, deps.dpr, isHum, canvasW, canvasH);
+      obstacles.push({
+        x: (hm.x0 + hm.x1) * 0.5,
+        y: (hm.y0 + hm.y1) * 0.5,
+        halfW: Math.max(0.5, (hm.x1 - hm.x0) * 0.5),
+        halfH: Math.max(0.5, (hm.y1 - hm.y0) * 0.5),
+      });
     }
     const postureObs = postureBoxesToObstacles(deps.postureBoxes2D, deps.postureBoxes2DCount, deps.dpr);
     for (let i = 0; i < postureObs.length; i++) obstacles.push(postureObs[i]);
@@ -3357,17 +3537,21 @@ export function createRadar2D(deps) {
       if (plate.kind === "dead") {
         anchorY = plate.y * tile - Math.max(5.5, tile * 0.56) - boxH * 0.5 - 1.5 * deps.dpr;
       } else {
-        const stanceScale = ag && ag.vaulting ? 1.22 : (ag && ag.prone ? 0.78 : (ag && ag.crouched ? 0.90 : 1.0));
-        const rad = baseRad * stanceScale;
         const rawAg = rawAgentFor(rawAgentById, ag);
-        const maxArmor = ag ? finiteDefenseValue(rawAg, ag, "max_armor") : 0;
-        const maxShieldHp = ag ? finiteDefenseValue(rawAg, ag, "max_shield_hp") : 0;
-        const shieldHp = ag ? finiteDefenseValue(rawAg, ag, "shield_hp") : 0;
-        const armH = maxArmor > 0 ? Math.max(1.8, deps.dpr * 1.6) : 0;
-        const shdH = (maxShieldHp > 0 && shieldHp > 0) ? Math.max(1.8, deps.dpr * 1.6) : 0;
-        const hpTopY = plate.y * tile - rad - barH * 2.4 - (maxArmor > 0 ? armH + deps.dpr * 1.2 : 0) - (shdH > 0 ? shdH + deps.dpr * 1.1 : 0);
-        const blindClear = (ag && (ag.blind_ticks || 0) >= 4) ? 10 * deps.dpr : 0;
-        anchorY = hpTopY - blindClear - boxH * 0.5 - 1.5 * deps.dpr;
+        const isHum = humanActiveNow && ag && ag.id === humanAgentId;
+        const hm = ag
+          ? computeOperatorHudMetrics(ag, rawAg, tile, deps.dpr, isHum, canvasW, canvasH)
+          : null;
+        if (hm && hm.barsFlipped) {
+          // Top-edge operator: HP/armor/shield/blind stack flipped below disc, so anchor callsign below it (never clamped onto y=marginTop over the bar!)
+          anchorY = hm.y1 + boxH * 0.5 + 1.5 * deps.dpr;
+        } else if (hm) {
+          anchorY = hm.y0 - boxH * 0.5 - 1.5 * deps.dpr;
+        } else {
+          const stanceScale = ag && ag.vaulting ? 1.22 : (ag && ag.prone ? 0.78 : (ag && ag.crouched ? 0.90 : 1.0));
+          const rad = baseRad * stanceScale;
+          anchorY = plate.y * tile - rad - barH * 2.4 - boxH * 0.5 - 1.5 * deps.dpr;
+        }
       }
       shown.push({ plate, label, font, boxW, boxH, lineH });
       layoutInputs.push({

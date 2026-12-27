@@ -431,9 +431,9 @@ export function createMomentsUi(deps) {
     }
 
     // Ensure fallen operators are always represented even if spectator joined mid-round.
-    const curAgents = frame.agents || [];
-    for (let i = 0; i < curAgents.length; i++) {
-      const ag = curAgents[i];
+    const curAgentsInit = frame.agents || [];
+    for (let i = 0; i < curAgentsInit.length; i++) {
+      const ag = curAgentsInit[i];
       if (!ag.alive && !deadMarkers.has(ag.id)) {
         deadMarkers.set(ag.id, {
           x: ag.x, y: ag.y, aim: ag.aim || 0,
@@ -461,7 +461,7 @@ export function createMomentsUi(deps) {
 
     let followFocus = null;
     if (!dropInOnFrame && typeof deps.followAgentId === "number") {
-      const fAg = curAgents.find((a) => a && a.id === deps.followAgentId);
+      const fAg = curAgentsInit.find((a) => a && a.id === deps.followAgentId);
       if (fAg && Number.isFinite(fAg.x) && Number.isFinite(fAg.y)) {
         followFocus = { x: fAg.x, y: fAg.y };
       }
@@ -493,6 +493,89 @@ export function createMomentsUi(deps) {
     }
     if (activeTracers.length > 120) activeTracers.splice(0, activeTracers.length - 120);
 
+    const curAgents = frame.agents || [];
+    const curTick = (typeof frame.tick === "number" && Number.isFinite(frame.tick)) ? frame.tick : 0;
+    if (typeof processFrameEvents._lastTick === "number" && curTick < processFrameEvents._lastTick) {
+      floatingTexts.length = 0;
+    }
+    processFrameEvents._lastTick = curTick;
+
+    // Cross-frame tick-based callout dedupe/coalescing & priority pool cap (keeps Human Drop-In feedback & 0.25x/4x parity)
+    const maxCallouts = ((Number(frame.team_size) || 0) >= 6 || curAgents.length >= 12) ? 4 : 3;
+    const maxDmgCallouts = 1;
+    const pushOrCoalesceCallout = (entry) => {
+      const { kind, priority, x, y, text, color, scale, dur, radius, cooldownTicks, dmgAmount } = entry;
+      // Prune expired entries before dedupe/cap accounting
+      for (let k = floatingTexts.length - 1; k >= 0; k--) {
+        const ft = floatingTexts[k];
+        if (!ft || (now - ft.born) >= ft.dur) floatingTexts.splice(k, 1);
+      }
+      // Match existing nearby entry of the same kind within tick cooldown window
+      for (let k = floatingTexts.length - 1; k >= 0; k--) {
+        const ft = floatingTexts[k];
+        if (ft.kind !== kind) continue;
+        const ftTick = Number.isFinite(ft.tick) ? ft.tick : curTick;
+        if (curTick - ftTick > cooldownTicks) continue;
+        if (Math.hypot((ft.x || 0) - x, (ft.y || 0) - y) > radius) continue;
+        if (kind === "dmg") {
+          const prevSum = Number.isFinite(ft.dmgSum) ? ft.dmgSum : 0;
+          const nextSum = prevSum + Math.round(dmgAmount || 0);
+          ft.dmgSum = nextSum;
+          ft.text = `-${nextSum}`;
+          ft.color = color;
+        } else {
+          ft.text = text;
+          ft.color = color;
+        }
+        ft.x = x;
+        ft.y = y;
+        ft.born = now;
+        ft.tick = curTick;
+        ft.dur = dur;
+        return;
+      }
+      // Enforce max P4 (-dmg) cap before global cap
+      if (kind === "dmg") {
+        let dmgCount = 0;
+        let oldestDmgIdx = -1;
+        for (let k = 0; k < floatingTexts.length; k++) {
+          const ft = floatingTexts[k];
+          if (ft.kind === "dmg") {
+            dmgCount++;
+            if (oldestDmgIdx < 0 || (ft.born || 0) < (floatingTexts[oldestDmgIdx].born || 0)) {
+              oldestDmgIdx = k;
+            }
+          }
+        }
+        if (dmgCount >= maxDmgCallouts && oldestDmgIdx >= 0) {
+          floatingTexts.splice(oldestDmgIdx, 1);
+        }
+      }
+      // Evict lowest-priority (highest priority number), then oldest entry when pool is full
+      while (floatingTexts.length >= maxCallouts) {
+        let victimIdx = -1;
+        let worstPri = priority;
+        let oldestBorn = Infinity;
+        for (let k = 0; k < floatingTexts.length; k++) {
+          const ft = floatingTexts[k];
+          const p = Number.isFinite(ft.priority) ? ft.priority : 4;
+          const b = Number.isFinite(ft.born) ? ft.born : 0;
+          if (p > worstPri || (p === worstPri && b < oldestBorn)) {
+            worstPri = p;
+            oldestBorn = b;
+            victimIdx = k;
+          }
+        }
+        if (victimIdx < 0) return; // all existing entries have strictly higher priority
+        floatingTexts.splice(victimIdx, 1);
+      }
+      floatingTexts.push({
+        x, y, text, color, scale, born: now, dur,
+        kind, priority, tick: curTick,
+        ...(kind === "dmg" ? { dmgSum: Math.round(dmgAmount || 0) } : {}),
+      });
+    };
+
     const flankCalloutsThisFrame = [];
     const hasNearbyFlankCallout = (x, y) =>
       flankCalloutsThisFrame.some((pt) => Math.hypot(pt.x - x, pt.y - y) < 2.2);
@@ -512,9 +595,9 @@ export function createMomentsUi(deps) {
         0.21, 290, "spark",
       );
       impactRings.push({ x, y, flank: false, silver: true, born: now, dur: 290 });
-      floatingTexts.push({
-        x, y: y - 1.1, text: "DINK!", color: "#f8fafc",
-        scale: 1.32, born: now, dur: 900,
+      pushOrCoalesceCallout({
+        kind: "dink", priority: 2, x, y: y - 1.1, text: "DINK!", color: "#f8fafc",
+        scale: 1.02, dur: 680, radius: 2.5, cooldownTicks: 18,
       });
       deps.SFX.playDink(x, { y });
       pushLog("✦ Helmet deflected headshot", "dink", frame.tick);
@@ -530,9 +613,9 @@ export function createMomentsUi(deps) {
         0.24, 300, "spark",
       );
       impactRings.push({ x, y, flank: false, silver: false, shield: true, born: now, dur: 280 });
-      floatingTexts.push({
-        x, y: y - 1.05, text: "BLOCK!", color: "#7dd3fc",
-        scale: 1.24, born: now, dur: 820,
+      pushOrCoalesceCallout({
+        kind: "block", priority: 2, x, y: y - 1.05, text: "BLOCK!", color: "#7dd3fc",
+        scale: 1.00, dur: 650, radius: 2.5, cooldownTicks: 18,
       });
       deps.SFX.playShieldClang(x, { y });
       if (now - deps.lastShieldLogMs > 700) {
@@ -637,9 +720,9 @@ export function createMomentsUi(deps) {
           );
           if (isFlank && !hasNearbyFlankCallout(ev.x1, ev.y1)) {
             flankCalloutsThisFrame.push({ x: ev.x1, y: ev.y1 });
-            floatingTexts.push({
-              x: ev.x1, y: ev.y1 - 1.05, text: "2× FLANK!", color: "#fbbf24",
-              scale: 1.4, born: now, dur: 980,
+            pushOrCoalesceCallout({
+              kind: "flank", priority: 3, x: ev.x1, y: ev.y1 - 1.05, text: "2× FLANK!", color: "#fbbf24",
+              scale: 1.05, dur: 700, radius: 3.0, cooldownTicks: 24,
             });
             deps.SFX.playFlankHit(ev.x1, { y: ev.y1 });
             pushTicker("2× FLANK", "REAR CRIT", "flank");
@@ -666,9 +749,9 @@ export function createMomentsUi(deps) {
         );
         scorchDecals.push({ x: ev.x, y: ev.y, r: 0.48, kind: 2, born: now });
         if (scorchDecals.length > 180) scorchDecals.shift();
-        floatingTexts.push({
-          x: ev.x, y: ev.y - 0.85, text: "BREACH!", color: "#fdba74",
-          scale: 1.08, born: now, dur: 760,
+        pushOrCoalesceCallout({
+          kind: "breach", priority: 1, x: ev.x, y: ev.y - 0.85, text: "BREACH!", color: "#fdba74",
+          scale: 0.98, dur: 650, radius: 2.5, cooldownTicks: 20,
         });
         deps.SFX.playDoorBreach(ev.x, { y: ev.y });
         pushLog("▣ Door breached", "breach", frame.tick);
@@ -710,19 +793,21 @@ export function createMomentsUi(deps) {
           if (!hasNearbyFlankCallout(ev.x, ev.y)) {
             flankCalloutsThisFrame.push({ x: ev.x, y: ev.y });
             impactRings.push({ x: ev.x, y: ev.y, flank: true, born: now, dur: 320 });
-            floatingTexts.push({
-              x: ev.x, y: ev.y - 1.05, text: "2× FLANK!", color: "#fbbf24",
-              scale: 1.4, born: now, dur: 980,
+            pushOrCoalesceCallout({
+              kind: "flank", priority: 3, x: ev.x, y: ev.y - 1.05, text: "2× FLANK!", color: "#fbbf24",
+              scale: 1.05, dur: 700, radius: 3.0, cooldownTicks: 24,
             });
             deps.SFX.playFlankHit(ev.x, { y: ev.y });
             pushTicker("2× FLANK", `-${Math.round(ev.amount)} HP`, "flank");
           }
           pushLog(`⚡ 2× flank hit (-${Math.round(ev.amount)} HP)`, "flank", frame.tick);
         } else {
-          floatingTexts.push({
-            x: ev.x, y: ev.y - 0.72, text: `-${Math.round(ev.amount)}`,
+          pushOrCoalesceCallout({
+            kind: "dmg", priority: 4, x: ev.x, y: ev.y - 0.72,
+            text: `-${Math.round(ev.amount)}`,
             color: ev.team === 1 ? "#7dd3fc" : "#fda4af",
-            scale: 0.92, born: now, dur: 620,
+            scale: 0.82, dur: 480, radius: 1.8, cooldownTicks: 10,
+            dmgAmount: ev.amount,
           });
         }
       } else if (ev.kind === "kill" || ev.kind === "team_kill") {
@@ -734,11 +819,20 @@ export function createMomentsUi(deps) {
           x: ev.x, y: ev.y, aim: ev.aim ?? 0,
           team: victimTeam, role: ev.role ?? 1, weapon: typeof ev.weapon === "number" ? ev.weapon : (ev.role ?? 1),
         });
-        floatingTexts.push({
-          x: ev.x, y: ev.y - 1.3, text: ev.kind === "team_kill" ? "TEAM KILL" : "ELIMINATED",
-          color: victimTeam === 1 ? "#38bdf8" : "#fb7185",
-          scale: 1.05, born: now, dur: 1100,
-        });
+        // Suppress redundant ELIMINATED text when KillFeed is active; always keep TEAM KILL (P1) and Cinema mode kills
+        if (ev.kind === "team_kill") {
+          pushOrCoalesceCallout({
+            kind: "team_kill", priority: 1, x: ev.x, y: ev.y - 1.3, text: "TEAM KILL",
+            color: victimTeam === 1 ? "#38bdf8" : "#fb7185",
+            scale: 0.96, dur: 750, radius: 2.0, cooldownTicks: 22,
+          });
+        } else if (!deps.showKillFeed) {
+          pushOrCoalesceCallout({
+            kind: "elim", priority: 3, x: ev.x, y: ev.y - 1.3, text: "ELIMINATED",
+            color: victimTeam === 1 ? "#38bdf8" : "#fb7185",
+            scale: 0.96, dur: 750, radius: 2.0, cooldownTicks: 22,
+          });
+        }
         const side = victimTeam === 1 ? "BLUE" : "RED";
         const role = ROLE_LABEL[ev.role] || "Op";
         const hasKiller = typeof ev.killer === "number" && Number.isFinite(ev.killer) && ev.killer >= 0;
