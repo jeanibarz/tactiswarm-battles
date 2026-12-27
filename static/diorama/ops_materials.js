@@ -7,6 +7,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import {
   RIM_GAIN, CONE_Y, HDR,
 } from './ops_constants.js?v=4';
+import { BLOOD_GLSL } from './blood_optics.js?v=1';
 
 // ---------------- Materials ----------------
 export const OPS_ENV_FALLBACK_GLSL = [
@@ -210,6 +211,10 @@ export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail
     uDead: { value: dead ? 1 : 0 },
     uGlow: { value: HDR.teamGlow },
     uTeamId: { value: teamId ? 1 : 0 },
+    uWoundPos: { value: new THREE.Vector4(0, 0.2, 0, -1) },
+    uWoundPos2: { value: new THREE.Vector4(0, 0.2, 0, -1) },
+    uWoundAge: { value: new THREE.Vector2(0, 0) },
+    uWoundMeta: { value: new THREE.Vector4(1, 0, 0, 0) },
     uDetail: sharedDetail || { value: 1.0 },
     tRipstop: { value: tex.tRipstop },
     tGear: { value: tex.tGear },
@@ -229,6 +234,10 @@ export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail
     sh.uniforms.uDead = u.uDead;
     sh.uniforms.uGlow = u.uGlow;
     sh.uniforms.uTeamId = u.uTeamId;
+    sh.uniforms.uWoundPos = u.uWoundPos;
+    sh.uniforms.uWoundPos2 = u.uWoundPos2;
+    sh.uniforms.uWoundAge = u.uWoundAge;
+    sh.uniforms.uWoundMeta = u.uWoundMeta;
     sh.uniforms.uDetail = u.uDetail;
     sh.uniforms.tRipstop = u.tRipstop;
     sh.uniforms.tGear = u.tGear;
@@ -272,6 +281,10 @@ export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail
         'uniform float uDead;',
         'uniform float uGlow;',
         'uniform float uTeamId;',
+        'uniform vec4 uWoundPos;',
+        'uniform vec4 uWoundPos2;',
+        'uniform vec2 uWoundAge;',
+        'uniform vec4 uWoundMeta;',
         'varying vec4 vPbrH;',
         'varying vec3 vBodyPos;',
         'varying vec4 vBoneN;',
@@ -478,17 +491,88 @@ export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail
         'float opsStainable = clamp(step(opsMid, 1.5) + step(3.5, opsMid) * step(opsMid, 7.5) + step(13.5, opsMid), 0.0, 1.0);',
         'float opsWoundWeight = opsStainable * mix(1.0, 0.35, vPbrH.w * step(3.5, opsMid) * step(opsMid, 4.5));',
         'float opsLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));',
-        'float deadGrime = 0.0;',
         'if (uDead > 0.01) {',
         '  vec3 deadBase = mix(diffuseColor.rgb, vec3(opsLum), 0.58);',
         '  deadBase *= mix(0.56, 0.42, smoothstep(0.06, 0.35, opsLum)) * vec3(1.04, 0.94, 0.86);',
-        '  vec3 dgP = vBodyPos + 0.045 * sin(vBodyPos.yzx * 13.7 + vec3(1.7, 2.9, 0.6));',
-        '  float dgA = 0.5 + 0.5 * sin(dgP.x * 10.3 + dgP.y * 7.9 + 1.1) * cos(dgP.z * 11.4 - dgP.y * 8.6);',
-        '  float dgB = 0.5 + 0.5 * sin(dgP.x * 21.7 - dgP.z * 17.3 + 2.3) * cos(dgP.y * 19.1 + dgP.x * 12.9);',
-        '  float dgNoise = dgA * 0.60 + dgB * 0.40;',
-        '  deadGrime = smoothstep(0.56, 0.84, dgNoise) * opsWoundWeight * (1.0 - step(0.5, vPbrH.x));',
-        '  deadBase = mix(deadBase, vec3(0.042, 0.004, 0.004), deadGrime * 0.78);',
+        '  deadBase *= mix(1.0, 0.86, opsFoldCav * 0.50);',
         '  diffuseColor.rgb = mix(diffuseColor.rgb, deadBase, uDead);',
+        '}',
+        'float soakWetAmt = 0.0;',
+        'float soakRimDry = 0.0;',
+        'if (uDead > 0.01 && uWoundAge.x > 0.001 && opsWoundWeight > 0.01 && vPbrH.x < 0.5) {',
+        '  float wBone1 = floor(uWoundPos.w + 0.5);',
+        '  float wBone2 = floor(uWoundPos2.w + 0.5);',
+        '  float wMode = floor(uWoundMeta.z + 0.5);',
+        '  float wDist = 99.0;',
+        '  vec3 wSamplePos = vBodyPos;',
+        '  float wMatch1 = 0.0;',
+        '  if (abs(opsBoneId - wBone1) < 0.5) {',
+        '    wMatch1 = 1.0;',
+        '  } else if (abs(wBone1 - 1.0) < 0.5 && opsBoneId < 0.5 && vBodyPos.y > 0.02) {',
+        '    wSamplePos = vec3(vBodyPos.x, vBodyPos.y - 0.19, vBodyPos.z);',
+        '    wMatch1 = 1.0;',
+        '  } else if (abs(wBone1 - 2.0) < 0.5 && abs(opsBoneId - 1.0) < 0.5 && vBodyPos.y > 0.25) {',
+        '    wSamplePos = vec3(vBodyPos.x, vBodyPos.y - 0.365, vBodyPos.z);',
+        '    wMatch1 = 1.0;',
+        '  } else if (abs(wBone1 - 1.0) < 0.5 && abs(opsBoneId - 9.0) < 0.5 && uWoundPos.z < -0.05 && vBodyPos.y > -0.18) {',
+        '    wSamplePos = vec3(vBodyPos.x, vBodyPos.y + 0.29, vBodyPos.z - 0.225);',
+        '    wMatch1 = 1.0;',
+        '  } else if (abs(wBone1 - 1.0) < 0.5 && abs(opsBoneId - 11.0) < 0.5 && uWoundPos.z > 0.05 && vBodyPos.y > -0.18) {',
+        '    wSamplePos = vec3(vBodyPos.x, vBodyPos.y + 0.29, vBodyPos.z + 0.225);',
+        '    wMatch1 = 1.0;',
+        '  }',
+        '  if (wMatch1 > 0.5) {',
+        '    if (abs(wMode - 2.0) < 0.5) {',
+        '      float wS = uWoundMeta.w;',
+        '      vec3 o1 = vec3((opsHash(vec3(wS * 11.3, 1.7, 3.1)) - 0.5) * 0.06, (opsHash(vec3(wS * 17.9, 2.3, 5.7)) - 0.5) * 0.08, (opsHash(vec3(wS * 23.1, 4.1, 1.3)) - 0.5) * 0.11);',
+        '      vec3 o2 = vec3((opsHash(vec3(wS * 31.7, 7.1, 2.9)) - 0.5) * 0.06, (opsHash(vec3(wS * 37.3, 3.7, 8.3)) - 0.5) * 0.09, (opsHash(vec3(wS * 41.9, 6.1, 4.7)) - 0.5) * 0.12);',
+        '      wDist = min(length(wSamplePos - uWoundPos.xyz), min(length(wSamplePos - (uWoundPos.xyz + o1)), length(wSamplePos - (uWoundPos.xyz + o2))));',
+        '    } else {',
+        '      wDist = length(wSamplePos - uWoundPos.xyz);',
+        '    }',
+        '  }',
+        '  if (wBone2 >= 0.0) {',
+        '    vec3 wSamplePos2 = vBodyPos;',
+        '    float wMatch2 = 0.0;',
+        '    if (abs(opsBoneId - wBone2) < 0.5) {',
+        '      wMatch2 = 1.0;',
+        '    } else if (abs(wBone2 - 1.0) < 0.5 && opsBoneId < 0.5 && vBodyPos.y > 0.02) {',
+        '      wSamplePos2 = vec3(vBodyPos.x, vBodyPos.y - 0.19, vBodyPos.z);',
+        '      wMatch2 = 1.0;',
+        '    } else if (abs(wBone2 - 2.0) < 0.5 && abs(opsBoneId - 1.0) < 0.5 && vBodyPos.y > 0.25) {',
+        '      wSamplePos2 = vec3(vBodyPos.x, vBodyPos.y - 0.365, vBodyPos.z);',
+        '      wMatch2 = 1.0;',
+        '    } else if (abs(wBone2 - 0.0) < 0.5 && abs(opsBoneId - 1.0) < 0.5 && vBodyPos.y < 0.12) {',
+        '      wSamplePos2 = vec3(vBodyPos.x, vBodyPos.y + 0.19, vBodyPos.z);',
+        '      wMatch2 = 1.0;',
+        '    }',
+        '    if (wMatch2 > 0.5) {',
+        '      float w2Mul = abs(wMode - 1.0) < 0.5 ? 0.88 : (abs(wMode - 4.0) < 0.5 ? 0.92 : 1.08);',
+        '      wDist = min(wDist, length(wSamplePos2 - uWoundPos2.xyz) * w2Mul);',
+        '    }',
+        '  }',
+        '  if (wDist < 0.65) {',
+        '    float rCur = mix(0.055, 0.245 * uWoundMeta.x, uWoundAge.x);',
+        '    float nLow = opsNoise(vBodyPos * 18.0 + uWoundMeta.w * 7.3);',
+        '    float nHi = opsNoise(vBodyPos * 46.0 + nLow * 1.4);',
+        '    float opsIsCordura = step(0.5, opsMid) * step(opsMid, 1.5) + step(13.5, opsMid) * step(opsMid, 14.5);',
+        '    float opsIsPatch = step(14.5, opsMid);',
+        '    float weaveBreak = mix(1.0 - sRip.b, 1.0 - sGear.b, opsIsCordura);',
+        '    float foldWick = 1.0 + 0.42 * opsFoldCav + 0.22 * weaveBreak;',
+        '    float wEdge = rCur * foldWick * (0.72 + 0.34 * nLow + 0.20 * nHi);',
+        '    float soakWeight = opsWoundWeight * uDead * clamp(uWoundMeta.y, 0.0, 1.0) * (1.0 - 0.85 * opsIsPatch);',
+        '    float matAbs = mix(mix(0.75, 1.0, opsIsCloth), 0.55, opsIsCordura);',
+        '    float soakMask = (1.0 - smoothstep(wEdge * 0.28, wEdge + 0.026, wDist)) * soakWeight;',
+        '    float coreMask = (1.0 - smoothstep(wEdge * 0.14, wEdge * 0.62 + 0.012, wDist)) * soakWeight;',
+        '    float rimDry = clamp(smoothstep(wEdge * 0.38, wEdge, wDist) * 0.58 + uWoundAge.y, 0.0, 1.0);',
+        '    float hSoak = mix(0.18, 0.90, coreMask) * soakMask * matAbs * (0.78 + 0.34 * weaveBreak);',
+        '    vec3 sigAbs = mix(vec3(0.72, 4.60, 4.20), vec3(2.10, 6.00, 6.80), rimDry);',
+        '    vec3 soakT = exp(-sigAbs * hSoak);',
+        '    diffuseColor.rgb *= soakT;',
+        '    diffuseColor.rgb += vec3(0.022, 0.003, 0.003) * coreMask * (1.0 - rimDry) * matAbs;',
+        '    soakWetAmt = clamp(soakMask * (0.55 + 0.45 * coreMask) * mix(1.0, 0.55, opsIsCordura), 0.0, 1.0);',
+        '    soakRimDry = rimDry;',
+        '  }',
         '}',
         'float woundMask = 0.0;',
         'if (uWound > 0.001 && uDead < 0.5 && opsWoundWeight > 0.01 && vPbrH.x < 0.5) {',
@@ -551,7 +635,7 @@ export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail
         '  float gearRough = opsFoldCav * opsFoldEnv * opsFoldVis * 0.05;',
         '  roughnessFactor = clamp(roughnessFactor + gearRough - opsGearEdge * 0.03, 0.82, 1.0);',
         '}',
-        'roughnessFactor = mix(roughnessFactor, 0.38, deadGrime * uDead * 0.82);',
+        'roughnessFactor = mix(roughnessFactor, mix(0.56, 0.88, soakRimDry), soakWetAmt);',
         'roughnessFactor = mix(roughnessFactor, 0.26, woundMask * 0.68);',
       ].join('\n'))
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = clamp(vPbrH.z, 0.0, 1.0);')
@@ -696,9 +780,12 @@ export function makePropMaterial(doubleSide = false, pbrTextures = null, sharedD
 
 export const DECAL_VS = `
 varying vec2 vQ;
+varying vec2 vWorldXZ;
 void main() {
   vQ = vec2(position.x, -position.y); // world (dx, dz) offsets
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldXZ = wp.xz;
+  gl_Position = projectionMatrix * viewMatrix * wp;
 }`;
 export const DECAL_FS = `
 uniform vec3 uTeam;
@@ -925,16 +1012,7 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
-export const STAIN_FS = `
-uniform float uA;
-uniform vec3 uTeam;
-uniform float uDashed;
-uniform vec2 uDir;
-uniform float uSeed;
-uniform float uStyle;
-uniform float uTrail;
-varying vec2 vQ;
-
+const POOL_SHAPE_GLSL = `
 float sHash(vec2 p) {
   p = fract(p * vec2(127.1, 311.7));
   p += dot(p, p + 43.17);
@@ -947,117 +1025,303 @@ float sNoise(vec2 p) {
   return mix(mix(sHash(i), sHash(i + vec2(1.0, 0.0)), u.x),
              mix(sHash(i + vec2(0.0, 1.0)), sHash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
-float sFbm(vec2 p) {
-  float v = 0.0;
-  float a = 0.5;
-  for (int i = 0; i < 3; i++) {
-    v += a * sNoise(p);
-    p = p * 2.07 + vec2(13.7, 7.9);
-    a *= 0.5;
-  }
-  return v;
+float sminPool(float a, float b, float k) {
+  float kk = max(k, 1e-4);
+  float h = max(kk - abs(a - b), 0.0) / kk;
+  return min(a, b) - h * h * kk * 0.25;
 }
-
-void main() {
-  // Corpse-local coordinates (world metres): +fx = fall/exit/blast dir, -fx = trailing behind corpse, fz = lateral
-  vec2 perp = vec2(-uDir.y, uDir.x);
-  float fx = dot(vQ, uDir);
-  float fz = dot(vQ, perp);
-  float r = length(vQ);
-  float aw = max(fwidth(r), 1e-4);
-  float styleBlast = step(2.5, uStyle);
+float sdTaperCap(vec2 p, vec2 a, vec2 b, float ra, float rb) {
+  vec2 pa = p - a;
+  vec2 ba = b - a;
+  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+  return length(pa - ba * h) - mix(ra, rb, h);
+}
+// Flat lobed liquid spill SDF with 1-2 short smooth-tipped fingers and 5-15 cm contour irregularity.
+// Returns vec4(signedDist, poolBaseR, isLow, isDrop) and writes flow direction into nXZ.
+vec4 evalBloodPool(vec2 vQ, vec2 uPoolOff, vec2 uFlowDir, float uSeed, float uStyle, float uA, float uTrail, out vec2 nXZ) {
+  float fLen = length(uFlowDir);
+  vec2 flow = fLen > 1e-4 ? uFlowDir / fLen : vec2(1.0, 0.0);
+  vec2 side = vec2(-flow.y, flow.x);
   float styleHead = step(0.5, uStyle) * (1.0 - step(1.5, uStyle));
   float styleFlank = step(1.5, uStyle) * (1.0 - step(2.5, uStyle));
-  vec2 sd = vec2(uSeed * 19.3, uSeed * 37.7);
+  float styleBlast = step(2.5, uStyle) * (1.0 - step(3.5, uStyle));
+  float stylePistol = step(3.5, uStyle) * (1.0 - step(4.5, uStyle));
+  float styleSg = step(4.5, uStyle);
+  float hVar = fract(uSeed * 13.37);
+  // Roughly 1 in 5 corpses bleeds very little (plate/cloth soak); the rest span realistic variation.
+  float dryThresh = mix(0.20, 0.28, stylePistol);
+  float isLow = 1.0 - smoothstep(dryThresh - 0.04, dryThresh + 0.05, hVar);
+  float bleederR = mix(0.76, 1.04, clamp((hVar - dryThresh) / max(1.0 - dryThresh, 0.1), 0.0, 1.0));
+  float rVar = mix(bleederR, mix(0.28, 0.42, clamp(hVar / max(dryThresh, 0.05), 0.0, 1.0)), isLow);
+  rVar = mix(rVar, mix(0.72, 1.04, hVar), styleBlast);
+  float spread = pow(max(clamp(uA, 0.0, 1.0), 1e-4), 0.50);
+  float baseR = 0.350 + 0.028 * styleHead + 0.015 * styleFlank + 0.042 * styleSg - 0.085 * stylePistol + 0.175 * styleBlast;
+  float poolBaseR = baseR * rVar * spread;
+  // uPoolOff is locked on the floor in world-relative offset; no time-varying slide as the pool grows.
+  vec2 dVec = vQ - uPoolOff;
+  vec2 poolP = vec2(dot(dVec, flow), dot(dVec, side));
+  float sR = poolBaseR * 1.13;
+  // Smooth 5-15 cm scale domain warp (4.2 and 8.4 cyc/m), gentle on tiny/dry pools so shapes stay connected.
+  float wScale = clamp(sR / 0.24, 0.32, 1.0);
+  vec2 pW1 = poolP * 4.2 + vec2(uSeed * 19.3, uSeed * 37.7);
+  vec2 pW2 = poolP * 8.4 + vec2(uSeed * 27.1 + 9.4, uSeed * 41.3 + 3.1);
+  vec2 warp = (vec2(
+    0.64 * (sNoise(pW1) - 0.5) + 0.36 * (sNoise(pW2) - 0.5),
+    0.64 * (sNoise(pW1 + vec2(5.2, 1.3)) - 0.5) + 0.36 * (sNoise(pW2 + vec2(7.1, 2.9)) - 0.5)
+  )) * 0.145 * wScale;
+  vec2 q = poolP + warp;
+  // Three-lobe irregular flat spill with tighter smooth-union so bays between lobes stay legible.
+  float ellY = mix(1.12, 0.96, styleBlast);
+  float d0 = length(vec2(q.x * 0.92, q.y * ellY)) - sR * 0.72;
+  float a1 = (fract(uSeed * 17.3) - 0.5) * 1.35;
+  float dist1 = sR * (0.66 + 0.22 * fract(uSeed * 23.1));
+  float l1R = sR * (0.39 + 0.13 * fract(uSeed * 29.3)) * (1.0 + 0.14 * (styleSg + styleBlast * 0.5));
+  float d1 = length(q - vec2(cos(a1), sin(a1)) * dist1) - l1R;
+  float sideSgn = fract(uSeed * 7.1) >= 0.5 ? 1.0 : -1.0;
+  float a2 = a1 + sideSgn * (1.65 + 0.72 * fract(uSeed * 11.7));
+  float dist2 = sR * (0.56 + 0.20 * fract(uSeed * 13.9));
+  float l2R = sR * (0.31 + 0.13 * fract(uSeed * 31.7));
+  float d2 = length(q - vec2(cos(a2), sin(a2)) * dist2) - l2R;
+  float kLobe = max(0.032, sR * 0.28);
+  float d = sminPool(sminPool(d0, d1, kLobe), d2, kLobe);
+  // 1 or 2 short liquid fingers with softly necked bases and surface-tension rounded tips.
+  float fShow = smoothstep(0.06, 0.14, poolBaseR);
+  if (fShow > 0.001) {
+    float kFin = max(0.030, sR * 0.22);
+    float fa1 = a1 - sideSgn * (0.55 + 0.65 * fract(uSeed * 37.3));
+    vec2 fd1 = vec2(cos(fa1), sin(fa1));
+    vec2 f1a = fd1 * sR * 0.28;
+    vec2 f1b = fd1 * sR * (0.82 + 0.34 * fract(uSeed * 41.9));
+    float fw1 = sR * (0.15 + 0.05 * fract(uSeed * 47.1)) * fShow;
+    float df1 = sdTaperCap(q, f1a, f1b, fw1 * 1.22, fw1 * 0.88);
+    float db1 = length(q - f1b) - fw1 * 1.04;
+    d = sminPool(d, sminPool(df1, db1, max(0.015, fw1 * 0.65)), kFin);
+    if (fract(uSeed * 59.3) >= 0.32) {
+      float fa2 = fa1 + sideSgn * (1.20 + 0.85 * fract(uSeed * 61.7));
+      vec2 fd2 = vec2(cos(fa2), sin(fa2));
+      vec2 f2a = fd2 * sR * 0.26;
+      vec2 f2b = fd2 * sR * (0.68 + 0.32 * fract(uSeed * 67.3));
+      float fw2 = sR * (0.13 + 0.045 * fract(uSeed * 71.9)) * fShow;
+      float df2 = sdTaperCap(q, f2a, f2b, fw2 * 1.22, fw2 * 0.85);
+      float db2 = length(q - f2b) - fw2 * 1.00;
+      d = sminPool(d, sminPool(df2, db2, max(0.015, fw2 * 0.65)), kFin);
+    }
+  }
+  // 4 separate drops (2.4-4.0 px at 59 px/m) in separated angular slots outside dMain > 0.045.
+  float dMain = d;
+  float isDrop = 0.0;
+  float dropShow = smoothstep(0.09, 0.18, poolBaseR);
+  if (dropShow > 0.001) {
+    for (int i = 0; i < 4; i++) {
+      float fi = float(i);
+      float ang = (fi - 1.5) * 0.62 + (fract(uSeed * (31.3 + fi * 17.7)) - 0.5) * 0.38;
+      float dist = sR * (1.10 + 0.42 * fract(uSeed * (43.1 + fi * 11.9))) + 0.055;
+      vec2 dc = vec2(cos(ang), sin(ang)) * dist + vec2(sR * 0.18, 0.0);
+      float dr = mix(0.021, 0.034, fract(uSeed * (53.7 + fi * 7.3))) * mix(0.70, 1.0, spread) * dropShow;
+      float dd = length(poolP - dc) - dr;
+      if (dMain > 0.045 && dd < d) {
+        d = dd;
+        isDrop = 1.0;
+      }
+    }
+  }
+  nXZ = flow;
+  return vec4(d, poolBaseR, isLow, isDrop);
+}
+// Clip against exact 4x4 solid-tile SDF boxes (covering >= 1.5 m around the pool in every cardinal
+// direction) and fall back to pool-centred cardinal rays only for non-tile or distant solids.
+float evalWallClip(vec2 vQ, vec2 uPoolOff, vec2 vWorldXZ, vec4 uWallClip, vec2 uTileBase, vec4 uSolidR0, vec4 uSolidR1, vec4 uSolidR2, vec4 uSolidR3) {
+  vec2 pq = vQ - uPoolOff;
+  float dWall = min(min(uWallClip.x - pq.x, uWallClip.y + pq.x), min(uWallClip.z - pq.y, uWallClip.w + pq.y));
+  vec2 b;
+  if (uSolidR0.x > 0.5) { b = abs(vWorldXZ - (uTileBase + vec2(0.5, 0.5))) - 0.5; dWall = min(dWall, length(max(b, 0.0)) + min(max(b.x, b.y), 0.0)); }
+  if (uSolidR0.y > 0.5) { b = abs(vWorldXZ - (uTileBase + vec2(1.5, 0.5))) - 0.5; dWall = min(dWall, length(max(b, 0.0)) + min(max(b.x, b.y), 0.0)); }
+  if (uSolidR0.z > 0.5) { b = abs(vWorldXZ - (uTileBase + vec2(2.5, 0.5))) - 0.5; dWall = min(dWall, length(max(b, 0.0)) + min(max(b.x, b.y), 0.0)); }
+  if (uSolidR0.w > 0.5) { b = abs(vWorldXZ - (uTileBase + vec2(3.5, 0.5))) - 0.5; dWall = min(dWall, length(max(b, 0.0)) + min(max(b.x, b.y), 0.0)); }
+  if (uSolidR1.x > 0.5) { b = abs(vWorldXZ - (uTileBase + vec2(0.5, 1.5))) - 0.5; dWall = min(dWall, length(max(b, 0.0)) + min(max(b.x, b.y), 0.0)); }
+  if (uSolidR1.y > 0.5) { b = abs(vWorldXZ - (uTileBase + vec2(1.5, 1.5))) - 0.5; dWall = min(dWall, length(max(b, 0.0)) + min(max(b.x, b.y), 0.0)); }
+  if (uSolidR1.z > 0.5) { b = abs(vWorldXZ - (uTileBase + vec2(2.5, 1.5))) - 0.5; dWall = min(dWall, length(max(b, 0.0)) + min(max(b.x, b.y), 0.0)); }
+  if (uSolidR1.w > 0.5) { b = abs(vWorldXZ - (uTileBase + vec2(3.5, 1.5))) - 0.5; dWall = min(dWall, length(max(b, 0.0)) + min(max(b.x, b.y), 0.0)); }
+  if (uSolidR2.x > 0.5) { b = abs(vWorldXZ - (uTileBase + vec2(0.5, 2.5))) - 0.5; dWall = min(dWall, length(max(b, 0.0)) + min(max(b.x, b.y), 0.0)); }
+  if (uSolidR2.y > 0.5) { b = abs(vWorldXZ - (uTileBase + vec2(1.5, 2.5))) - 0.5; dWall = min(dWall, length(max(b, 0.0)) + min(max(b.x, b.y), 0.0)); }
+  if (uSolidR2.z > 0.5) { b = abs(vWorldXZ - (uTileBase + vec2(2.5, 2.5))) - 0.5; dWall = min(dWall, length(max(b, 0.0)) + min(max(b.x, b.y), 0.0)); }
+  if (uSolidR2.w > 0.5) { b = abs(vWorldXZ - (uTileBase + vec2(3.5, 2.5))) - 0.5; dWall = min(dWall, length(max(b, 0.0)) + min(max(b.x, b.y), 0.0)); }
+  if (uSolidR3.x > 0.5) { b = abs(vWorldXZ - (uTileBase + vec2(0.5, 3.5))) - 0.5; dWall = min(dWall, length(max(b, 0.0)) + min(max(b.x, b.y), 0.0)); }
+  if (uSolidR3.y > 0.5) { b = abs(vWorldXZ - (uTileBase + vec2(1.5, 3.5))) - 0.5; dWall = min(dWall, length(max(b, 0.0)) + min(max(b.x, b.y), 0.0)); }
+  if (uSolidR3.z > 0.5) { b = abs(vWorldXZ - (uTileBase + vec2(2.5, 3.5))) - 0.5; dWall = min(dWall, length(max(b, 0.0)) + min(max(b.x, b.y), 0.0)); }
+  if (uSolidR3.w > 0.5) { b = abs(vWorldXZ - (uTileBase + vec2(3.5, 3.5))) - 0.5; dWall = min(dWall, length(max(b, 0.0)) + min(max(b.x, b.y), 0.0)); }
+  float wallAw = max(fwidth(dWall), 0.008);
+  return smoothstep(-wallAw, wallAw, dWall);
+}
+`;
 
-  // 1. Subtle grounding shadow under the body
-  float shadowA = clamp(uA * 2.2, 0.0, 1.0) * (1.0 - smoothstep(0.18, 1.05, r)) * 0.34;
+// Pass 1: Beer-Lambert transmittance multiply over the already-lit sRGB-encoded framebuffer.
+// No tonemapping or colorspace includes: bloodEnc(T) matches the framebuffer encoding directly.
+export const STAIN_MUL_FS = `
+uniform float uA;
+uniform float uDry;
+uniform vec2 uDir;
+uniform vec2 uPoolOff;
+uniform vec2 uFlowDir;
+uniform float uSunLit;
+uniform float uSeed;
+uniform float uStyle;
+uniform float uTrail;
+uniform vec2 uArena;
+uniform vec4 uWallClip;
+uniform vec2 uTileBase;
+uniform vec4 uSolidR0;
+uniform vec4 uSolidR1;
+uniform vec4 uSolidR2;
+uniform vec4 uSolidR3;
+varying vec2 vQ;
+varying vec2 vWorldXZ;
+${BLOOD_GLSL}
+${POOL_SHAPE_GLSL}
+void main() {
+  if (vWorldXZ.x < 0.0 || vWorldXZ.y < 0.0 || vWorldXZ.x > uArena.x || vWorldXZ.y > uArena.y) discard;
+  float wallClip = evalWallClip(vQ, uPoolOff, vWorldXZ, uWallClip, uTileBase, uSolidR0, uSolidR1, uSolidR2, uSolidR3);
+  vec2 nXZ;
+  vec4 pInfo = evalBloodPool(vQ, uPoolOff, uFlowDir, uSeed, uStyle, uA, uTrail, nXZ);
+  float aw = max(fwidth(pInfo.x) * 1.15, 0.010);
+  float poolShow = smoothstep(0.002, 0.015, pInfo.y);
+  float cov = smoothstep(aw, -aw, pInfo.x) * wallClip * poolShow;
+  if (cov < 0.002) discard;
+  // Flat 1.8 mm sheet with a narrow 2.8-5.8 cm translucent seepage rim (no radial dome profile).
+  float hMax = mix(0.65, 1.80, pow(max(clamp(uA, 0.0, 1.0), 1e-4), 0.45)) * mix(1.0, 0.55, pInfo.z);
+  float rimW = mix(0.032, 0.068, sNoise(vQ * 6.0 + vec2(uSeed * 13.1, uSeed * 27.7)));
+  float edgeT = clamp(-pInfo.x / rimW, 0.0, 1.0);
+  float hVarM = 0.78 + 0.34 * sNoise(vQ * 5.8 + vec2(uSeed * 19.3, uSeed * 37.7));
+  float hPool = hMax * hVarM * (0.16 + 0.84 * pow(max(edgeT, 1e-4), 0.60));
+  float hDrop = hMax * 0.72 * smoothstep(0.0, 0.016, -pInfo.x);
+  float hMm = mix(hPool, hDrop, pInfo.w) * cov;
+  float dryEdge = smoothstep(0.06, 0.006, -pInfo.x) * uDry;
+  float dryAmt = clamp(dryEdge + uDry * 0.45, 0.0, 1.0);
+  vec3 T = bloodT(hMm, dryAmt);
+  gl_FragColor = vec4(mix(vec3(1.0), bloodEnc(T), cov), 1.0);
+}`;
 
-  // 2. Organic expanding arterial blood pool centered around the torso/shoulders
-  float spread = mix(0.26, 1.0, pow(max(clamp(uA, 0.0, 1.0), 1e-4), 0.72));
-  vec2 poolP = vec2(fx - 0.08, fz * mix(1.06, 0.92, styleBlast));
-  vec2 warp = vec2(sFbm(poolP * 1.95 + sd), sFbm(poolP * 1.95 + sd + vec2(5.2, 1.3))) - 0.5;
-  vec2 wp = poolP + warp * mix(0.38, 0.56, styleBlast);
-  float poolBaseR = mix(0.74, 1.18, styleBlast) * spread;
-  float nLobe = sFbm(wp * 2.3 + sd * 0.7);
-  float nFine = sNoise(wp * 6.5 + sd * 1.9);
-  float dPool = length(wp) - (poolBaseR + (nLobe - 0.48) * mix(0.46, 0.64, styleBlast) + (nFine - 0.5) * 0.18);
-  float poolMask = 1.0 - smoothstep(-0.045, 0.045, dPool);
+// Pass 2: grounding shadow, faint oxblood backscatter, thin broken wet streak, and team ring.
+// Premultiplied after colorspace_fragment so dark values match decal lighting without lifting.
+export const STAIN_FS = `
+uniform float uA;
+uniform float uDry;
+uniform vec3 uTeam;
+uniform float uDashed;
+uniform vec2 uDir;
+uniform vec2 uPoolOff;
+uniform vec2 uFlowDir;
+uniform float uSunLit;
+uniform vec4 uSunGrid;
+uniform float uSeed;
+uniform float uStyle;
+uniform float uTrail;
+uniform vec2 uArena;
+uniform vec4 uWallClip;
+uniform vec2 uTileBase;
+uniform vec4 uSolidR0;
+uniform vec4 uSolidR1;
+uniform vec4 uSolidR2;
+uniform vec4 uSolidR3;
+varying vec2 vQ;
+varying vec2 vWorldXZ;
+${BLOOD_GLSL}
+${POOL_SHAPE_GLSL}
+float sunBit(float mask, float col) {
+  float p2 = col < 0.5 ? 1.0 : (col < 1.5 ? 2.0 : (col < 2.5 ? 4.0 : 8.0));
+  return mod(floor(mask / p2 + 0.001), 2.0);
+}
+float sunRow(float rMask, float fx, float x0, float x1) {
+  return mix(sunBit(rMask, x0), sunBit(rMask, x1), fx);
+}
+float evalSunLit(vec2 p, vec4 g) {
+  vec2 u = clamp((p + 0.6) / 0.4, 0.0, 3.0);
+  float x0 = floor(u.x);
+  float z0 = floor(u.y);
+  float x1 = min(x0 + 1.0, 3.0);
+  float z1 = min(z0 + 1.0, 3.0);
+  float fx = u.x - x0;
+  float fz = u.y - z0;
+  float rA = z0 < 0.5 ? g.x : (z0 < 1.5 ? g.y : (z0 < 2.5 ? g.z : g.w));
+  float rB = z1 < 0.5 ? g.x : (z1 < 1.5 ? g.y : (z1 < 2.5 ? g.z : g.w));
+  return mix(sunRow(rA, fx, x0, x1), sunRow(rB, fx, x0, x1), fz);
+}
+void main() {
+  if (vWorldXZ.x < 0.0 || vWorldXZ.y < 0.0 || vWorldXZ.x > uArena.x || vWorldXZ.y > uArena.y) discard;
+  float r = length(vQ);
+  float awR = max(fwidth(r), 1e-4);
+  float wallClip = evalWallClip(vQ, uPoolOff, vWorldXZ, uWallClip, uTileBase, uSolidR0, uSolidR1, uSolidR2, uSolidR3);
 
-  // Secondary shoulder/head bleed lobe slightly forward along the body
-  vec2 lobe2P = vec2(fx - 0.48, fz + (fract(uSeed * 7.1) - 0.5) * 0.30);
-  float dLobe2 = length(lobe2P + warp * 0.28) - (mix(0.40, 0.72, styleHead + styleBlast * 0.8) * spread + (nFine - 0.5) * 0.16);
-  float lobe2Mask = 1.0 - smoothstep(-0.04, 0.04, dLobe2);
+  // 1. Subtle grounding shadow under the resting body (masked off the pool so it never crushes blood black)
+  float shadowA = clamp(uA * 2.2, 0.0, 1.0) * (1.0 - smoothstep(0.18, 0.88, r)) * 0.30 * wallClip;
 
-  // 3. Trailing blood smear & drag streak behind the corpse (from impact point to resting torso)
-  float trailLen = max(0.55, uTrail);
-  float tAlong = clamp(-fx / trailLen, 0.0, 1.0);
-  float trailReveal = smoothstep(0.0, 0.45, uA);
-  float dragWidth = mix(0.30, 0.08, tAlong) * mix(1.0, 1.45, styleBlast);
-  float streakN = sNoise(vec2(fx * 1.9 + uSeed * 11.0, fz * 11.0 + uSeed * 29.0));
-  float streakN2 = sNoise(vec2(fx * 4.5 + uSeed * 5.0, fz * 18.0 + uSeed * 17.0));
-  float inTrailX = smoothstep(0.18, -0.05, fx) * smoothstep(-trailLen - 0.18, -trailLen + 0.12, fx);
-  float dragBody = smoothstep(dragWidth + 0.06, dragWidth * 0.25, abs(fz + (warp.y * 0.18)));
-  float trailMask = inTrailX * dragBody * smoothstep(0.24, 0.72, streakN * 0.72 + streakN2 * 0.28) * trailReveal * 0.86;
-  // Initial hit-point small puddle at the back of the trail
-  vec2 origP = vec2(fx + trailLen * 0.82, fz * 1.15);
-  float origD = length(origP + warp * 0.15) - (mix(0.22, 0.46, styleBlast) * trailReveal + (nFine - 0.5) * 0.08);
-  float origMask = (1.0 - smoothstep(-0.035, 0.035, origD)) * 0.82;
+  // 2. Pool transmittance matching Pass 1 (flat sheet + narrow translucent rim)
+  vec2 nXZ;
+  vec4 pInfo = evalBloodPool(vQ, uPoolOff, uFlowDir, uSeed, uStyle, uA, uTrail, nXZ);
+  float aw = max(fwidth(pInfo.x) * 1.15, 0.010);
+  float poolShow = smoothstep(0.002, 0.015, pInfo.y);
+  float cov = smoothstep(aw, -aw, pInfo.x) * wallClip * poolShow;
+  shadowA *= (1.0 - cov);
+  float hMax = mix(0.65, 1.80, pow(max(clamp(uA, 0.0, 1.0), 1e-4), 0.45)) * mix(1.0, 0.55, pInfo.z);
+  float rimW = mix(0.032, 0.068, sNoise(vQ * 6.0 + vec2(uSeed * 13.1, uSeed * 27.7)));
+  float edgeT = clamp(-pInfo.x / rimW, 0.0, 1.0);
+  float hVarM = 0.78 + 0.34 * sNoise(vQ * 5.8 + vec2(uSeed * 19.3, uSeed * 37.7));
+  float hPool = hMax * hVarM * (0.16 + 0.84 * pow(max(edgeT, 1e-4), 0.60));
+  float hDrop = hMax * 0.72 * smoothstep(0.0, 0.016, -pInfo.x);
+  float hMm = mix(hPool, hDrop, pInfo.w) * cov;
+  float dryEdge = smoothstep(0.06, 0.006, -pInfo.x) * uDry;
+  float dryAmt = clamp(dryEdge + uDry * 0.45, 0.0, 1.0);
+  vec3 T = bloodT(hMm, dryAmt);
 
-  // 4. Directional arterial exit back-spatter fan (+fx side, beyond the fallen body / blast direction)
-  float fanReveal = smoothstep(0.0, 0.32, uA);
-  vec2 fanP = vec2(fx - 0.22, fz);
-  float fanR = length(fanP);
-  float fanAng = fanR > 1e-4 ? atan(fanP.y, fanP.x) : 0.0;
-  float fanCone = mix(0.68, 1.35, styleFlank * 0.6 + styleBlast);
-  float inFan = smoothstep(fanCone + 0.22, fanCone * 0.35, abs(fanAng)) * smoothstep(0.15, 0.36, fanR) * smoothstep(mix(1.45, 2.05, styleHead * 0.5 + styleBlast), 0.42, fanR);
-  float rayN = sNoise(vec2(fanAng * 7.5 + uSeed * 41.0, fanR * 2.2 + uSeed * 13.0));
-  float dropCell = sHash(floor(vec2(fanAng * 12.0 + uSeed * 19.0, fanR * 7.5 + uSeed * 23.0)));
-  float dropLocal = length(fract(vec2(fanAng * 12.0 + uSeed * 19.0, fanR * 7.5 + uSeed * 23.0)) - 0.5);
-  float fanDrops = smoothstep(0.32, 0.08, dropLocal) * step(mix(0.66, 0.46, styleHead * 0.4 + styleBlast * 0.6), dropCell);
-  float fanStreaks = smoothstep(0.56, 0.78, rayN) * smoothstep(1.35, 0.35, fanR) * (0.65 + 0.35 * styleHead + 0.5 * styleBlast);
-  float spatterMask = inFan * clamp(fanStreaks + fanDrops, 0.0, 1.0) * fanReveal;
+  // Dark oxblood backscatter ramps up through the interior so thin rims stay translucent while
+  // deep shadow pools (where Pass 1 ground light approaches zero) still read clearly dark red
+  // under AgX (power 1.35) without brightening sunlit tile pools or creating a cherry glow.
+  float bodyWeight = smoothstep(0.20, 0.56, 1.0 - T.r);
+  float backA = cov * bodyWeight * (1.0 - 0.30 * uDry) * 0.35;
+  float litF = clamp(evalSunLit(vQ - uPoolOff, uSunGrid), 0.0, 1.0);
+  // AgX needs non-zero G/B so dark red does not crush to black/laser-red; shade compensates for zero ground light.
+  vec3 colBack = mix(vec3(0.35, 0.092, 0.104), vec3(0.16, 0.074, 0.088), litF) * mix(1.0, 0.55, dryAmt);
+  #if defined( TONE_MAPPING )
+  // Low-tier ACES does not crush dark red G/B like AgX; keep both tiers matched.
+  colBack = mix(vec3(0.115, 0.025, 0.029), vec3(0.048, 0.015, 0.018), litF) * mix(1.0, 0.55, dryAmt);
+  #endif
 
-  // Single drops around the pool, each off the middle of its cell and of its own size, so that no grid shows
-  vec2 satGrid = vQ * 4.8 + sd * 0.5;
-  vec2 satCell = floor(satGrid);
-  float satH = sHash(satCell);
-  vec2 satOff = vec2(sHash(satCell + 17.3), sHash(satCell + 41.9)) - 0.5;
-  float satS = sHash(satCell + 7.7);
-  float satR = mix(0.05, 0.19, satS * satS);
-  float satD = length(fract(satGrid) - 0.5 - satOff * 0.6);
-  float satMask = smoothstep(satR, satR * 0.45, satD) * step(mix(0.80, 0.66, styleBlast), satH) * smoothstep(1.85, 0.45, r) * fanReveal * 0.85;
+  // Thin broken low-contrast cool sky reflection streak across the flat interior (no dome crescent).
+  float flLen = length(uFlowDir);
+  vec2 flowN = flLen > 1e-4 ? uFlowDir / flLen : vec2(1.0, 0.0);
+  float sAng = 0.42 + (fract(uSeed * 19.7) - 0.5) * 0.55;
+  vec2 sDir = vec2(cos(sAng), sin(sAng));
+  vec2 sNrm = vec2(-sDir.y, sDir.x);
+  vec2 sP = vQ - uPoolOff - flowN * 0.05;
+  float sAlong = dot(sP, sDir);
+  float sOff = (fract(uSeed * 31.1) - 0.5) * 0.08;
+  float sBend = (sNoise(sP * 4.5 + vec2(uSeed * 7.3, uSeed * 23.9)) - 0.5) * 0.05;
+  float sDist = abs(dot(sP, sNrm) - sOff - sBend);
+  float sBand = 1.0 - smoothstep(0.008, 0.022, sDist);
+  float sSpan = 1.0 - smoothstep(0.18, 0.34, abs(sAlong));
+  float sBreak = smoothstep(0.36, 0.62, sNoise(sP * 8.5 + vec2(uSeed * 11.7, uSeed * 29.3)));
+  float sInside = smoothstep(0.015, 0.050, -pInfo.x) * cov * (1.0 - pInfo.w);
+  float skyA = sInside * sBand * sSpan * sBreak * (1.0 - 0.85 * uDry) * (1.0 - pInfo.z * 0.45) * 0.18;
+  vec3 colSky = vec3(0.24, 0.36, 0.52) * mix(0.76, 1.0, litF);
 
-  float blood = clamp(max(max(poolMask, lobe2Mask), max(max(trailMask, origMask), max(spatterMask, satMask))), 0.0, 1.0);
-  // Meniscus thickening & depth shading: dark venous core, rich wet crimson body, glossy highlight toward NW sun
-  float coreDepth = clamp(smoothstep(0.05, -0.35, min(dPool, dLobe2)), 0.0, 1.0);
-  float meniscus = smoothstep(0.04, -0.02, min(dPool, dLobe2)) * smoothstep(-0.14, -0.02, min(dPool, dLobe2));
-  vec2 sun2 = normalize(vec2(-0.6, -0.45));
-  float wetSpec = pow(max(clamp(dot(normalize(poolP + warp * 0.3 + vec2(1e-4)), sun2), 0.0, 1.0), 1e-4), 5.0) * meniscus * (0.45 + 0.55 * (1.0 - clamp(uA * 0.35, 0.0, 0.35)));
-  vec3 colVenous = vec3(0.020, 0.0012, 0.0018);
-  vec3 colArterial = vec3(0.072, 0.0036, 0.0048);
-  vec3 colSpec = vec3(0.18, 0.028, 0.032);
-  vec3 bloodCol = mix(colArterial, colVenous, coreDepth * 0.72 + meniscus * 0.25);
-  bloodCol = mix(bloodCol, colVenous * 0.85, clamp(trailMask * 0.45, 0.0, 0.45));
-  bloodCol += colSpec * wetSpec * 0.42;
-  float bloodA = blood * mix(0.86, 0.94, coreDepth);
-
-  // 5. Muted tactical team perimeter ring for downed-IFF read (compensates sRGB lift under premultipliedAlpha)
-  float ring = smoothstep(0.92 - aw, 0.92 + aw, r) * (1.0 - smoothstep(0.99 - aw, 0.99 + aw, r));
+  // 3. Muted tactical team perimeter ring for downed-IFF read (matches pre-refactor sRGB lift)
+  float ring = smoothstep(0.92 - awR, 0.92 + awR, r) * (1.0 - smoothstep(0.99 - awR, 0.99 + awR, r));
   float ang = r > 1e-4 ? atan(vQ.y, vQ.x) : 0.0;
   float dashF = fract(ang / 6.2831853 * 16.0);
   ring *= mix(1.0, step(dashF, 0.5), uDashed);
-  vec3 ringC = mix(uTeam, vec3(dot(uTeam, vec3(0.299, 0.587, 0.114))), 0.35) * 0.22;
+  vec3 ringC = mix(uTeam, vec3(dot(uTeam, vec3(0.299, 0.587, 0.114))), 0.35) * 0.92;
   float ra = ring * 0.20 * clamp(uA * 2.0, 0.0, 1.0);
 
-  // Composite (premultiplied): shadow -> blood -> tactical ring
+  // Composite: shadow -> red backscatter -> wet sky streak -> team ring
   vec4 acc = vec4(0.0, 0.0, 0.0, shadowA);
-  acc = vec4(bloodCol * bloodA + acc.rgb * (1.0 - bloodA), bloodA + acc.a * (1.0 - bloodA));
+  acc = vec4(colBack * backA + acc.rgb * (1.0 - backA), backA + acc.a * (1.0 - backA));
+  acc = vec4(colSky * skyA + acc.rgb * (1.0 - skyA), skyA + acc.a * (1.0 - skyA));
   acc = vec4(ringC * ra + acc.rgb * (1.0 - ra), ra + acc.a * (1.0 - ra));
   if (acc.a < 0.004) discard;
-  gl_FragColor = acc;
+  gl_FragColor = vec4(acc.rgb / acc.a, acc.a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+  gl_FragColor.rgb *= gl_FragColor.a;
 }`;
 
 /**

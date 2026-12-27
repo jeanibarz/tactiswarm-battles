@@ -4,6 +4,7 @@
  */
 import * as THREE from '../vendor/three.module.min.js';
 import { GLSL_NOISE, bloodHash01, clamp, mergePropParts, vfxChamferBox, vfxLatheY } from './vfx_ballistics.js?v=3';
+import { BLOOD_GLSL } from './blood_optics.js?v=1';
 import { COL, HEAD_SCALE } from './ops_constants.js?v=4';
 export { bloodHash01 };
 
@@ -318,6 +319,185 @@ export function findBackSpatterWall(isSolidTile, x1, y1, ux, uz, out = null) {
 }
 
 
+// Shared Beer-Lambert blood decal shape evaluator for Pass 1 (multiply) and Pass 2 (scatter/glint).
+// Returns vec4(cov, hMm, dry, meniscus). Uses fwidth AA and 2x2 jittered cells to avoid grid/clip edges.
+const BLOOD_DECAL_GLSL = /* glsl */ `
+float bDropLayer(vec2 uv, vec2 er, vec2 et, float fr, vec2 sd, float elong, float rLo, float rHi, float thr, float hPeak, out float hOut) {
+  vec2 g = uv * fr + sd;
+  vec2 baseId = floor(g - 0.5);
+  vec2 gf = fwidth(g);
+  float aw = max(max(gf.x, gf.y), 0.028);
+  float best = 0.0;
+  float bestH = 0.0;
+  for (int iy = 0; iy < 2; iy++) {
+    for (int ix = 0; ix < 2; ix++) {
+      vec2 id = baseId + vec2(float(ix), float(iy));
+      float occ = hash21(id + vec2(3.1, 7.7));
+      if (occ < thr) continue;
+      vec2 off = (vec2(hash21(id + vec2(1.7, 3.3)), hash21(id + vec2(5.3, 1.9))) - 0.5) * 0.72;
+      vec2 lp = g - (id + 0.5 + off);
+      float al = dot(lp, er);
+      float ac = dot(lp, et);
+      float sz = hash21(id + vec2(9.1, 4.7));
+      float dr = mix(rLo, rHi, sz);
+      // Taper teardrop tail toward the origin (-er) with a rounded leading head (+er).
+      float tp = mix(0.48, 1.0, smoothstep(-dr * elong * 1.1, dr * elong * 0.6, al));
+      float dd = length(vec2(al / max(elong, 1e-3), ac / max(tp, 0.25))) - dr;
+      float c = 1.0 - smoothstep(-aw, aw, dd);
+      if (c > best) {
+        best = c;
+        float prof = sqrt(max(1.0 - clamp((dd + dr) / max(dr, 1e-3), 0.0, 1.0), 0.0));
+        bestH = hPeak * mix(0.55, 1.0, sz) * prof;
+      }
+    }
+  }
+  hOut = bestH;
+  return best;
+}
+
+float bBeadLayer(vec2 uv, float fr, vec2 sd, float rLo, float rHi, float thr, float hPeak, out float hOut) {
+  vec2 g = uv * fr + sd;
+  vec2 baseId = floor(g - 0.5);
+  vec2 gf = fwidth(g);
+  float aw = max(max(gf.x, gf.y), 0.025);
+  float best = 0.0;
+  float bestH = 0.0;
+  for (int iy = 0; iy < 2; iy++) {
+    for (int ix = 0; ix < 2; ix++) {
+      vec2 id = baseId + vec2(float(ix), float(iy));
+      if (hash21(id + vec2(2.3, 8.9)) < thr) continue;
+      vec2 off = (vec2(hash21(id + vec2(4.1, 2.7)), hash21(id + vec2(6.7, 1.3))) - 0.5) * 0.68;
+      vec2 lp = g - (id + 0.5 + off);
+      float ang = hash21(id + vec2(11.3, 5.9)) * 6.2831853;
+      float cs = cos(ang);
+      float sn = sin(ang);
+      vec2 rl = vec2(lp.x * cs - lp.y * sn, lp.x * sn + lp.y * cs);
+      float sz = hash21(id + vec2(13.7, 3.1));
+      float dr = mix(rLo, rHi, sz);
+      float aspect = mix(0.76, 1.0, hash21(id + vec2(17.1, 7.3)));
+      float dd = length(vec2(rl.x, rl.y / aspect)) - dr;
+      float c = 1.0 - smoothstep(-aw, aw, dd);
+      if (c > best) {
+        best = c;
+        float prof = sqrt(max(1.0 - clamp((dd + dr) / max(dr, 1e-3), 0.0, 1.0), 0.0));
+        bestH = hPeak * mix(0.55, 1.0, sz) * prof;
+      }
+    }
+  }
+  hOut = bestH;
+  return best;
+}
+
+vec4 bloodDecalEval(int kind, vec2 uv, float r, float seed, float radius, float ang4) {
+  float cov = 0.0;
+  float hMm = 0.0;
+  float dry = 0.16;
+  float meniscus = 0.0;
+  if (kind == 4) {
+    // Directional gunshot teardrops: no solid central hub or broad red wash.
+    vec2 p = uv * 2.0;
+    vec2 q = p + vec2(0.46, 0.0);
+    float dist = length(q);
+    vec2 er = dist > 1e-4 ? q / dist : vec2(1.0, 0.0);
+    vec2 et = vec2(-er.y, er.x);
+    float cone = smoothstep(0.72, 0.14, abs(ang4)) * smoothstep(1.42, 0.16, dist) * smoothstep(0.05, 0.20, dist);
+    float mask = max(cone, smoothstep(0.30, 0.04, dist) * 0.55) * smoothstep(1.0, 0.72, r);
+    // Slight low-frequency warp bends lattice alignments into natural fan sprays.
+    vec2 warp = vec2(vnoise(uv * 3.1 + seed * 19.0), vnoise(uv * 3.1 + seed * 19.0 + vec2(5.2, 1.9))) - 0.5;
+    vec2 uvw = uv + warp * 0.055;
+    float h0 = 0.0;
+    float h1 = 0.0;
+    float d0 = bDropLayer(uvw, er, et, 4.6, vec2(seed * 31.3, seed * 17.9), 1.65, 0.24, 0.40, 0.16, 0.92, h0);
+    float cs1 = cos(0.58 + seed * 0.8);
+    float sn1 = sin(0.58 + seed * 0.8);
+    vec2 uv1 = vec2(uvw.x * cs1 - uvw.y * sn1, uvw.x * sn1 + uvw.y * cs1);
+    vec2 er1 = vec2(er.x * cs1 - er.y * sn1, er.x * sn1 + er.y * cs1);
+    vec2 et1 = vec2(-er1.y, er1.x);
+    float d1 = bDropLayer(uv1, er1, et1, 7.6, vec2(seed * 53.1 + 4.7, seed * 29.7 + 9.2), 1.48, 0.22, 0.34, 0.24, 0.62, h1);
+    float pick = d0 >= d1 ? h0 : h1;
+    cov = max(d0 * 0.94, d1 * 0.84) * mask;
+    hMm = pick * mask;
+    dry = 0.14 + (1.0 - clamp(hMm / 0.70, 0.0, 1.0)) * 0.16;
+    meniscus = smoothstep(0.14, 0.48, hMm) * smoothstep(0.90, 0.24, cov) * cov;
+  } else if (kind == 5) {
+    vec2 sd = vec2(seed * 23.1, seed * 41.7);
+    if (radius < 0.22) {
+      // Wounded drip: 2-4 smooth separated beads, never a solid disc.
+      float hb = 0.0;
+      float beads = bBeadLayer(uv, 2.8, sd, 0.22, 0.36, 0.42, 0.98, hb);
+      float edgeFade = smoothstep(1.0, 0.70, r);
+      cov = beads * edgeFade * 0.92;
+      hMm = hb * edgeFade;
+      dry = 0.12 + (1.0 - clamp(hMm / 0.75, 0.0, 1.0)) * 0.16;
+      meniscus = cov * smoothstep(0.90, 0.25, cov);
+    } else {
+      // Gib / no-body resting pool: smooth surface-tension contour with capillary meniscus.
+      vec2 warp = vec2(fbm(uv * 2.2 + sd), fbm(uv * 2.2 + sd + vec2(4.7, 2.3))) - 0.5;
+      vec2 wp = uv * 2.0 + warp * 0.26;
+      float d = length(wp) - 0.46;
+      float aw = max(fwidth(d), 0.018);
+      float pool = 1.0 - smoothstep(-aw, aw, d);
+      float hb = 0.0;
+      float sats = bBeadLayer(uv, 4.6, sd + vec2(7.3, 2.1), 0.09, 0.16, 0.78, 0.34, hb) * smoothstep(0.02, 0.10, d) * smoothstep(1.0, 0.62, r);
+      cov = max(pool * 0.94, sats * 0.76);
+      float innerD = min(d, 0.0);
+      float hPool = 1.65 * pow(max(1.0 - exp(innerD / 0.09), 1e-4), 0.65) * pool;
+      hMm = pool >= sats ? hPool : hb;
+      dry = 0.10 + smoothstep(0.09, 0.008, -d) * 0.30 * pool + (1.0 - pool) * 0.22;
+      meniscus = smoothstep(0.09, 0.006, -d) * smoothstep(0.002, 0.022, -d) * pool;
+    }
+  } else if (kind == 6) {
+    // Narrow brushed scuff / limb skid trail tapering along x.
+    vec2 p = uv * 2.0;
+    float taper = smoothstep(1.0, 0.20, abs(p.x));
+    float halfW = mix(0.14, 0.26, smoothstep(-0.8, 0.4, p.x)) * taper;
+    float edgeD = abs(p.y) - halfW;
+    float awE = max(fwidth(edgeD), 0.022);
+    float across = 1.0 - smoothstep(-awE, awE, edgeD);
+    float st1 = vnoise(vec2(p.x * 2.4 + seed * 19.0, p.y * 9.0 + seed * 31.0));
+    float st2 = vnoise(vec2(p.x * 5.0 + seed * 7.0, p.y * 14.0 + seed * 13.0));
+    float fibVal = st1 * 0.65 + st2 * 0.35;
+    float awF = max(fwidth(fibVal), 0.04);
+    float fibers = smoothstep(0.46 - awF, 0.76 + awF, fibVal);
+    cov = clamp(across * fibers * taper * 0.65, 0.0, 1.0);
+    hMm = (0.08 + 0.24 * st1) * across * taper;
+    dry = 0.26;
+    meniscus = cov * smoothstep(0.85, 0.20, fibers) * 0.45;
+  } else if (kind == 7) {
+    // Wall blood splat: fine drop-clustered core plus 3 slim jittered vertical runs.
+    vec2 p = uv * 2.0;
+    float mask = smoothstep(0.84, 0.14, r);
+    vec2 sd = vec2(seed * 33.1, seed * 19.7);
+    float hc = 0.0;
+    float cluster = bBeadLayer(uv, 5.8, sd, 0.20, 0.34, 0.22, 0.44, hc) * mask;
+    float dripCov = 0.0;
+    float dripH = 0.0;
+    for (int i = 0; i < 3; i++) {
+      float fi = float(i);
+      float sx = (hash21(vec2(seed * 17.3 + fi * 5.9, fi + 2.1)) - 0.5) * 0.64;
+      float startY = 0.22 - hash21(vec2(seed * 11.7 + fi * 3.1, fi + 4.7)) * 0.24;
+      float endY = -0.32 - hash21(vec2(seed * 29.1 + fi * 7.3, fi + 1.3)) * 0.52;
+      float baseW = 0.032 + hash21(vec2(seed * 41.3 + fi * 2.7, fi + 8.3)) * 0.020;
+      float tip = smoothstep(endY + 0.14, endY, p.y);
+      float w = baseW * mix(1.0, 1.65, tip);
+      float xD = abs(p.x - sx) - w;
+      float awX = max(fwidth(xD), 0.012);
+      float seg = (1.0 - smoothstep(-awX, awX, xD)) * smoothstep(startY + 0.03, startY - 0.03, p.y) * smoothstep(endY - 0.04, endY + 0.02, p.y);
+      if (seg > dripCov) {
+        dripCov = seg;
+        dripH = mix(0.18, 0.50, tip);
+      }
+    }
+    float edgeFade = smoothstep(1.0, 0.78, r);
+    cov = max(cluster * 0.66, dripCov * 0.76) * edgeFade;
+    hMm = (cluster >= dripCov ? hc : dripH) * edgeFade;
+    dry = 0.22;
+    meniscus = dripCov * 0.55;
+  }
+  return vec4(cov, hMm, dry, meniscus);
+}
+`;
+
 export const DECAL_VERT = /* glsl */ `
 uniform float uKeyMin;
 uniform float uKeyMax;
@@ -330,6 +510,7 @@ varying vec4 vQ;
 varying vec4 vCol;
 varying vec3 vW;
 varying vec4 vN;
+varying float vR;
 void main() {
   if (dQ.z < uKeyMin || dQ.z > uKeyMax) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -337,10 +518,22 @@ void main() {
   }
   vec2 q = position.xy;
   int kind = int(dQ.y + 0.5);
-  // Elongate directional blood splatters (kind 4) and concrete drag smears (kind 6) along travel axis (+x)
+  #ifdef DECAL_GROUND_BASE
+    if (kind == 0 || (kind >= 4 && kind <= 7)) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+  #endif
+  #ifdef DECAL_TOP_PASS
+    if (kind == 1 || kind == 2 || kind == 3 || kind == 8) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+  #endif
+  // Tighten directional blood splatters (kind 4) and drag smears (kind 6) along travel axis (+x)
   vec2 qs = q;
-  if (kind == 4) qs = vec2(q.x * 1.48, q.y * 1.02);
-  else if (kind == 6) qs = vec2(q.x * 1.92, q.y * 0.62);
+  if (kind == 4) qs = vec2(q.x * 1.36, q.y * 0.72);
+  else if (kind == 6) qs = vec2(q.x * 1.55, q.y * 0.38);
   vec3 wp;
   if (kind == 0 || kind == 7) {
     vec3 camR = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
@@ -375,23 +568,123 @@ void main() {
   vCol = dC;
   vW = wp;
   vN = dN;
+  vR = dP.w;
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
 }
 `;
 
-// Decal kinds: 0 wall pock (S/N flush, E/W camera-facing), 1 ground scorch, 2 ground debris specks, 3 ground pock,
-// 4 directional arterial blood splatter fan, 5 irregular organic blood pool,
-// 6 blood drag smear / skid trail, 7 wall blood splat (gravity-down drips),
-// 8 blast mark: burnt centre with a chipped crater, soot thrown out in rays, scratches of fragments.
-export const DECAL_FRAG = /* glsl */ `
-uniform vec3 uSun;
+// Pass 1 (multiply absorption): draws only blood decals (kinds 4..7); clips everything else in vertex shader.
+export const DECAL_MUL_VERT = /* glsl */ `
+uniform float uKeyMin;
+uniform float uKeyMax;
+attribute vec4 dP;
+attribute vec4 dQ;
+attribute vec4 dC;
+attribute vec4 dN;
+varying vec2 vUv;
+varying vec4 vQ;
+varying vec4 vCol;
+varying vec3 vW;
+varying vec4 vN;
+varying float vR;
+void main() {
+  int kind = int(dQ.y + 0.5);
+  if (dQ.z < uKeyMin || dQ.z > uKeyMax || kind < 4 || kind > 7) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  vec2 q = position.xy;
+  vec2 qs = q;
+  if (kind == 4) qs = vec2(q.x * 1.36, q.y * 0.72);
+  else if (kind == 6) qs = vec2(q.x * 1.55, q.y * 0.38);
+  vec3 wp;
+  if (kind == 7) {
+    vec3 camR = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+    vec3 camU = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+    vec3 camF = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+    float wallAng = clamp((dQ.w - 0.5) * 0.20, -0.10, 0.10);
+    float wc = cos(wallAng);
+    float ws = sin(wallAng);
+    vec2 wr = vec2(qs.x * wc - qs.y * ws, qs.x * ws + qs.y * wc);
+    float nLen = length(dN.xz);
+    vec3 n = nLen > 0.1 ? vec3(dN.x / nLen, 0.0, dN.z / nLen) : vec3(0.0, 0.0, 1.0);
+    float fLen = length(camF);
+    vec3 camFN = fLen > 1e-4 ? camF / fLen : vec3(0.0, 0.743, 0.669);
+    if (dN.y <= 0.5 && nLen > 0.1 && abs(dot(n, camFN)) > 0.35) {
+      vec3 up = vec3(0.0, 1.0, 0.0);
+      vec3 right = vec3(n.z, 0.0, -n.x);
+      wp = dP.xyz + (right * wr.x + up * wr.y) * dP.w * 2.0;
+    } else {
+      wp = dP.xyz + (camR * wr.x + camU * wr.y) * dP.w * 2.0;
+    }
+  } else {
+    float cs = cos(dQ.x);
+    float sn = sin(dQ.x);
+    vec2 r = vec2(qs.x * cs - qs.y * sn, qs.x * sn + qs.y * cs);
+    wp = dP.xyz + vec3(r.x, 0.0, r.y) * dP.w * 2.0;
+  }
+  vUv = q;
+  vQ = dQ;
+  vCol = dC;
+  vW = wp;
+  vN = dN;
+  vR = dP.w;
+  gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+}
+`;
+
+export const DECAL_MUL_FRAG = /* glsl */ `
 uniform vec2 uArena;
 varying vec2 vUv;
 varying vec4 vQ;
 varying vec4 vCol;
 varying vec3 vW;
 varying vec4 vN;
+varying float vR;
 ${GLSL_NOISE}
+${BLOOD_GLSL}
+${BLOOD_DECAL_GLSL}
+void main() {
+  vec2 uv = vUv;
+  float r = length(uv) * 2.0;
+  if (r > 1.0) discard;
+  if (vN.y > 0.5) {
+    if (vW.x < 0.0 || vW.z < 0.0 || vW.x > uArena.x || vW.z > uArena.y) discard;
+  } else if (length(vN.xz) > 0.1) {
+    if (vW.y < 0.02 || (vN.w > 0.0 && vW.y > vN.w)) discard;
+  }
+  int kind = int(vQ.y + 0.5);
+  if (kind < 4 || kind > 7) discard;
+  vec2 q = uv * 2.0 + vec2(0.46, 0.0);
+  float dist = length(q);
+  float ang = dist > 1e-4 ? atan(q.y, q.x) : 0.0;
+  vec4 bs = bloodDecalEval(kind, uv, r, vQ.w, vR, ang);
+  float cov = clamp(bs.x * vCol.a, 0.0, 1.0);
+  if (cov < 0.004) discard;
+  vec3 T = bloodT(bs.y, bs.z);
+  gl_FragColor = vec4(mix(vec3(1.0), bloodEnc(T), cov), 1.0);
+}
+`;
+
+// Decal kinds: 0 wall pock (S/N flush, E/W camera-facing), 1 ground scorch, 2 ground debris specks, 3 ground pock,
+// 4 directional arterial blood splatter fan, 5 irregular organic blood pool (beads when radius < 0.22),
+// 6 blood drag smear / skid trail, 7 wall blood splat (gravity-down drips),
+// 8 blast mark: burnt centre with a chipped crater, soot thrown out in rays, scratches of fragments.
+// For blood kinds 4..7, Pass 1 multiplies Beer-Lambert transmittance onto the lit ground; Pass 2 adds only
+// faint red backscatter and restrained cool sky meniscus reflection.
+export const DECAL_FRAG = /* glsl */ `
+uniform vec3 uSun;
+uniform vec3 uKeyCol;
+uniform vec3 uSkyCol;
+uniform vec2 uArena;
+varying vec2 vUv;
+varying vec4 vQ;
+varying vec4 vCol;
+varying vec3 vW;
+varying vec4 vN;
+varying float vR;
+${GLSL_NOISE}
+${BLOOD_DECAL_GLSL}
 void main() {
   vec2 uv = vUv;
   float r = length(uv) * 2.0;
@@ -418,69 +711,23 @@ void main() {
     float n2 = vnoise(uv * 5.0 + seed * 11.0);
     a = smoothstep(0.64, 0.74, n) * smoothstep(1.0, 0.25, r) + 0.22 * smoothstep(1.0, 0.0, r) * n2;
     col *= 0.6 + 0.8 * hash21(floor(uv * 15.0 + seed * 31.0));
-  } else if (kind == 4) {
-    // Directional arterial splatter fan: impact hub at -x, fanned spray & droplets along +x
-    vec2 p = uv * 2.0;
-    vec2 q = p + vec2(0.42, 0.0);
+  } else if (kind >= 4 && kind <= 7) {
+    vec2 q = uv * 2.0 + vec2(0.46, 0.0);
     float dist = length(q);
     float ang = dist > 1e-4 ? atan(q.y, q.x) : 0.0;
-    float n1 = fbm(uv * 6.5 + seed * 29.0);
-    float n2 = vnoise(vec2(ang * 8.0 + seed * 41.0, dist * 3.8 + seed * 17.0));
-    float hub = 1.0 - smoothstep(0.16, 0.40, length(q * vec2(1.12, 1.48)) + (n1 - 0.5) * 0.42);
-    float fanCone = smoothstep(0.95, 0.12, abs(ang)) * smoothstep(1.42, 0.24, dist);
-    float streaks = smoothstep(0.42, 0.72, n2 * 0.7 + n1 * 0.3) * fanCone;
-    vec2 dg = uv * 11.5 + seed * 37.0;
-    float dh = hash21(floor(dg));
-    float dd = length(fract(dg) - 0.5);
-    float drops = smoothstep(0.34, 0.08, dd) * step(0.64, dh) * smoothstep(1.0, 0.18, r) * smoothstep(1.30, 0.15, abs(ang));
-    a = clamp(max(hub * 0.96, max(streaks * 0.90, drops * 0.94)), 0.0, 1.0);
-    float core = clamp(hub * 0.85 + streaks * 0.35, 0.0, 1.0);
-    col = mix(col * 1.12, col * 0.42, core * 0.78);
+    vec4 bs = bloodDecalEval(kind, uv, r, seed, vR, ang);
+    float ndl = max(uSun.y, 0.0);
     vec2 dirW = vec2(uv.x * sunCs - uv.y * sunSn, uv.x * sunSn + uv.y * sunCs);
     float dLen = length(dirW);
-    float sd = clamp(dot(dLen > 1e-4 ? dirW / dLen : vec2(1.0, 0.0), sunXZ), 0.0, 1.0);
-    float sheen = pow(max(sd, 1e-4), 4.0) * step(1e-4, sd);
-    col += vec3(0.14, 0.022, 0.024) * sheen * hub * 0.6;
-  } else if (kind == 5) {
-    // Organic multi-lobed wet blood pool with coagulated center and perimeter droplets
-    vec2 sd = vec2(seed * 23.1, seed * 41.7);
-    vec2 warp = vec2(fbm(uv * 4.2 + sd), fbm(uv * 4.2 + sd + vec2(4.7, 2.3))) - 0.5;
-    vec2 wp = uv * 2.0 + warp * 0.55;
-    float nFine = vnoise(wp * 4.5 + sd * 1.7);
-    float d = length(wp) - (0.64 + (nFine - 0.5) * 0.22);
-    float pool = 1.0 - smoothstep(-0.06, 0.06, d);
-    float core = smoothstep(0.04, -0.34, d);
-    float meniscus = smoothstep(0.05, -0.02, d) * smoothstep(-0.18, -0.02, d);
-    vec2 sg = uv * 9.5 + sd * 0.6;
-    float sh = hash21(floor(sg));
-    float sdist = length(fract(sg) - 0.5);
-    float drops = smoothstep(0.26, 0.06, sdist) * step(0.80, sh) * smoothstep(1.0, 0.45, r);
-    a = clamp(max(pool, drops * 0.86), 0.0, 1.0);
-    col = mix(col * 1.12, col * 0.42, core * 0.78 + meniscus * 0.22);
-    vec2 dirW = vec2(wp.x * sunCs - wp.y * sunSn, wp.x * sunSn + wp.y * sunCs);
-    float dLen = length(dirW);
     float sdn = clamp(dot(dLen > 1e-4 ? dirW / dLen : vec2(1.0, 0.0), sunXZ), 0.0, 1.0);
-    float sheen = pow(max(sdn, 1e-4), 5.0) * step(1e-4, sdn);
-    col += vec3(0.18, 0.028, 0.032) * sheen * meniscus * 0.7;
-  } else if (kind == 6) {
-    // Concrete blood drag smear / limb skid trail: parallel brushed streaks tapering along x
-    vec2 p = uv * 2.0;
-    float taper = smoothstep(1.0, 0.22, abs(p.x));
-    float halfW = mix(0.28, 0.66, smoothstep(-0.9, 0.5, p.x)) * taper;
-    float across = smoothstep(halfW + 0.12, halfW * 0.18, abs(p.y));
-    float st1 = vnoise(vec2(p.x * 2.4 + seed * 19.0, p.y * 10.5 + seed * 31.0));
-    float st2 = vnoise(vec2(p.x * 5.8 + seed * 7.0, p.y * 19.0 + seed * 13.0));
-    float fibers = smoothstep(0.22, 0.74, st1 * 0.68 + st2 * 0.32);
-    a = clamp(across * fibers * taper * 0.94, 0.0, 1.0);
-    col *= mix(0.55, 1.05, st1);
-  } else if (kind == 7) {
-    // High-velocity wall blood splat (camera-facing) with downward drip streaks
-    vec2 p = uv * 2.0;
-    float n = fbm(uv * 6.0 + seed * 33.0);
-    float core = 1.0 - smoothstep(0.28, 0.62, r + (n - 0.5) * 0.45);
-    float drip = smoothstep(0.35, -0.85, p.y) * smoothstep(0.42, 0.05, abs(p.x)) * smoothstep(0.44, 0.72, vnoise(vec2(p.x * 11.0 + seed * 29.0, p.y * 2.2)));
-    a = clamp(max(core, drip * 0.85) * smoothstep(1.0, 0.78, r), 0.0, 1.0);
-    col = mix(col * 1.1, col * 0.48, core * 0.65);
+    float hNorm = clamp(bs.y / 0.85, 0.0, 1.0);
+    float skyRef = pow(max(1.0 - ndl * 0.35, 1e-4), 2.0);
+    float glint = pow(max(sdn, 1e-4), 10.0) * step(1e-4, sdn);
+    vec3 back = vec3(0.28, 0.036, 0.042) * (uKeyCol * ndl * 0.72 + uSkyCol * 0.35) * hNorm;
+    vec3 skySheen = uSkyCol * 0.11 * bs.w * skyRef * (1.0 - 0.5 * bs.z);
+    vec3 sunSheen = uKeyCol * 0.10 * glint * (1.0 - bs.z) * bs.w;
+    col = back + skySheen + sunSheen;
+    a = clamp(bs.x * (0.64 * clamp(bs.y / 0.72, 0.0, 1.0) + 0.18 * bs.w), 0.0, 0.78);
   } else if (kind == 8) {
     vec2 dir = uv * 2.0 / max(r, 1e-3);
     vec2 sd = vec2(seed * 31.0, seed * 17.0);
@@ -511,9 +758,9 @@ void main() {
     a = max(pit * 0.9, rim * 0.6);
     col = mix(col, vec3(0.012, 0.012, 0.014), pit);
   }
-  // Lift dark venous blood cores on ACES low/no-float-rt tier (keeps AgX med/high untouched).
+  // Small match for Pass 2 backscatter on ACES low/no-float-rt tier (keeps AgX med/high untouched).
   #if defined( TONE_MAPPING )
-  if (kind >= 4 && kind <= 7) col = col * 1.75 + vec3(0.028, 0.002, 0.003);
+  if (kind >= 4 && kind <= 7) col = col * 1.15 + vec3(0.002, 0.0002, 0.0002);
   #endif
   a *= vCol.a;
   if (a < 0.004) discard;

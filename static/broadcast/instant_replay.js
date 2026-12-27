@@ -972,7 +972,8 @@ export function resolveInstantReplayCameraFrame(moment, frames, frameIdx, opts =
   const ghosts = Array.isArray(frame.ghosts) ? frame.ghosts : [];
   for (let i = 0; i < ghosts.length; i++) {
     const g = ghosts[i];
-    if (g && safeVis(g.x, g.y, -1, null)) addPt(g.x, g.y, 1.0);
+    if (!g || (g.source === "jepa" && (g.post_contact === false || (g.belief_share ?? g.conf ?? 0) < 0.25))) continue;
+    if (safeVis(g.x, g.y, -1, null)) addPt(g.x, g.y, 1.0);
   }
 
   if (wSum <= 0 || !Number.isFinite(mnX)) return null;
@@ -1157,7 +1158,8 @@ export function resolveInstantReplayFixedCamera(moment, frames, windowBounds, op
       const ghosts = Array.isArray(f.ghosts) ? f.ghosts : [];
       for (let i = 0; i < ghosts.length; i++) {
         const g = ghosts[i];
-        if (g && safeVis(g.x, g.y, -1, null)) addPt(g.x, g.y);
+        if (!g || (g.source === "jepa" && (g.post_contact === false || (g.belief_share ?? g.conf ?? 0) < 0.25))) continue;
+        if (safeVis(g.x, g.y, -1, null)) addPt(g.x, g.y);
       }
       const sp = siteFallback(f);
       if (sp) addPt(sp.x, sp.y);

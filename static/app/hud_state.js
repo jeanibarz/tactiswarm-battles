@@ -102,8 +102,47 @@ export function createHudStateController(deps) {
     }
     refreshRoundEndCard(f);
   }
+  function updateGhostStatusBadge(f) {
+    const el = ui && ui.ghostStatusBadge;
+    if (!el) return;
+    const metas = f && f.belief_meta;
+    if (!metas || typeof metas !== "object") {
+      if (el.textContent !== "") el.textContent = "";
+      return;
+    }
+    const isHumanLive = Boolean(humanState && humanState.active && !(replayState && replayState.active));
+    const effectiveHonestTeam = isHumanLive ? 0 : (deps.viewMode === "blue" ? 1 : deps.viewMode === "red" ? 0 : -1);
+    const keys = effectiveHonestTeam >= 0 ? [String(effectiveHonestTeam)] : ["0", "1"];
+    let hasActive = false;
+    let hasSwm = false;
+    let hasStale = false;
+    let hasLegacy = false;
+    for (let i = 0; i < keys.length; i++) {
+      const m = metas[keys[i]];
+      if (!m || typeof m !== "object") continue;
+      if (m.source === "spatial_wm") {
+        hasSwm = true;
+        if (m.reason === "active") hasActive = true;
+      } else if (m.source === "legacy_stale") {
+        hasStale = true;
+      } else if (m.source === "legacy_trained") {
+        hasLegacy = true;
+      }
+    }
+    const label = hasActive
+      ? "JEPA: active"
+      : hasSwm
+        ? "JEPA: search prior"
+        : hasStale
+          ? "JEPA: legacy ckpt (MEM only)"
+          : hasLegacy
+            ? "JEPA: legacy"
+            : "";
+    if (el.textContent !== label) el.textContent = label;
+  }
   function updateHudFromFrame(f) {
     if (!f) return;
+    updateGhostStatusBadge(f);
     refreshKillFeed(f);
     refreshBroadcastGauges(f);
     refreshTeamCommsUI(f);

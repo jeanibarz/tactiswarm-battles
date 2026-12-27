@@ -8,6 +8,182 @@
 // static hosting. Battles autoplay and loop; "Next battle" skips ahead.
 (() => {
   "use strict";
+  // Opt-in client-side Live AI mode (`?live=1`): skip showcase bootstrap entirely
+  // and lazy-load `live_client_shim.js` (+ Worker, sim.wasm, optional ORT/ONNX)
+  // only when the visitor requests Live Mode. Default showcase load never fetches them.
+  let wantLive = false;
+  try {
+    wantLive = new URLSearchParams(location.search).get("live") === "1";
+  } catch (_) {
+    wantLive = false;
+  }
+  if (wantLive) {
+    document.documentElement.dataset.mode = "live-client";
+    window.__TS_LIVE_VIA_SHIM = true;
+    const savedFetch = window.fetch.bind(window);
+    const savedEventSource = window.EventSource;
+    window.__TS_REAL_FETCH = savedFetch;
+    window.__TS_REAL_ES = savedEventSource;
+    const liveBase = new URL("./", document.baseURI);
+    let resolveShim = null;
+    let rejectShim = null;
+    const shimReady = new Promise((res, rej) => {
+      resolveShim = res;
+      rejectShim = rej;
+    });
+    shimReady.catch(() => {});
+    window.fetch = (input, init) => {
+      let parsed;
+      try {
+        parsed = new URL(typeof input === "string" ? input : input.url, location.href);
+      } catch (_) {
+        return savedFetch(input, init);
+      }
+      if (parsed.origin === location.origin && parsed.pathname.startsWith("/api/")) {
+        return shimReady.then(() => window.fetch(input, init));
+      }
+      return savedFetch(input, init);
+    };
+    class DeferredLiveEventSource {
+      constructor(url) {
+        this.url = url;
+        this.readyState = 0;
+        this.isLiveClient = true;
+        this.onopen = null;
+        this.onmessage = null;
+        this.onerror = null;
+        this._listeners = [];
+        this._inner = null;
+        this._closed = false;
+        shimReady.then(
+          () => {
+            if (this._closed) return;
+            const RealCtor = window.EventSource;
+            if (!RealCtor || RealCtor === DeferredLiveEventSource) {
+              if (this.onerror) this.onerror(new Error("Live client shim unavailable"));
+              return;
+            }
+            const inner = new RealCtor(this.url);
+            this._inner = inner;
+            inner.addEventListener("open", () => {
+              this.readyState = inner.readyState;
+            });
+            inner.onopen = (ev) => {
+              this.readyState = inner.readyState;
+              if (this.onopen) this.onopen(ev);
+            };
+            inner.onmessage = (ev) => {
+              this.readyState = inner.readyState;
+              if (this.onmessage) this.onmessage(ev);
+            };
+            inner.onerror = (ev) => {
+              this.readyState = inner.readyState;
+              if (this.onerror) this.onerror(ev);
+            };
+            for (const [type, fn] of this._listeners) inner.addEventListener(type, fn);
+          },
+          (err) => {
+            if (this.onerror) this.onerror(err);
+          }
+        );
+      }
+      addEventListener(type, fn) {
+        if (this._inner) this._inner.addEventListener(type, fn);
+        else this._listeners.push([type, fn]);
+      }
+      removeEventListener(type, fn) {
+        if (this._inner) this._inner.removeEventListener(type, fn);
+        else this._listeners = this._listeners.filter(([t, f]) => !(t === type && f === fn));
+      }
+      close() {
+        this._closed = true;
+        this.readyState = 2;
+        if (this._inner) this._inner.close();
+      }
+    }
+    window.EventSource = DeferredLiveEventSource;
+    const showLiveFallbackBanner = (errMsg) => {
+      const render = () => {
+        const banner = document.getElementById("engineBanner");
+        if (!banner || typeof document.createElement !== "function") return;
+        const msg = document.createElement("span");
+        msg.textContent = `Live WASM mode is unavailable on this build (${errMsg}). `;
+        const back = document.createElement("a");
+        back.href = "./";
+        back.className = "engine-banner-link";
+        back.textContent = "← Return to Recorded Replay";
+        banner.replaceChildren(msg, back);
+        banner.classList.add("visible");
+      };
+      if (document.readyState === "loading") {
+        window.addEventListener("DOMContentLoaded", () => setTimeout(render, 0), { once: true });
+      } else {
+        setTimeout(render, 0);
+      }
+    };
+    const restoreGlobals = () => {
+      window.fetch = savedFetch;
+      window.EventSource = savedEventSource;
+    };
+    const loadOptionalLiveConfig = async () => {
+      if (window.TACTISWARM_LIVE_CONFIG) return window.TACTISWARM_LIVE_CONFIG;
+      const meta =
+        typeof document.querySelector === "function"
+          ? document.querySelector('meta[name="tactiswarm-live-config"]')
+          : null;
+      const raw = meta && typeof meta.getAttribute === "function" ? meta.getAttribute("content") : "";
+      if (!raw) return undefined;
+      let cfgUrl;
+      try {
+        cfgUrl = new URL(raw, liveBase);
+      } catch (_) {
+        return undefined;
+      }
+      if (cfgUrl.origin !== location.origin || (cfgUrl.protocol !== "http:" && cfgUrl.protocol !== "https:")) {
+        return undefined;
+      }
+      try {
+        const res = await savedFetch(cfgUrl.href);
+        if (!res.ok) return undefined;
+        const doc = await res.json();
+        return doc && typeof doc === "object" ? doc : undefined;
+      } catch (_) {
+        return undefined;
+      }
+    };
+    const s = document.createElement("script");
+    s.src = new URL("./static/live_client_shim.js", liveBase).href;
+    s.async = false;
+    s.onload = () => {
+      if (window.TactiSwarmLive && typeof window.TactiSwarmLive.start === "function") {
+        loadOptionalLiveConfig()
+          .then((liveCfg) => window.TactiSwarmLive.start(liveCfg))
+          .then(
+            () => resolveShim(),
+            (err) => {
+              restoreGlobals();
+              const msg = String((err && err.message) || err);
+              showLiveFallbackBanner(msg);
+              rejectShim(err);
+            }
+          );
+      } else {
+        restoreGlobals();
+        const err = new Error("live_client_shim.js loaded without TactiSwarmLive");
+        showLiveFallbackBanner(err.message);
+        rejectShim(err);
+      }
+    };
+    s.onerror = () => {
+      restoreGlobals();
+      const err = new Error("Failed to load live_client_shim.js");
+      showLiveFallbackBanner(err.message);
+      rejectShim(err);
+    };
+    (document.head || document.documentElement).appendChild(s);
+    return;
+  }
+
   // Synchronous showcase mode marker (zero FOUC via [data-live-only]/[data-showcase-only] CSS).
   document.documentElement.dataset.mode = "showcase";
   const POLICY_HZ = 20;
@@ -793,6 +969,56 @@
         if (node) node.textContent = "…";
       }
       setStepNavLabels(true);
+    }
+    // Lazy "Play Live (Beta)" entry point: shown ONLY when the export includes sim.wasm
+    // (`<meta name="tactiswarm-live" content="1">`), as a pure link to `?live=1` so default
+    // showcase pages fetch zero live JS, WASM, ORT, or ONNX bytes until clicked.
+    const liveAvailable =
+      window.TACTISWARM_LIVE_AVAILABLE === true ||
+      Boolean(
+        typeof document.querySelector === "function" &&
+          document.querySelector('meta[name="tactiswarm-live"][content="1"]')
+      );
+    if (liveAvailable && typeof document.createElement === "function") {
+      const liveUrl = new URL("./", document.baseURI);
+      liveUrl.searchParams.set("live", "1");
+      try {
+        const curView = new URLSearchParams(location.search).get("view");
+        if (curView === "2d" || curView === "2.5d") liveUrl.searchParams.set("view", curView);
+      } catch (_) {}
+      const liveHref = "./" + liveUrl.search;
+      const introLinks = document.getElementById("showcaseIntroLinks");
+      if (introLinks && !document.getElementById("playLiveBtn")) {
+        const a = document.createElement("a");
+        a.id = "playLiveBtn";
+        a.className = "sib-link sib-live";
+        a.href = liveHref;
+        a.title = "Play live 5v5 AI or Human Drop-In in your browser (WASM Beta)";
+        a.setAttribute("aria-label", "Play Live Beta in browser");
+        const full = document.createElement("span");
+        full.className = "sib-full";
+        full.textContent = "Play Live (Beta)";
+        const compact = document.createElement("span");
+        compact.className = "sib-compact";
+        compact.textContent = "Live";
+        a.append(full, compact);
+        const dismissBtn = introLinks.querySelector ? introLinks.querySelector("#showcaseIntroDismiss") : null;
+        if (dismissBtn && typeof introLinks.insertBefore === "function") {
+          introLinks.insertBefore(a, dismissBtn);
+        } else if (typeof introLinks.appendChild === "function") {
+          introLinks.appendChild(a);
+        }
+      }
+      const shimLinks = typeof document.querySelector === "function"
+        ? document.querySelector("#replayShimBanner .shim-links")
+        : null;
+      if (shimLinks && !shimLinks.querySelector("#playLiveDrawerBtn")) {
+        const a2 = document.createElement("a");
+        a2.id = "playLiveDrawerBtn";
+        a2.href = liveHref;
+        a2.textContent = "Play Live (Beta) ↗";
+        shimLinks.prepend(a2);
+      }
     }
     updateBanner();
   });

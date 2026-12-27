@@ -6,16 +6,367 @@ import * as THREE from '../vendor/three.module.min.js';
 import {
   BODY_SCALE, SPINE, SHOULDER_Y, NECK_Y, ANKLE_H, HIP_W, H_STAND, H_KNEEL, B_PELVIS, B_CHEST, B_HEAD, B_THIGH_L, B_SHIN_L, B_FOOT_L, B_THIGH_R, B_SHIN_R, B_FOOT_R, B_UARM_L, B_FARM_L, B_UARM_R, B_FARM_R, DC_STD, DC_SG, DC_DMR, DC_MELEE, DC_HEADSHOT, DC_HE, DC_PRONE, DC_FLANK, DC_NAMES, corpseSeed, clamp, lerp, wrapPi, N_BONES,
 } from './ops_constants.js?v=4';
-import { DECAL_VS, STAIN_FS } from './ops_materials.js?v=6';
+import { DECAL_VS, STAIN_FS, STAIN_MUL_FS } from './ops_materials.js?v=8';
 import { _hit, _killEv, solveTorso, applyPose } from './ops_pose_ik.js?v=8';
-import { makeRagdoll, startFrom, keepRoll, push, advance, poseBones, PT } from './ops_ragdoll.js?v=2';
+import { makeRagdoll, startFrom, keepRoll, push, advance, poseBones, PT, STEP } from './ops_ragdoll.js?v=2';
 
 export function createCorpseSystem(ctx) {
   const {
-    scene, trackGeom, trackMat, MAX_DOWNED, ORDER_BODY, castShadows, isSolidTile,
-    teamCol, bodyGeom, visorGeom, matDead, matVisor, stainGeom,
+    scene, trackGeom, trackMat, MAX_DOWNED, ORDER_BODY, castShadows, isSolidTile, getMapSize,
+    teamCol, bodyGeom, visorGeom, matDead, makeDeadMat, matVisor, stainGeom,
     makeSkeleton, makeSkinned, motion, resetAllMotion, clock, pose, liveBones,
   } = ctx;
+  const makeCorpseMat = typeof makeDeadMat === 'function' ? makeDeadMat : (t) => matDead[t];
+
+  const STAIN_MAX_D = 2.2;
+  const DEFAULT_ARENA = 1e5;
+  function readArena(out) {
+    if (typeof getMapSize === 'function') {
+      const sz = getMapSize();
+      if (sz && Number.isFinite(sz[0]) && Number.isFinite(sz[1])) {
+        out.set(sz[0], sz[1]);
+        return;
+      }
+    }
+    out.set(DEFAULT_ARENA, DEFAULT_ARENA);
+  }
+  function wallDist(wx, wz, dx, dz, maxD) {
+    if (isSolidTile(wx, wz)) return 0;
+    let lo = 0;
+    const step = 0.08;
+    for (let d = step; d <= maxD + 1e-4; d += step) {
+      const dd = d < maxD ? d : maxD;
+      if (isSolidTile(wx + dx * dd, wz + dz * dd)) {
+        let hi = dd;
+        for (let k = 0; k < 4; k++) {
+          const mid = 0.5 * (lo + hi);
+          if (isSolidTile(wx + dx * mid, wz + dz * mid)) hi = mid;
+          else lo = mid;
+        }
+        return lo;
+      }
+      lo = dd;
+    }
+    return maxD;
+  }
+  function isFullSolidTile(tx, tz) {
+    return (
+      isSolidTile(tx + 0.5, tz + 0.5)
+      && isSolidTile(tx + 0.05, tz + 0.05)
+      && isSolidTile(tx + 0.95, tz + 0.05)
+      && isSolidTile(tx + 0.05, tz + 0.95)
+      && isSolidTile(tx + 0.95, tz + 0.95)
+    ) ? 1.0 : 0.0;
+  }
+  function updateWallClip(slot, wx, wz, atRest, locked) {
+    readArena(slot.stainU.uArena.value);
+    const tx0 = Math.round(wx) - 2;
+    const tz0 = Math.round(wz) - 2;
+    slot.stainU.uTileBase.value.set(tx0, tz0);
+    const s = [
+      [isFullSolidTile(tx0, tz0), isFullSolidTile(tx0 + 1, tz0), isFullSolidTile(tx0 + 2, tz0), isFullSolidTile(tx0 + 3, tz0)],
+      [isFullSolidTile(tx0, tz0 + 1), isFullSolidTile(tx0 + 1, tz0 + 1), isFullSolidTile(tx0 + 2, tz0 + 1), isFullSolidTile(tx0 + 3, tz0 + 1)],
+      [isFullSolidTile(tx0, tz0 + 2), isFullSolidTile(tx0 + 1, tz0 + 2), isFullSolidTile(tx0 + 2, tz0 + 2), isFullSolidTile(tx0 + 3, tz0 + 2)],
+      [isFullSolidTile(tx0, tz0 + 3), isFullSolidTile(tx0 + 1, tz0 + 3), isFullSolidTile(tx0 + 2, tz0 + 3), isFullSolidTile(tx0 + 3, tz0 + 3)],
+    ];
+    slot.stainU.uSolidR0.value.set(s[0][0], s[0][1], s[0][2], s[0][3]);
+    slot.stainU.uSolidR1.value.set(s[1][0], s[1][1], s[1][2], s[1][3]);
+    slot.stainU.uSolidR2.value.set(s[2][0], s[2][1], s[2][2], s[2][3]);
+    slot.stainU.uSolidR3.value.set(s[3][0], s[3][1], s[3][2], s[3][3]);
+    const dPx = wallDist(wx, wz, 1, 0, STAIN_MAX_D);
+    const dNx = wallDist(wx, wz, -1, 0, STAIN_MAX_D);
+    const dPz = wallDist(wx, wz, 0, 1, STAIN_MAX_D);
+    const dNz = wallDist(wx, wz, 0, -1, STAIN_MAX_D);
+    slot.stainU.uWall.value.set(dPx, dNx, dPz, dNz);
+    const clipRay = (d, dx, dz) => {
+      if (d >= STAIN_MAX_D) return STAIN_MAX_D;
+      const gx = Math.floor(wx + dx * (d + 0.01)) - tx0;
+      const gz = Math.floor(wz + dz * (d + 0.01)) - tz0;
+      if (gx >= 0 && gx < 4 && gz >= 0 && gz < 4 && s[gz][gx] > 0.5) return STAIN_MAX_D;
+      return d;
+    };
+    slot.stainU.uWallClip.value.set(
+      clipRay(dPx, 1, 0),
+      clipRay(dNx, -1, 0),
+      clipRay(dPz, 0, 1),
+      clipRay(dNz, 0, -1),
+    );
+    slot.wallSet = true;
+    slot.wallAtRest = Boolean(atRest);
+    slot.wallLocked = Boolean(locked);
+    slot.wallX = wx;
+    slot.wallZ = wz;
+  }
+  const BODY_PTS = [
+    [PT.HD, 0.16], [PT.SL, 0.17], [PT.SR, 0.17], [PT.WA, 0.19], [PT.HL, 0.16], [PT.HR, 0.16],
+    [PT.EL, 0.09], [PT.ER, 0.09], [PT.PL, 0.08], [PT.PR, 0.08],
+    [PT.KL, 0.10], [PT.KR, 0.10], [PT.AL, 0.08], [PT.AR, 0.08],
+  ];
+  // Normalized NW ground direction toward SUN_DIR (-0.6, 0.6, -0.45).
+  const SUN_NX = -0.8;
+  const SUN_NZ = -0.6;
+  const TORSO_ANGLES = [Math.PI * 0.5, -Math.PI * 0.5, 1.13, -1.13, 2.01, -2.01, 2.44, -2.44];
+  const HEAD_ANGLES = [0, 0.61, -0.61, 1.13, -1.13, Math.PI * 0.5, -Math.PI * 0.5, 2.01, -2.01];
+  function computeSunGrid(wx, wz, outGrid) {
+    // 4x4 visibility grid over [wx-0.6, wx+0.6] x [wz-0.6, wz+0.6] (0.40 m spacing) packed as 4-bit rows.
+    let sum = 0;
+    const rows = [0, 0, 0, 0];
+    for (let iz = 0; iz < 4; iz++) {
+      const sz = wz - 0.6 + iz * 0.4;
+      let row = 0;
+      for (let ix = 0; ix < 4; ix++) {
+        const sx = wx - 0.6 + ix * 0.4;
+        let lit = 1;
+        for (let d = 0.35; d <= 5.6 + 1e-4; d += 0.35) {
+          if (isSolidTile(sx + SUN_NX * d, sz + SUN_NZ * d)) { lit = 0; break; }
+        }
+        if (lit) {
+          row |= (1 << ix);
+          sum++;
+        }
+      }
+      rows[iz] = row;
+    }
+    outGrid.set(rows[0], rows[1], rows[2], rows[3]);
+    return sum / 16;
+  }
+  const _restRag = makeRagdoll();
+  function copyRagdoll(src, dst) {
+    dst.x.set(src.x); dst.p.set(src.p); dst.v.set(src.v); dst.rest.set(src.rest); dst.low.set(src.low);
+    dst.t = src.t; dst.still = src.still; dst.atRest = src.atRest;
+    dst.landed = src.landed; dst.down = src.down;
+    dst.toneLeg = src.toneLeg; dst.toneTrunk = src.toneTrunk;
+    dst.kneeL = src.kneeL; dst.kneeR = src.kneeR;
+    dst.headYaw = src.headYaw; dst.headSide = src.headSide;
+    dst.splay = src.splay; dst.feet = src.feet; dst.gone = src.gone;
+    dst.pushX = src.pushX; dst.pushZ = src.pushZ;
+    dst.back = src.back; dst.waist = src.waist; dst.seat = src.seat; dst.front = src.front;
+    dst.ox = src.ox; dst.oz = src.oz;
+  }
+  // Choose pool world position, runoff direction, and sun/shade once from the fixed-step
+  // atRest pose so blood stays pinned to the floor and matches across frame rates and scrubs.
+  function lockPoolPlacement(slot, r) {
+    let src = r;
+    if (!r.atRest) {
+      copyRagdoll(r, _restRag);
+      advance(_restRag, Infinity, isSolidTile);
+      src = _restRag;
+    }
+    const x = src.x;
+    const cx = (x[PT.WA * 3] * 2 + x[PT.SL * 3] + x[PT.SR * 3]) / 4;
+    const cz = (x[PT.WA * 3 + 2] * 2 + x[PT.SL * 3 + 2] + x[PT.SR * 3 + 2]) / 4;
+    const dx = cx - (x[PT.HL * 3] + x[PT.HR * 3]) / 2;
+    const dz = cz - (x[PT.HL * 3 + 2] + x[PT.HR * 3 + 2]) / 2;
+    const dl = Math.hypot(dx, dz);
+    const dirX = dl > 0.05 ? dx / dl : 1;
+    const dirZ = dl > 0.05 ? dz / dl : 0;
+    const style = slot.variant;
+    const isHead = style === 1;
+    const ax = isHead ? x[PT.HD * 3] : (x[PT.WA * 3] * 1.4 + x[PT.SL * 3] + x[PT.SR * 3]) / 3.4;
+    const az = isHead ? x[PT.HD * 3 + 2] : (x[PT.WA * 3 + 2] * 1.4 + x[PT.SL * 3 + 2] + x[PT.SR * 3 + 2]) / 3.4;
+    const gx = slot.group.position.x;
+    const gz = slot.group.position.z;
+    const wxA = gx + ax;
+    const wzA = gz + az;
+    const angles = isHead ? HEAD_ANGLES : TORSO_ANGLES;
+    const tieSeed = ((slot.seed & 0xffff) / 65536) - 0.5;
+    let bestScore = -1e9;
+    let bestX = -dirZ;
+    let bestZ = dirX;
+    let bestWd = STAIN_MAX_D;
+    for (let i = 0; i < angles.length; i++) {
+      const a = angles[i];
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const ux = dirX * ca - dirZ * sa;
+      const uz = dirX * sa + dirZ * ca;
+      const wd = wallDist(wxA, wzA, ux, uz, 1.0);
+      let score = wd < 0.65 ? -3.0 * (0.65 - wd) : 0.25 * Math.min(wd, 1.0);
+      // Penalize overlap with actual resting body particles at two probe rings beside the wound.
+      const p1x = ax + ux * 0.28;
+      const p1z = az + uz * 0.28;
+      const p2x = ax + ux * 0.44;
+      const p2z = az + uz * 0.44;
+      for (let j = 0; j < BODY_PTS.length; j++) {
+        const [pt, rad] = BODY_PTS[j];
+        const bx = x[pt * 3];
+        const bz = x[pt * 3 + 2];
+        const d1 = Math.hypot(p1x - bx, p1z - bz);
+        if (d1 < rad + 0.16) score -= (rad + 0.16 - d1) * 4.5;
+        const d2 = Math.hypot(p2x - bx, p2z - bz);
+        if (d2 < rad + 0.16) score -= (rad + 0.16 - d2) * 2.5;
+      }
+      // Slight bias toward camera-facing (+Z) and expected runoff orientation (lateral for torso, crown for head).
+      score += 0.08 * uz;
+      score += isHead ? 0.18 * Math.max(0, ca) : 0.18 * Math.abs(sa);
+      score += tieSeed * 0.06 * (i & 1 ? -1 : 1);
+      if (score > bestScore) {
+        bestScore = score;
+        bestX = ux;
+        bestZ = uz;
+        bestWd = wd;
+      }
+    }
+    // Keep tiny/dry pools tucked close to the wound using final pool radius (no growth-time slide).
+    const uSeed = slot.stainU.uSeed.value;
+    const hVar = (uSeed * 13.37) % 1.0;
+    const dryThresh = style === 4 ? 0.28 : 0.20;
+    const tLow = clamp((hVar - (dryThresh - 0.04)) / 0.09, 0.0, 1.0);
+    const isLow = 1.0 - tLow * tLow * (3.0 - 2.0 * tLow);
+    const bleederR = lerp(0.76, 1.04, clamp((hVar - dryThresh) / Math.max(1.0 - dryThresh, 0.1), 0.0, 1.0));
+    let rVar = lerp(bleederR, lerp(0.28, 0.42, clamp(hVar / Math.max(dryThresh, 0.05), 0.0, 1.0)), isLow);
+    if (style === 3) rVar = lerp(0.72, 1.04, hVar);
+    const baseR = 0.350
+      + (style === 1 ? 0.028 : 0)
+      + (style === 2 ? 0.015 : 0)
+      + (style === 5 ? 0.042 : 0)
+      - (style === 4 ? 0.085 : 0)
+      + (style === 3 ? 0.175 : 0);
+    const shiftScale = clamp((baseR * rVar) / 0.15, 0.28, 1.0);
+    const wantShift = isHead ? 0.22 : 0.28;
+    const shift = Math.min(wantShift, Math.max(0.0, bestWd - 0.14)) * shiftScale;
+    slot.poolWX = wxA + bestX * shift;
+    slot.poolWZ = wzA + bestZ * shift;
+    // Keep the locked pool centre on open floor if the resting head/wound clipped into a wall tile.
+    if (isSolidTile(slot.poolWX, slot.poolWZ)) {
+      const bx = gx + cx;
+      const bz = gz + cz;
+      if (!isSolidTile(bx, bz)) {
+        slot.poolWX = bx;
+        slot.poolWZ = bz;
+      } else {
+        let found = false;
+        for (let rad = 0.08; rad <= 0.64 && !found; rad += 0.08) {
+          for (let k = 0; k < 16; k++) {
+            const a = (k / 16) * Math.PI * 2;
+            const tx = bx + Math.cos(a) * rad;
+            const tz = bz + Math.sin(a) * rad;
+            if (!isSolidTile(tx, tz)) {
+              slot.poolWX = tx;
+              slot.poolWZ = tz;
+              found = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    slot.poolLocked = true;
+    slot.stainU.uFlowDir.value.set(bestX, bestZ);
+    slot.stainU.uSunLit.value = computeSunGrid(slot.poolWX, slot.poolWZ, slot.stainU.uSunGrid.value);
+  }
+  function resetWoundUniforms(slot) {
+    for (let t = 0; t < 2; t++) {
+      const u = slot.deadMats && slot.deadMats[t] && slot.deadMats[t].userData && slot.deadMats[t].userData.u;
+      if (!u || !u.uWoundPos) continue;
+      u.uWoundPos.value.set(0, 0.2, 0, -1);
+      u.uWoundPos2.value.set(0, 0.2, 0, -1);
+      u.uWoundAge.value.set(0, 0);
+      u.uWoundMeta.value.set(1, 0, 0, 0);
+    }
+  }
+  function configureCorpseWound(slot) {
+    const inAng = wrapPi(slot.fallAng - slot.aim) + Math.PI;
+    const dirX = Math.cos(inAng);
+    const dirZ = Math.sin(inAng);
+    const seed = slot.seed >>> 0;
+    const seed01 = (seed & 0xffff) / 65536;
+    const s2 = (((seed >>> 16) & 0xff) / 255) - 0.5;
+    const s3 = (((seed >>> 24) & 0xff) / 255) - 0.5;
+    const hJit = s2 * 0.04;
+    const zJit = s3 * 0.06;
+    let p1x = 0.128 * dirX, p1y = 0.195 + s2 * 0.11, p1z = 0.175 * dirZ, p1b = B_CHEST;
+    let p2x = 0, p2y = 0.2, p2z = 0, p2b = -1;
+    let rScale = slot.variant === 4 ? 0.85 : 1.0;
+    let mode = 0;
+    if (slot.isHeadshot || slot.dc === DC_HEADSHOT) {
+      p1x = 0.095 * dirX; p1y = 0.108 + hJit; p1z = 0.080 * dirZ; p1b = B_HEAD;
+      p2x = 0.06 * dirX; p2y = 0.31; p2z = 0.06 * dirZ; p2b = B_CHEST;
+      rScale = 0.95; mode = 0;
+    } else if (slot.dc === DC_HE) {
+      p1x = 0.115 * dirX; p1y = 0.18 + hJit; p1z = 0.12 * dirZ + zJit; p1b = B_CHEST;
+      p2x = 0.10 * dirX; p2y = 0.06; p2z = 0.08 * dirZ; p2b = B_PELVIS;
+      rScale = 1.65; mode = 4;
+    } else if (slot.dc === DC_DMR) {
+      const y = 0.20 + hJit;
+      p1x = 0.128 * dirX; p1y = y; p1z = 0.16 * dirZ + zJit * 0.5; p1b = B_CHEST;
+      p2x = -0.128 * dirX; p2y = y - 0.02; p2z = -0.16 * dirZ; p2b = B_CHEST;
+      rScale = 1.15; mode = 1;
+    } else if (slot.dc === DC_SG) {
+      p1x = 0.128 * dirX; p1y = 0.19 + hJit; p1z = 0.165 * dirZ + zJit * 0.5; p1b = B_CHEST;
+      p2x = 0.115 * dirX; p2y = 0.06; p2z = 0.09 * dirZ; p2b = B_PELVIS;
+      rScale = 1.25; mode = 2;
+    } else if (slot.dc === DC_MELEE || slot.isBackstab) {
+      if (slot.isBackstab) {
+        p1x = -0.125; p1y = 0.18 + hJit * 0.5; p1z = zJit * 1.4; p1b = B_CHEST;
+      } else {
+        p1x = 0.125 * dirX; p1y = 0.18 + hJit; p1z = 0.16 * dirZ; p1b = B_CHEST;
+      }
+      p2b = -1; rScale = 1.05; mode = 3;
+    }
+    for (let t = 0; t < 2; t++) {
+      const u = slot.deadMats && slot.deadMats[t] && slot.deadMats[t].userData && slot.deadMats[t].userData.u;
+      if (!u || !u.uWoundPos) continue;
+      u.uWoundPos.value.set(p1x, p1y, p1z, p1b);
+      u.uWoundPos2.value.set(p2x, p2y, p2z, p2b);
+      u.uWoundMeta.value.set(rScale, 1.0, mode, seed01);
+    }
+  }
+  function syncWoundAge(slot, uDry) {
+    const soakAge = Math.max(0, slot.bloodAge);
+    const soakProg = clamp(0.22 * (1 - Math.exp(-soakAge / 0.45)) + 0.78 * (1 - Math.exp(-soakAge / 7.5)), 0, 1);
+    const mat = slot.skin.material;
+    const wa = mat && mat.userData && mat.userData.u && mat.userData.u.uWoundAge;
+    if (wa) wa.value.set(soakProg, uDry);
+  }
+  const LOOK_STEPS = 32; // fixed solver steps per drawn frame for look-ahead rest pose (no blood-frame hitch)
+  function resetLookAhead(slot) {
+    slot.poolLocked = false;
+    slot.lookInit = false;
+    slot.lookReady = false;
+    slot.poolWX = 0;
+    slot.poolWZ = 0;
+    slot.poseSettled = false;
+  }
+  function resetStainUniforms(slot) {
+    const u = slot.stainU;
+    u.uA.value = 0;
+    u.uDry.value = 0;
+    u.uDashed.value = 0;
+    u.uDir.value.set(1, 0);
+    u.uPoolOff.value.set(0, 0);
+    u.uFlowDir.value.set(1, 0);
+    u.uSunLit.value = 1.0;
+    u.uSunGrid.value.set(15, 15, 15, 15);
+    u.uSeed.value = 0;
+    u.uStyle.value = 0;
+    u.uTrail.value = 0.35;
+    readArena(u.uArena.value);
+    u.uWall.value.set(STAIN_MAX_D, STAIN_MAX_D, STAIN_MAX_D, STAIN_MAX_D);
+    u.uWallClip.value.set(STAIN_MAX_D, STAIN_MAX_D, STAIN_MAX_D, STAIN_MAX_D);
+    u.uTileBase.value.set(0, 0);
+    u.uSolidR0.value.set(0, 0, 0, 0);
+    u.uSolidR1.value.set(0, 0, 0, 0);
+    u.uSolidR2.value.set(0, 0, 0, 0);
+    u.uSolidR3.value.set(0, 0, 0, 0);
+    resetWoundUniforms(slot);
+    slot.wallSet = false;
+    slot.wallAtRest = false;
+    slot.wallLocked = false;
+    slot.wallX = 0;
+    slot.wallZ = 0;
+    slot.bloodKnown = false;
+    slot.deathTick = 0;
+    slot.bloodTick = 0;
+    slot.bloodSub = 0;
+    slot.bloodBase = 0;
+    slot.bloodAge = 0;
+    slot.bloodSynced = false;
+    slot.bloodDirty = false;
+    resetLookAhead(slot);
+    slot.stain.visible = false;
+    slot.stainMul.visible = false;
+  }
 
   // ---- corpses (round-persistent downed pool)
   const corpses = [];
@@ -27,12 +378,25 @@ export function createCorpseSystem(ctx) {
     group.visible = false;
     const stainU = {
       uA: { value: 0 },
+      uDry: { value: 0 },
       uTeam: { value: new THREE.Color() },
       uDashed: { value: 0 },
       uDir: { value: new THREE.Vector2(1, 0) },
+      uPoolOff: { value: new THREE.Vector2(0, 0) },
+      uFlowDir: { value: new THREE.Vector2(1, 0) },
+      uSunLit: { value: 1.0 },
+      uSunGrid: { value: new THREE.Vector4(15, 15, 15, 15) },
       uSeed: { value: 0 },
       uStyle: { value: 0 },
-      uTrail: { value: 0.9 },
+      uTrail: { value: 0.35 },
+      uArena: { value: new THREE.Vector2(DEFAULT_ARENA, DEFAULT_ARENA) },
+      uWall: { value: new THREE.Vector4(STAIN_MAX_D, STAIN_MAX_D, STAIN_MAX_D, STAIN_MAX_D) },
+      uWallClip: { value: new THREE.Vector4(STAIN_MAX_D, STAIN_MAX_D, STAIN_MAX_D, STAIN_MAX_D) },
+      uTileBase: { value: new THREE.Vector2(0, 0) },
+      uSolidR0: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uSolidR1: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uSolidR2: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uSolidR3: { value: new THREE.Vector4(0, 0, 0, 0) },
     };
     const stainMat = trackMat(new THREE.ShaderMaterial({
       uniforms: stainU,
@@ -41,11 +405,14 @@ export function createCorpseSystem(ctx) {
       transparent: true,
       depthWrite: false,
       premultipliedAlpha: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     }));
     const stain = new THREE.Mesh(stainGeom, stainMat);
     stain.rotation.x = -Math.PI / 2;
     stain.position.y = 0.048;
-    stain.renderOrder = 2;
+    stain.renderOrder = 2.5;
     group.add(stain);
     const body = new THREE.Group();
     body.scale.setScalar(BODY_SCALE);
@@ -61,7 +428,8 @@ export function createCorpseSystem(ctx) {
       bones[ci < 3 ? B_CHEST : B_PELVIS].add(cap);
       return cap;
     });
-    const skin = makeSkinned(bodyGeom(0, 1, true, false), matDead[0], skeleton);
+    const deadMats = [0, 1].map((t) => makeCorpseMat(t));
+    const skin = makeSkinned(bodyGeom(0, 1, true, false), deadMats[0], skeleton);
     skin.renderOrder = ORDER_BODY;
     group.add(skin);
     const skinGlass = makeSkinned(visorGeom(1, 0, true), matVisor, skeleton);
@@ -69,10 +437,37 @@ export function createCorpseSystem(ctx) {
     skinGlass.visible = false;
     skin.add(skinGlass);
     if (castShadows) skin.castShadow = true;
+    // Append Pass 1 multiply mesh last so children[0] (stain), [1] (body), [2] (skin) stay stable.
+    const stainMulMat = trackMat(new THREE.ShaderMaterial({
+      uniforms: stainU,
+      vertexShader: DECAL_VS,
+      fragmentShader: STAIN_MUL_FS,
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+      blending: THREE.CustomBlending,
+      blendEquation: THREE.AddEquation,
+      blendSrc: THREE.DstColorFactor,
+      blendDst: THREE.ZeroFactor,
+      blendEquationAlpha: THREE.AddEquation,
+      blendSrcAlpha: THREE.ZeroFactor,
+      blendDstAlpha: THREE.OneFactor,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }));
+    const stainMul = new THREE.Mesh(stainGeom, stainMulMat);
+    stainMul.rotation.x = -Math.PI / 2;
+    stainMul.position.y = 0.048;
+    stainMul.renderOrder = 2;
+    group.add(stainMul);
     scene.add(group);
     corpses.push({
-      active: false, agentId: -1, group, body, bones, skin, skinGlass, stumpCaps,
-      stain, stainU, rag: makeRagdoll(), born: 0, simAge: 0, animate: false, laidDown: false, pendingDir: false,
+      active: false, agentId: -1, group, body, bones, skin, skinGlass, stumpCaps, deadMats,
+      stain, stainMul, stainU, rag: makeRagdoll(), lookRag: makeRagdoll(), born: 0, simAge: 0, animate: false, laidDown: false, pendingDir: false,
+      bloodKnown: false, deathTick: 0, bloodTick: 0, bloodSub: 0, bloodBase: 0, bloodAge: 0, bloodSynced: false, bloodDirty: false,
+      wallSet: false, wallAtRest: false, wallLocked: false, wallX: 0, wallZ: 0, poolLocked: false, lookInit: false, lookReady: false, poolWX: 0, poolWZ: 0,
+      poseSettled: false, settledGX: 0, settledGZ: 0, drawnVariant: -1, drawnDismember: -1, drawnLaidDown: false, drawnRole: -1,
       fallAng: 0, aim: 0, done: false, variant: 0, dc: DC_STD, seed: 0, spinSign: 1, dismemberMask: 0,
       blastX: 0, blastZ: 0, blastDist: 99, isBomb: false,
       killWeapon: -1, victimWeapon: 1, hitDist: 6.0, isBackstab: false, isHeadshot: false,
@@ -392,7 +787,7 @@ export function createCorpseSystem(ctx) {
     slot.velZ = 0.45 * pvz + sa * kickH;
   }
 
-  function setupCorpse(slot, agentId, x, y, aim, team, animate) {
+  function setupCorpse(slot, agentId, x, y, aim, team, animate, deathTickKnownOpt, curTickOpt) {
     const m = motion[agentId & 31];
     const t = team === 1 ? 1 : 0;
     const role = clamp(m.role | 0, 0, 2);
@@ -406,7 +801,7 @@ export function createCorpseSystem(ctx) {
     slot.animate = animate;
     slot.born = clock.sec;
     slot.simAge = animate ? 0 : 4.0;
-    slot.done = !animate;
+    slot.done = false;
     slot.seed = corpseSeed(agentId, x, y);
     slot.variant = 0;
     slot.dc = DC_STD;
@@ -454,12 +849,24 @@ export function createCorpseSystem(ctx) {
       const vg = visorGeom(t, role, m.helmet);
       if (vg) { slot.skinGlass.geometry = vg; slot.skinGlass.visible = true; } else { slot.skinGlass.visible = false; }
     }
-    slot.skin.material = matDead[t];
+    slot.skin.material = slot.deadMats[t];
+    resetStainUniforms(slot);
+    configureCorpseWound(slot);
     slot.stainU.uTeam.value.copy(teamCol[t]);
     slot.stainU.uDashed.value = 1 - t;
     slot.stainU.uSeed.value = (slot.seed & 0xffff) / 65536;
-    slot.stainU.uStyle.value = 0;
-    slot.stainU.uTrail.value = 0.92;
+    slot.stainU.uTrail.value = slot.laidDown ? 0.0 : 0.35;
+    const curTick = Number.isFinite(curTickOpt) ? curTickOpt : (clock.lastTick >= 0 ? clock.lastTick : 0);
+    const known = deathTickKnownOpt !== undefined ? Boolean(deathTickKnownOpt) : Boolean(animate);
+    slot.bloodKnown = known;
+    slot.deathTick = known ? curTick : (curTick - UNSEEN_BLOOD_AGE * 20);
+    slot.bloodTick = curTick;
+    slot.bloodSub = 0;
+    slot.bloodBase = Math.max(known ? 0 : UNSEEN_BLOOD_AGE, (curTick - slot.deathTick) / 20);
+    slot.bloodAge = slot.bloodBase;
+    slot.bloodSynced = true;
+    slot.bloodDirty = false;
+    updateWallClip(slot, x, y, false, false);
     syncCorpseInfo(slot, t, role, m.helmet);
     startFall(slot, m);
   }
@@ -509,6 +916,7 @@ export function createCorpseSystem(ctx) {
 
   // From the last picture of the living soldier: every joint where it was, moving as fast as the soldier moved.
   function startFall(slot, m) {
+    slot.poseSettled = false;
     const r = slot.rag;
     const ox = slot.group.position.x;
     const oz = slot.group.position.z;
@@ -547,10 +955,12 @@ export function createCorpseSystem(ctx) {
     }
     poseBones(r, slot.bones);
     slot.stain.visible = false;
+    slot.stainMul.visible = false;
   }
 
   // What the hit does: how hard and where it pushes, and how fast the legs give way.
   function hitBody(slot, power = 1) {
+    slot.poseSettled = false;
     const r = slot.rag;
     const dc = slot.dc;
     const ca = Math.cos(slot.fallAng);
@@ -655,10 +1065,47 @@ export function createCorpseSystem(ctx) {
   }
 
   const SEEP_WAIT = 0.12; // seconds between the body landing and blood showing beside it
-  const SEEP_TIME = 5.0;
-  // Moves the fall on to the age of the corpse and draws it. A body nobody saw fall is shown at rest.
+  const SEEP_TIME = 60.0;
+  const DRY_TIME = 18.0; // seconds after SEEP_TIME for edges to oxidize/dry
+  const UNSEEN_BLOOD_AGE = 15.0; // assumed age (s) when a corpse is first seen already dead
+  function syncBloodAge(slot, tick) {
+    slot.bloodTick = tick;
+    slot.bloodSub = 0;
+    slot.bloodBase = Math.max(slot.bloodKnown ? 0 : UNSEEN_BLOOD_AGE, (tick - slot.deathTick) / 20);
+    slot.bloodAge = slot.bloodBase;
+    slot.bloodSynced = true;
+    slot.bloodDirty = true;
+  }
+  function evalBloodCurve(since) {
+    if (since <= 0) return 0;
+    return clamp(0.25 * (1 - Math.exp(-since / 0.8)) + 0.75 * (1 - Math.exp(-since / 18.0)), 0, 1);
+  }
+  // Moves the fall on to the age of the corpse and draws it. Blood age is decoupled from the fall so rewinds keep exact uA/uDry.
   function poseCorpse(slot) {
+    slot.bloodDirty = false;
     const r = slot.rag;
+    // Once posed at rest with locked pool and resting wall clip, only uA/uDry still change for 78 s.
+    if (
+      slot.poseSettled && r.atRest && !slot.pendingDir && slot.lookReady
+      && slot.wallSet && slot.wallAtRest && slot.wallLocked && slot.poolLocked
+      && (!slot.animate || slot.simAge >= r.t)
+      && slot.group.position.x === slot.settledGX && slot.group.position.z === slot.settledGZ
+      && slot.drawnVariant === slot.variant && slot.drawnDismember === slot.dismemberMask
+      && slot.drawnLaidDown === slot.laidDown && slot.drawnRole === (slot.info.role | 0)
+    ) {
+      const since = r.landed < 0 ? 0 : slot.bloodAge - r.landed - SEEP_WAIT;
+      const uA = evalBloodCurve(since);
+      const uDry = since <= SEEP_TIME ? 0 : clamp((since - SEEP_TIME) / DRY_TIME, 0, 1);
+      slot.stainU.uA.value = uA;
+      slot.stainU.uDry.value = uDry;
+      syncWoundAge(slot, uDry);
+      const showStain = uA > 0;
+      if (slot.stain.visible !== showStain) slot.stain.visible = showStain;
+      if (slot.stainMul.visible !== showStain) slot.stainMul.visible = showStain;
+      slot.done = since > SEEP_TIME + DRY_TIME;
+      return;
+    }
+    slot.poseSettled = false;
     advance(r, slot.animate ? slot.simAge : Infinity, isSolidTile);
     poseBones(r, slot.bones);
     showStumps(slot);
@@ -668,17 +1115,87 @@ export function createCorpseSystem(ctx) {
     const cx = (x[PT.WA * 3] * 2 + x[PT.SL * 3] + x[PT.SR * 3]) / 4;
     const cz = (x[PT.WA * 3 + 2] * 2 + x[PT.SL * 3 + 2] + x[PT.SR * 3 + 2]) / 4;
     slot.stain.position.set(cx, 0.048, cz);
+    slot.stainMul.position.set(cx, 0.048, cz);
+    const wx = slot.group.position.x + cx;
+    const wz = slot.group.position.z + cz;
     const dx = cx - (x[PT.HL * 3] + x[PT.HR * 3]) / 2;
     const dz = cz - (x[PT.HL * 3 + 2] + x[PT.HR * 3 + 2]) / 2;
     const dl = Math.hypot(dx, dz);
-    slot.stainU.uDir.value.set(dl > 0.05 ? dx / dl : 1, dl > 0.05 ? dz / dl : 0);
+    const dirX = dl > 0.05 ? dx / dl : 1;
+    const dirZ = dl > 0.05 ? dz / dl : 0;
+    slot.stainU.uDir.value.set(dirX, dirZ);
     slot.stainU.uStyle.value = slot.variant;
-    slot.stainU.uTrail.value = 0.55;
-    const since = r.landed < 0 ? 0 : slot.simAge - r.landed - SEEP_WAIT;
-    const dry = 1 - clamp(since / SEEP_TIME, 0, 1); // fast at first, then slower and slower
-    slot.stainU.uA.value = slot.animate ? 1 - dry * dry : 1;
-    slot.stain.visible = slot.stainU.uA.value > 0;
-    if (!slot.animate || (r.atRest && since > SEEP_TIME)) slot.done = true;
+    slot.stainU.uTrail.value = slot.laidDown ? 0.0 : 0.35;
+    const since = r.landed < 0 ? 0 : slot.bloodAge - r.landed - SEEP_WAIT;
+    // Two-phase arterial collapse (0.8 s) + passive venous drain (18 s), purely from corpse bloodAge.
+    const uA = evalBloodCurve(since);
+    const uDry = since <= SEEP_TIME ? 0 : clamp((since - SEEP_TIME) / DRY_TIME, 0, 1);
+    slot.stainU.uA.value = uA;
+    slot.stainU.uDry.value = uDry;
+    syncWoundAge(slot, uDry);
+    const showStain = uA > 0;
+    if (!slot.poolLocked && !slot.pendingDir) {
+      if (slot.animate) {
+        if (!slot.lookInit) {
+          copyRagdoll(r, slot.lookRag);
+          slot.lookInit = true;
+          slot.lookReady = slot.lookRag.atRest;
+        }
+        if (!slot.lookReady) {
+          if (r.atRest) {
+            copyRagdoll(r, slot.lookRag);
+            slot.lookReady = true;
+          } else if (showStain) {
+            // Forward jump, scrub, or very short prone fall before blood: finish synchronously.
+            if (r.t > slot.lookRag.t) copyRagdoll(r, slot.lookRag);
+            advance(slot.lookRag, Infinity, isSolidTile);
+            slot.lookReady = true;
+          } else if (slot.simAge > 0) {
+            advance(slot.lookRag, slot.lookRag.t + (LOOK_STEPS - 0.5) * STEP, isSolidTile);
+            if (slot.lookRag.atRest) slot.lookReady = true;
+          }
+        }
+        if (showStain) lockPoolPlacement(slot, slot.lookRag);
+      } else {
+        slot.lookReady = true;
+        lockPoolPlacement(slot, r);
+      }
+    }
+    const clipX = slot.poolLocked ? slot.poolWX : wx;
+    const clipZ = slot.poolLocked ? slot.poolWZ : wz;
+    if (
+      !slot.wallSet
+      || (r.atRest && !slot.wallAtRest)
+      || (slot.poolLocked && !slot.wallLocked)
+      || Math.hypot(clipX - slot.wallX, clipZ - slot.wallZ) > 0.05
+    ) {
+      updateWallClip(slot, clipX, clipZ, r.atRest, slot.poolLocked);
+    }
+    if (slot.poolLocked) {
+      slot.stainU.uPoolOff.value.set(slot.poolWX - wx, slot.poolWZ - wz);
+    } else {
+      slot.stainU.uPoolOff.value.set(0, 0);
+    }
+    slot.stain.visible = showStain;
+    slot.stainMul.visible = showStain;
+    if (r.atRest && since > SEEP_TIME + DRY_TIME) {
+      slot.done = true;
+    } else {
+      slot.done = false;
+      if (
+        r.atRest && !slot.pendingDir && slot.lookReady
+        && slot.wallSet && slot.wallAtRest && slot.wallLocked && slot.poolLocked
+        && (!slot.animate || slot.simAge >= r.t)
+      ) {
+        slot.poseSettled = true;
+        slot.settledGX = slot.group.position.x;
+        slot.settledGZ = slot.group.position.z;
+        slot.drawnVariant = slot.variant;
+        slot.drawnDismember = slot.dismemberMask;
+        slot.drawnLaidDown = slot.laidDown;
+        slot.drawnRole = slot.info.role | 0;
+      }
+    }
   }
 
   function findCorpse(agentId) {
@@ -693,7 +1210,7 @@ export function createCorpseSystem(ctx) {
     return slot ? slot.info : null;
   }
 
-  function recordDowned(agentId, x, y, aim, team, animateOpt, frame) {
+  function recordDowned(agentId, x, y, aim, team, animateOpt, frame, deathTickKnownOpt, curTickOpt) {
     if (agentId === undefined || agentId === null) return;
     if (findCorpse(agentId)) return;
     let slot = null;
@@ -703,7 +1220,8 @@ export function createCorpseSystem(ctx) {
     if (!slot) slot = corpses[0];
     const m = motion[agentId & 31];
     const animate = animateOpt !== undefined ? animateOpt : (clock.lastCont && m.alivePrev);
-    setupCorpse(slot, agentId, x, y, aim, team, animate);
+    const curTick = Number.isFinite(curTickOpt) ? curTickOpt : (frame && Number.isFinite(frame.tick) ? frame.tick : (clock.lastTick >= 0 ? clock.lastTick : 0));
+    setupCorpse(slot, agentId, x, y, aim, team, animate, deathTickKnownOpt, curTick);
     if (frame) {
       resolveFallDir(slot, frame, x, y);
     } else {
@@ -842,7 +1360,9 @@ export function createCorpseSystem(ctx) {
       }
       computeCorpseVel(slot, m);
       syncCorpseInfo(slot, t, role, slot.helmetPop ? false : slot.info.helmet);
+      configureCorpseWound(slot);
       hitBody(slot, power);
+      resetLookAhead(slot);
       poseCorpse(slot);
       return;
     }
@@ -891,19 +1411,22 @@ export function createCorpseSystem(ctx) {
       : (resolvedWeapon >= 0 ? resolvedWeapon : (isMelee ? 4 : -1));
     if (slot.laidDown) {
       slot.dc = DC_PRONE;
-      slot.variant = isHeadshot ? 1 : 0;
+      slot.variant = isHeadshot ? 1 : (resolvedWeapon === 0 ? 5 : (resolvedWeapon === 3 ? 4 : 0));
     } else if (isMelee) {
       slot.dc = DC_MELEE;
       slot.variant = 2;
     } else if (resolvedWeapon === 0) {
       slot.dc = DC_SG;
-      slot.variant = 0;
+      slot.variant = 5;
     } else if (resolvedWeapon === 2) {
       slot.dc = DC_DMR;
       slot.variant = 1;
     } else if (isHeadshot) {
       slot.dc = DC_HEADSHOT;
       slot.variant = 1;
+    } else if (resolvedWeapon === 3) {
+      slot.dc = DC_STD;
+      slot.variant = 4;
     } else if (_hit.kind === 4 || _killEv.isFlank || (absRel > 0.85 && absRel < 2.3)) {
       slot.dc = DC_FLANK;
       slot.variant = 2;
@@ -929,7 +1452,10 @@ export function createCorpseSystem(ctx) {
     }
     computeCorpseVel(slot, m);
     syncCorpseInfo(slot, t, role, slot.helmetPop ? false : slot.info.helmet);
+    configureCorpseWound(slot);
     hitBody(slot, clamp(1.35 - slot.hitDist / 10, 0.48, 1.25));
+    slot.wallSet = false;
+    resetLookAhead(slot);
     poseCorpse(slot);
   }
 
@@ -955,6 +1481,7 @@ export function createCorpseSystem(ctx) {
       slot.info.helmetPop = false;
       slot.info.dismemberMask = 0;
       slot.info.deathClass = 'std';
+      resetStainUniforms(slot);
     }
     clearEventHints();
     clock.corpseBudget = 0;
@@ -987,12 +1514,13 @@ export function createCorpseSystem(ctx) {
         slot.info.helmetPop = false;
         slot.info.dismemberMask = 0;
         slot.info.deathClass = 'std';
+        resetStainUniforms(slot);
       }
     }
   }
 
   return {
-    corpses, clearEventHints, bufferKillEvent, findCorpse, getCorpseInfo,
+    corpses, clearEventHints, bufferKillEvent, findCorpse, getCorpseInfo, syncBloodAge,
     recordDowned, hitDirAt, resolveFallDir, poseCorpse, clearDowned, reconcileDowned,
   };
 }

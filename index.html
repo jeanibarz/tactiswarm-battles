@@ -56,6 +56,7 @@
 <script src="./static/league/league_common.js?v=1"></script>
 <script src="./static/static_replay_shim.js?v=2"></script>
 <script src="./static/league/league_overlay.js?v=1"></script>
+<meta name="tactiswarm-live" content="1">
 </head>
 <body>
 <div class="app-shell">
@@ -239,8 +240,8 @@
             <button type="button" class="popover-item on" id="deathMarkersToggle" data-setting="deathMarkers" title="Fading ✕ name plates where operators fell" aria-pressed="true">
               <span>Death Markers</span><span class="item-state" data-state>ON</span>
             </button>
-            <button type="button" class="popover-item" id="ghostToggle" data-setting="jepaGhosts" title="Toggle JEPA Belief Ghosts &amp; Memory Overlay" aria-pressed="false">
-              <span>JEPA Ghosts</span><span class="item-state" data-state>OFF</span>
+            <button type="button" class="popover-item" id="ghostToggle" data-setting="jepaGhosts" title="Toggle JEPA spatial belief heatmap, post-contact uncertainty rings, and last-seen MEM markers (never enemy-here %)" aria-pressed="false">
+              <span>JEPA Ghosts <small id="ghostStatusBadge" class="item-meta" style="opacity:.72;font-weight:500;margin-left:4px;"></small></span><span class="item-state" data-state>OFF</span>
             </button>
             <button type="button" class="popover-item" id="ringsToggle" data-setting="soundRings" title="Toggle acoustic sound rings (gunfire &amp; footstep noise circles)" aria-pressed="false">
               <span>Sound Rings</span><span class="item-state" data-state>OFF</span>
@@ -1127,8 +1128,10 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
 (() => {
   "use strict";
 
-  const MAP_W = 64;
-  const MAP_H = 64;
+  const MAP_W = 128; // max tile-grid width (mirrors sim/contract.py MAP_W / TS_MAP_W)
+  const MAP_H = 128; // max tile-grid height (mirrors sim/contract.py MAP_H / TS_MAP_H)
+  const DEFAULT_MAP_W = 64; // default logical map width (small-pool fallback before map frame)
+  const DEFAULT_MAP_H = 64; // default logical map height (small-pool fallback before map frame)
   const POLICY_HZ = 20;
 
   const TILE_EMPTY = 0;
@@ -1157,7 +1160,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
   const ROLE_GLYPH = ["B", "S", "R"]; // Breacher, Smoker, Scout(Recon)
   const ROLE_LABEL = ["Breacher", "Smoker", "Scout"];
   const WEAPON_TAG = ["SHOTGUN", "CARBINE", "DMR"];
-  const WEAPON_SHORT = ["SG", "AR", "DMR", "PIS", "KNF"]; // 3 Pistol, 4 Knife (RFC #128 sidearms)
+  const WEAPON_SHORT = ["SG", "AR", "DMR", "PIS", "KNIFE"]; // 3 Pistol, 4 Knife (RFC #128 sidearms)
   const RULE_AMMO_CQB = 1 << 22;
   const RULE_HUMAN_CONT_AIM = 1 << 20;
   const RULE_SMOKE_CQB_LOS = 1 << 21;
@@ -1325,6 +1328,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
     nameplatesToggle: document.getElementById("nameplatesToggle"),
     captionsToggle: document.getElementById("captionsToggle"),
     ghostToggle: document.getElementById("ghostToggle"),
+    ghostStatusBadge: document.getElementById("ghostStatusBadge"),
     ringsToggle: document.getElementById("ringsToggle"),
     radioToggle: document.getElementById("radioToggle"),
     gaugesToggle: document.getElementById("gaugesToggle"),
@@ -1899,8 +1903,8 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
     EMPTY_DASH,
     FLASH_BURST_Z,
     LEGACY_FUSE_TICKS,
-    MAP_H,
-    MAP_W,
+    MAP_H: DEFAULT_MAP_H,
+    MAP_W: DEFAULT_MAP_W,
     MAX_REPLAY_FRAMES,
     MAX_REPLAY_TICKS,
     PIP_DASH,
@@ -2427,8 +2431,8 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
 
   function isPointVisibleToSquad(px, py, observers, baseFovDeg, visRange, targetOrZ = null, legacyFlash = null) {
     const tiles = mapData && mapData.tiles ? mapData.tiles : null;
-    const mapW = (mapData && (mapData.w ?? mapData.width)) || MAP_W;
-    const mapH = (mapData && (mapData.h ?? mapData.height)) || MAP_H;
+    const mapW = (mapData && (mapData.w ?? mapData.width)) || DEFAULT_MAP_W;
+    const mapH = (mapData && (mapData.h ?? mapData.height)) || DEFAULT_MAP_H;
     const rf = (currFrame && currFrame.rule_flags) || 0;
     const useLegacyFlash = legacyFlash === null
       ? Boolean(rf & RULE_LEGACY_FLASH)
@@ -2546,8 +2550,8 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
     if (!diorama || !mp) return;
     const payload = {
       ...mp,
-      w: mp.w ?? mp.width ?? MAP_W,
-      h: mp.h ?? mp.height ?? MAP_H,
+      w: mp.w ?? mp.width ?? DEFAULT_MAP_W,
+      h: mp.h ?? mp.height ?? DEFAULT_MAP_H,
       tiles: mp.tiles || [],
       map_version: mp.map_version ?? 0,
       reason: mp.reason ?? "init",
@@ -3440,7 +3444,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
           if (typeof diorama.getCameraState === "function" && !humanState.active) {
             const acam = diorama.getCameraState();
             if (acam && mapData && Number.isFinite(acam.targetX) && Number.isFinite(acam.targetZ)) {
-              SFX.setSpectatorCamera(acam.targetX, acam.targetZ, acam.zoom, mapData.w || MAP_W, mapData.h || MAP_H, mapData.tiles || null);
+              SFX.setSpectatorCamera(acam.targetX, acam.targetZ, acam.zoom, mapData.w || DEFAULT_MAP_W, mapData.h || DEFAULT_MAP_H, mapData.tiles || null);
             }
           }
           // Only count frames once stepped init is ready and the 3D canvas actually drew.
@@ -3549,8 +3553,8 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=1";
     }
     const r = canvas.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return null;
-    const mw = (mapData && (mapData.w ?? mapData.width)) || MAP_W;
-    const mh = (mapData && (mapData.h ?? mapData.height)) || MAP_H;
+    const mw = (mapData && (mapData.w ?? mapData.width)) || DEFAULT_MAP_W;
+    const mh = (mapData && (mapData.h ?? mapData.height)) || DEFAULT_MAP_H;
     return { w, h, proj: (x, y) => [r.left - left + (x / mw) * r.width, r.top - top + (y / mh) * r.height] };
   }
 

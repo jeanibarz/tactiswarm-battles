@@ -1,0 +1,1053 @@
+{
+  "version": 1,
+  "license": "Apache-2.0",
+  "origin": "original_synthetic_voice_design_cloned_from_own_anchors",
+  "voice_design_model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+  "clone_model": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+  "sample_rate": 24000,
+  "bitrate": "48k",
+  "target_active_rms_db": -18.5,
+  "pairwise_ecapa_l2": {
+    "v0_v1": 3.173,
+    "v0_v2": 2.271,
+    "v0_v3": 3.802,
+    "v1_v2": 3.657,
+    "v1_v3": 2.26,
+    "v2_v3": 4.289
+  },
+  "total_files": 108,
+  "total_bytes": 586476,
+  "voices": [
+    {
+      "id": "v0",
+      "name": "Alpha (Baritone M)",
+      "seed": 3101
+    },
+    {
+      "id": "v1",
+      "name": "Bravo (Alto F)",
+      "seed": 3102
+    },
+    {
+      "id": "v2",
+      "name": "Charlie (Tenor M, UK)",
+      "seed": 3103
+    },
+    {
+      "id": "v3",
+      "name": "Delta (Mezzo F)",
+      "seed": 3104
+    }
+  ],
+  "clip_texts": {
+    "contact_1": "Contact!",
+    "contact_2": "Contact, two hostiles!",
+    "contact_3": "Contact, three hostiles!",
+    "heard": "Movement heard!",
+    "enemy_down": "Enemy down!",
+    "clear": "Area clear!",
+    "bomb": "Bomb spotted!",
+    "bomb_a": "Bomb at A!",
+    "bomb_b": "Bomb at B!",
+    "not_here": "Not here!",
+    "not_here_a": "Not at A!",
+    "not_here_b": "Not at B!",
+    "go": "Go, go!",
+    "hold": "Hold!",
+    "fall_back": "Fall back!",
+    "rotate": "Rotate!",
+    "rotate_a": "Rotate A!",
+    "rotate_b": "Rotate B!",
+    "regroup": "Regroup on me!",
+    "need_heal": "Need heal!",
+    "need_smoke": "Need smoke!",
+    "need_flash": "Need flash!",
+    "cover_me": "Cover me!",
+    "util_out": "Grenade out!",
+    "i_take": "I've got it!",
+    "yes": "Roger!",
+    "no": "Negative!"
+  },
+  "files": {
+    "v0": {
+      "hold": {
+        "file": "v0_hold.mp3",
+        "text": "Hold!",
+        "duration_s": 0.45,
+        "active_rms_db": -18.5,
+        "peak_db": -8.53,
+        "bytes": 3261,
+        "attempts": 1
+      },
+      "yes": {
+        "file": "v0_yes.mp3",
+        "text": "Roger!",
+        "duration_s": 0.58,
+        "active_rms_db": -18.5,
+        "peak_db": -6.87,
+        "bytes": 4125,
+        "attempts": 1
+      },
+      "go": {
+        "file": "v0_go.mp3",
+        "text": "Go, go!",
+        "duration_s": 0.7,
+        "active_rms_db": -18.5,
+        "peak_db": -4.82,
+        "bytes": 4845,
+        "attempts": 1
+      },
+      "rotate": {
+        "file": "v0_rotate.mp3",
+        "text": "Rotate!",
+        "duration_s": 0.525,
+        "active_rms_db": -18.5,
+        "peak_db": -5.72,
+        "bytes": 3693,
+        "attempts": 1
+      },
+      "contact_1": {
+        "file": "v0_contact_1.mp3",
+        "text": "Contact!",
+        "duration_s": 0.72,
+        "active_rms_db": -18.5,
+        "peak_db": -4.48,
+        "bytes": 4845,
+        "attempts": 1
+      },
+      "not_here": {
+        "file": "v0_not_here.mp3",
+        "text": "Not here!",
+        "duration_s": 0.64,
+        "active_rms_db": -18.5,
+        "peak_db": -5.24,
+        "bytes": 4413,
+        "attempts": 1
+      },
+      "not_here_a": {
+        "file": "v0_not_here_a.mp3",
+        "text": "Not at A!",
+        "duration_s": 0.655,
+        "active_rms_db": -18.5,
+        "peak_db": -6.34,
+        "bytes": 4557,
+        "attempts": 1
+      },
+      "not_here_b": {
+        "file": "v0_not_here_b.mp3",
+        "text": "Not at B!",
+        "duration_s": 0.64,
+        "active_rms_db": -18.5,
+        "peak_db": -4.16,
+        "bytes": 4413,
+        "attempts": 1
+      },
+      "rotate_a": {
+        "file": "v0_rotate_a.mp3",
+        "text": "Rotate A!",
+        "duration_s": 0.78,
+        "active_rms_db": -18.5,
+        "peak_db": -7.13,
+        "bytes": 5277,
+        "attempts": 1
+      },
+      "rotate_b": {
+        "file": "v0_rotate_b.mp3",
+        "text": "Rotate B!",
+        "duration_s": 0.865,
+        "active_rms_db": -18.5,
+        "peak_db": -5.4,
+        "bytes": 5853,
+        "attempts": 1
+      },
+      "cover_me": {
+        "file": "v0_cover_me.mp3",
+        "text": "Cover me!",
+        "duration_s": 0.585,
+        "active_rms_db": -18.5,
+        "peak_db": -5.01,
+        "bytes": 4125,
+        "attempts": 1
+      },
+      "no": {
+        "file": "v0_no.mp3",
+        "text": "Negative!",
+        "duration_s": 0.515,
+        "active_rms_db": -18.5,
+        "peak_db": -4.33,
+        "bytes": 3693,
+        "attempts": 1
+      },
+      "bomb_a": {
+        "file": "v0_bomb_a.mp3",
+        "text": "Bomb at A!",
+        "duration_s": 0.685,
+        "active_rms_db": -18.5,
+        "peak_db": -7.59,
+        "bytes": 4701,
+        "attempts": 1
+      },
+      "bomb_b": {
+        "file": "v0_bomb_b.mp3",
+        "text": "Bomb at B!",
+        "duration_s": 0.75,
+        "active_rms_db": -18.5,
+        "peak_db": -5.6,
+        "bytes": 5133,
+        "attempts": 1
+      },
+      "fall_back": {
+        "file": "v0_fall_back.mp3",
+        "text": "Fall back!",
+        "duration_s": 0.57,
+        "active_rms_db": -18.5,
+        "peak_db": -6.16,
+        "bytes": 3981,
+        "attempts": 1
+      },
+      "need_heal": {
+        "file": "v0_need_heal.mp3",
+        "text": "Need heal!",
+        "duration_s": 0.64,
+        "active_rms_db": -18.5,
+        "peak_db": -6.44,
+        "bytes": 4413,
+        "attempts": 1
+      },
+      "enemy_down": {
+        "file": "v0_enemy_down.mp3",
+        "text": "Enemy down!",
+        "duration_s": 0.705,
+        "active_rms_db": -18.5,
+        "peak_db": -4.07,
+        "bytes": 4845,
+        "attempts": 1
+      },
+      "clear": {
+        "file": "v0_clear.mp3",
+        "text": "Area clear!",
+        "duration_s": 0.81,
+        "active_rms_db": -18.5,
+        "peak_db": -4.67,
+        "bytes": 5421,
+        "attempts": 1
+      },
+      "need_smoke": {
+        "file": "v0_need_smoke.mp3",
+        "text": "Need smoke!",
+        "duration_s": 0.725,
+        "active_rms_db": -18.5,
+        "peak_db": -4.59,
+        "bytes": 4989,
+        "attempts": 1
+      },
+      "need_flash": {
+        "file": "v0_need_flash.mp3",
+        "text": "Need flash!",
+        "duration_s": 0.765,
+        "active_rms_db": -18.5,
+        "peak_db": -3.77,
+        "bytes": 5133,
+        "attempts": 1
+      },
+      "util_out": {
+        "file": "v0_util_out.mp3",
+        "text": "Grenade out!",
+        "duration_s": 0.8,
+        "active_rms_db": -18.5,
+        "peak_db": -5.21,
+        "bytes": 5421,
+        "attempts": 1
+      },
+      "i_take": {
+        "file": "v0_i_take.mp3",
+        "text": "I've got it!",
+        "duration_s": 0.555,
+        "active_rms_db": -18.5,
+        "peak_db": -5.15,
+        "bytes": 3981,
+        "attempts": 1
+      },
+      "bomb": {
+        "file": "v0_bomb.mp3",
+        "text": "Bomb spotted!",
+        "duration_s": 0.725,
+        "active_rms_db": -18.5,
+        "peak_db": -6.15,
+        "bytes": 4989,
+        "attempts": 1
+      },
+      "regroup": {
+        "file": "v0_regroup.mp3",
+        "text": "Regroup on me!",
+        "duration_s": 0.855,
+        "active_rms_db": -18.5,
+        "peak_db": -2.57,
+        "bytes": 5709,
+        "attempts": 1
+      },
+      "heard": {
+        "file": "v0_heard.mp3",
+        "text": "Movement heard!",
+        "duration_s": 0.785,
+        "active_rms_db": -18.5,
+        "peak_db": -6.79,
+        "bytes": 5277,
+        "attempts": 1
+      },
+      "contact_2": {
+        "file": "v0_contact_2.mp3",
+        "text": "Contact, two hostiles!",
+        "duration_s": 1.44,
+        "active_rms_db": -18.5,
+        "peak_db": -5.01,
+        "bytes": 9165,
+        "attempts": 1
+      },
+      "contact_3": {
+        "file": "v0_contact_3.mp3",
+        "text": "Contact, three hostiles!",
+        "duration_s": 1.44,
+        "active_rms_db": -18.5,
+        "peak_db": -3.2,
+        "bytes": 9165,
+        "attempts": 1
+      }
+    },
+    "v1": {
+      "hold": {
+        "file": "v1_hold.mp3",
+        "text": "Hold!",
+        "duration_s": 0.46,
+        "active_rms_db": -18.5,
+        "peak_db": -8.07,
+        "bytes": 3405,
+        "attempts": 1
+      },
+      "yes": {
+        "file": "v1_yes.mp3",
+        "text": "Roger!",
+        "duration_s": 0.545,
+        "active_rms_db": -18.5,
+        "peak_db": -5.03,
+        "bytes": 3837,
+        "attempts": 1
+      },
+      "go": {
+        "file": "v1_go.mp3",
+        "text": "Go, go!",
+        "duration_s": 1.44,
+        "active_rms_db": -18.5,
+        "peak_db": -7.18,
+        "bytes": 9165,
+        "attempts": 1
+      },
+      "rotate": {
+        "file": "v1_rotate.mp3",
+        "text": "Rotate!",
+        "duration_s": 0.6,
+        "active_rms_db": -18.5,
+        "peak_db": -5.16,
+        "bytes": 4125,
+        "attempts": 1
+      },
+      "contact_1": {
+        "file": "v1_contact_1.mp3",
+        "text": "Contact!",
+        "duration_s": 0.62,
+        "active_rms_db": -18.5,
+        "peak_db": -6.69,
+        "bytes": 4269,
+        "attempts": 1
+      },
+      "not_here": {
+        "file": "v1_not_here.mp3",
+        "text": "Not here!",
+        "duration_s": 0.555,
+        "active_rms_db": -18.5,
+        "peak_db": -7.42,
+        "bytes": 3981,
+        "attempts": 1
+      },
+      "not_here_a": {
+        "file": "v1_not_here_a.mp3",
+        "text": "Not at A!",
+        "duration_s": 0.635,
+        "active_rms_db": -18.5,
+        "peak_db": -7.14,
+        "bytes": 4413,
+        "attempts": 1
+      },
+      "not_here_b": {
+        "file": "v1_not_here_b.mp3",
+        "text": "Not at B!",
+        "duration_s": 0.74,
+        "active_rms_db": -18.5,
+        "peak_db": -5.69,
+        "bytes": 4989,
+        "attempts": 1
+      },
+      "rotate_a": {
+        "file": "v1_rotate_a.mp3",
+        "text": "Rotate A!",
+        "duration_s": 0.81,
+        "active_rms_db": -18.5,
+        "peak_db": -4.92,
+        "bytes": 5421,
+        "attempts": 1
+      },
+      "rotate_b": {
+        "file": "v1_rotate_b.mp3",
+        "text": "Rotate B!",
+        "duration_s": 0.77,
+        "active_rms_db": -18.5,
+        "peak_db": -7.54,
+        "bytes": 5277,
+        "attempts": 1
+      },
+      "cover_me": {
+        "file": "v1_cover_me.mp3",
+        "text": "Cover me!",
+        "duration_s": 0.6,
+        "active_rms_db": -18.5,
+        "peak_db": -5.96,
+        "bytes": 4125,
+        "attempts": 1
+      },
+      "no": {
+        "file": "v1_no.mp3",
+        "text": "Negative!",
+        "duration_s": 0.57,
+        "active_rms_db": -18.5,
+        "peak_db": -7.68,
+        "bytes": 3981,
+        "attempts": 1
+      },
+      "bomb_a": {
+        "file": "v1_bomb_a.mp3",
+        "text": "Bomb at A!",
+        "duration_s": 0.64,
+        "active_rms_db": -18.5,
+        "peak_db": -7.07,
+        "bytes": 4413,
+        "attempts": 1
+      },
+      "bomb_b": {
+        "file": "v1_bomb_b.mp3",
+        "text": "Bomb at B!",
+        "duration_s": 0.71,
+        "active_rms_db": -18.5,
+        "peak_db": -6.25,
+        "bytes": 4845,
+        "attempts": 1
+      },
+      "fall_back": {
+        "file": "v1_fall_back.mp3",
+        "text": "Fall back!",
+        "duration_s": 0.57,
+        "active_rms_db": -18.5,
+        "peak_db": -7.62,
+        "bytes": 3981,
+        "attempts": 1
+      },
+      "need_heal": {
+        "file": "v1_need_heal.mp3",
+        "text": "Need heal!",
+        "duration_s": 0.69,
+        "active_rms_db": -18.5,
+        "peak_db": -6.94,
+        "bytes": 4701,
+        "attempts": 1
+      },
+      "enemy_down": {
+        "file": "v1_enemy_down.mp3",
+        "text": "Enemy down!",
+        "duration_s": 0.725,
+        "active_rms_db": -18.5,
+        "peak_db": -5.52,
+        "bytes": 4989,
+        "attempts": 1
+      },
+      "clear": {
+        "file": "v1_clear.mp3",
+        "text": "Area clear!",
+        "duration_s": 0.885,
+        "active_rms_db": -18.5,
+        "peak_db": -6.4,
+        "bytes": 5853,
+        "attempts": 1
+      },
+      "need_smoke": {
+        "file": "v1_need_smoke.mp3",
+        "text": "Need smoke!",
+        "duration_s": 0.66,
+        "active_rms_db": -18.5,
+        "peak_db": -7.61,
+        "bytes": 4557,
+        "attempts": 1
+      },
+      "need_flash": {
+        "file": "v1_need_flash.mp3",
+        "text": "Need flash!",
+        "duration_s": 0.725,
+        "active_rms_db": -18.5,
+        "peak_db": -4.61,
+        "bytes": 4989,
+        "attempts": 1
+      },
+      "util_out": {
+        "file": "v1_util_out.mp3",
+        "text": "Grenade out!",
+        "duration_s": 0.77,
+        "active_rms_db": -18.5,
+        "peak_db": -6.51,
+        "bytes": 5277,
+        "attempts": 1
+      },
+      "i_take": {
+        "file": "v1_i_take.mp3",
+        "text": "I've got it!",
+        "duration_s": 0.71,
+        "active_rms_db": -18.5,
+        "peak_db": -5.48,
+        "bytes": 4845,
+        "attempts": 1
+      },
+      "bomb": {
+        "file": "v1_bomb.mp3",
+        "text": "Bomb spotted!",
+        "duration_s": 0.735,
+        "active_rms_db": -18.5,
+        "peak_db": -4.56,
+        "bytes": 4989,
+        "attempts": 1
+      },
+      "regroup": {
+        "file": "v1_regroup.mp3",
+        "text": "Regroup on me!",
+        "duration_s": 0.9,
+        "active_rms_db": -18.5,
+        "peak_db": -5.76,
+        "bytes": 5997,
+        "attempts": 1
+      },
+      "heard": {
+        "file": "v1_heard.mp3",
+        "text": "Movement heard!",
+        "duration_s": 0.815,
+        "active_rms_db": -18.5,
+        "peak_db": -6.16,
+        "bytes": 5421,
+        "attempts": 1
+      },
+      "contact_2": {
+        "file": "v1_contact_2.mp3",
+        "text": "Contact, two hostiles!",
+        "duration_s": 1.7,
+        "active_rms_db": -18.5,
+        "peak_db": -5.81,
+        "bytes": 10749,
+        "attempts": 1
+      },
+      "contact_3": {
+        "file": "v1_contact_3.mp3",
+        "text": "Contact, three hostiles!",
+        "duration_s": 1.745,
+        "active_rms_db": -18.5,
+        "peak_db": -6.33,
+        "bytes": 11037,
+        "attempts": 1
+      }
+    },
+    "v2": {
+      "hold": {
+        "file": "v2_hold.mp3",
+        "text": "Hold!",
+        "duration_s": 0.475,
+        "active_rms_db": -18.5,
+        "peak_db": -6.36,
+        "bytes": 3405,
+        "attempts": 1
+      },
+      "yes": {
+        "file": "v2_yes.mp3",
+        "text": "Roger!",
+        "duration_s": 0.62,
+        "active_rms_db": -18.5,
+        "peak_db": -5.55,
+        "bytes": 4269,
+        "attempts": 1
+      },
+      "go": {
+        "file": "v2_go.mp3",
+        "text": "Go, go!",
+        "duration_s": 0.77,
+        "active_rms_db": -18.5,
+        "peak_db": -4.83,
+        "bytes": 5277,
+        "attempts": 1
+      },
+      "rotate": {
+        "file": "v2_rotate.mp3",
+        "text": "Rotate!",
+        "duration_s": 0.685,
+        "active_rms_db": -18.5,
+        "peak_db": -5.33,
+        "bytes": 4701,
+        "attempts": 1
+      },
+      "contact_1": {
+        "file": "v2_contact_1.mp3",
+        "text": "Contact!",
+        "duration_s": 0.695,
+        "active_rms_db": -18.5,
+        "peak_db": -3.72,
+        "bytes": 4701,
+        "attempts": 1
+      },
+      "not_here": {
+        "file": "v2_not_here.mp3",
+        "text": "Not here!",
+        "duration_s": 0.635,
+        "active_rms_db": -18.49,
+        "peak_db": -6.24,
+        "bytes": 4413,
+        "attempts": 1
+      },
+      "not_here_a": {
+        "file": "v2_not_here_a.mp3",
+        "text": "Not at A!",
+        "duration_s": 0.775,
+        "active_rms_db": -18.49,
+        "peak_db": -6.16,
+        "bytes": 5277,
+        "attempts": 1
+      },
+      "not_here_b": {
+        "file": "v2_not_here_b.mp3",
+        "text": "Not at B!",
+        "duration_s": 0.79,
+        "active_rms_db": -18.5,
+        "peak_db": -4.79,
+        "bytes": 5277,
+        "attempts": 1
+      },
+      "rotate_a": {
+        "file": "v2_rotate_a.mp3",
+        "text": "Rotate A!",
+        "duration_s": 0.835,
+        "active_rms_db": -18.5,
+        "peak_db": -5.51,
+        "bytes": 5565,
+        "attempts": 1
+      },
+      "rotate_b": {
+        "file": "v2_rotate_b.mp3",
+        "text": "Rotate B!",
+        "duration_s": 0.85,
+        "active_rms_db": -18.5,
+        "peak_db": -6.07,
+        "bytes": 5709,
+        "attempts": 1
+      },
+      "cover_me": {
+        "file": "v2_cover_me.mp3",
+        "text": "Cover me!",
+        "duration_s": 0.55,
+        "active_rms_db": -18.5,
+        "peak_db": -4.22,
+        "bytes": 3837,
+        "attempts": 1
+      },
+      "no": {
+        "file": "v2_no.mp3",
+        "text": "Negative!",
+        "duration_s": 0.635,
+        "active_rms_db": -18.5,
+        "peak_db": -2.06,
+        "bytes": 4413,
+        "attempts": 1
+      },
+      "bomb_a": {
+        "file": "v2_bomb_a.mp3",
+        "text": "Bomb at A!",
+        "duration_s": 0.915,
+        "active_rms_db": -18.5,
+        "peak_db": -6.46,
+        "bytes": 6141,
+        "attempts": 1
+      },
+      "bomb_b": {
+        "file": "v2_bomb_b.mp3",
+        "text": "Bomb at B!",
+        "duration_s": 0.765,
+        "active_rms_db": -18.5,
+        "peak_db": -3.48,
+        "bytes": 5133,
+        "attempts": 1
+      },
+      "fall_back": {
+        "file": "v2_fall_back.mp3",
+        "text": "Fall back!",
+        "duration_s": 0.755,
+        "active_rms_db": -18.5,
+        "peak_db": -5.89,
+        "bytes": 5133,
+        "attempts": 1
+      },
+      "need_heal": {
+        "file": "v2_need_heal.mp3",
+        "text": "Need heal!",
+        "duration_s": 0.795,
+        "active_rms_db": -18.5,
+        "peak_db": -8.34,
+        "bytes": 5421,
+        "attempts": 1
+      },
+      "enemy_down": {
+        "file": "v2_enemy_down.mp3",
+        "text": "Enemy down!",
+        "duration_s": 0.925,
+        "active_rms_db": -18.5,
+        "peak_db": -4.26,
+        "bytes": 6141,
+        "attempts": 1
+      },
+      "clear": {
+        "file": "v2_clear.mp3",
+        "text": "Area clear!",
+        "duration_s": 0.95,
+        "active_rms_db": -18.5,
+        "peak_db": -6.05,
+        "bytes": 6285,
+        "attempts": 1
+      },
+      "need_smoke": {
+        "file": "v2_need_smoke.mp3",
+        "text": "Need smoke!",
+        "duration_s": 0.85,
+        "active_rms_db": -18.5,
+        "peak_db": -3.95,
+        "bytes": 5709,
+        "attempts": 1
+      },
+      "need_flash": {
+        "file": "v2_need_flash.mp3",
+        "text": "Need flash!",
+        "duration_s": 0.99,
+        "active_rms_db": -18.5,
+        "peak_db": -2.93,
+        "bytes": 6573,
+        "attempts": 1
+      },
+      "util_out": {
+        "file": "v2_util_out.mp3",
+        "text": "Grenade out!",
+        "duration_s": 0.97,
+        "active_rms_db": -18.5,
+        "peak_db": -6.16,
+        "bytes": 6429,
+        "attempts": 1
+      },
+      "i_take": {
+        "file": "v2_i_take.mp3",
+        "text": "I've got it!",
+        "duration_s": 0.73,
+        "active_rms_db": -18.5,
+        "peak_db": -3.85,
+        "bytes": 4989,
+        "attempts": 1
+      },
+      "bomb": {
+        "file": "v2_bomb.mp3",
+        "text": "Bomb spotted!",
+        "duration_s": 0.97,
+        "active_rms_db": -18.5,
+        "peak_db": -4.11,
+        "bytes": 6429,
+        "attempts": 1
+      },
+      "regroup": {
+        "file": "v2_regroup.mp3",
+        "text": "Regroup on me!",
+        "duration_s": 1.03,
+        "active_rms_db": -18.5,
+        "peak_db": -6.3,
+        "bytes": 6717,
+        "attempts": 1
+      },
+      "heard": {
+        "file": "v2_heard.mp3",
+        "text": "Movement heard!",
+        "duration_s": 1.07,
+        "active_rms_db": -18.5,
+        "peak_db": -6.83,
+        "bytes": 7005,
+        "attempts": 1
+      },
+      "contact_2": {
+        "file": "v2_contact_2.mp3",
+        "text": "Contact, two hostiles!",
+        "duration_s": 1.79,
+        "active_rms_db": -18.5,
+        "peak_db": -2.5,
+        "bytes": 11325,
+        "attempts": 1
+      },
+      "contact_3": {
+        "file": "v2_contact_3.mp3",
+        "text": "Contact, three hostiles!",
+        "duration_s": 1.97,
+        "active_rms_db": -18.5,
+        "peak_db": -2.0,
+        "bytes": 12477,
+        "attempts": 1
+      }
+    },
+    "v3": {
+      "hold": {
+        "file": "v3_hold.mp3",
+        "text": "Hold!",
+        "duration_s": 0.62,
+        "active_rms_db": -18.5,
+        "peak_db": -7.71,
+        "bytes": 4269,
+        "attempts": 1
+      },
+      "yes": {
+        "file": "v3_yes.mp3",
+        "text": "Roger!",
+        "duration_s": 0.54,
+        "active_rms_db": -18.5,
+        "peak_db": -6.97,
+        "bytes": 3837,
+        "attempts": 1
+      },
+      "go": {
+        "file": "v3_go.mp3",
+        "text": "Go, go!",
+        "duration_s": 1.23,
+        "active_rms_db": -18.5,
+        "peak_db": -8.06,
+        "bytes": 8013,
+        "attempts": 1
+      },
+      "rotate": {
+        "file": "v3_rotate.mp3",
+        "text": "Rotate!",
+        "duration_s": 0.645,
+        "active_rms_db": -18.49,
+        "peak_db": -6.49,
+        "bytes": 4413,
+        "attempts": 1
+      },
+      "contact_1": {
+        "file": "v3_contact_1.mp3",
+        "text": "Contact!",
+        "duration_s": 0.72,
+        "active_rms_db": -18.5,
+        "peak_db": -3.39,
+        "bytes": 4845,
+        "attempts": 1
+      },
+      "not_here": {
+        "file": "v3_not_here.mp3",
+        "text": "Not here!",
+        "duration_s": 0.71,
+        "active_rms_db": -18.5,
+        "peak_db": -5.83,
+        "bytes": 4845,
+        "attempts": 1
+      },
+      "not_here_a": {
+        "file": "v3_not_here_a.mp3",
+        "text": "Not at A!",
+        "duration_s": 0.73,
+        "active_rms_db": -18.5,
+        "peak_db": -6.45,
+        "bytes": 4989,
+        "attempts": 1
+      },
+      "not_here_b": {
+        "file": "v3_not_here_b.mp3",
+        "text": "Not at B!",
+        "duration_s": 0.68,
+        "active_rms_db": -18.5,
+        "peak_db": -5.14,
+        "bytes": 4701,
+        "attempts": 1
+      },
+      "rotate_a": {
+        "file": "v3_rotate_a.mp3",
+        "text": "Rotate A!",
+        "duration_s": 0.78,
+        "active_rms_db": -18.5,
+        "peak_db": -5.96,
+        "bytes": 5277,
+        "attempts": 1
+      },
+      "rotate_b": {
+        "file": "v3_rotate_b.mp3",
+        "text": "Rotate B!",
+        "duration_s": 0.78,
+        "active_rms_db": -18.5,
+        "peak_db": -6.23,
+        "bytes": 5277,
+        "attempts": 1
+      },
+      "cover_me": {
+        "file": "v3_cover_me.mp3",
+        "text": "Cover me!",
+        "duration_s": 0.55,
+        "active_rms_db": -18.5,
+        "peak_db": -4.93,
+        "bytes": 3837,
+        "attempts": 1
+      },
+      "no": {
+        "file": "v3_no.mp3",
+        "text": "Negative!",
+        "duration_s": 0.545,
+        "active_rms_db": -18.5,
+        "peak_db": -6.03,
+        "bytes": 3837,
+        "attempts": 1
+      },
+      "bomb_a": {
+        "file": "v3_bomb_a.mp3",
+        "text": "Bomb at A!",
+        "duration_s": 0.92,
+        "active_rms_db": -18.5,
+        "peak_db": -8.52,
+        "bytes": 6141,
+        "attempts": 1
+      },
+      "bomb_b": {
+        "file": "v3_bomb_b.mp3",
+        "text": "Bomb at B!",
+        "duration_s": 0.89,
+        "active_rms_db": -18.5,
+        "peak_db": -3.84,
+        "bytes": 5997,
+        "attempts": 1
+      },
+      "fall_back": {
+        "file": "v3_fall_back.mp3",
+        "text": "Fall back!",
+        "duration_s": 0.63,
+        "active_rms_db": -18.5,
+        "peak_db": -6.6,
+        "bytes": 4413,
+        "attempts": 1
+      },
+      "need_heal": {
+        "file": "v3_need_heal.mp3",
+        "text": "Need heal!",
+        "duration_s": 0.775,
+        "active_rms_db": -18.5,
+        "peak_db": -4.87,
+        "bytes": 5277,
+        "attempts": 1
+      },
+      "enemy_down": {
+        "file": "v3_enemy_down.mp3",
+        "text": "Enemy down!",
+        "duration_s": 0.795,
+        "active_rms_db": -18.5,
+        "peak_db": -2.12,
+        "bytes": 5421,
+        "attempts": 1
+      },
+      "clear": {
+        "file": "v3_clear.mp3",
+        "text": "Area clear!",
+        "duration_s": 0.875,
+        "active_rms_db": -18.5,
+        "peak_db": -8.29,
+        "bytes": 5853,
+        "attempts": 1
+      },
+      "need_smoke": {
+        "file": "v3_need_smoke.mp3",
+        "text": "Need smoke!",
+        "duration_s": 0.84,
+        "active_rms_db": -18.5,
+        "peak_db": -5.25,
+        "bytes": 5565,
+        "attempts": 1
+      },
+      "need_flash": {
+        "file": "v3_need_flash.mp3",
+        "text": "Need flash!",
+        "duration_s": 0.9,
+        "active_rms_db": -18.5,
+        "peak_db": -3.69,
+        "bytes": 5997,
+        "attempts": 1
+      },
+      "util_out": {
+        "file": "v3_util_out.mp3",
+        "text": "Grenade out!",
+        "duration_s": 0.87,
+        "active_rms_db": -18.5,
+        "peak_db": -5.14,
+        "bytes": 5853,
+        "attempts": 1
+      },
+      "i_take": {
+        "file": "v3_i_take.mp3",
+        "text": "I've got it!",
+        "duration_s": 0.62,
+        "active_rms_db": -18.5,
+        "peak_db": -5.83,
+        "bytes": 4269,
+        "attempts": 1
+      },
+      "bomb": {
+        "file": "v3_bomb.mp3",
+        "text": "Bomb spotted!",
+        "duration_s": 0.74,
+        "active_rms_db": -18.5,
+        "peak_db": -7.41,
+        "bytes": 4989,
+        "attempts": 1
+      },
+      "regroup": {
+        "file": "v3_regroup.mp3",
+        "text": "Regroup on me!",
+        "duration_s": 0.9,
+        "active_rms_db": -18.5,
+        "peak_db": -6.28,
+        "bytes": 5997,
+        "attempts": 1
+      },
+      "heard": {
+        "file": "v3_heard.mp3",
+        "text": "Movement heard!",
+        "duration_s": 0.8,
+        "active_rms_db": -18.5,
+        "peak_db": -6.29,
+        "bytes": 5421,
+        "attempts": 1
+      },
+      "contact_2": {
+        "file": "v3_contact_2.mp3",
+        "text": "Contact, two hostiles!",
+        "duration_s": 1.525,
+        "active_rms_db": -18.5,
+        "peak_db": -5.44,
+        "bytes": 9741,
+        "attempts": 1
+      },
+      "contact_3": {
+        "file": "v3_contact_3.mp3",
+        "text": "Contact, three hostiles!",
+        "duration_s": 1.495,
+        "active_rms_db": -18.5,
+        "peak_db": -3.92,
+        "bytes": 9597,
+        "attempts": 1
+      }
+    }
+  }
+}

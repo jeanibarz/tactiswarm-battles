@@ -60,6 +60,82 @@ export function createRadar2D(deps) {
     shouldRenderGhost,
   } = deps;
 
+  const beliefCanvases = {
+    0: { canvas: null, ctx: null, lastKey: "" },
+    1: { canvas: null, ctx: null, lastKey: "" },
+  };
+
+  function decodeBeliefB64(b64) {
+    try {
+      const bin = atob(b64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function drawBeliefHeatmaps2D(c, frame, effectiveHonestTeam, mapW, mapH, tile) {
+    const grids = frame && frame.belief_grids;
+    if (!grids || typeof grids !== "object") return;
+    const metas = (frame && frame.belief_meta) || {};
+    for (let obsTeam = 0; obsTeam <= 1; obsTeam++) {
+      if (effectiveHonestTeam >= 0 && obsTeam !== effectiveHonestTeam) continue;
+      const gKey = String(obsTeam);
+      const grid = grids[gKey];
+      if (!grid || !grid.data || !grid.cols || !grid.rows || !grid.cell_m) continue;
+      const cols = grid.cols | 0;
+      const rows = grid.rows | 0;
+      if (cols <= 0 || rows <= 0) continue;
+      const meta = metas[gKey] || {};
+      const slot = beliefCanvases[obsTeam];
+      const cacheKey = `${meta.tick ?? ""}|${cols}|${rows}|${grid.data}`;
+      if (!slot.canvas || slot.canvas.width !== cols || slot.canvas.height !== rows) {
+        slot.canvas = document.createElement("canvas");
+        slot.canvas.width = cols;
+        slot.canvas.height = rows;
+        slot.ctx = slot.canvas.getContext("2d");
+        slot.lastKey = "";
+      }
+      if (cacheKey !== slot.lastKey && slot.ctx) {
+        const u8 = decodeBeliefB64(grid.data);
+        if (!u8) {
+          slot.lastKey = "";
+          continue;
+        }
+        slot.lastKey = cacheKey;
+        const img = slot.ctx.createImageData(cols, rows);
+        const d = img.data;
+        // obsTeam 0 (displayed Red) predicts enemy team 1 (displayed Blue) and vice versa.
+        const cr = obsTeam === 0 ? 56 : 251;
+        const cg = obsTeam === 0 ? 189 : 113;
+        const cb = obsTeam === 0 ? 248 : 133;
+        const n = Math.min(u8.length, cols * rows);
+        for (let i = 0; i < n; i++) {
+          const p = i * 4;
+          d[p] = cr;
+          d[p + 1] = cg;
+          d[p + 2] = cb;
+          // Fixed sqrt(p) scale from u8_sqrt_b64 (never per-frame max-normalized), capped ~0.38.
+          d[p + 3] = Math.round(u8[i] * 0.38);
+        }
+        slot.ctx.putImageData(img, 0, 0);
+      }
+      if (slot.canvas) {
+        const drawW = cols * Number(grid.cell_m) * tile;
+        const drawH = rows * Number(grid.cell_m) * tile;
+        c.save();
+        c.beginPath();
+        c.rect(0, 0, mapW * tile, mapH * tile);
+        c.clip();
+        c.imageSmoothingEnabled = true;
+        c.drawImage(slot.canvas, 0, 0, drawW, drawH);
+        c.restore();
+      }
+    }
+  }
+
   function render2DCanvas(now, displayFrame, agents, blueAgents, redAgents, humanAgentId, isPiP) {
     const mapW = Number(deps.mapData && (deps.mapData.w ?? deps.mapData.width)) || MAP_W;
     const mapH = Number(deps.mapData && (deps.mapData.h ?? deps.mapData.height)) || MAP_H;
@@ -94,7 +170,15 @@ export function createRadar2D(deps) {
     const fovDeg = displayFrame.fov_deg || 100;
     const visRange = displayFrame.vision_range || 200;
     const ruleFlags = displayFrame.rule_flags || 0;
+    const isHumanLive = Boolean(humanState && humanState.active && !(replayState && replayState.active));
+    const effectiveHonestTeam = isHumanLive ? 0 : (deps.viewMode === "blue" ? 1 : deps.viewMode === "red" ? 0 : -1);
     const honestObservers = deps.viewMode === "blue" ? blueAgents : deps.viewMode === "red" ? redAgents : null;
+    const ghostObservers = effectiveHonestTeam === 1 ? blueAgents : effectiveHonestTeam === 0 ? redAgents : null;
+    const isGhostEnemyVisible = (x, y, team, targetOrZ = null) => {
+      if (!ghostObservers) return false;
+      if (team === effectiveHonestTeam) return true;
+      return isPointVisibleToSquad(x, y, ghostObservers, fovDeg, visRange, targetOrZ, Boolean(ruleFlags & RULE_LEGACY_FLASH));
+    };
     const isVisibleInView = (x, y, team, targetOrZ = null) => {
       if (!honestObservers) return true;
       if ((deps.viewMode === "blue" && team === 1) || (deps.viewMode === "red" && team === 0)) return true;
@@ -185,12 +269,15 @@ export function createRadar2D(deps) {
         drawSmokePiP(ctx, smokes[i], tile);
       }
 
-      // Diamond-only ghost markers (respecting honest-view / X-Ray suppression)
-      if (deps.showGhosts && displayFrame.ghosts && displayFrame.ghosts.length > 0) {
-        for (let i = 0; i < displayFrame.ghosts.length; i++) {
-          const gh = displayFrame.ghosts[i];
-          if (!shouldRenderGhost(gh, agents)) continue;
-          drawBeliefGhostPiP(ctx, gh, tile);
+      // Coarse JEPA belief heatmap + soft uncertainty rings / hollow dashed MEM diamonds
+      if (deps.showGhosts) {
+        drawBeliefHeatmaps2D(ctx, displayFrame, effectiveHonestTeam, mapW, mapH, tile);
+        if (displayFrame.ghosts && displayFrame.ghosts.length > 0) {
+          for (let i = 0; i < displayFrame.ghosts.length; i++) {
+            const gh = displayFrame.ghosts[i];
+            if (!shouldRenderGhost(gh, agents, { isVisibleInView: isGhostEnemyVisible })) continue;
+            drawBeliefGhostPiP(ctx, gh, tile);
+          }
         }
       }
 
@@ -710,12 +797,15 @@ export function createRadar2D(deps) {
       drawPing(ctx, pg, tile, now);
     }
 
-    // 13. JEPA Belief Ghosts & Memory Overlay (with smart overlap/visibility suppression!)
-    if (deps.showGhosts && displayFrame.ghosts && displayFrame.ghosts.length > 0) {
-      for (let i = 0; i < displayFrame.ghosts.length; i++) {
-        const gh = displayFrame.ghosts[i];
-        if (!shouldRenderGhost(gh, agents)) continue;
-        drawBeliefGhost(ctx, gh, tile, now);
+    // 13. JEPA Belief Heatmap + Uncertainty Rings & Independent Memory Markers
+    if (deps.showGhosts) {
+      drawBeliefHeatmaps2D(ctx, displayFrame, effectiveHonestTeam, mapW, mapH, tile);
+      if (displayFrame.ghosts && displayFrame.ghosts.length > 0) {
+        for (let i = 0; i < displayFrame.ghosts.length; i++) {
+          const gh = displayFrame.ghosts[i];
+          if (!shouldRenderGhost(gh, agents, { isVisibleInView: isGhostEnemyVisible })) continue;
+          drawBeliefGhost(ctx, gh, tile, now);
+        }
       }
     }
 
@@ -940,17 +1030,40 @@ export function createRadar2D(deps) {
   function drawBeliefGhostPiP(c, gh, tile) {
     const cx = gh.x * tile;
     const cy = gh.y * tile;
-    const conf = clamp(gh.conf || 0.5, 0.15, 1.0);
-    const sz = Math.max(3.6 * deps.dpr, tile * 0.95);
-    const rgb = gh.team === 1 ? "56, 189, 248" : "251, 113, 133";
+    const isJepa = gh.source === "jepa";
+    const conf = clamp(gh.belief_share ?? gh.conf ?? 0.5, 0, 1.0);
+    const isBlueTarget = gh.team === 1;
+    const rgb = isBlueTarget ? "56, 189, 248" : "251, 113, 133";
+    const memRgb = isBlueTarget ? "125, 194, 224" : "224, 148, 162";
     c.save();
-    c.translate(cx, cy);
-    c.rotate(Math.PI / 4);
-    c.fillStyle = `rgba(${rgb}, ${(0.28 * conf).toFixed(2)})`;
-    c.strokeStyle = `rgba(${rgb}, ${(0.92 * conf).toFixed(2)})`;
-    c.lineWidth = Math.max(1.1, deps.dpr * 1.1);
-    c.fillRect(-sz * 0.5, -sz * 0.5, sz, sz);
-    c.strokeRect(-sz * 0.5, -sz * 0.5, sz, sz);
+    if (isJepa) {
+      if (gh.belief_source === "spatial_wm" && gh.post_contact === false) { c.restore(); return; }
+      const spreadR = Math.max(4 * deps.dpr, (Number(gh.spread_m) || 5.2) * tile);
+      const aRing = clamp(0.18 + 0.42 * Math.sqrt(conf), 0.14, 0.62);
+      c.strokeStyle = `rgba(${rgb}, ${aRing.toFixed(2)})`;
+      c.lineWidth = Math.max(1.1, deps.dpr * 1.15);
+      c.beginPath();
+      c.arc(cx, cy, spreadR, 0, Math.PI * 2);
+      c.stroke();
+    } else {
+      const sz = Math.max(3.8 * deps.dpr, tile * 0.98);
+      const aMem = clamp(0.32 + 0.52 * conf, 0.24, 0.84);
+      c.save();
+      c.translate(cx, cy);
+      c.rotate(Math.PI / 4);
+      c.strokeStyle = `rgba(${memRgb}, ${aMem.toFixed(2)})`;
+      c.lineWidth = Math.max(1.1, deps.dpr * 1.1);
+      c.setLineDash([2.5 * deps.dpr, 2 * deps.dpr]);
+      c.strokeRect(-sz * 0.5, -sz * 0.5, sz, sz);
+      c.restore();
+      if (Number.isFinite(gh.age_s)) {
+        const label = `MEM ${gh.age_s.toFixed(1)}s`;
+        c.font = `700 ${Math.max(7, Math.round(7.5 * deps.dpr))}px ui-monospace, monospace`;
+        c.textAlign = "center";
+        c.fillStyle = `rgba(${memRgb}, ${Math.max(0.55, aMem).toFixed(2)})`;
+        c.fillText(label, cx, cy - sz * 0.95 - 2 * deps.dpr);
+      }
+    }
     c.restore();
   }
 
@@ -2323,49 +2436,65 @@ export function createRadar2D(deps) {
   function drawBeliefGhost(c, gh, tile, now) {
     const cx = gh.x * tile;
     const cy = gh.y * tile;
-    const conf = clamp(gh.conf || 0.5, 0.1, 1.0);
+    const isJepa = gh.source === "jepa";
+    const conf = clamp(gh.belief_share ?? gh.conf ?? 0.5, 0, 1.0);
     const isBlueTarget = gh.team === 1;
     const rgb = isBlueTarget ? "56, 189, 248" : "251, 113, 133";
-    const rad = Math.max(6, tile * 0.86);
+    const memRgb = isBlueTarget ? "125, 194, 224" : "224, 148, 162";
 
     c.save();
-    // Spectral translucent halo
-    const grad = c.createRadialGradient(cx, cy, rad * 0.15, cx, cy, rad * 1.75);
-    grad.addColorStop(0, `rgba(${rgb}, ${(0.42 * conf).toFixed(3)})`);
-    grad.addColorStop(0.6, `rgba(${rgb}, ${(0.18 * conf).toFixed(3)})`);
-    grad.addColorStop(1, `rgba(${rgb}, 0)`);
-    c.fillStyle = grad;
-    c.beginPath();
-    c.arc(cx, cy, rad * 1.75, 0, Math.PI * 2);
-    c.fill();
+    if (isJepa) {
+      if (gh.belief_source === "spatial_wm" && gh.post_contact === false) {
+        c.restore();
+        return;
+      }
+      // Soft translucent uncertainty ring sized to spread_m (no pinpoint dot, no fake "XX%" pill).
+      const spreadR = Math.max(8 * deps.dpr, (Number(gh.spread_m) || 5.2) * tile);
+      const aFill = clamp(0.06 + 0.14 * Math.sqrt(conf), 0.04, 0.22);
+      const aStroke = clamp(0.20 + 0.44 * Math.sqrt(conf), 0.16, 0.64);
+      const grad = c.createRadialGradient(cx, cy, spreadR * 0.12, cx, cy, spreadR);
+      grad.addColorStop(0, `rgba(${rgb}, ${aFill.toFixed(3)})`);
+      grad.addColorStop(0.75, `rgba(${rgb}, ${(aFill * 0.45).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${rgb}, 0)`);
+      c.fillStyle = grad;
+      c.beginPath();
+      c.arc(cx, cy, spreadR, 0, Math.PI * 2);
+      c.fill();
 
-    // Rotating dashed silhouette ring
-    c.save();
-    c.translate(cx, cy);
-    c.rotate(-now * 0.0018);
-    c.strokeStyle = `rgba(${rgb}, ${(0.88 * conf).toFixed(3)})`;
-    c.lineWidth = Math.max(1.5, deps.dpr * 1.6);
-    c.setLineDash([4 * deps.dpr, 3 * deps.dpr]);
-    c.beginPath();
-    c.arc(0, 0, rad, 0, Math.PI * 2);
-    c.stroke();
-    c.restore();
+      c.save();
+      c.translate(cx, cy);
+      c.rotate(-now * 0.0008);
+      c.strokeStyle = `rgba(${rgb}, ${aStroke.toFixed(3)})`;
+      c.lineWidth = Math.max(1.3, deps.dpr * 1.45);
+      c.setLineDash([5 * deps.dpr, 4 * deps.dpr]);
+      c.beginPath();
+      c.arc(0, 0, spreadR, 0, Math.PI * 2);
+      c.stroke();
+      c.restore();
+    } else {
+      // Independent MEM last-seen marker: hollow dashed diamond + "MEM 2.4s" age badge.
+      const sz = Math.max(7 * deps.dpr, tile * 1.15);
+      const aMem = clamp(0.32 + 0.56 * conf, 0.25, 0.88);
+      c.save();
+      c.translate(cx, cy);
+      c.rotate(Math.PI / 4);
+      c.strokeStyle = `rgba(${memRgb}, ${aMem.toFixed(3)})`;
+      c.lineWidth = Math.max(1.4, deps.dpr * 1.45);
+      c.setLineDash([3.5 * deps.dpr, 2.5 * deps.dpr]);
+      c.strokeRect(-sz * 0.5, -sz * 0.5, sz, sz);
+      c.restore();
 
-    // Spectral center diamond + confidence pill
-    c.fillStyle = `rgba(${rgb}, ${(0.85 * conf).toFixed(3)})`;
-    c.beginPath();
-    c.arc(cx, cy, Math.max(2.2, rad * 0.28), 0, Math.PI * 2);
-    c.fill();
-
-    const tag = `${gh.source === "jepa" ? "JEPA" : "MEM"} ${Math.round(conf * 100)}%`;
-    c.font = `800 ${Math.max(8, Math.round(8.5 * deps.dpr))}px ui-monospace, monospace`;
-    c.textAlign = "center";
-    const tw = c.measureText(tag).width + 6 * deps.dpr;
-    const th = 12 * deps.dpr;
-    c.fillStyle = "rgba(6, 10, 18, 0.78)";
-    c.fillRect(cx - tw / 2, cy - rad - th - 2 * deps.dpr, tw, th);
-    c.fillStyle = `rgba(${rgb}, 0.96)`;
-    c.fillText(tag, cx, cy - rad - 5 * deps.dpr);
+      const ageLabel = Number.isFinite(gh.age_s) ? `MEM ${gh.age_s.toFixed(1)}s` : "MEM";
+      c.font = `800 ${Math.max(8, Math.round(8.5 * deps.dpr))}px ui-monospace, monospace`;
+      c.textAlign = "center";
+      const tw = c.measureText(ageLabel).width + 6 * deps.dpr;
+      const th = 12 * deps.dpr;
+      const ly = cy - sz * 0.78 - th - 2 * deps.dpr;
+      c.fillStyle = "rgba(6, 10, 18, 0.76)";
+      c.fillRect(cx - tw / 2, ly, tw, th);
+      c.fillStyle = `rgba(${memRgb}, 0.94)`;
+      c.fillText(ageLabel, cx, ly + th - 3 * deps.dpr);
+    }
     c.restore();
   }
 

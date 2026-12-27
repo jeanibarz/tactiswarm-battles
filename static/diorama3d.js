@@ -13,9 +13,9 @@
 import * as THREE from './vendor/three.module.min.js';
 import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/common.js?v=25';
 import { createPost, createStudioEnvironment, keepProgramsSettled, maxPixelRatio, probeRendererString } from './diorama/post.js?v=26';
-import { createVfx } from './diorama/vfx.js?v=34';
+import { createVfx } from './diorama/vfx.js?v=36';
 import { createEnvironment } from './diorama/environment.js?v=34';
-import { createOperators } from './diorama/operators.js?v=37';
+import { createOperators } from './diorama/operators.js?v=39';
 import { createPbrTextures } from './diorama/pbr_textures.js?v=1';
 import { agentBoreZ, isPointVisibleToSquad, lowCoverOccludesZ, SIGHT_Z_STAND } from './diorama/vlos.js?v=28';
 import {
@@ -893,12 +893,26 @@ export function createDiorama3D(canvas, opts = {}) {
   const rigByIdSlot = new Array(32);
   const _muzzlePos = new Float32Array(3);
   const honestObsBuf = new Array(16);
+  const ghostObsBuf = new Array(16);
   let curHonestTeam = -1;
+  let curGhostHonestTeam = -1;
   let curObsCount = 0;
+  let curGhostObsCount = 0;
   let curFovDeg = 100;
   let curVisRange = 200;
   let curRuleFlags = 0;
   let curSmokes = null;
+  function isGhostEnemyVisible(x, y, team, targetOrZ = null) {
+    if (curGhostHonestTeam < 0) return false;
+    if (team === curGhostHonestTeam) return true;
+    return isPointVisibleToSquad(
+      x, y, ghostObsBuf, curGhostObsCount, curFovDeg, curVisRange, prevTiles, curMapW, curMapH, targetOrZ,
+      Boolean((curRuleFlags & RULE_LEGACY_FLASH) !== 0),
+      curSmokes,
+      Boolean((curRuleFlags & (1 << 21)) !== 0),
+      Boolean((curRuleFlags & (1 << 12)) !== 0),
+    );
+  }
   function isVisibleInView(x, y, team, targetOrZ = null) {
     if (curHonestTeam < 0) return true;
     if (team === curHonestTeam) return true;
@@ -1216,7 +1230,9 @@ export function createDiorama3D(canvas, opts = {}) {
       rigByIdSlot[i] = null;
     }
     curObsCount = 0;
+    curGhostObsCount = 0;
     const nextHonestTeam = viewMode === 'blue' ? 1 : viewMode === 'red' ? 0 : -1;
+    curGhostHonestTeam = (humanActive && !isReplay) ? 0 : nextHonestTeam;
     if (nextHonestTeam !== curHonestTeam) {
       curHonestTeam = nextHonestTeam;
       replayLockActive = false;
@@ -1233,6 +1249,9 @@ export function createDiorama3D(canvas, opts = {}) {
       if (aid >= 0 && aid < 32) agentByIdSlot[aid] = ag;
       if (curHonestTeam >= 0 && ag.team === curHonestTeam) {
         honestObsBuf[curObsCount++] = ag;
+      }
+      if (curGhostHonestTeam >= 0 && ag.team === curGhostHonestTeam) {
+        ghostObsBuf[curGhostObsCount++] = ag;
       }
     }
 
@@ -1427,6 +1446,8 @@ export function createDiorama3D(canvas, opts = {}) {
     vfxCtx.isReplay = isReplay;
     vfxCtx.paused = isPaused;
     vfxCtx.humanActive = humanActive;
+    vfxCtx.effectiveHonestTeam = curGhostHonestTeam;
+    vfxCtx.isGhostEnemyVisible = isGhostEnemyVisible;
     vfxCtx.humanIdx = humanAgent ? (humanAgent.id ?? humanIdx) : humanIdx;
     vfxCtx.humanSeat = typeof st.humanSeat === 'number' ? st.humanSeat : (frame.human_seat ?? -1);
     vfxCtx.humanAgentId = typeof st.humanAgentId === 'number' ? st.humanAgentId : -1;
@@ -1567,6 +1588,11 @@ export function createDiorama3D(canvas, opts = {}) {
       trackGeom,
       trackMat,
       isSolidTile,
+      getMapSize: () => {
+        vfxMapSize[0] = curMapW;
+        vfxMapSize[1] = curMapH;
+        return vfxMapSize;
+      },
       pbrTextures,
       maxOperators: MAX_OPERATORS,
       maxDowned: MAX_DOWNED,

@@ -13,7 +13,7 @@ viewer replays them in the browser. No server, no model inference at view time.
 
 To train your own AI squad locally, see `join.txt` and https://github.com/jeanibarz/tactiswarm-train.
 
-Sound effects are recordings from freesound.org, listed in `static/sfx/CREDITS.md`.
+Sound effects are recordings from freesound.org, listed in `static/sfx/CREDITS.md`. Tactical operator radio callouts in `static/sfx/radio/` are original synthetic voices generated offline with Qwen3-TTS (`Apache-2.0`, see `static/sfx/radio/manifest.json`).
 All are CC0 except "Dropping a smoke bomb on the ground" by pfranzen and "Blast.wav"
 by Benboncan, both used under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/),
 trimmed and normalised.

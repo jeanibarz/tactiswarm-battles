@@ -62,13 +62,13 @@ import {
 import { SLUNG_LENGTH, buildShieldPane } from './ops_shield.js?v=3';
 import {
   OPS_ENV_FALLBACK_GLSL, disposeFallbackDataTex, makeOpsDepthMaterial, makeRigMaterial, makeVisorMaterial, makePropMaterial, SIL_VS, SIL_FS, HUD_VS, HUD_FS, CONE_VS, CONE_FS, DECAL_VS, DECAL_FS,
-} from './ops_materials.js?v=6';
+} from './ops_materials.js?v=8';
 import {
   _qEv, _qYaw, _evAxis, _evAnchor, bodyToWorld, _vx, _vy, _vz, _agById, _frPelvis, _frChest, _frHead, _farmHint, makePose, solveTorso, applyPose, plantFeet, stepGait, _evPiv, _hit, setBoneXY,
   PTT_DUR, PTT_COOLDOWN, PTT_LOCAL_X, PTT_LOCAL_Y, PTT_LOCAL_Z, _pttEntry, _pttSeen, evalPttEnvelope, collectPttCallouts, stepPttState,
 } from './ops_pose_ik.js?v=8';
 import { runSway, runWeight } from './motion_run.js?v=1';
-import { createCorpseSystem } from './ops_death.js?v=10';
+import { createCorpseSystem } from './ops_death.js?v=12';
 
 export {
   FLINCH_NONE, FLINCH_ARMOR_GRAZE, FLINCH_ARMOR_BREAK, FLINCH_FLESH_HEAVY, FLINCH_SHIELD_SHATTER,
@@ -108,6 +108,7 @@ export function createOperators(o) {
   const { scene, renderer, camera, trackGeom, trackMat, pbrTextures = null } = o;
   const sharedDetail = { value: 1.0 };
   const isSolidTile = typeof o.isSolidTile === 'function' ? o.isSolidTile : () => false;
+  const getMapSize = typeof o.getMapSize === 'function' ? o.getMapSize : null;
   const MAX_OPS = o.maxOperators;
   const MAX_DOWNED = o.maxDowned;
   const MAX_CONES = o.maxCones;
@@ -631,11 +632,13 @@ export function createOperators(o) {
     return null;
   }
   const {
-    corpses, clearEventHints, bufferKillEvent, findCorpse, getCorpseInfo,
+    corpses, clearEventHints, bufferKillEvent, findCorpse, getCorpseInfo, syncBloodAge,
     recordDowned, hitDirAt, resolveFallDir, poseCorpse, clearDowned, reconcileDowned,
   } = createCorpseSystem({
-    scene, trackGeom, trackMat, MAX_DOWNED, ORDER_BODY, castShadows, isSolidTile,
-    teamCol, bodyGeom, visorGeom, matDead, matVisor, stainGeom,
+    scene, trackGeom, trackMat, MAX_DOWNED, ORDER_BODY, castShadows, isSolidTile, getMapSize,
+    teamCol, bodyGeom, visorGeom, matDead,
+    makeDeadMat: (t) => trackMat(makeRigMaterial(t === 1 ? PALETTE.teamBlue : PALETTE.teamRed, 0, true, pbrTextures, sharedDetail, t)),
+    matVisor, stainGeom,
     makeSkeleton, makeSkinned, motion, resetAllMotion, clock, pose, liveBones,
   });
 
@@ -985,16 +988,19 @@ export function createOperators(o) {
         const skipSec = isForwardJump ? (tick - clock.lastTick) / 20 : 0;
         // Never orphan active in-flight corpses upright across tick jumps, high-speed skips, or rewinds:
         // advance by skipped sim time on forward jumps, or snap settled on rewind/seek.
+        // Blood age stays bound to deathTick across both forward skips and rewinds (including already-done corpses).
         for (let i = 0; i < MAX_DOWNED; i++) {
           const s = corpses[i];
-          if (!s.active || s.done) continue;
+          if (!s.active) continue;
           if (isForwardJump) {
+            if (s.done) continue;
             s.simAge += skipSec;
           } else {
             s.animate = false;
             s.simAge = 4.0;
-            s.done = true;
+            s.done = false;
           }
+          syncBloodAge(s, tick);
           poseCorpse(s);
         }
         prevFlashMask = 0;
@@ -1035,6 +1041,10 @@ export function createOperators(o) {
           clock.corpseBudget = Math.min(0.25, clock.corpseBudget + tickSpan);
         }
         processTick(frame, agents, nAgents, tickSpan);
+        for (let i = 0; i < MAX_DOWNED; i++) {
+          const s = corpses[i];
+          if (s.active && !s.done) syncBloodAge(s, tick);
+        }
       }
     }
     for (let i = 0; i < MAX_DOWNED; i++) {
@@ -1065,7 +1075,8 @@ export function createOperators(o) {
           m.helmet = Boolean(ag.has_helmet);
           m.backShield = Boolean(m.role === 0 && !Boolean(ag.shield_up) && (ag.shield_hp ?? 1) > 0);
         }
-        recordDowned(aid, ag.x, ag.y, ag.aim || 0, ag.team || 0, newTick && cont && m.alivePrev && !pausedScrub, frame);
+        const knownDeath = Boolean(newTick && cont && m.alivePrev);
+        recordDowned(aid, ag.x, ag.y, ag.aim || 0, ag.team || 0, knownDeath && !pausedScrub, frame, knownDeath, tick);
       }
     }
     if (newTick) {
@@ -3924,13 +3935,24 @@ export function createOperators(o) {
     }
     wedgeBatchMesh.visible = wedgeCount > 0;
 
-    // corpses: advance falls in lockstep with sim-time (freezes cleanly on pause, scales smoothly in slow-mo)
+    // corpses: advance falls and blood in lockstep with sim-time (freezes on pause, syncs on tick boundaries)
     for (let i = 0; i < MAX_DOWNED; i++) {
       const s = corpses[i];
       if (!s.active || s.done) continue;
       if (simStep > 0) {
-        s.simAge += simStep;
+        if (s.animate) s.simAge += simStep;
+        if (s.bloodSynced) {
+          s.bloodSynced = false;
+        } else {
+          s.bloodSub += simStep;
+          s.bloodAge = s.bloodBase + s.bloodSub;
+        }
         poseCorpse(s);
+      } else if (s.bloodDirty) {
+        s.bloodSynced = false;
+        poseCorpse(s);
+      } else {
+        s.bloodSynced = false;
       }
     }
     return humanAgent;

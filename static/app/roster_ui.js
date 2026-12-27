@@ -381,24 +381,48 @@ export function createRosterUi(deps) {
     return best;
   }
 
-  function shouldRenderGhost(gh, agents) {
+  function getEffectiveHonestTeam() {
+    if (humanState && humanState.active && !(replayState && replayState.active)) return 0;
+    if (deps.viewMode === "blue") return 1;
+    if (deps.viewMode === "red") return 0;
+    return -1;
+  }
+
+  function shouldRenderGhost(gh, agents, opts) {
     if (!gh) return false;
-    if (deps.viewMode === "blue" && gh.observer_team === 0) return false;
-    if (deps.viewMode === "red" && gh.observer_team === 1) return false;
-    if (deps.viewMode === "xray") {
-      // In X-Ray, skip MEM ghosts with overlap_body or within 2.2m of an alive same-team operator
-      if (gh.source !== "jepa") {
-        if (gh.overlap_body) return false;
-        for (let j = 0; j < agents.length; j++) {
-          const ag = agents[j];
-          if (ag.alive && ag.team === gh.team && Math.hypot(ag.x - gh.x, ag.y - gh.y) <= 2.2) {
-            return false;
-          }
-        }
+    const effectiveHonestTeam = getEffectiveHonestTeam();
+    if (effectiveHonestTeam >= 0 && (gh.observer_team !== effectiveHonestTeam || gh.team === effectiveHonestTeam)) {
+      return false;
+    }
+    const isJepa = gh.source === "jepa";
+    if (isJepa && gh.belief_source === "spatial_wm" && gh.post_contact === false) {
+      return false;
+    }
+    const list = Array.isArray(agents) ? agents : [];
+    if (effectiveHonestTeam < 0) {
+      // In X-Ray, suppress MEM ghosts overlapping an enemy body and ghosts right on top of alive same-team operators.
+      if (!isJepa && gh.overlap_body) return false;
+      const threshSq = isJepa ? (1.1 * 1.1) : (2.2 * 2.2);
+      for (let j = 0; j < list.length; j++) {
+        const ag = list[j];
+        if (!ag.alive || ag.downed || ag.team !== gh.team) continue;
+        const dx = gh.x - ag.x;
+        const dy = gh.y - ag.y;
+        if (dx * dx + dy * dy <= threshSq) return false;
       }
     } else {
-      // In honest views, skip ghosts already visible to observer
+      // In honest views / active Drop-In, skip ghosts already visible to the observing team.
       if (gh.visible_to_observer) return false;
+      const visFn = opts && typeof opts.isVisibleInView === "function" ? opts.isVisibleInView : null;
+      if (visFn) {
+        for (let j = 0; j < list.length; j++) {
+          const ag = list[j];
+          if (!ag.alive || ag.downed || ag.team === effectiveHonestTeam) continue;
+          const dx = gh.x - ag.x;
+          const dy = gh.y - ag.y;
+          if (dx * dx + dy * dy <= 1.6 * 1.6 && visFn(ag.x, ag.y, ag.team, ag)) return false;
+        }
+      }
     }
     return true;
   }

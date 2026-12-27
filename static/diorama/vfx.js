@@ -48,9 +48,9 @@ import {
 import {
   smooth01, bloodHash01, fallbackDismemberMask, eventHasDeathFlag, validWeaponId,
   classifyDeathKill, classifyBallisticHit, findBackSpatterWall,
-  DECAL_VERT, DECAL_FRAG,
+  DECAL_VERT, DECAL_FRAG, DECAL_MUL_VERT, DECAL_MUL_FRAG,
   buildGibHeadGeometry, buildGibArmGeometry, buildGibLegGeometry, buildGibTorsoGeometry, buildGibFleshGeometry,
-} from './vfx_blood_decals.js?v=5';
+} from './vfx_blood_decals.js?v=7';
 import { createSmokeSystem } from './vfx_smoke.js?v=3';
 import { BLAST_KINDS, createBlastSystem } from './vfx_blast.js?v=1';
 import { GUNFIRE_SPECS, createGunfireSystem, isDullCarbineShot } from './vfx_gunfire.js?v=1';
@@ -359,6 +359,11 @@ export function createVfx(deps) {
     bloodDark: lin(0x460910),
     bloodWet: lin(0x6e0e16),
     bloodMist: lin(0x9f3a48),
+    // Darker desaturated Beer-Lambert tones for non-legacy drops, mist and decals (legacy keeps C.blood* intact).
+    bloodDrop: lin(0x520c0e),
+    bloodDropDark: lin(0x2c0607),
+    bloodDropWet: lin(0x4a0a0c),
+    bloodDropMist: lin(0x5e1b1f),
     soot: lin(0x1b1c1f),
     powder: lin(0xb9bec6),
     neutral: lin(PALETTE.wallTrim),
@@ -550,8 +555,8 @@ export function createVfx(deps) {
   const uKeyMin = { value: 0 };
   const uKeyMax = { value: 0 };
   const decalMat = tm(new THREE.ShaderMaterial({
-    uniforms: { uKeyMin, uKeyMax, uSun, uArena },
-    defines: { OCTAVES: low ? 2 : 3 },
+    uniforms: { uKeyMin, uKeyMax, uSun, uKeyCol, uSkyCol, uArena },
+    defines: { OCTAVES: low ? 2 : 3, DECAL_TOP_PASS: 1 },
     vertexShader: DECAL_VERT,
     fragmentShader: DECAL_FRAG,
     transparent: true,
@@ -568,8 +573,58 @@ export function createVfx(deps) {
   }));
   const decalMesh = new THREE.Mesh(decalGeom, decalMat);
   decalMesh.frustumCulled = false;
-  decalMesh.renderOrder = 3;
+  decalMesh.renderOrder = 4;
   scene.add(decalMesh);
+  // Pass 1 absorption multiply mesh for blood decals (kinds 4..7); shares decalGeom, draws before Pass 2.
+  const decalMulMat = tm(new THREE.ShaderMaterial({
+    uniforms: { uKeyMin, uKeyMax, uArena },
+    defines: { OCTAVES: low ? 2 : 3 },
+    vertexShader: DECAL_MUL_VERT,
+    fragmentShader: DECAL_MUL_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.DstColorFactor,
+    blendDst: THREE.ZeroFactor,
+    blendSrcAlpha: THREE.ZeroFactor,
+    blendDstAlpha: THREE.OneFactor,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  }));
+  const decalMulMesh = new THREE.Mesh(decalGeom, decalMulMat);
+  decalMulMesh.name = 'decalMulMesh';
+  decalMulMesh.frustumCulled = false;
+  decalMulMesh.renderOrder = 3;
+  scene.add(decalMulMesh);
+  // Ground-base pass for scorch, debris, ground pocks and blast marks (kinds 1, 2, 3, 8);
+  // draws below corpse/blood multiply passes so Beer-Lambert darkening affects older marks.
+  // Added after decalMesh/decalMulMesh to preserve existing dMeshes[0]/dMeshes[1] order.
+  const decalBaseMat = tm(new THREE.ShaderMaterial({
+    uniforms: { uKeyMin, uKeyMax, uSun, uKeyCol, uSkyCol, uArena },
+    defines: { OCTAVES: low ? 2 : 3, DECAL_GROUND_BASE: 1 },
+    vertexShader: DECAL_VERT,
+    fragmentShader: DECAL_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+    toneMapped: true,
+    side: THREE.DoubleSide,
+  }));
+  const decalBaseMesh = new THREE.Mesh(decalGeom, decalBaseMat);
+  decalBaseMesh.name = 'decalBaseMesh';
+  decalBaseMesh.frustumCulled = false;
+  decalBaseMesh.renderOrder = 1.8;
+  scene.add(decalBaseMesh);
   let decalCursor = 0;
   let decalDirty = false;
   let decalDirtyLo = -1;
@@ -671,8 +726,8 @@ export function createVfx(deps) {
     if (!decalsAllowed && !allowInTick) return;
     const idx = decalCursor;
     const o = idx * 4;
-    const cA = C.bloodWet;
-    const cB = C.bloodDark;
+    const cA = C.bloodDropWet;
+    const cB = C.bloodDropDark;
     const dm = clamp(darkMix, 0, 1);
     decalData.p[o] = x; decalData.p[o + 1] = y; decalData.p[o + 2] = z; decalData.p[o + 3] = radius;
     decalData.q[o] = angle; decalData.q[o + 1] = kind; decalData.q[o + 2] = curKey; decalData.q[o + 3] = seed;
@@ -1070,40 +1125,40 @@ export function createVfx(deps) {
           const h0 = bloodHash01(x1, y1, hitKind * 17 + weapon * 7 + curTick);
           const h1 = bloodHash01(y1, x1, hitKind * 31 + curTick * 3);
           emit(layerAdd, K_STAR, x1, fy, y1, 0, 0, 0, 0.07, C.crimson, HDR.spark * 0.75, 1, 0.10, 0.28, 0, 0, h0, 0, 4, delay);
-          emit(layerAlpha, K_PUFF, x1, fy, y1, ux * 1.2, 0.25, uz * 1.2, 0.30, C.bloodMist, 0.5, 0.48, 0.09, 0.30, 0, 3.0, h1, 0, 0, delay);
-          detChips(x1, dropY, y1, ux, uz, n(2), C.blood, 0.65, 0.02, 0.032, 1.0, 2.4, 1.0, delay, hitSeed + 109);
-          addBloodDecal(4, x1 + ux * (0.30 + h0 * 0.24), 0.044, y1 + uz * (0.30 + h0 * 0.24), (0.28 + h1 * 0.16) * (weapon === 0 ? 1.2 : heavy), hitAng + (h0 - 0.5) * 0.30, h1, 0.66, 0.18);
+          emit(layerAlpha, K_PUFF, x1, fy, y1, ux * 1.2, 0.25, uz * 1.2, 0.18, C.bloodDropMist, 0.45, 0.28, 0.06, 0.20, 0, 3.0, h1, 0, 0, delay);
+          detChips(x1, dropY, y1, ux, uz, n(2), C.bloodDrop, 0.62, 0.010, 0.018, 1.0, 2.2, 0.72, delay, hitSeed + 109);
+          addBloodDecal(4, x1 + ux * (0.22 + h0 * 0.20), 0.044, y1 + uz * (0.22 + h0 * 0.20), (0.10 + h1 * 0.05) * (weapon === 0 ? 1.15 : 1.0), hitAng + (h0 - 0.5) * 0.28, h1, 0.35, 0.22);
         } else {
-          // Exposed flesh or flank hit: arterial flash, crimson mist, droplets, floor blood fan, and wall back-spatter.
+          // Exposed flesh or flank hit: hit star, brief mist, fine droplets, tight blood fan, and wall back-spatter.
           const isFlank = hitMode === 'flank_flesh';
           const hitAng = Math.atan2(uz, ux);
           const h0 = bloodHash01(x1, y1, hitKind * 17 + weapon * 7 + curTick);
           const h1 = bloodHash01(y1, x1, hitKind * 31 + curTick * 3);
           const h2 = bloodHash01(x1 + y1, curTick, hitSeed + 7);
           emit(layerAdd, K_STAR, x1, fy, y1, 0, 0, 0, 0.08, isFlank ? C.crimson : C.white, isFlank ? HDR.spark * 0.95 : 1.9, 1, 0.12, isFlank ? 0.38 : 0.30, 0, 0, h2, 0, 4, delay);
-          emit(layerAlpha, K_PUFF, x1, fy, y1, ux * 1.4, 0.3, uz * 1.4, 0.36, C.bloodMist, 0.5, 0.5, 0.1, 0.36, 0, 3.0, h0, 0, 0, delay);
-          detChips(x1, dropY, y1, ux, uz, n(isFlank ? 4 : 2), C.blood, 0.6, 0.02, 0.032, 1.0, 2.6, 1.1, delay, hitSeed + 19);
-          const sprayDist = isFlank ? (0.48 + h0 * 0.42) : (0.34 + h0 * 0.32);
-          const sprayR = (isFlank ? (0.34 + h1 * 0.18) : (0.22 + h1 * 0.13)) * (weapon === 0 ? 1.25 : heavy);
+          emit(layerAlpha, K_PUFF, x1, fy, y1, ux * 1.4, 0.3, uz * 1.4, 0.18, C.bloodDropMist, 0.45, 0.28, 0.06, 0.20, 0, 3.0, h0, 0, 0, delay);
+          detChips(x1, dropY, y1, ux, uz, n(isFlank ? 4 : 2), C.bloodDrop, 0.58, 0.010, 0.018, 1.0, 2.4, 0.72, delay, hitSeed + 19);
+          const sprayDist = isFlank ? (0.36 + h0 * 0.28) : (0.22 + h0 * 0.20);
+          const sprayR = (isFlank ? (0.13 + h1 * 0.07) : (0.09 + h1 * 0.06)) * (weapon === 0 ? 1.15 : 1.0);
           const fx = x1 + ux * sprayDist;
           const fz = y1 + uz * sprayDist;
           if (!isSolidTile(fx, fz)) {
-            addBloodDecal(4, fx, 0.044, fz, sprayR, hitAng + (h0 - 0.5) * 0.35, h1, isFlank ? 0.88 : 0.72, 0.15);
+            addBloodDecal(4, fx, 0.044, fz, sprayR, hitAng + (h0 - 0.5) * 0.30, h1, isFlank ? 0.55 : 0.42, 0.20);
           } else {
             const cws = snapWallDecalToFace(x1, y1, ux, uz, sprayDist + 0.4, x1, y1);
-            addBloodDecal(4, cws.wx + cws.nx * 0.16, 0.044, cws.wz + cws.nz * 0.16, sprayR * 0.78, hitAng + (h0 - 0.5) * 0.35, h1, isFlank ? 0.88 : 0.72, 0.15);
+            addBloodDecal(4, cws.wx + cws.nx * 0.16, 0.044, cws.wz + cws.nz * 0.16, sprayR * 0.78, hitAng + (h0 - 0.5) * 0.30, h1, isFlank ? 0.55 : 0.42, 0.20);
           }
           if (isFlank) {
             detSparks(x1, fy, y1, ux, uz, n(4), C.crimson, C.fireEdge, HDR.spark * 0.7, 4, delay, hitSeed + 43);
-            detChips(x1, Math.max(0.12, fy - 0.03), y1, ux, uz, n(5), C.bloodWet, 0.85, 0.024, 0.044, 1.15, 4.2, 1.6, delay, hitSeed + 61);
-            const dist2 = 1.05 + h1 * 0.55;
+            detChips(x1, Math.max(0.12, fy - 0.03), y1, ux, uz, n(5), C.bloodDropWet, 0.76, 0.010, 0.018, 1.15, 3.6, 0.72, delay, hitSeed + 61);
+            const dist2 = 0.68 + h1 * 0.35;
             const fx2 = x1 + ux * dist2;
             const fz2 = y1 + uz * dist2;
             if (!isSolidTile(fx2, fz2)) {
-              addBloodDecal(4, fx2, 0.044, fz2, 0.26 + h0 * 0.16, hitAng + (h1 - 0.5) * 0.48, h0, 0.82, 0.25);
+              addBloodDecal(4, fx2, 0.044, fz2, 0.10 + h0 * 0.06, hitAng + (h1 - 0.5) * 0.40, h0, 0.40, 0.28);
             } else {
               const cws2 = snapWallDecalToFace(x1, y1, ux, uz, dist2 + 0.4, x1, y1);
-              addBloodDecal(4, cws2.wx + cws2.nx * 0.18, 0.044, cws2.wz + cws2.nz * 0.18, (0.26 + h0 * 0.16) * 0.72, hitAng + (h1 - 0.5) * 0.48, h0, 0.82, 0.25);
+              addBloodDecal(4, cws2.wx + cws2.nx * 0.18, 0.044, cws2.wz + cws2.nz * 0.18, (0.10 + h0 * 0.06) * 0.72, hitAng + (h1 - 0.5) * 0.40, h0, 0.40, 0.28);
             }
           }
           if (decalsAllowed) {
@@ -1115,11 +1170,11 @@ export function createVfx(deps) {
                 ws.wx,
                 clamp(fy + 0.05, 0.28, ws.maxY > 0 ? Math.min(1.32, ws.maxY - 0.12) : 1.32),
                 ws.wz,
-                (isFlank ? 0.46 : 0.34) * (weapon === 0 ? 1.2 : heavy),
+                (isFlank ? 0.26 : 0.18) * (weapon === 0 ? 1.15 : heavy),
                 hitAng,
                 h1,
-                isFlank ? 0.90 : 0.78,
-                0.16,
+                isFlank ? 0.58 : 0.45,
+                0.20,
                 false,
                 ws.nx, 0, ws.nz, ws.maxY,
               );
@@ -1658,16 +1713,16 @@ export function createVfx(deps) {
       const delay = 0.07;
       if (hitKind === 10) {
         emit(layerAdd, K_GLOW, x1, 1.05, y1, 0, 0, 0, 0.08, C.white, 2.2, 1, 0.14, 0.32, 0, 0, 0, 0, 0, delay);
-        emit(layerAlpha, K_PUFF, x1, 1.05, y1, ux * 1.4, 0.3, uz * 1.4, 0.36, C.bloodMist, 0.5, 0.5, 0.1, 0.36, 0, 3.0, Math.random(), 0, 0, delay);
-        chips(x1, 1.0, y1, ux, uz, n(3), C.blood, 0.6, 0.02, 0.032, 1.0, 2.6, 1.1, delay);
+        emit(layerAlpha, K_PUFF, x1, 1.05, y1, ux * 1.4, 0.3, uz * 1.4, 0.18, C.bloodDropMist, 0.45, 0.28, 0.06, 0.20, 0, 3.0, Math.random(), 0, 0, delay);
+        chips(x1, 1.0, y1, ux, uz, n(3), C.bloodDrop, 0.58, 0.010, 0.018, 1.0, 2.4, 0.68, delay);
         sparks(x1, 1.05, y1, ux, uz, n(4), C.crimson, C.fireEdge, HDR.spark * 0.7, 4, delay);
         const sAng = Math.atan2(uz, ux);
         const sh = bloodHash01(x1, y1, curTick * 7 + 10);
         if (isSolidTile(x1 + ux * 0.55, y1 + uz * 0.55)) {
           const ws = snapWallDecalToFace(x1, y1, ux, uz, 1.0, x1, y1);
-          addBloodDecal(7, ws.wx, clamp(1.02, 0.25, ws.maxY > 0 ? ws.maxY - 0.12 : 1.35), ws.wz, 0.56, sAng, sh, 0.88, 0.18, false, ws.nx, 0, ws.nz, ws.maxY);
+          addBloodDecal(7, ws.wx, clamp(1.02, 0.25, ws.maxY > 0 ? ws.maxY - 0.12 : 1.35), ws.wz, 0.24, sAng, sh, 0.55, 0.22, false, ws.nx, 0, ws.nz, ws.maxY);
         } else {
-          addBloodDecal(4, x1 + ux * 0.55, 0.044, y1 + uz * 0.55, 0.68, sAng + 0.18, sh, 0.88, 0.18);
+          addBloodDecal(4, x1 + ux * 0.42, 0.044, y1 + uz * 0.42, 0.22, sAng + 0.18, sh, 0.55, 0.22);
         }
       } else if (weapon === 4 && hitKind === 7) {
         const ix = x1 - ux * 0.08;
@@ -1694,14 +1749,14 @@ export function createVfx(deps) {
         }
         if (cut) {
           emit(layerAdd, K_GLOW, x1, 1.05, y1, 0, 0, 0, 0.07, C.white, 2.0, 1, 0.12, 0.26, 0, 0, 0, 0, 0, delay);
-          emit(layerAlpha, K_PUFF, x1, 1.05, y1, uz * 1.2, 0.25, -ux * 1.2, 0.30, C.bloodMist, 0.5, 0.45, 0.09, 0.30, 0, 3.0, Math.random(), 0, 0, delay);
-          chips(x1, 1.0, y1, ux, uz, n(2), C.blood, 0.6, 0.02, 0.028, 1.0, 2.2, 0.9, delay);
+          emit(layerAlpha, K_PUFF, x1, 1.05, y1, uz * 1.2, 0.25, -ux * 1.2, 0.18, C.bloodDropMist, 0.45, 0.26, 0.06, 0.19, 0, 3.0, Math.random(), 0, 0, delay);
+          chips(x1, 1.0, y1, ux, uz, n(2), C.bloodDrop, 0.58, 0.010, 0.016, 1.0, 2.0, 0.65, delay);
           const slashAng = Math.atan2(-ux, uz);
           if (isSolidTile(x1 + uz * 0.38, y1 - ux * 0.38)) {
             const ws = snapWallDecalToFace(x1, y1, uz, -ux, 0.85, x1, y1);
-            addBloodDecal(7, ws.wx, clamp(1.0, 0.25, ws.maxY > 0 ? ws.maxY - 0.12 : 1.35), ws.wz, 0.38, slashAng, bloodHash01(x1, y1, curTick * 5 + 9), 0.78, 0.22, false, ws.nx, 0, ws.nz, ws.maxY);
+            addBloodDecal(7, ws.wx, clamp(1.0, 0.25, ws.maxY > 0 ? ws.maxY - 0.12 : 1.35), ws.wz, 0.18, slashAng, bloodHash01(x1, y1, curTick * 5 + 9), 0.45, 0.24, false, ws.nx, 0, ws.nz, ws.maxY);
           } else {
-            addBloodDecal(4, x1 + uz * 0.38, 0.044, y1 - ux * 0.38, 0.44, slashAng, bloodHash01(x1, y1, curTick * 5 + 9), 0.76, 0.22);
+            addBloodDecal(4, x1 + uz * 0.32, 0.044, y1 - ux * 0.32, 0.16, slashAng, bloodHash01(x1, y1, curTick * 5 + 9), 0.45, 0.24);
           }
         }
       }
@@ -2421,30 +2476,30 @@ export function createVfx(deps) {
     const uz = Math.sin(fallAng);
     const h0 = bloodHash01(vx, vz, seed + 3);
     const h2 = bloodHash01(vx + vz, fallAng, seed + 19);
-    // Arterial spray mist & bouncing droplets shooting out behind the falling body
-    emit(layerAlpha, K_PUFF, vx, 0.92, vz, ux * 1.9, 0.35, uz * 1.9, 0.44, C.bloodMist, 0.55, 0.56, 0.14, 0.52, 0.4, 2.8, h0, 0, 0, 0);
+    // Brief mist & fine droplets shooting out behind the falling body
+    emit(layerAlpha, K_PUFF, vx, 0.92, vz, ux * 1.7, 0.32, uz * 1.7, 0.22, C.bloodDropMist, 0.48, 0.28, 0.07, 0.24, 0.35, 3.0, h0, 0, 0, 0);
     const nDrops = n(7);
     for (let k = 0; k < nDrops; k++) {
       const hk = bloodHash01(vx, vz, seed + k * 29 + 5);
-      const a = fallAng + (hk - 0.5) * 1.15;
-      const spd = 1.8 + bloodHash01(vz, vx, seed + k * 31) * 3.4;
+      const a = fallAng + (hk - 0.5) * 1.05;
+      const spd = 1.6 + bloodHash01(vz, vx, seed + k * 31) * 2.8;
       emit(layerAlpha, K_CHIP, vx + ux * 0.12, 0.82 + hk * 0.35, vz + uz * 0.12,
-        Math.cos(a) * spd, 0.9 + hk * 2.2, Math.sin(a) * spd,
-        1.1 + hk * 0.8, C.bloodWet, 0.88, 1, 0.022, 0.036, 16, 0, hk, (hk - 0.5) * 18, 1.15, 0);
+        Math.cos(a) * spd, 0.8 + hk * 1.8, Math.sin(a) * spd,
+        0.55 + hk * 0.30, C.bloodDropWet, 0.84, 0.90, 0.014, 0.024, 16, 0, hk, (hk - 0.5) * 16, 1.15, 0);
     }
     // The pool belongs to the corpse and starts once it lies there. Without a drawn body there is only this one.
     if (!bodyDrawn) {
       const h1 = bloodHash01(vz, vx, seed + 11);
-      addBloodDecal(5, vx + ux * 0.72, 0.042, vz + uz * 0.72, 0.62 + h1 * 0.32, h1 * 6.2832, h1, 0.88, 0.28);
+      addBloodDecal(5, vx + ux * 0.42, 0.042, vz + uz * 0.42, 0.24 + h1 * 0.10, h1 * 6.2832, h1, 0.84, 0.30);
     }
     // Exit spatter where the drops come down
-    const fanX = vx + ux * (1.02 + h2 * 0.42);
-    const fanZ = vz + uz * (1.02 + h2 * 0.42);
+    const fanX = vx + ux * (0.78 + h2 * 0.34);
+    const fanZ = vz + uz * (0.78 + h2 * 0.34);
     if (!isSolidTile(fanX, fanZ)) {
-      addBloodDecal(4, fanX, 0.044, fanZ, 0.38 + h2 * 0.20, fallAng + (h0 - 0.5) * 0.3, h2, 0.88, 0.16);
+      addBloodDecal(4, fanX, 0.044, fanZ, 0.20 + h2 * 0.08, fallAng + (h0 - 0.5) * 0.28, h2, 0.76, 0.20);
     } else {
       const ws = snapWallDecalToFace(vx, vz, ux, uz, 1.8, vx + ux * 0.65, vz + uz * 0.65);
-      addBloodDecal(7, ws.wx, clamp(0.75 + h2 * 0.45, 0.28, ws.maxY > 0 ? Math.min(1.32, ws.maxY - 0.12) : 1.32), ws.wz, 0.48 + h2 * 0.24, fallAng, h2, 0.86, 0.16, false, ws.nx, 0, ws.nz, ws.maxY);
+      addBloodDecal(7, ws.wx, clamp(0.75 + h2 * 0.45, 0.28, ws.maxY > 0 ? Math.min(1.32, ws.maxY - 0.12) : 1.32), ws.wz, 0.24 + h2 * 0.10, fallAng, h2, 0.76, 0.20, false, ws.nx, 0, ws.nz, ws.maxY);
     }
   }
 
@@ -2587,35 +2642,35 @@ export function createVfx(deps) {
       const nMist = n(3);
       for (let k = 0; k < nMist; k++) {
         const frac = nMist > 1 ? ((k / (nMist - 1)) - 0.5) : 0;
-        const a = fallAng + frac * 0.90;
+        const a = fallAng + frac * 0.82;
         const hm = bloodHash01(vx, vz, seed + k * 37 + 17);
-        const spd = (2.2 + hm * 1.6) * pwr;
-        emit(layerAlpha, K_PUFF, vx + Math.cos(a) * 0.16, 0.88 + hm * 0.24, vz + Math.sin(a) * 0.16,
-          Math.cos(a) * spd, 0.38 + hm * 0.35, Math.sin(a) * spd,
-          0.46 + hm * 0.18, C.bloodMist, 0.58, 0.60, 0.18, 0.58 * pwr + hm * 0.16, 0.45, 2.6, hm, (hm - 0.5) * 1.2, 0, dly);
+        const spd = (1.9 + hm * 1.3) * pwr;
+        emit(layerAlpha, K_PUFF, vx + Math.cos(a) * 0.14, 0.88 + hm * 0.22, vz + Math.sin(a) * 0.14,
+          Math.cos(a) * spd, 0.30 + hm * 0.28, Math.sin(a) * spd,
+          0.20 + hm * 0.04, C.bloodDropMist, 0.48, 0.30, 0.08, 0.28 * pwr, 0.35, 3.0, hm, (hm - 0.5) * 1.0, 0, dly);
       }
       const nDrops = n(11);
       for (let k = 0; k < nDrops; k++) {
         const hk = bloodHash01(vx, vz, seed + k * 29 + 7);
         const hk2 = bloodHash01(vz, vx, seed + k * 31 + 13);
-        const a = fallAng + (hk - 0.5) * 1.36;
-        const spd = (2.4 + hk2 * 4.4) * pwr;
+        const a = fallAng + (hk - 0.5) * 1.24;
+        const spd = (2.1 + hk2 * 3.8) * pwr;
         emit(layerAlpha, K_CHIP, vx + ux * 0.14, 0.76 + hk * 0.42, vz + uz * 0.14,
-          Math.cos(a) * spd, 0.85 + hk2 * 2.1 * pwr, Math.sin(a) * spd,
-          0.95 + hk * 0.55, (k & 1) ? C.bloodWet : C.bloodDark, 0.72, 0.88,
-          0.015 + hk * 0.008, 0.022 + hk2 * 0.010, 17.5, 0, hk, (hk2 - 0.5) * 16, 2.2, dly);
+          Math.cos(a) * spd, 0.75 + hk2 * 1.8 * pwr, Math.sin(a) * spd,
+          0.48 + hk * 0.30, (k & 1) ? C.bloodDropWet : C.bloodDropDark, 0.78, 0.90,
+          0.013 + hk * 0.005, 0.018 + hk2 * 0.007, 17.5, 0, hk, (hk2 - 0.5) * 14, 2.0, dly);
       }
       for (let s = -1; s <= 1; s += 2) {
         const hs = bloodHash01(vx, vz, seed + (s > 0 ? 73 : 67));
-        const fanAng = fallAng + s * 0.26 + (hs - 0.5) * 0.12;
-        const dist = (1.06 + hs * 0.46) * pwr;
+        const fanAng = fallAng + s * 0.24 + (hs - 0.5) * 0.12;
+        const dist = (0.86 + hs * 0.38) * pwr;
         const fx = vx + Math.cos(fanAng) * dist;
         const fz = vz + Math.sin(fanAng) * dist;
         if (!isSolidTile(fx, fz)) {
-          addBloodDecal(4, fx, 0.044, fz, 0.40 + hs * 0.20, fanAng, hs, 0.88, 0.18);
+          addBloodDecal(4, fx, 0.044, fz, 0.22 + hs * 0.10, fanAng, hs, 0.80, 0.20);
         } else {
           const ws = snapWallDecalToFace(vx, vz, Math.cos(fanAng), Math.sin(fanAng), dist + 0.5, vx + Math.cos(fanAng) * 0.65, vz + Math.sin(fanAng) * 0.65);
-          addBloodDecal(7, ws.wx, clamp(0.78 + hs * 0.42, 0.28, ws.maxY > 0 ? Math.min(1.32, ws.maxY - 0.12) : 1.32), ws.wz, 0.52 + hs * 0.26, fanAng, hs, 0.88, 0.16, false, ws.nx, 0, ws.nz, ws.maxY);
+          addBloodDecal(7, ws.wx, clamp(0.78 + hs * 0.42, 0.28, ws.maxY > 0 ? Math.min(1.32, ws.maxY - 0.12) : 1.32), ws.wz, 0.28 + hs * 0.10, fanAng, hs, 0.80, 0.20, false, ws.nx, 0, ws.nz, ws.maxY);
         }
       }
       if (cls.popHelmet) {
@@ -2629,21 +2684,21 @@ export function createVfx(deps) {
       const nMist = n(2);
       for (let k = 0; k < nMist; k++) {
         const hm = bloodHash01(vx, vz, seed + k * 41 + 21);
-        const a = fallAng + (hm - 0.5) * 0.28;
-        const spd = 3.2 + hm * 1.4;
-        emit(layerAlpha, K_PUFF, vx + ux * (0.10 + k * 0.14), headY, vz + uz * (0.10 + k * 0.14),
-          Math.cos(a) * spd, 0.15 + hm * 0.22, Math.sin(a) * spd,
-          0.34 + hm * 0.10, C.bloodMist, 0.56, 0.55, 0.10, 0.42, 0.3, 3.2, hm, (hm - 0.5) * 0.8, 0, dly);
+        const a = fallAng + (hm - 0.5) * 0.24;
+        const spd = 2.6 + hm * 1.2;
+        emit(layerAlpha, K_PUFF, vx + ux * (0.10 + k * 0.12), headY, vz + uz * (0.10 + k * 0.12),
+          Math.cos(a) * spd, 0.14 + hm * 0.18, Math.sin(a) * spd,
+          0.18, C.bloodDropMist, 0.46, 0.28, 0.06, 0.22, 0.25, 3.2, hm, (hm - 0.5) * 0.8, 0, dly);
       }
       const nDrops = n(7);
       for (let k = 0; k < nDrops; k++) {
         const hk = bloodHash01(vx, vz, seed + k * 29 + 23);
         const hk2 = bloodHash01(vz, vx, seed + k * 37 + 27);
-        const a = fallAng + (hk - 0.5) * 0.52;
-        const spd = 3.8 + hk2 * 3.4;
+        const a = fallAng + (hk - 0.5) * 0.48;
+        const spd = 3.2 + hk2 * 2.8;
         emit(layerAlpha, K_CHIP, vx + ux * 0.10, headY, vz + uz * 0.10,
-          Math.cos(a) * spd, 0.5 + hk2 * 1.4, Math.sin(a) * spd,
-          0.85 + hk * 0.45, C.bloodWet, 0.70, 0.86, 0.012, 0.019, 17.5, 0, hk, (hk2 - 0.5) * 14, 2.6, dly);
+          Math.cos(a) * spd, 0.45 + hk2 * 1.2, Math.sin(a) * spd,
+          0.48 + hk * 0.30, C.bloodDropWet, 0.78, 0.88, 0.013, 0.022, 17.5, 0, hk, (hk2 - 0.5) * 14, 2.2, dly);
       }
       const nMicro = n(4);
       for (let k = 0; k < nMicro; k++) {
@@ -2660,10 +2715,10 @@ export function createVfx(deps) {
       const fx = vx + ux * farD;
       const fz = vz + uz * farD;
       if (!isSolidTile(fx, fz)) {
-        addBloodDecal(4, fx, 0.044, fz, 0.36 + h2 * 0.18, fallAng + (h0 - 0.5) * 0.18, h2, 0.88, 0.16);
+        addBloodDecal(4, fx, 0.044, fz, 0.20 + h2 * 0.08, fallAng + (h0 - 0.5) * 0.18, h2, 0.78, 0.18);
       } else {
         const ws = snapWallDecalToFace(vx, vz, ux, uz, farD + 0.5, vx + ux * 0.72, vz + uz * 0.72);
-        addBloodDecal(7, ws.wx, clamp(1.25, 0.28, ws.maxY > 0 ? Math.min(1.32, ws.maxY - 0.12) : 1.32), ws.wz, 0.50 + h2 * 0.22, fallAng, h2, 0.88, 0.16, false, ws.nx, 0, ws.nz, ws.maxY);
+        addBloodDecal(7, ws.wx, clamp(1.25, 0.28, ws.maxY > 0 ? Math.min(1.32, ws.maxY - 0.12) : 1.32), ws.wz, 0.26 + h2 * 0.10, fallAng, h2, 0.78, 0.18, false, ws.nx, 0, ws.nz, ws.maxY);
       }
       if (cls.popHelmet) {
         emit(layerAdd, K_STAR, vx, headY, vz, 0, 0, 0, 0.09, C.silver, HDR.spark, 1, 0.12, 0.44, 0, 0, h1, 0, 4, dly);
@@ -2676,24 +2731,24 @@ export function createVfx(deps) {
       const nMist = n(2);
       for (let k = 0; k < nMist; k++) {
         const hm = bloodHash01(vx, vz, seed + k * 37 + 41);
-        const a = fallAng + (hm - 0.5) * 0.75;
-        const spd = 1.2 + hm * 0.9;
+        const a = fallAng + (hm - 0.5) * 0.68;
+        const spd = 1.0 + hm * 0.8;
         emit(layerAlpha, K_PUFF, vx + Math.cos(a) * 0.10, 0.88, vz + Math.sin(a) * 0.10,
-          Math.cos(a) * spd, 0.22 + hm * 0.22, Math.sin(a) * spd,
-          0.42 + hm * 0.12, C.bloodDark, 0.65, 0.58, 0.12, 0.44, 0.45, 2.8, hm, (hm - 0.5) * 1.0, 0, 0);
+          Math.cos(a) * spd, 0.20 + hm * 0.18, Math.sin(a) * spd,
+          0.18, C.bloodDropDark, 0.52, 0.26, 0.06, 0.20, 0.35, 3.0, hm, (hm - 0.5) * 0.9, 0, 0);
       }
       const nDrops = n(cls.isBackstab ? 10 : 8);
       for (let k = 0; k < nDrops; k++) {
         const hk = bloodHash01(vx, vz, seed + k * 29 + 43);
         const hk2 = bloodHash01(vz, vx, seed + k * 31 + 47);
-        const a = fallAng + (hk - 0.5) * 1.25;
-        const spd = 1.5 + hk2 * 1.9;
+        const a = fallAng + (hk - 0.5) * 1.15;
+        const spd = 1.4 + hk2 * 1.8;
         emit(layerAlpha, K_CHIP, vx + ux * 0.08, 0.78 + hk * 0.28, vz + uz * 0.08,
-          Math.cos(a) * spd, 0.55 + hk2 * 1.2, Math.sin(a) * spd,
-          1.0 + hk * 0.65, (k & 1) ? C.bloodDark : C.bloodWet, 0.90, 1, 0.022, 0.034, 16, 0, hk, (hk2 - 0.5) * 18, 1.15, 0);
+          Math.cos(a) * spd, 0.50 + hk2 * 1.1, Math.sin(a) * spd,
+          0.55 + hk * 0.30, (k & 1) ? C.bloodDropDark : C.bloodDropWet, 0.76, 0.85, 0.008, 0.015, 16, 0, hk, (hk2 - 0.5) * 16, 1.15, 0);
       }
       const slashAng = fallAng + (cls.isBackstab ? 0.32 : 0.45);
-      addBloodDecal(4, vx + Math.cos(slashAng) * 0.68, 0.044, vz + Math.sin(slashAng) * 0.68, 0.34 + h2 * 0.15, slashAng, h2, 0.86, 0.36);
+      addBloodDecal(4, vx + Math.cos(slashAng) * 0.54, 0.044, vz + Math.sin(slashAng) * 0.54, 0.15 + h2 * 0.07, slashAng, h2, 0.60, 0.34);
       return;
     }
 
@@ -3450,10 +3505,27 @@ export function createVfx(deps) {
     curDropCount = 0;
   }
 
-  // ---------- Belief ghosts (sculpted 3D hologram, 1 wireframe + 1 core DC per ghost) ----------
+  // ---------- Belief ghosts (DataTexture floor heatmap + soft post-contact rings; distinct MEM brackets) ----------
+  const beliefPlaneGeom = tg(new THREE.PlaneGeometry(1, 1));
+  const beliefHeatmapPlanes = [];
+  for (let t = 0; t <= 1; t++) {
+    const bMat = tm(new THREE.MeshBasicMaterial({
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+      side: THREE.DoubleSide,
+    }));
+    const bMesh = new THREE.Mesh(beliefPlaneGeom, bMat);
+    bMesh.rotation.x = -Math.PI / 2;
+    bMesh.position.y = 0.04;
+    bMesh.visible = false;
+    bMesh.renderOrder = 3;
+    scene.add(bMesh);
+    beliefHeatmapPlanes.push({ mesh: bMesh, mat: bMat, tex: null, rgba: null, cols: 0, rows: 0, lastKey: '' });
+  }
   const ghostCoreGeom = tg(buildGhostGeometry());
   const ghostWireGeom = tg(new THREE.EdgesGeometry(ghostCoreGeom, 24));
-  const ghostHexRingGeom = tg(new THREE.RingGeometry(0.54, 0.64, 6));
+  const ghostSoftRingGeom = tg(new THREE.RingGeometry(0.84, 1.0, 32));
   const ghostBracketGeom = tg(createCornerBracketGeometry(0.62, 0.24));
   const ghostPool = [];
   for (let i = 0; i < MAX_GHOSTS; i++) {
@@ -3478,11 +3550,11 @@ export function createVfx(deps) {
     }));
     const core = new THREE.Mesh(ghostCoreGeom, coreMat);
     core.renderOrder = 19;
-    const hexRingMat = tm(new THREE.MeshBasicMaterial({ color: PALETTE.teamBlue, transparent: true, opacity: 0.72, depthWrite: false, side: THREE.DoubleSide }));
-    const hexRing = new THREE.Mesh(ghostHexRingGeom, hexRingMat);
-    hexRing.rotation.x = -Math.PI / 2;
-    hexRing.position.y = 0.08;
-    hexRing.renderOrder = 20;
+    const softRingMat = tm(new THREE.MeshBasicMaterial({ color: PALETTE.teamBlue, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+    const softRing = new THREE.Mesh(ghostSoftRingGeom, softRingMat);
+    softRing.rotation.x = -Math.PI / 2;
+    softRing.position.y = 0.07;
+    softRing.renderOrder = 20;
     const bracketMat = tm(new THREE.LineBasicMaterial({ color: PALETTE.teamBlueEdge, transparent: true, opacity: 0.38, depthWrite: false }));
     const bracket = new THREE.LineSegments(ghostBracketGeom, bracketMat);
     bracket.position.y = 0.075;
@@ -3499,13 +3571,14 @@ export function createVfx(deps) {
     tagTex.magFilter = THREE.LinearFilter;
     const tagMat = tm(new THREE.SpriteMaterial({ map: tagTex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
     const tagSprite = new THREE.Sprite(tagMat);
-    tagSprite.position.set(0, 1.86, 0);
-    tagSprite.scale.set(2.0, 1.0, 1);
-    tagSprite.renderOrder = 21;
+    tagSprite.position.set(0, 2.15, 0);
+    tagSprite.scale.set(3.8, 1.9, 1);
+    tagSprite.frustumCulled = false;
+    tagSprite.renderOrder = 35;
     setOverlay(tagSprite);
-    root.add(core, wire, hexRing, bracket, tagSprite);
+    root.add(core, wire, softRing, bracket, tagSprite);
     scene.add(root);
-    ghostPool.push({ root, core, coreMat, coreU, wire, edgeMat, hexRing, hexRingMat, bracket, bracketMat, tagCtx, tagTex, lastKey: '' });
+    ghostPool.push({ root, core, coreMat, coreU, wire, edgeMat, softRing, softRingMat, bracket, bracketMat, tagSprite, tagCtx, tagTex, lastKey: '' });
   }
 
   // ---------- Unified Operator Nameplates + Radio Status Tags (overlay) ----------
@@ -4306,21 +4379,21 @@ export function createVfx(deps) {
       const visAg = isVisibleInView(ag.x, ag.y, ag.team, ag);
       curAgVis[id] = visAg ? 1 : 0;
       if (ctx.newTick && smallStep && step > 0) {
-        // Wounded operator bleeding trail: badly injured operators (< 45% HP) drip blood as they move
+        // Wounded operator bleeding trail: badly injured operators (< 38% HP) leave small passive drips
         if (alive && visAg && Number.isFinite(prevX[id]) && Number.isFinite(prevY[id])) {
           const maxHp = ag.max_hp || 100;
           const hpFrac = (ag.hp || 0) / Math.max(1, maxHp);
-          if (hpFrac > 0 && hpFrac < 0.45) {
+          if (hpFrac > 0 && hpFrac < 0.38) {
             const moved = Math.hypot(ag.x - prevX[id], ag.y - prevY[id]);
             if (moved > 0.02 && moved < 2.2) {
               bleedAcc[id] += moved;
-              if (bleedAcc[id] >= 0.72) {
+              const severity = clamp((0.38 - hpFrac) / 0.28, 0.2, 1);
+              if (bleedAcc[id] >= 1.65 - severity * 0.60) {
                 bleedAcc[id] = 0;
                 const moveAng = Math.atan2(ag.y - prevY[id], ag.x - prevX[id]);
                 const sh = bloodHash01(ag.x, ag.y, id * 29 + curTick);
-                const severity = clamp((0.45 - hpFrac) / 0.35, 0.2, 1);
                 addBloodDecal(sh > 0.45 ? 5 : 6, ag.x - Math.cos(moveAng) * 0.16, 0.042, ag.y - Math.sin(moveAng) * 0.16,
-                  0.14 + severity * 0.14, moveAng, sh, 0.52 + severity * 0.26, 0.32);
+                  0.04 + severity * 0.05, moveAng, sh, 0.35 + severity * 0.28, 0.45);
               }
             }
           } else {
@@ -5026,17 +5099,88 @@ export function createVfx(deps) {
       }
     }
 
-    // ---- Belief ghosts (with overlap suppression) ----
+    // ---- Belief heatmap decals & ghosts (strict allow-list + unified suppression) ----
+    const effectiveHonestTeam = Number.isInteger(ctx.effectiveHonestTeam)
+      ? ctx.effectiveHonestTeam
+      : ((ctx.humanActive && !ctx.isReplay) ? 0 : (viewMode === 'blue' ? 1 : viewMode === 'red' ? 0 : -1));
+    const ghostVisFn = typeof ctx.isGhostEnemyVisible === 'function' ? ctx.isGhostEnemyVisible : isVisibleInView;
+    const bGrids = frame.belief_grids || null;
+    const bMetas = frame.belief_meta || {};
+    for (let obsTeam = 0; obsTeam <= 1; obsTeam++) {
+      const hm = beliefHeatmapPlanes[obsTeam];
+      const grid = bGrids && bGrids[String(obsTeam)];
+      const allowed = ctx.showGhosts && (effectiveHonestTeam < 0 || obsTeam === effectiveHonestTeam);
+      if (!allowed || !grid || !grid.data) {
+        hm.mesh.visible = false;
+        continue;
+      }
+      const cols = grid.cols | 0;
+      const rows = grid.rows | 0;
+      const cellM = Number(grid.cell_m);
+      if (cols <= 0 || rows <= 0 || !(cellM > 0)) {
+        hm.mesh.visible = false;
+        continue;
+      }
+      const meta = bMetas[String(obsTeam)] || {};
+      const key = `${meta.tick ?? ''}|${cols}|${rows}|${grid.data}`;
+      if (!hm.tex || hm.cols !== cols || hm.rows !== rows) {
+        if (hm.tex) hm.tex.dispose();
+        hm.rgba = new Uint8Array(cols * rows * 4);
+        hm.tex = new THREE.DataTexture(hm.rgba, cols, rows, THREE.RGBAFormat);
+        hm.tex.colorSpace = THREE.SRGBColorSpace;
+        hm.tex.minFilter = THREE.LinearFilter;
+        hm.tex.magFilter = THREE.LinearFilter;
+        hm.tex.generateMipmaps = false;
+        hm.tex.flipY = true;
+        hm.mat.map = hm.tex;
+        hm.mat.needsUpdate = true;
+        hm.cols = cols;
+        hm.rows = rows;
+        hm.lastKey = '';
+      }
+      if (key !== hm.lastKey) {
+        let bin = null;
+        try {
+          bin = atob(grid.data);
+        } catch (_) {
+          hm.mesh.visible = false;
+          hm.lastKey = '';
+          continue;
+        }
+        hm.lastKey = key;
+        const rgba = hm.rgba;
+        // obsTeam 0 (displayed Red) predicts enemy team 1 (displayed Blue) and vice versa.
+        const cr = obsTeam === 0 ? 56 : 251;
+        const cg = obsTeam === 0 ? 189 : 113;
+        const cb = obsTeam === 0 ? 248 : 133;
+        const n = Math.min(bin.length, cols * rows);
+        for (let idx = 0; idx < cols * rows; idx++) {
+          const p = idx * 4;
+          rgba[p] = cr;
+          rgba[p + 1] = cg;
+          rgba[p + 2] = cb;
+          // Fixed sqrt(p) scale from u8_sqrt_b64 (never max-normalized), capped ~0.38.
+          rgba[p + 3] = idx < n ? Math.round(bin.charCodeAt(idx) * 0.38) : 0;
+        }
+        hm.tex.needsUpdate = true;
+      }
+      const gW = cols * cellM;
+      const gH = rows * cellM;
+      hm.mesh.scale.set(gW, gH, 1);
+      hm.mesh.position.set(gW * 0.5, 0.04, gH * 0.5);
+      hm.mesh.visible = true;
+    }
+
     const ghosts = frame.ghosts || [];
     let ghostUsed = 0;
     if (ctx.showGhosts) {
       for (let i = 0; i < ghosts.length && ghostUsed < MAX_GHOSTS; i++) {
         const gh = ghosts[i];
-        if (viewMode === 'blue' && gh.observer_team === 0) continue;
-        if (viewMode === 'red' && gh.observer_team === 1) continue;
+        if (effectiveHonestTeam >= 0 && (gh.observer_team !== effectiveHonestTeam || gh.team === effectiveHonestTeam)) continue;
         const isJepa = gh.source === 'jepa';
+        if (isJepa && gh.belief_source === 'spatial_wm' && gh.post_contact === false) continue;
         let suppress = false;
-        if (viewMode === 'xray') {
+        if (effectiveHonestTeam < 0) {
           if (!isJepa && gh.overlap_body) {
             suppress = true;
           } else {
@@ -5049,78 +5193,73 @@ export function createVfx(deps) {
               if (dx * dx + dy * dy <= threshSq) { suppress = true; break; }
             }
           }
-        } else if (honestTeam >= 0) {
+        } else {
           if (gh.visible_to_observer) {
             suppress = true;
           } else {
             for (let j = 0; j < nAgents; j++) {
               const ag = agents[j];
-              if (!ag.alive || ag.downed || ag.team === honestTeam) continue;
+              if (!ag.alive || ag.downed || ag.team === effectiveHonestTeam) continue;
               const dx = gh.x - ag.x;
               const dy = gh.y - ag.y;
-              if (dx * dx + dy * dy <= 1.6 * 1.6 && isVisibleInView(ag.x, ag.y, ag.team, ag)) { suppress = true; break; }
+              if (dx * dx + dy * dy <= 1.6 * 1.6 && ghostVisFn(ag.x, ag.y, ag.team, ag)) { suppress = true; break; }
             }
           }
         }
         if (suppress) continue;
 
         const slot = ghostPool[ghostUsed++];
-        const conf = clamp(gh.conf || 0.5, 0.1, 1.0);
+        const conf = clamp(gh.belief_share ?? gh.conf ?? 0.5, 0, 1.0);
         const isBlueTarget = gh.team === 1;
         slot.root.visible = true;
         slot.root.position.set(gh.x, 0, gh.y);
         if (isJepa) {
           const hex = isBlueTarget ? PALETTE.teamBlue : PALETTE.teamRed;
-          const pulse = 0.88 + 0.12 * Math.sin(ctx.nowSec * 5 + i);
-          const bob = 0.055 * Math.sin(ctx.nowSec * 3.5 + i);
-          slot.edgeMat.color.setHex(hex);
-          slot.edgeMat.opacity = (0.5 + 0.36 * conf) * pulse;
-          slot.coreU.uColor.value.setHex(hex);
-          slot.coreU.uOpacity.value = (0.28 + 0.22 * conf) * pulse;
-          slot.wire.position.y = bob;
-          slot.core.position.y = bob;
-          slot.hexRing.visible = true;
+          const spreadM = Math.max(1.5, Number(gh.spread_m) || 5.2);
+          const pulse = 0.90 + 0.10 * Math.sin(ctx.nowSec * 3.0 + i);
+          // Replace humanoid holo for JEPA with soft ground uncertainty ring (no fake % pill).
+          slot.core.visible = false;
+          slot.wire.visible = false;
           slot.bracket.visible = false;
-          slot.hexRingMat.color.setHex(hex);
-          slot.hexRingMat.opacity = 0.72 * conf;
-          slot.hexRing.position.y = 0.08 + 0.02 * Math.sin(ctx.nowSec * 3.5 + i);
-          slot.hexRing.rotation.z = -ctx.nowSec * 1.4;
+          slot.tagSprite.visible = false;
+          slot.softRing.visible = true;
+          slot.softRing.scale.set(spreadM, spreadM, 1);
+          slot.softRingMat.color.setHex(hex);
+          slot.softRingMat.opacity = clamp(0.18 + 0.42 * Math.sqrt(conf), 0.14, 0.62) * pulse;
+          slot.softRing.position.y = 0.07;
         } else {
           const hex = isBlueTarget ? PALETTE.teamBlueEdge : PALETTE.teamRedEdge;
-          slot.edgeMat.color.setHex(hex);
-          slot.edgeMat.opacity = 0.38 * conf;
-          slot.coreU.uColor.value.setHex(hex);
-          slot.coreU.uOpacity.value = 0.18 * conf;
-          slot.wire.position.y = 0;
-          slot.core.position.y = 0;
-          slot.hexRing.visible = false;
+          const aMem = clamp(0.28 + 0.46 * conf, 0.22, 0.72);
+          slot.core.visible = false;
+          slot.wire.visible = false;
+          slot.softRing.visible = false;
           slot.bracket.visible = true;
           slot.bracketMat.color.setHex(hex);
-          slot.bracketMat.opacity = 0.38 * conf;
-        }
-        const pct = Math.round(conf * 100);
-        const srcTag = isJepa ? 'JEPA' : 'MEM';
-        const key = `${srcTag}|${pct}|${isBlueTarget ? 0 : 1}`;
-        if (key !== slot.lastKey) {
-          slot.lastKey = key;
-          const g = slot.tagCtx;
-          const strong = hexCss(isBlueTarget ? PALETTE.teamBlue : PALETTE.teamRed);
-          const soft = hexCss(isBlueTarget ? PALETTE.teamBlueEdge : PALETTE.teamRedEdge);
-          g.clearRect(0, 0, 128, 64);
-          traceRoundedRect(g, 6, 14, 116, 36, 6);
-          g.fillStyle = isJepa ? 'rgba(11, 12, 15, 0.90)' : 'rgba(11, 12, 15, 0.74)';
-          g.fill();
-          g.globalAlpha = isJepa ? 1 : 0.65;
-          g.strokeStyle = isJepa ? strong : soft;
-          g.lineWidth = 2.0;
-          g.stroke();
-          g.globalAlpha = 1;
-          g.fillStyle = soft;
-          g.font = '800 16px ui-monospace, Menlo, monospace';
-          g.textAlign = 'center';
-          g.textBaseline = 'middle';
-          g.fillText(`${srcTag} ${pct}%`, 64, 33);
-          slot.tagTex.needsUpdate = true;
+          slot.bracketMat.opacity = aMem;
+          slot.tagSprite.visible = true;
+          const ageTxt = Number.isFinite(gh.age_s) ? `${gh.age_s.toFixed(1)}s` : '';
+          const label = ageTxt ? `MEM ${ageTxt}` : 'MEM';
+          const key = `${label}|${isBlueTarget ? 0 : 1}`;
+          if (key !== slot.lastKey) {
+            slot.lastKey = key;
+            const g = slot.tagCtx;
+            const soft = hexCss(hex);
+            g.clearRect(0, 0, 128, 64);
+            traceRoundedRect(g, 6, 14, 116, 36, 6);
+            g.fillStyle = 'rgba(8, 12, 20, 0.88)';
+            g.fill();
+            g.globalAlpha = 0.85;
+            g.strokeStyle = soft;
+            g.lineWidth = 2.5;
+            g.stroke();
+            g.globalAlpha = 1;
+            g.fillStyle = soft;
+            g.font = '800 22px ui-monospace, Menlo, monospace';
+            g.textAlign = 'center';
+            g.textBaseline = 'middle';
+            g.fillText(label, 64, 33);
+            slot.tagTex.needsUpdate = true;
+          }
         }
       }
     }
@@ -5444,6 +5583,9 @@ export function createVfx(deps) {
     }
     dynLights.length = 0;
     gunfire.dispose();
+    for (let t = 0; t < beliefHeatmapPlanes.length; t++) {
+      if (beliefHeatmapPlanes[t].tex) beliefHeatmapPlanes[t].tex.dispose();
+    }
     for (let i = 0; i < geoms.length; i++) geoms[i].dispose();
     for (let i = 0; i < mats.length; i++) mats[i].dispose();
     for (let i = 0; i < texs.length; i++) texs[i].dispose();
