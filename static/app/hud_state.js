@@ -62,7 +62,7 @@ export function createHudStateController(deps) {
   }
   // " · MVP: Name (+x.x% WPA)" for the victory strip, so the strip alone (Inspector open, phones,
   // Focus) still names the round MVP. Analytics are cached per frame version; "" when unavailable.
-  function roundStripMvpSuffix() {
+  function roundStripMvpInfo() {
     let mvp = null;
     try {
       const analytics = getActiveGaugesAnalytics();
@@ -70,9 +70,9 @@ export function createHudStateController(deps) {
     } catch (_) {
       mvp = null;
     }
-    if (!mvp || !mvp.name || !Number.isFinite(mvp.wpaPct)) return "";
+    if (!mvp || !mvp.name || !Number.isFinite(mvp.wpaPct)) return null;
     const sign = mvp.wpaPct >= 0 ? "+" : "";
-    return ` · MVP: ${mvp.name} (${sign}${mvp.wpaPct.toFixed(1)}% WPA)`;
+    return { name: mvp.name, text: `MVP: ${mvp.name} (${sign}${mvp.wpaPct.toFixed(1)}% WPA)` };
   }
   function updateRoundEndUi(f) {
     if (!f) return;
@@ -96,7 +96,22 @@ export function createHudStateController(deps) {
         ui.roundBannerTitle.style.color = "#f59e0b";
       }
       const reasonText = formatWinReason(f.win_reason, f.win_reason_label) || "ROUND COMPLETE";
-      ui.roundBannerSub.textContent = reasonText + roundStripMvpSuffix();
+      const mvpInfo = roundStripMvpInfo();
+      if (typeof ui.roundBannerSub.replaceChildren === "function" && typeof document !== "undefined" && typeof document.createElement === "function") {
+        const reasonEl = document.createElement("span");
+        reasonEl.className = "round-banner-reason";
+        reasonEl.textContent = reasonText;
+        if (mvpInfo) {
+          const mvpEl = document.createElement("span");
+          mvpEl.className = "round-banner-mvp";
+          mvpEl.textContent = mvpInfo.text;
+          ui.roundBannerSub.replaceChildren(reasonEl, mvpEl);
+        } else {
+          ui.roundBannerSub.replaceChildren(reasonEl);
+        }
+      } else {
+        ui.roundBannerSub.textContent = mvpInfo ? `${reasonText} · ${mvpInfo.text}` : reasonText;
+      }
     } else {
       ui.roundBanner.classList.remove("visible");
     }

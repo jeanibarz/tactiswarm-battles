@@ -226,6 +226,7 @@
     keepMoment: false, // true when opened via a pinned ?t= link: preserve t=0 across battle switches
     keepByRound: false, // true when opened in ?match= mode on a league manifest: never drop back to K/N
     seekMap: null, // last map update skipped over by a ?t= start (sent to each new stream)
+    activeTopPlay: null, // sanitized manifest.top_plays entry active on the current clip
     speed: 1,
     timer: null,
     sources: new Set(),
@@ -388,6 +389,7 @@
           moments: Array.isArray(player.battle.moments) ? player.battle.moments : null,
           voice: player.battle.voice || null,
           winProbMc: player.battle.win_prob_mc || null,
+          topPlay: player.activeTopPlay || null,
           battleId: m && m.file ? String(m.file) : `battle_${player.pos}`,
         },
       })
@@ -556,6 +558,204 @@
     // canonical when updateBanner() checks byRoundMode().
     syncBattleUrl(player.order[player.pos]);
     updateBanner();
+  }
+
+  // Strict allow-list projection of a manifest.top_plays entry so no team/operator/score
+  // field can ever leak into viewer UI overlays.
+  function sanitizeTopPlay(tp) {
+    if (!tp || !Number.isInteger(tp.battle) || typeof tp.title !== "string" || !tp.title.trim()) return null;
+    if (!Number.isFinite(tp.t) || tp.t < 0) return null;
+    return {
+      battle: tp.battle,
+      title: tp.title.trim().slice(0, 48),
+      tier: Number.isInteger(tp.tier) ? tp.tier : 1,
+      t: tp.t,
+    };
+  }
+
+  // Match a manifest.top_plays entry ONLY when arriving via a Top Play link (?t=floor(p.t - 3)).
+  // Manual share links at other timestamps return null so they seek verbatim.
+  function matchTopPlayForStart(manifest, battleIdx, requestedT) {
+    const plays = manifest && Array.isArray(manifest.top_plays) ? manifest.top_plays : [];
+    if (!plays.length || !Number.isInteger(battleIdx) || !Number.isFinite(requestedT)) return null;
+    let best = null;
+    for (const raw of plays) {
+      const tp = sanitizeTopPlay(raw);
+      if (!tp || tp.battle !== battleIdx) continue;
+      const linkT = Math.max(0, Math.floor(tp.t - 3));
+      if (requestedT !== linkT) continue;
+      if (!best || tp.tier > best.tier || (tp.tier === best.tier && tp.t > best.t)) {
+        best = tp;
+      }
+    }
+    return best;
+  }
+
+  // Compute an event-aware highlight start time (seconds) from the loaded battle bundle so
+  // ACE / QUAD / CLUTCH / BUZZER DEFUSE / COMEBACK / UNTOUCHABLE links open right as the
+  // action starts instead of the final 3 seconds. Pure & deterministic; safe fallback tp.t - 8.
+  function resolveTopPlayStartSeconds(bundle, topPlay) {
+    const tp = sanitizeTopPlay(topPlay);
+    if (!tp) return 0;
+    const steps = bundle && Array.isArray(bundle.steps) ? bundle.steps : [];
+    if (!steps.length) return Math.max(0, tp.t - 8);
+    let endIdx = steps.length - 1;
+    for (let i = 0; i < steps.length; i++) {
+      if (steps[i] && steps[i].frame && steps[i].frame.done) {
+        endIdx = i;
+        break;
+      }
+    }
+    const endS = endIdx / POLICY_HZ;
+    const tpT = Math.min(Math.max(0, tp.t), endS);
+    const MAX_PRE_S = 14;
+    const MIN_PRE_S = 4;
+    const PRE_PAD_S = 2;
+    const FALLBACK_LEAD_S = 8;
+
+    const upperTitle = tp.title.toUpperCase();
+    const moments = bundle && Array.isArray(bundle.moments) ? bundle.moments : [];
+    let matchedMoment = null;
+    let bestDist = Infinity;
+    for (const mo of moments) {
+      if (!mo || typeof mo.title !== "string" || mo.title.trim().toUpperCase() !== upperTitle) continue;
+      const mt = Number.isFinite(mo.t) ? mo.t : (Number.isFinite(mo.tick) ? mo.tick / POLICY_HZ : NaN);
+      if (!Number.isFinite(mt)) continue;
+      const dist = Math.abs(mt - tpT);
+      if (dist <= 0.5 && (dist < bestDist || (dist === bestDist && (mo.tier || 0) > (matchedMoment.tier || 0)))) {
+        bestDist = dist;
+        matchedMoment = mo;
+      }
+    }
+    const ev = matchedMoment && matchedMoment.evidence && typeof matchedMoment.evidence === "object"
+      ? matchedMoment.evidence
+      : null;
+
+    // Attribution: prefer operator/team kills when bundle.moments names them; gracefully degrade.
+    const teamName = matchedMoment && (matchedMoment.team === "blue" || matchedMoment.team === "red")
+      ? matchedMoment.team
+      : null;
+    const teamInt = teamName === "blue" ? 1 : (teamName === "red" ? 0 : null);
+    const targetOps = matchedMoment && Array.isArray(matchedMoment.operators) && matchedMoment.operators.length > 0
+      ? new Set(matchedMoment.operators.filter((s) => typeof s === "string" && s.trim()).map((s) => s.trim().toUpperCase()))
+      : null;
+    const killerIds = new Set();
+    if (targetOps && targetOps.size > 0) {
+      for (let i = 0; i <= endIdx; i++) {
+        const agents = steps[i] && steps[i].frame && Array.isArray(steps[i].frame.agents) ? steps[i].frame.agents : [];
+        for (const a of agents) {
+          if (!a || !Number.isInteger(a.id)) continue;
+          const label = String(a.callsign || a.name || "").trim().toUpperCase();
+          if (label && targetOps.has(label)) killerIds.add(a.id);
+        }
+        if (killerIds.size >= targetOps.size) break;
+      }
+    }
+
+    const scanEndIdx = Math.min(endIdx, Math.ceil((tpT + 0.5) * POLICY_HZ));
+    const attributedKills = [];
+    const allKills = [];
+    for (let i = 0; i <= scanEndIdx; i++) {
+      const frame = steps[i] && steps[i].frame;
+      const events = frame && Array.isArray(frame.events) ? frame.events : [];
+      for (const e of events) {
+        if (!e || e.kind !== "kill") continue;
+        if (e.killer_team != null && e.victim_team != null && e.killer_team === e.victim_team) continue;
+        const kt = i / POLICY_HZ;
+        allKills.push(kt);
+        if (killerIds.size > 0) {
+          if (killerIds.has(e.killer)) attributedKills.push(kt);
+        } else if (teamInt !== null) {
+          if (e.killer_team === teamInt) attributedKills.push(kt);
+        } else {
+          attributedKills.push(kt);
+        }
+      }
+    }
+
+    let startS = tpT - FALLBACK_LEAD_S;
+    if (upperTitle.includes("DEFUSE")) {
+      // Walk back through the active defuse hold (plus retake lead-in).
+      let defStartS = NaN;
+      const climaxIdx = Math.min(endIdx, Math.round(tpT * POLICY_HZ));
+      for (let i = climaxIdx; i >= 0; i--) {
+        const prog = steps[i] && steps[i].frame ? Number(steps[i].frame.defuse_prog) : 0;
+        if (Number.isFinite(prog) && prog > 0) defStartS = i / POLICY_HZ;
+        else if (Number.isFinite(defStartS)) break;
+      }
+      startS = Number.isFinite(defStartS) ? defStartS - 2.5 : tpT - 8.5;
+    } else if (upperTitle === "ACE" || upperTitle === "CLUTCH ACE") {
+      if (ev && Number.isFinite(ev.span_s) && ev.span_s > 0) {
+        startS = tpT - ev.span_s - PRE_PAD_S;
+      } else {
+        const chain = attributedKills.length >= 5 ? attributedKills : allKills;
+        const firstIdx = Math.max(0, chain.length - 5);
+        startS = chain.length ? chain[firstIdx] - PRE_PAD_S : tpT - 12;
+      }
+    } else if (upperTitle === "QUAD" || upperTitle === "TRIPLE" || upperTitle === "DOUBLE" || upperTitle.includes("MULTI")) {
+      const want = upperTitle === "QUAD" ? 4 : (upperTitle === "TRIPLE" ? 3 : 2);
+      if (ev && Number.isFinite(ev.span_s) && ev.span_s > 0) {
+        startS = tpT - ev.span_s - PRE_PAD_S;
+      } else {
+        const chain = attributedKills.length >= want ? attributedKills : allKills;
+        const firstIdx = Math.max(0, chain.length - want);
+        startS = chain.length ? chain[firstIdx] - PRE_PAD_S : tpT - 10;
+      }
+    } else if (upperTitle === "UNTOUCHABLE") {
+      const chain = attributedKills.length >= 2 ? attributedKills : allKills;
+      if (chain.length > 0) {
+        let clusterStart = chain[chain.length - 1];
+        for (let i = chain.length - 2; i >= 0; i--) {
+          if (chain[i + 1] - chain[i] <= 6.5) clusterStart = chain[i];
+          else break;
+        }
+        startS = clusterStart - PRE_PAD_S;
+      } else {
+        startS = tpT - 8;
+      }
+    } else if (upperTitle.includes("CLUTCH") || upperTitle === "MIRACLE") {
+      const hasKills = ev && Number.isFinite(ev.kills_during_clutch) ? ev.kills_during_clutch > 0 : null;
+      const evStartT = ev && Number.isFinite(ev.start_t)
+        ? ev.start_t
+        : (ev && Number.isFinite(ev.start_tick) ? ev.start_tick / POLICY_HZ : NaN);
+      if (hasKills === false) {
+        startS = tpT - 10;
+      } else if (Number.isFinite(evStartT)) {
+        startS = evStartT - 1.5;
+      } else if (allKills.length > 0) {
+        startS = allKills[allKills.length - 1] - PRE_PAD_S;
+      } else {
+        startS = tpT - 10;
+      }
+    } else if (upperTitle === "COMEBACK") {
+      const minWpT = ev && Number.isFinite(ev.min_wp_t)
+        ? ev.min_wp_t
+        : (ev && Number.isFinite(ev.min_wp_tick) ? ev.min_wp_tick / POLICY_HZ : NaN);
+      if (Number.isFinite(minWpT)) {
+        startS = minWpT - 1.5;
+      } else {
+        startS = tpT - 12;
+      }
+    }
+
+    // Clamp cleanly: never start after the climax lead-in, never exceed 14s pre-climax (~16s clip).
+    startS = Math.min(startS, Math.max(0, tpT - MIN_PRE_S));
+    startS = Math.max(startS, Math.max(0, tpT - MAX_PRE_S));
+    return Math.max(0, Math.round(startS * POLICY_HZ) / POLICY_HZ);
+  }
+
+  function emitTopPlayEvent(startS) {
+    if (!player.activeTopPlay) return;
+    window.dispatchEvent(
+      new CustomEvent("tactiswarm:showcase-topplay", {
+        detail: {
+          pos: player.pos,
+          battle: player.order[player.pos],
+          topPlay: player.activeTopPlay,
+          startS,
+        },
+      })
+    );
   }
 
   // ?t=<seconds>: start the battle at that moment instead of tick 0, so a link can
@@ -741,10 +941,41 @@
     stopTimer();
     player.paused = false;
     player.pauseAt = NaN;
+    player.activeTopPlay = null;
     await loadBattle(player.pos + delta);
     emit("map", { ...currentInitMap(), reason: "init" });
     emit("state", { type: "state", state: currentState() });
     startTimer();
+  }
+
+  async function jumpToBattle(battleIdx, seconds, opts = {}) {
+    const gen = ++navGeneration;
+    cancelNextRetry();
+    cancelPrefetchSchedule();
+    await ready;
+    if (gen !== navGeneration) return false;
+    const pos = player.order.indexOf(battleIdx);
+    if (pos < 0) return false;
+    stopTimer();
+    player.paused = false;
+    player.pauseAt = NaN;
+    const tp = opts && opts.topPlay ? sanitizeTopPlay(opts.topPlay) : null;
+    if (pos !== player.pos) {
+      await loadBattle(pos);
+      if (gen !== navGeneration) return false;
+    } else {
+      player.shimMapVersionBase += 100;
+    }
+    player.activeTopPlay = tp;
+    const targetS = tp ? resolveTopPlayStartSeconds(player.battle, tp) : (Number.isFinite(seconds) && seconds >= 0 ? seconds : 0);
+    seekTo(targetS);
+    if (pos === player.pos) updateBanner();
+    emit("map", { ...currentInitMap(), reason: "init" });
+    if (player.seekMap) emit("map", { ...player.seekMap });
+    emit("state", { type: "state", state: currentState() });
+    emitTopPlayEvent(targetS);
+    startTimer();
+    return true;
   }
 
   const ready = (async () => {
@@ -776,7 +1007,14 @@
     }
     await loadBattle(player.pos);
     const t = startSeconds(q);
-    if (Number.isFinite(pinned) && Number.isFinite(t)) seekTo(t);
+    if (Number.isFinite(pinned) && Number.isFinite(t)) {
+      const canSmart = !Number.isFinite(player.pauseAt);
+      const matchedTp = canSmart ? matchTopPlayForStart(player.manifest, player.order[player.pos], t) : null;
+      player.activeTopPlay = matchedTp;
+      const effectiveT = matchedTp ? resolveTopPlayStartSeconds(player.battle, matchedTp) : t;
+      seekTo(effectiveT);
+      if (matchedTp) emitTopPlayEvent(effectiveT);
+    }
   })();
 
   // A link that opens this battle at this moment: the current address with ?battle=
@@ -848,7 +1086,9 @@
     ready,
     manifest: () => player.manifest,
     pos: () => player.pos,
+    activeTopPlay: () => player.activeTopPlay,
     next: (delta = 1) => nextBattle(delta),
+    jumpToBattle,
     // Keep the match on its opening frame while the page is still loading (true), then let it play (false).
     hold: (on) => {
       player.held = Boolean(on);
@@ -857,6 +1097,8 @@
     shareUrl,
     copyShareUrl,
     formatClock,
+    _matchTopPlayForStart: matchTopPlayForStart,
+    _resolveTopPlayStartSeconds: resolveTopPlayStartSeconds,
   };
 
   function jsonResponse(obj) {

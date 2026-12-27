@@ -56,19 +56,8 @@
     "match": "m01",
     "round": 2
    },
-   "has_commentary": true,
-   "commentary_lines": 12,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "23e229d54435cc55b1b440fa7bb58501c7c53ec16c34f481aef7a13d835dcb5d",
    "has_moments": true,
-   "moments_count": 9,
-   "has_voice": true,
-   "voice_lines": 12,
-   "voice_cues": "01_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 359004,
-   "voice_mb": 0.342
+   "moments_count": 9
   },
   {
    "file": "02.json.gz",
@@ -89,19 +78,8 @@
     "match": "m05",
     "round": 1
    },
-   "has_commentary": true,
-   "commentary_lines": 7,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "e625e9b4ba085bc072d51573583729488d43515a03ef186e48c68d1ed332f911",
    "has_moments": true,
-   "moments_count": 4,
-   "has_voice": true,
-   "voice_lines": 7,
-   "voice_cues": "02_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 191163,
-   "voice_mb": 0.182
+   "moments_count": 4
   },
   {
    "file": "03.json.gz",
@@ -122,19 +100,8 @@
     "match": "m05",
     "round": 2
    },
-   "has_commentary": true,
-   "commentary_lines": 11,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "e8fa1cab389310c258d647196f7b8b2711be9c70087c98fe04732a120c9baa97",
    "has_moments": true,
-   "moments_count": 5,
-   "has_voice": true,
-   "voice_lines": 11,
-   "voice_cues": "03_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 417135,
-   "voice_mb": 0.398
+   "moments_count": 5
   },
   {
    "file": "04.json.gz",
@@ -155,19 +122,8 @@
     "match": "m09",
     "round": 1
    },
-   "has_commentary": true,
-   "commentary_lines": 7,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "f78861bc6fded2b5f2f3d47b9fcf6b8bcafa34eb20e077f3bd92651291511072",
    "has_moments": true,
-   "moments_count": 4,
-   "has_voice": true,
-   "voice_lines": 7,
-   "voice_cues": "04_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 209019,
-   "voice_mb": 0.199
+   "moments_count": 4
   },
   {
    "file": "05.json.gz",
@@ -188,19 +144,8 @@
     "match": "m09",
     "round": 2
    },
-   "has_commentary": true,
-   "commentary_lines": 11,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "1c65c3dd7151098546b0aebc2c66efa225e4d6eed5bef0f5e487158dae5d66a4",
    "has_moments": true,
-   "moments_count": 5,
-   "has_voice": true,
-   "voice_lines": 11,
-   "voice_cues": "05_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 299439,
-   "voice_mb": 0.286
+   "moments_count": 5
   },
   {
    "file": "06.json.gz",
@@ -221,19 +166,8 @@
     "match": "m13",
     "round": 1
    },
-   "has_commentary": true,
-   "commentary_lines": 9,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "5a3646e072aaf594881e4b74b52ab163fcd04350ce800b6a1dc7f063df582f21",
    "has_moments": true,
-   "moments_count": 3,
-   "has_voice": true,
-   "voice_lines": 9,
-   "voice_cues": "06_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 280149,
-   "voice_mb": 0.267
+   "moments_count": 3
   },
   {
    "file": "07.json.gz",
@@ -254,19 +188,8 @@
     "match": "m13",
     "round": 2
    },
-   "has_commentary": true,
-   "commentary_lines": 6,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "620c43906e6a5b51e889cca5f70c069d7b81f63b5677a9ee11eb2193d32d1e12",
    "has_moments": true,
-   "moments_count": 5,
-   "has_voice": true,
-   "voice_lines": 6,
-   "voice_cues": "07_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 228942,
-   "voice_mb": 0.218
+   "moments_count": 5
   },
   {
    "file": "08.json.gz",
@@ -287,19 +210,8 @@
     "match": "m13",
     "round": 3
    },
-   "has_commentary": true,
-   "commentary_lines": 12,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "543e13e2dbfe3e1c456c8750396eaa0044106be802ebd03e313c13ef94676909",
    "has_moments": true,
-   "moments_count": 6,
-   "has_voice": true,
-   "voice_lines": 12,
-   "voice_cues": "08_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 346332,
-   "voice_mb": 0.33
+   "moments_count": 6
   },
   {
    "file": "09.json.gz",
@@ -320,19 +232,8 @@
     "match": "m17",
     "round": 1
    },
-   "has_commentary": true,
-   "commentary_lines": 10,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "1cbca06397a5f17b0912bf2b36e74ccd262d5b8dd8a01a07f61706b19971220d",
    "has_moments": true,
-   "moments_count": 5,
-   "has_voice": true,
-   "voice_lines": 10,
-   "voice_cues": "09_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 307650,
-   "voice_mb": 0.293
+   "moments_count": 5
   },
   {
    "file": "10.json.gz",
@@ -353,19 +254,8 @@
     "match": "m17",
     "round": 2
    },
-   "has_commentary": true,
-   "commentary_lines": 9,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "bb0c1370845d979d7c9d7bf05736cd8f898000aaf25334ea4d8b91bf91d18ed6",
    "has_moments": true,
-   "moments_count": 6,
-   "has_voice": true,
-   "voice_lines": 9,
-   "voice_cues": "10_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 301077,
-   "voice_mb": 0.287
+   "moments_count": 6
   },
   {
    "file": "11.json.gz",
@@ -386,19 +276,8 @@
     "match": "m17",
     "round": 3
    },
-   "has_commentary": true,
-   "commentary_lines": 10,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "f8302581214951c624f482d92e656dfac34f4ad30008f33077784fd067d29802",
    "has_moments": true,
-   "moments_count": 6,
-   "has_voice": true,
-   "voice_lines": 10,
-   "voice_cues": "11_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 339906,
-   "voice_mb": 0.324
+   "moments_count": 6
   },
   {
    "file": "12.json.gz",
@@ -419,19 +298,8 @@
     "match": "m21",
     "round": 1
    },
-   "has_commentary": true,
-   "commentary_lines": 8,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "9f00053b282664f8b94b38e8153ea9f369d7a9911280e4ee735091faeb3d80ef",
    "has_moments": true,
-   "moments_count": 4,
-   "has_voice": true,
-   "voice_lines": 8,
-   "voice_cues": "12_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 260136,
-   "voice_mb": 0.248
+   "moments_count": 4
   },
   {
    "file": "13.json.gz",
@@ -452,19 +320,8 @@
     "match": "m21",
     "round": 2
    },
-   "has_commentary": true,
-   "commentary_lines": 9,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "b7abab7c3a2e0f9c7a8aef7996882c3d3bec4c9d7fc8278ae7d9bc5aeebf786e",
    "has_moments": true,
-   "moments_count": 6,
-   "has_voice": true,
-   "voice_lines": 9,
-   "voice_cues": "13_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 307413,
-   "voice_mb": 0.293
+   "moments_count": 6
   },
   {
    "file": "14.json.gz",
@@ -518,19 +375,8 @@
     "match": "m25",
     "round": 2
    },
-   "has_commentary": true,
-   "commentary_lines": 6,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "5f5a3434d06d51af12c55b3aeee1ddd434d11daf141756461425117f6b6d484f",
    "has_moments": true,
-   "moments_count": 4,
-   "has_voice": true,
-   "voice_lines": 6,
-   "voice_cues": "15_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 169230,
-   "voice_mb": 0.161
+   "moments_count": 4
   },
   {
    "file": "16.json.gz",
@@ -551,19 +397,8 @@
     "match": "m29",
     "round": 1
    },
-   "has_commentary": true,
-   "commentary_lines": 9,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "db164eff1af0ff09eb0ff5b96f827ba940817487dad5833ed586fd56cb6720ac",
    "has_moments": true,
-   "moments_count": 4,
-   "has_voice": true,
-   "voice_lines": 9,
-   "voice_cues": "16_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 294357,
-   "voice_mb": 0.281
+   "moments_count": 4
   },
   {
    "file": "17.json.gz",
@@ -584,19 +419,8 @@
     "match": "m29",
     "round": 2
    },
-   "has_commentary": true,
-   "commentary_lines": 11,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "a0e4a9d72fe03d4492c4416c504f35a6ac446356d6534e8a6e6d529e2c1af5b9",
    "has_moments": true,
-   "moments_count": 5,
-   "has_voice": true,
-   "voice_lines": 11,
-   "voice_cues": "17_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 387183,
-   "voice_mb": 0.369
+   "moments_count": 5
   },
   {
    "file": "18.json.gz",
@@ -617,19 +441,8 @@
     "match": "m31",
     "round": 1
    },
-   "has_commentary": true,
-   "commentary_lines": 8,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "739b8509a9fc84bf32d574cf7a41c6a86c4104de1a4bafb03558dcc771b572f9",
    "has_moments": true,
-   "moments_count": 7,
-   "has_voice": true,
-   "voice_lines": 8,
-   "voice_cues": "18_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 269160,
-   "voice_mb": 0.257
+   "moments_count": 7
   },
   {
    "file": "19.json.gz",
@@ -650,19 +463,8 @@
     "match": "m31",
     "round": 2
    },
-   "has_commentary": true,
-   "commentary_lines": 10,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "9d561d02fa85ade7441893ed2e0b8a64b8c966ddff2105aa0579548330fc467e",
    "has_moments": true,
-   "moments_count": 7,
-   "has_voice": true,
-   "voice_lines": 10,
-   "voice_cues": "19_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 304770,
-   "voice_mb": 0.291
+   "moments_count": 7
   },
   {
    "file": "20.json.gz",
@@ -683,19 +485,8 @@
     "match": "m31",
     "round": 3
    },
-   "has_commentary": true,
-   "commentary_lines": 9,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "3f45356d5e539eb88651813e62fb4c496e71e90c214dd2823f6d59643c71a934",
    "has_moments": true,
-   "moments_count": 9,
-   "has_voice": true,
-   "voice_lines": 9,
-   "voice_cues": "20_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 259029,
-   "voice_mb": 0.247
+   "moments_count": 9
   },
   {
    "file": "21.json.gz",
@@ -716,19 +507,8 @@
     "match": "m32",
     "round": 1
    },
-   "has_commentary": true,
-   "commentary_lines": 12,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "7d23c007a9341648a3bae40030ed9e94a3b7fb4bcd463cfa9d58020d8e4b71cf",
    "has_moments": true,
    "moments_count": 6,
-   "has_voice": true,
-   "voice_lines": 12,
-   "voice_cues": "21_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 366684,
-   "voice_mb": 0.35,
    "has_wp_mc": true,
    "wp_mc_k": 16,
    "wp_mc_samples": 29
@@ -752,19 +532,8 @@
     "match": "m32",
     "round": 2
    },
-   "has_commentary": true,
-   "commentary_lines": 7,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "8e50ca78150739ced609c6a85bc9c35848eed1dd985cbeb92041464888f6d51d",
    "has_moments": true,
    "moments_count": 4,
-   "has_voice": true,
-   "voice_lines": 7,
-   "voice_cues": "22_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 206331,
-   "voice_mb": 0.197,
    "has_wp_mc": true,
    "wp_mc_k": 16,
    "wp_mc_samples": 29
@@ -788,19 +557,8 @@
     "match": "m32",
     "round": 3
    },
-   "has_commentary": true,
-   "commentary_lines": 10,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "5c544e013d7d9a691fbf683cc8c62b586f544f57721f3a4c1b5843658b525144",
    "has_moments": true,
    "moments_count": 3,
-   "has_voice": true,
-   "voice_lines": 10,
-   "voice_cues": "23_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 352194,
-   "voice_mb": 0.336,
    "has_wp_mc": true,
    "wp_mc_k": 16,
    "wp_mc_samples": 43
@@ -812,31 +570,20 @@
    "best_model_side": "red",
    "winner": "Red",
    "win_reason": "red_eliminated",
-   "ticks": 701,
-   "kills_blue": 7,
+   "ticks": 472,
+   "kills_blue": 5,
    "kills_red": 8,
    "map_seed": 1090911,
    "map_id": 0,
    "map_name": "Outpost",
    "preset_name": "Swarm 8v8",
-   "excitement_score": 150.71,
+   "excitement_score": 147.46,
    "exhibition": true,
    "preset_id": 7,
    "preset_key": "swarm_8v8",
    "preset_desc": "16 live agents contesting both sites simultaneously \u2014 stress-tests permutation-invariant policy.",
-   "has_commentary": true,
-   "commentary_lines": 12,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "f450630cba7113736b57514d25e387fc8ea27259e5fe6a7dace6a3a7d468b8db",
    "has_moments": true,
-   "moments_count": 8,
-   "has_voice": true,
-   "voice_lines": 12,
-   "voice_cues": "24_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 331356,
-   "voice_mb": 0.316
+   "moments_count": 5
   },
   {
    "file": "25.json.gz",
@@ -844,65 +591,43 @@
    "red_label": "Ironclad",
    "best_model_side": "blue",
    "winner": "Red",
-   "win_reason": "site_detonated",
-   "ticks": 856,
+   "win_reason": "red_eliminated",
+   "ticks": 457,
    "kills_blue": 2,
-   "kills_red": 4,
+   "kills_red": 5,
    "map_seed": 1091012,
    "map_id": 3,
    "map_name": "Old Town",
    "preset_name": "Ricochet Breach",
-   "excitement_score": 133.45,
+   "excitement_score": 153.79,
    "exhibition": true,
    "preset_id": 4,
    "preset_key": "ricochet_arena",
    "preset_desc": "Projectiles ricochet once off solid walls \u2014 unlocks bank-shot corner clears.",
-   "has_commentary": true,
-   "commentary_lines": 10,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "0fb4cd42f43da23b9f186464edfae177cf48c38328e966de40403c94b972a8cb",
    "has_moments": true,
-   "moments_count": 4,
-   "has_voice": true,
-   "voice_lines": 10,
-   "voice_cues": "25_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 361410,
-   "voice_mb": 0.345
+   "moments_count": 5
   },
   {
    "file": "26.json.gz",
    "blue_label": "Ironclad",
    "red_label": "Hivemind",
    "best_model_side": "red",
-   "winner": "Blue",
-   "win_reason": "timeout",
-   "ticks": 701,
-   "kills_blue": 4,
-   "kills_red": 4,
+   "winner": "Red",
+   "win_reason": "red_eliminated",
+   "ticks": 386,
+   "kills_blue": 1,
+   "kills_red": 5,
    "map_seed": 1091113,
    "map_id": 1,
    "map_name": "Sandgate",
    "preset_name": "Total Blackout",
-   "excitement_score": 135.33,
+   "excitement_score": 139.33,
    "exhibition": true,
    "preset_id": 1,
    "preset_key": "total_blackout",
    "preset_desc": "Narrow 60\u00b0 flashlight cones + 1.6\u00d7 louder footstep ripples. Pure acoustic swarm stalking.",
-   "has_commentary": true,
-   "commentary_lines": 13,
-   "commentary_model": "deepseek/deepseek-v4.1-flash-1214",
-   "facts_hash": "9fa98d0038db0925f5bf0121e129d18be910ceb4f8bd6883e5a099e1fb85b110",
    "has_moments": true,
-   "moments_count": 7,
-   "has_voice": true,
-   "voice_lines": 13,
-   "voice_cues": "26_voice/cues.json",
-   "voice_audio_format": "mp3",
-   "voice_bitrate": "64k",
-   "voice_bytes": 438345,
-   "voice_mb": 0.418
+   "moments_count": 4
   }
  ],
  "league": {
@@ -4037,7 +3762,7 @@
   "ema_alpha": 0.4,
   "workers": 4,
   "snapshots": 101,
-  "wall_time_s": 1319.253
+  "wall_time_s": 482.612
  },
  "top_plays": [
   {

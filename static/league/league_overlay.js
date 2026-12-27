@@ -12,6 +12,9 @@
   "use strict";
   const COUNTDOWN_S = 8;
   const PLAY_LEAD_S = 3;
+  const END_HOLD_MS = 2800;
+  const END_HOLD_AFTER_REPLAY_MS = 600;
+  const END_HOLD_TOP_PLAY_MS = 3200;
   const FOCUS = "#f59e0b";
 
   const css = `
@@ -72,12 +75,33 @@
   .lg-toast{position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:8999;background:#0c121e;color:#e2e8f0;
     border:1px solid #2e4568;border-radius:10px;padding:8px 14px;font:600 13px/1.4 Inter,system-ui,sans-serif;
     box-shadow:0 10px 30px rgba(0,0,0,.4);pointer-events:none;max-width:calc(100vw - 32px)}
+  .lg-topplay-pill{position:fixed;left:14px;bottom:64px;z-index:8990;display:inline-flex;align-items:center;
+    gap:8px;padding:5px 10px 5px 12px;border-radius:999px;background:rgba(12,18,30,.92);color:#f8fafc;
+    border:1px solid rgba(245,158,11,.75);font:800 11px/1 'JetBrains Mono',ui-monospace,monospace;letter-spacing:.08em;
+    text-transform:uppercase;box-shadow:0 8px 24px rgba(0,0,0,.45);backdrop-filter:blur(6px);pointer-events:auto;max-width:calc(100vw - 24px)}
+  .lg-topplay-pill .lg-tp-dot{width:7px;height:7px;border-radius:50%;background:#f59e0b;flex-shrink:0}
+  .lg-topplay-pill button{background:transparent;border:0;color:#94a3b8;font:700 13px/1 Inter,system-ui,sans-serif;cursor:pointer;
+    padding:2px 4px;border-radius:999px}
+  .lg-topplay-pill button:hover{color:#f8fafc;background:rgba(148,163,184,.2)}
+  .lg-topplay-pill button:focus-visible{outline:2px solid #e2e8f0;outline-offset:1px}
+  @media (max-width:899px){.lg-topplay-pill{left:50%;bottom:108px;transform:translateX(-50%)}}
   `;
 
   let idx = null;
   let card = null;
   let countdown = null;
   let toastTimer = null;
+  let pendingCardTimer = null;
+  let pendingCardPos = null;
+  let topPlayPill = null;
+  let activeTopPlay = null;
+  let endedFromTopPlay = false;
+
+  function isOpenedAtTopPlay() {
+    if (endedFromTopPlay) return true;
+    const sc = window.TactiSwarmShowcase;
+    return Boolean(sc && typeof sc.activeTopPlay === "function" && sc.activeTopPlay());
+  }
 
   const L = () => window.TactiSwarmLeague;
   const name = (id) => (idx.teams.get(id) || { name: id }).name;
@@ -230,6 +254,12 @@
     closeCard();
     if (!idx) return;
     const detail = ev.detail || {};
+    endedFromTopPlay = false;
+    if (detail.topPlay && typeof detail.topPlay.title === "string") {
+      showTopPlayPill(detail.topPlay);
+    } else if (!detail.topPlay) {
+      hideTopPlayPill();
+    }
     const meta = detail.meta || null;
     if (isExhibition(meta)) {
       const pm = exhibitionPresetMeta(meta);
@@ -413,7 +443,63 @@
     window.dispatchEvent(new CustomEvent("tactiswarm:team-identity", { detail: identityDetail }));
   }
 
+  function clearPendingCard() {
+    if (pendingCardTimer !== null) {
+      clearTimeout(pendingCardTimer);
+      pendingCardTimer = null;
+    }
+    pendingCardPos = null;
+  }
+
+  function hideTopPlayPill() {
+    if (topPlayPill) topPlayPill.remove();
+    topPlayPill = null;
+    activeTopPlay = null;
+  }
+
+  // Strictly spoiler-free highlight pill: renders only the sanitized manifest.top_plays title.
+  function showTopPlayPill(tp) {
+    hideTopPlayPill();
+    if (!tp || typeof tp.title !== "string" || !tp.title.trim()) return;
+    const title = tp.title.trim().slice(0, 48);
+    activeTopPlay = {
+      battle: Number.isInteger(tp.battle) ? tp.battle : null,
+      title,
+      tier: Number.isInteger(tp.tier) ? tp.tier : 1,
+      t: Number.isFinite(tp.t) ? tp.t : null,
+    };
+    const closeBtn = el("button", { type: "button", "aria-label": "Dismiss top play badge", title: "Dismiss" }, "×");
+    closeBtn.addEventListener("click", hideTopPlayPill);
+    topPlayPill = el("div", { class: "lg-topplay-pill", role: "status", "data-topplay-pill": "" },
+      el("span", { class: "lg-tp-dot", "aria-hidden": "true" }),
+      el("span", {}, `TOP PLAY · ${title}`),
+      closeBtn);
+    if (document.body) document.body.append(topPlayPill);
+  }
+
+  function onTopPlayEvent(ev) {
+    const tp = ev && ev.detail && ev.detail.topPlay;
+    if (tp && typeof tp.title === "string") showTopPlayPill(tp);
+  }
+
+  function onPendingCancelKey(e) {
+    if (e.defaultPrevented || e.key !== "Escape" || pendingCardTimer === null) return;
+    const t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+    clearPendingCard();
+  }
+
+  function onUserInspectClick(e) {
+    if (pendingCardTimer === null) return;
+    const t = e && e.target;
+    if (!t || typeof t.closest !== "function") return;
+    if (t.closest("#pauseBtn, #replaySlider, #stepBackBtn, #stepFwdBtn, [data-replay-step], #resetBtn")) {
+      clearPendingCard();
+    }
+  }
+
   function closeCard() {
+    clearPendingCard();
     if (countdown) clearInterval(countdown);
     countdown = null;
     if (card) card.remove();
@@ -441,6 +527,28 @@
     toastTimer = setTimeout(() => t.remove(), 4500);
   }
 
+  function scheduleEndCard(showFn, pos, detail) {
+    clearPendingCard();
+    const isTopPlay = isOpenedAtTopPlay();
+    endedFromTopPlay = isTopPlay;
+    const delayMs = detail && detail.instantReplayDone
+      ? END_HOLD_AFTER_REPLAY_MS
+      : (isTopPlay ? END_HOLD_TOP_PLAY_MS : END_HOLD_MS);
+    pendingCardPos = pos;
+    pendingCardTimer = setTimeout(() => {
+      const expected = pendingCardPos;
+      pendingCardTimer = null;
+      pendingCardPos = null;
+      const sc = window.TactiSwarmShowcase;
+      if (sc && typeof sc.pos === "function" && Number.isInteger(expected) && sc.pos() !== expected) {
+        endedFromTopPlay = false;
+        return;
+      }
+      hideTopPlayPill();
+      showFn();
+    }, delayMs);
+  }
+
   function onBattleEnd(ev) {
     if (!idx) return;
     const detail = ev.detail || {};
@@ -448,7 +556,7 @@
     const meta = detail.meta || null;
     if (isExhibition(meta)) {
       ev.preventDefault();
-      showExhibitionCard(meta, pos, detail.battle);
+      scheduleEndCard(() => showExhibitionCard(meta, pos, detail.battle), pos, detail);
       return;
     }
     const pointer = meta && meta.league;
@@ -469,7 +577,7 @@
       return;
     }
     ev.preventDefault();
-    showCard(match, pos);
+    scheduleEndCard(() => showCard(match, pos), pos, detail);
   }
 
   function showExhibitionCard(meta, pos, battle) {
@@ -588,6 +696,7 @@
           battle: p.battle,
           title: p.title,
           tier,
+          rawT: p.t,
           href: `./?battle=${p.battle}&t=${Math.max(0, Math.floor(p.t - PLAY_LEAD_S))}`,
         };
       }
@@ -685,11 +794,12 @@
 
     const next = nextMatchAfter(pos);
     const actions = el("div", { class: "lg-actions" });
+    const fromTopPlay = isOpenedAtTopPlay();
     if (next) {
       // A final whose teams would give away unwatched semi results: "Winner of semi 1 vs ...".
       const hidden = L().sidesHidden(idx, next, rev);
       const side = (id) => L().sideName(idx, next, id, hidden);
-      goBtn = el("button", { type: "button", class: "lg-primary" }, `Watch next (${COUNTDOWN_S})`);
+      goBtn = el("button", { type: "button", class: "lg-primary" }, fromTopPlay ? "Watch next" : `Watch next (${COUNTDOWN_S})`);
       goBtn.addEventListener("click", continueSeason);
       lines.push(el("div", { class: "lg-next" },
         el("div", { class: "lg-kicker" }, "Next up"),
@@ -699,12 +809,15 @@
       const stay = el("button", { type: "button", class: "lg-secondary" }, "Stay here");
       stay.addEventListener("click", closeCard);
       actions.append(goBtn, stay);
-      let left = COUNTDOWN_S;
-      countdown = setInterval(() => {
-        left -= 1;
-        if (goBtn) goBtn.textContent = `Watch next (${left})`;
-        if (left <= 0) continueSeason();
-      }, 1000);
+      // Do not auto-evict a visitor who came specifically to watch a Top Play highlight.
+      if (!fromTopPlay) {
+        let left = COUNTDOWN_S;
+        countdown = setInterval(() => {
+          left -= 1;
+          if (goBtn) goBtn.textContent = `Watch next (${left})`;
+          if (left <= 0) continueSeason();
+        }, 1000);
+      }
     } else {
       const champ = league.champion;
       lines.push(el("div", { class: "lg-next", style: `border-color:${FOCUS}` },
@@ -728,12 +841,23 @@
     }
     const topPlay = topPlayForMatch(window.TactiSwarmShowcase && window.TactiSwarmShowcase.manifest(), match);
     if (topPlay) {
-      actions.append(el("a", {
+      const replayLink = el("a", {
         href: topPlay.href,
         class: "lg-secondary",
         "data-replay-top-play": "",
         title: topPlay.title,
-      }, "Replay top play"));
+      }, "Replay top play");
+      replayLink.addEventListener("click", (e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        const sc = window.TactiSwarmShowcase;
+        if (!sc || typeof sc.jumpToBattle !== "function") return;
+        e.preventDefault();
+        closeCard();
+        sc.jumpToBattle(topPlay.battle, topPlay.rawT, {
+          topPlay: { battle: topPlay.battle, title: topPlay.title, tier: topPlay.tier, t: topPlay.rawT },
+        }).catch(console.error);
+      });
+      actions.append(replayLink);
     }
     actions.append(el("a", { href: "league.html", class: "lg-secondary" }, "Season table"));
     lines.push(actions);
@@ -773,8 +897,8 @@
       const stage = L().stageLabel(m);
       const cleanTitle = p.title.trim();
       const tooltip = shown
-        ? `${cleanTitle} · ${stage} · Round ${at.round.n} (opens ${PLAY_LEAD_S}s early)`
-        : `${cleanTitle} · ${stage} (opens ${PLAY_LEAD_S}s early)`;
+        ? `${cleanTitle} · ${stage} · Round ${at.round.n} (starts right before the action)`
+        : `${cleanTitle} · ${stage} (starts right before the action)`;
       const ariaLabel = shown
         ? `Jump to Top Play: ${cleanTitle}, ${stage}, Round ${at.round.n}`
         : `Jump to Top Play: ${cleanTitle}, ${stage}`;
@@ -914,6 +1038,9 @@
 
   window.addEventListener("tactiswarm:showcase-battle", onBattle);
   window.addEventListener("tactiswarm:showcase-battle-end", onBattleEnd);
+  window.addEventListener("tactiswarm:showcase-topplay", onTopPlayEvent);
+  window.addEventListener("keydown", onPendingCancelKey);
+  document.addEventListener("click", onUserInspectClick, true);
   const start = () => {
     if (!window.TactiSwarmShowcase) return;
     window.TactiSwarmShowcase.ready
@@ -922,7 +1049,10 @@
         // The first battle was announced before this script was ready: label it now.
         const pos = window.TactiSwarmShowcase.pos();
         const meta = window.TactiSwarmShowcase.manifest().battles[pos];
-        onBattle({ detail: { pos, meta } });
+        const tp = typeof window.TactiSwarmShowcase.activeTopPlay === "function"
+          ? window.TactiSwarmShowcase.activeTopPlay()
+          : null;
+        onBattle({ detail: { pos, meta, topPlay: tp } });
       })
       .catch(() => {});
   };
