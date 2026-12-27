@@ -463,6 +463,368 @@ export function shouldShowDroppedWeaponTag({
   return true;
 }
 
+const DROP_TAG_PRIORITY = Object.freeze({ 2: 30, 0: 20, 1: 10, 3: 5, 4: 0 });
+const DROP_TAG_DEFAULT_SHORTS = Object.freeze(["SG", "AR", "DMR", "PIS", "KNIFE"]);
+const EMPTY_DASH_2D = Object.freeze([]);
+
+/**
+ * Pure deterministic collision-free layout solver for 2D dropped-weapon micro-tags.
+ *
+ * Callers MUST pass already Fog-of-War filtered `drops` (visible drops only) and
+ * `agents` (visible alive non-downed operators only) so unseen drops or enemies
+ * never collapse, nudge, or suppress a visible tag.
+ *
+ * Identical-weapon drops within `clusterRadiusTiles` collapse into `${short}×${n}`
+ * (e.g. `SG×2`). Tags sort deterministically by weapon priority (`DMR > SG > AR`),
+ * cluster count, finite `id`, and quantized coords, then pick the first clear slot
+ * around the floor shimmer ring without overlapping operators, `keepOutBoxes`
+ * (nameplates incl. dead callsigns, K3 badges, posture pills, fuse pill, site
+ * letters), or already-placed tags. Unplaceable tags past `maxDriftPx` are
+ * hard-suppressed (floor icon + shimmer stay visible).
+ */
+export function resolveDroppedWeaponTagLayout({
+  drops = [],
+  agents = [],
+  smokes = [],
+  keepOutBoxes = [],
+  keepOutCount = null,
+  tile,
+  dpr = 1,
+  canvasW = Infinity,
+  canvasH = Infinity,
+  rawAgentById = null,
+  humanAgentId = null,
+  weaponShort = DROP_TAG_DEFAULT_SHORTS,
+  measureWidth = null,
+  clusterRadiusTiles = 0.95,
+  combatRadiusTiles = 2.0,
+  combatMinOps = 2,
+  standOnTiles = 0.85,
+  maxDriftPx = null,
+  out = null,
+}) {
+  const results = Array.isArray(out) ? out : [];
+  results.length = 0;
+  if (!Array.isArray(drops) || drops.length === 0 || !Number.isFinite(tile) || tile <= 0) {
+    return results;
+  }
+
+  const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  const shorts = Array.isArray(weaponShort) && weaponShort.length > 0 ? weaponShort : DROP_TAG_DEFAULT_SHORTS;
+  const shimmerR = Math.max(6.5, tile * 0.92);
+  const fontSz = Math.max(7.5, Math.round(7.6 * safeDpr));
+  const th = fontSz + 3 * safeDpr;
+  const edgeMargin = 2 * safeDpr;
+  const tagPad = 1.5 * safeDpr;
+  const driftLimit = Number.isFinite(maxDriftPx) && maxDriftPx >= 0
+    ? maxDriftPx
+    : Math.max(shimmerR * 2.1 + th * 0.5, 32 * safeDpr);
+  const hasW = Number.isFinite(canvasW) && canvasW > 0;
+  const hasH = Number.isFinite(canvasH) && canvasH > 0;
+  const safeKeepLim = Array.isArray(keepOutBoxes)
+    ? Math.max(0, Math.min(keepOutBoxes.length, keepOutCount !== null && Number.isFinite(keepOutCount) ? Math.floor(keepOutCount) : keepOutBoxes.length))
+    : 0;
+
+  // Precompute visible alive operator HUD AABBs ONCE per call (never per drop × op)
+  const opBoxes = [];
+  const opCoords = [];
+  if (Array.isArray(agents)) {
+    for (let i = 0; i < agents.length; i++) {
+      const ag = agents[i];
+      if (!ag || !ag.alive || ag.downed) continue;
+      if (!Number.isFinite(ag.x) || !Number.isFinite(ag.y)) continue;
+      opCoords.push(ag.x, ag.y);
+      const rawAg = rawAgentById && typeof rawAgentById.get === "function"
+        ? (rawAgentById.get(ag.id) || ag)
+        : ag;
+      const isHum = humanAgentId !== null && ag.id === humanAgentId;
+      opBoxes.push(computeOperatorHudMetrics(ag, rawAg, tile, safeDpr, isHum, canvasW, canvasH));
+    }
+  }
+
+  // 1. Normalize & pre-filter per drop BEFORE clustering (smoke, stand-on, combat knot)
+  const surviving = [];
+  for (let i = 0; i < drops.length; i++) {
+    const dr = drops[i];
+    if (!dr || !Number.isFinite(dr.x) || !Number.isFinite(dr.y)) continue;
+
+    // Suppress drop tags inside active opaque smoke clouds (deferred pass renders after smoke)
+    let inSmoke = false;
+    if (Array.isArray(smokes)) {
+      for (let s = 0; s < smokes.length; s++) {
+        const sm = smokes[s];
+        if (!sm || !Number.isFinite(sm.x) || !Number.isFinite(sm.y) || !Number.isFinite(sm.r) || sm.r <= 0) continue;
+        if (sm.ttl !== undefined && Number.isFinite(sm.ttl) && sm.ttl <= 12) continue;
+        if (Math.hypot(dr.x - sm.x, dr.y - sm.y) <= sm.r * 0.92) {
+          inSmoke = true;
+          break;
+        }
+      }
+    }
+    if (inSmoke) continue;
+
+    let suppressedByOps = false;
+    let nearbyOps = 0;
+    for (let j = 0; j < opCoords.length; j += 2) {
+      const distTiles = Math.hypot(opCoords[j] - dr.x, opCoords[j + 1] - dr.y);
+      if (distTiles <= standOnTiles) {
+        suppressedByOps = true;
+        break;
+      }
+      if (distTiles <= combatRadiusTiles) {
+        nearbyOps++;
+        if (nearbyOps >= combatMinOps) {
+          suppressedByOps = true;
+          break;
+        }
+      }
+    }
+    if (suppressedByOps) continue;
+
+    const wIdx = Number.isInteger(dr.weapon) && dr.weapon >= 0 && dr.weapon < shorts.length ? dr.weapon : 1;
+    const sortId = Number.isFinite(dr.id) ? Math.trunc(dr.id) : 1000000000;
+    surviving.push({
+      id: Number.isFinite(dr.id) ? Math.trunc(dr.id) : null,
+      sortId,
+      weapon: wIdx,
+      x: dr.x,
+      y: dr.y,
+      qx: Math.round(dr.x * 100),
+      qy: Math.round(dr.y * 100),
+      origIdx: i,
+    });
+  }
+  if (surviving.length === 0) return results;
+
+  // Deterministic order before clustering so input permutation never alters grouping
+  surviving.sort((a, b) =>
+    (a.weapon - b.weapon) ||
+    (a.sortId - b.sortId) ||
+    (a.qy - b.qy) ||
+    (a.qx - b.qx) ||
+    (a.origIdx - b.origIdx)
+  );
+
+  // 2. Greedy cluster same-weapon drops within clusterRadiusTiles
+  const clusters = [];
+  for (let i = 0; i < surviving.length; i++) {
+    const d = surviving[i];
+    let merged = null;
+    for (let c = 0; c < clusters.length; c++) {
+      const cl = clusters[c];
+      if (cl.weapon !== d.weapon) continue;
+      let within = false;
+      for (let m = 0; m < cl.members.length; m++) {
+        const mem = cl.members[m];
+        if (Math.hypot(d.x - mem.x, d.y - mem.y) <= clusterRadiusTiles) {
+          within = true;
+          break;
+        }
+      }
+      if (within) {
+        merged = cl;
+        break;
+      }
+    }
+    if (merged) {
+      merged.members.push(d);
+      merged.sumX += d.x;
+      merged.sumY += d.y;
+      merged.count++;
+      if (d.sortId < merged.minId) merged.minId = d.sortId;
+    } else {
+      clusters.push({
+        weapon: d.weapon,
+        minId: d.sortId,
+        id: d.id,
+        sumX: d.x,
+        sumY: d.y,
+        count: 1,
+        members: [d],
+        anchorX: 0,
+        anchorY: 0,
+        qax: 0,
+        qay: 0,
+      });
+    }
+  }
+
+  for (let c = 0; c < clusters.length; c++) {
+    const cl = clusters[c];
+    cl.anchorX = (cl.sumX / cl.count) * tile;
+    cl.anchorY = (cl.sumY / cl.count) * tile;
+    cl.qax = Math.round(cl.anchorX * 10);
+    cl.qay = Math.round(cl.anchorY * 10);
+  }
+
+  // Priority: rare/impactful weapon (DMR > SG > AR) -> larger cluster -> smallest id -> quantized coords
+  clusters.sort((a, b) => {
+    const pa = DROP_TAG_PRIORITY[a.weapon] ?? 0;
+    const pb = DROP_TAG_PRIORITY[b.weapon] ?? 0;
+    return (pb - pa) || (b.count - a.count) || (a.minId - b.minId) || (a.qay - b.qay) || (a.qax - b.qax);
+  });
+
+  const placed = [];
+  const collidesAny = (x0, y0, x1, y1) => {
+    for (let j = 0; j < opBoxes.length; j++) {
+      const b = opBoxes[j];
+      if (rectsOverlap2D(x0, y0, x1, y1, b.x0, b.y0, b.x1, b.y1)) return true;
+    }
+    for (let j = 0; j < safeKeepLim; j++) {
+      const b = keepOutBoxes[j];
+      if (b && rectsOverlap2D(x0, y0, x1, y1, b.x0, b.y0, b.x1, b.y1)) return true;
+    }
+    for (let j = 0; j < placed.length; j++) {
+      const b = placed[j];
+      if (rectsOverlap2D(x0, y0, x1, y1, b.x0 - tagPad, b.y0 - tagPad, b.x1 + tagPad, b.y1 + tagPad)) return true;
+    }
+    return false;
+  };
+
+  // 3. Deterministic slot search around each cluster centroid
+  const rimR = shimmerR * 0.85;
+  for (let c = 0; c < clusters.length; c++) {
+    const cl = clusters[c];
+    const short = shorts[cl.weapon] || "AR";
+    const label = cl.count >= 2 ? `${short}×${cl.count}` : short;
+    const textW = typeof measureWidth === "function"
+      ? measureWidth(label, fontSz)
+      : label.length * fontSz * 0.62;
+    const tw = textW + 5 * safeDpr;
+    const cx = cl.anchorX;
+    const cy = cl.anchorY;
+
+    // Tiny-canvas safety guard: suppress instead of overflowing viewport
+    if ((hasW && canvasW < 2 * edgeMargin + tw) || (hasH && canvasH < 2 * edgeMargin + th)) {
+      results.push({
+        id: cl.id,
+        weapon: cl.weapon,
+        count: cl.count,
+        label,
+        anchorX: cx,
+        anchorY: cy,
+        x0: cx - tw * 0.5,
+        y0: cy - shimmerR * 1.08 - th * 0.5,
+        x1: cx + tw * 0.5,
+        y1: cy - shimmerR * 1.08 + th * 0.5,
+        w: tw,
+        h: th,
+        shimmerR,
+        fontSz,
+        nudged: false,
+        leaderSeg: null,
+        visible: false,
+      });
+      continue;
+    }
+
+    const inwardDir = (hasW && cx < canvasW * 0.5) ? 1 : -1;
+    const offV = shimmerR * 1.08;
+    const offH = shimmerR * 1.05 + tw * 0.5 + 2 * safeDpr;
+    const offDiagX = shimmerR * 0.95 + tw * 0.38;
+    const rowStep = th + 3 * safeDpr;
+
+    const cands = [
+      cx, cy - offV,                                // 0: primary above (exact uncontested default)
+      cx, cy + offV,                                // 1: below icon (clears top nameplates like ×Kestrel)
+      cx + inwardDir * offH, cy,                    // 2: lateral inward
+      cx - inwardDir * offH, cy,                    // 3: lateral outward
+      cx + inwardDir * offDiagX, cy - offV,         // 4: upper diagonal inward
+      cx - inwardDir * offDiagX, cy - offV,         // 5: upper diagonal outward
+      cx + inwardDir * offDiagX, cy + offV,         // 6: lower diagonal inward
+      cx - inwardDir * offDiagX, cy + offV,         // 7: lower diagonal outward
+      cx, cy - offV - rowStep,                      // 8: 2nd row above
+      cx, cy + offV + rowStep,                      // 9: 2nd row below
+      cx + inwardDir * offDiagX, cy - offV - rowStep, // 10: 2nd row upper inward
+      cx - inwardDir * offDiagX, cy - offV - rowStep, // 11: 2nd row upper outward
+      cx + inwardDir * offDiagX, cy + offV + rowStep, // 12: 2nd row lower inward
+      cx - inwardDir * offDiagX, cy + offV + rowStep, // 13: 2nd row lower outward
+    ];
+
+    let chosen = null;
+    for (let k = 0; k < cands.length; k += 2) {
+      const rawTx = cands[k] - tw * 0.5;
+      const rawTy = cands[k + 1] - th * 0.5;
+      const tx = hasW ? Math.max(edgeMargin, Math.min(canvasW - edgeMargin - tw, rawTx)) : rawTx;
+      const ty = hasH ? Math.max(edgeMargin, Math.min(canvasH - edgeMargin - th, rawTy)) : rawTy;
+      const x0 = tx;
+      const y0 = ty;
+      const x1 = tx + tw;
+      const y1 = ty + th;
+      const candCx = x0 + tw * 0.5;
+      const candCy = y0 + th * 0.5;
+      if (k > 0 && Math.hypot(candCx - cx, candCy - cy) > driftLimit) continue;
+      if (!collidesAny(x0, y0, x1, y1)) {
+        chosen = { x0, y0, x1, y1, candCx, candCy, nudged: k > 0 };
+        break;
+      }
+    }
+
+    if (!chosen) {
+      results.push({
+        id: cl.id,
+        weapon: cl.weapon,
+        count: cl.count,
+        label,
+        anchorX: cx,
+        anchorY: cy,
+        x0: cx - tw * 0.5,
+        y0: cy - offV - th * 0.5,
+        x1: cx + tw * 0.5,
+        y1: cy - offV + th * 0.5,
+        w: tw,
+        h: th,
+        shimmerR,
+        fontSz,
+        nudged: false,
+        leaderSeg: null,
+        visible: false,
+      });
+      continue;
+    }
+
+    placed.push(chosen);
+    let leaderSeg = null;
+    if (chosen.nudged) {
+      const nx = Math.max(chosen.x0, Math.min(chosen.x1, cx));
+      const ny = Math.max(chosen.y0, Math.min(chosen.y1, cy));
+      const dx = cx - nx;
+      const dy = cy - ny;
+      const dist = Math.hypot(dx, dy);
+      if (dist > rimR + 3 * safeDpr) {
+        const inv = 1 / dist;
+        leaderSeg = {
+          x0: nx,
+          y0: ny,
+          x1: cx - dx * inv * rimR,
+          y1: cy - dy * inv * rimR,
+        };
+      }
+    }
+    results.push({
+      id: cl.id,
+      weapon: cl.weapon,
+      count: cl.count,
+      label,
+      anchorX: cx,
+      anchorY: cy,
+      x0: chosen.x0,
+      y0: chosen.y0,
+      x1: chosen.x1,
+      y1: chosen.y1,
+      w: tw,
+      h: th,
+      shimmerR,
+      fontSz,
+      nudged: chosen.nudged,
+      leaderSeg,
+      visible: true,
+    });
+  }
+
+  return results;
+}
+
 /**
  * Pure non-mutating X/Y resolver for `RLD`/`CRCH`/`PRNE` posture pills.
  * Tests vertical slots below and above the operator against `existingBoxes`
@@ -802,6 +1164,23 @@ export function createRadar2D(deps) {
   const placedCallouts2D = Array.from({ length: MAX_PLACED_CALLOUTS_2D }, () => ({ x0: 0, y0: 0, x1: 0, y1: 0 }));
   const calloutSortBuf2D = [];
   const calloutSlotScratch2D = { visible: false, x: 0, y: 0, x0: 0, y0: 0, x1: 0, y1: 0, nudged: false };
+  const visibleDropsBuf2D = [];
+  const dropKeepOutBuf2D = [];
+  const dropTagLayoutBuf2D = [];
+  const dropTagWidthCache2D = new Map();
+  let dropTagWidthFontSz2D = -1;
+  function measureDropTagWidth2D(label, fontPx) {
+    if (dropTagWidthFontSz2D !== fontPx) {
+      dropTagWidthCache2D.clear();
+      dropTagWidthFontSz2D = fontPx;
+    }
+    const hit = dropTagWidthCache2D.get(label);
+    if (hit !== undefined) return hit;
+    ctx.font = `900 ${fontPx}px ui-monospace, monospace`;
+    const mw = ctx.measureText(label).width;
+    dropTagWidthCache2D.set(label, mw);
+    return mw;
+  }
   function pushCalloutObstacle2D(x0, y0, x1, y1) {
     if (calloutObstacleCount2D >= MAX_CALLOUT_OBSTACLES_2D) return;
     const b = calloutObstacles2D[calloutObstacleCount2D++];
@@ -1311,10 +1690,13 @@ export function createRadar2D(deps) {
       }
     }
     const dropHumanId = (!replayState.active && humanState.active) ? humanAgentId : null;
+    visibleDropsBuf2D.length = 0;
     for (let i = 0; i < drops.length; i++) {
       const dr = drops[i];
+      if (!dr || !Number.isFinite(dr.x) || !Number.isFinite(dr.y)) continue;
       if (!honestObservers || isPointVisibleToSquad(dr.x, dr.y, honestObservers, fovDeg, visRange)) {
-        drawDroppedWeapon(ctx, dr, tile, now, visibleAliveOpsForDrops, fusePillBox, w, h, rawAgentById, dropHumanId);
+        drawDroppedWeapon(ctx, dr, tile, now);
+        visibleDropsBuf2D.push(dr);
       }
     }
 
@@ -1679,6 +2061,23 @@ export function createRadar2D(deps) {
     // 13c. K3 Ally Status Badges (collision-avoidant against operator dots, callsigns, and each other)
     if (!isPiP && displayFrame.comms && displayFrame.comms.enabled) {
       drawAllyStatusBadges2D(ctx, displayFrame, agents, tile, w, h, isVisibleInView, rawAgentById, fusePillBox, humanAgentId);
+    }
+
+    // 13e. Dropped-Weapon Micro-Tags (collision-free vs operators, nameplates incl. dead callsigns, K3 badges, posture pills, fuse pill, site letters, smoke & each other)
+    if (!isPiP && visibleDropsBuf2D.length > 0) {
+      drawDroppedWeaponTags2D(
+        ctx,
+        visibleDropsBuf2D,
+        visibleAliveOpsForDrops,
+        displayFrame.smokes,
+        displayFrame,
+        fusePillBox,
+        tile,
+        w,
+        h,
+        rawAgentById,
+        dropHumanId
+      );
     }
 
     // 13d. Armed Bomb Fuse Countdown Pill (late high-priority HUD pass above operators/drops/smoke/fog)
@@ -2555,11 +2954,12 @@ export function createRadar2D(deps) {
     c.restore();
   }
 
-  function drawDroppedWeapon(c, dr, tile, now, visibleAliveOps = null, fusePillBox = null, canvasW = Infinity, canvasH = Infinity, rawAgentById = null, humanAgentId = null) {
+  function drawDroppedWeapon(c, dr, tile, now) {
+    if (!dr || !Number.isFinite(dr.x) || !Number.isFinite(dr.y)) return;
     const cx = dr.x * tile;
     const cy = dr.y * tile;
     const w = dr.weapon ?? 1;
-    const pulse = 0.55 + 0.45 * Math.sin(now * 0.006 + (dr.id || 0) * 1.3);
+    const pulse = 0.55 + 0.45 * Math.sin(now * 0.006 + (Number.isFinite(dr.id) ? dr.id : 0) * 1.3);
     const shimmerR = Math.max(6.5, tile * 0.92);
 
     c.save();
@@ -2603,46 +3003,101 @@ export function createRadar2D(deps) {
       c.fillRect(-s * 0.25, -s * 0.12, s * 0.52, s * 0.24);
     }
     c.restore();
+    c.restore();
+  }
 
-    // Crisp weapon class micro-tag (SG / AR / DMR) — suppressed when occluded by
-    // visible alive operators, active combat knots, or the armed bomb fuse pill.
-    const label = WEAPON_SHORT[w] || "AR";
-    const fontSz = Math.max(7.5, Math.round(7.6 * deps.dpr));
-    c.font = `900 ${fontSz}px ui-monospace, monospace`;
+  function drawDroppedWeaponTags2D(c, visibleDrops, visibleAliveOps, smokes, displayFrame, fusePillBox, tile, canvasW, canvasH, rawAgentById = null, humanAgentId = null) {
+    const dpr = Math.max(1, deps.dpr);
+    dropKeepOutBuf2D.length = 0;
+
+    // 1. Step 13b nameplates (incl. dead callsigns like ×Kestrel) + Step 13c K3 badges
+    const plCount = Math.min(Array.isArray(placedBoxes2D) ? placedBoxes2D.length : 0, Math.max(0, Math.floor(deps.placedBoxCount2D || 0)));
+    for (let i = 0; i < plCount; i++) {
+      const b = placedBoxes2D[i];
+      if (b) dropKeepOutBuf2D.push(b);
+    }
+
+    // 2. Step 8 posture pills (strip 1.5*dpr pre-inflation inline to avoid double padding)
+    const pInset = 1.5 * dpr;
+    const pCount = Math.min(Array.isArray(deps.postureBoxes2D) ? deps.postureBoxes2D.length : 0, Math.max(0, Math.floor(deps.postureBoxes2DCount || 0)));
+    for (let i = 0; i < pCount; i++) {
+      const pb = deps.postureBoxes2D[i];
+      if (pb) dropKeepOutBuf2D.push({ x0: pb.x0 + pInset, y0: pb.y0 + pInset, x1: pb.x1 - pInset, y1: pb.y1 - pInset });
+    }
+
+    // 3. Armed bomb fuse countdown pill
+    if (fusePillBox) dropKeepOutBuf2D.push(fusePillBox);
+
+    // 4. Site stencil letters ("A" / "B") — especially urgent when armed
+    const sites = [
+      [displayFrame && displayFrame.site_a, displayFrame && displayFrame.armed_site === 1],
+      [displayFrame && displayFrame.site_b, displayFrame && displayFrame.armed_site === 2],
+    ];
+    for (let i = 0; i < sites.length; i++) {
+      const sArr = sites[i][0];
+      const armed = sites[i][1];
+      if (!sArr || sArr.length < 3 || !Number.isFinite(sArr[0]) || !Number.isFinite(sArr[1])) continue;
+      const sx = sArr[0] * tile;
+      const sr = Math.max(2.5, sArr[2]) * tile;
+      const sy = armed ? (sArr[1] * tile - sr * 0.16) : (sArr[1] * tile);
+      const hw = sr * 0.22;
+      const hh = sr * 0.26;
+      dropKeepOutBuf2D.push({ x0: sx - hw, y0: sy - hh, x1: sx + hw, y1: sy + hh });
+    }
+
+    c.save();
+    c.globalAlpha = 1;
+    c.shadowBlur = 0;
+    c.setLineDash(EMPTY_DASH_2D);
     c.textAlign = "center";
     c.textBaseline = "middle";
-    const tw = c.measureText(label).width + 5 * deps.dpr;
-    const th = fontSz + 3 * deps.dpr;
-    const m = 2 * deps.dpr;
-    const rawTx = cx - tw * 0.5;
-    const rawTy = cy - shimmerR * 1.08 - th * 0.5;
-    const tx = Number.isFinite(canvasW) && canvasW > 0
-      ? clamp(rawTx, m, Math.max(m, canvasW - m - tw))
-      : rawTx;
-    const ty = Number.isFinite(canvasH) && canvasH > 0
-      ? clamp(rawTy, m, Math.max(m, canvasH - m - th))
-      : rawTy;
-    const tagBox = { x0: tx, y0: ty, x1: tx + tw, y1: ty + th };
-    if (shouldShowDroppedWeaponTag({
-      dropX: dr.x,
-      dropY: dr.y,
-      tagBox,
+    const fontSz = Math.max(7.5, Math.round(7.6 * dpr));
+    c.font = `900 ${fontSz}px ui-monospace, monospace`;
+
+    const tags = resolveDroppedWeaponTagLayout({
+      drops: visibleDrops,
       agents: visibleAliveOps || [],
-      fusePillBox,
+      smokes: Array.isArray(smokes) ? smokes : [],
+      keepOutBoxes: dropKeepOutBuf2D,
       tile,
-      dpr: deps.dpr,
+      dpr,
       canvasW,
       canvasH,
       rawAgentById,
       humanAgentId,
-    })) {
-      c.fillStyle = "rgba(8, 14, 24, 0.88)";
-      c.fillRect(tagBox.x0, tagBox.y0, tw, th);
-      c.strokeStyle = "rgba(251, 191, 36, 0.72)";
-      c.lineWidth = Math.max(0.8, deps.dpr * 0.8);
-      c.strokeRect(tagBox.x0, tagBox.y0, tw, th);
+      weaponShort: WEAPON_SHORT,
+      measureWidth: measureDropTagWidth2D,
+      out: dropTagLayoutBuf2D,
+    });
+
+    // Pass 1: register placed tag boxes for Step 14 callouts & draw subtle leader ticks underneath
+    c.strokeStyle = "rgba(251, 191, 36, 0.55)";
+    c.lineWidth = Math.max(0.8, dpr * 0.85);
+    for (let i = 0; i < tags.length; i++) {
+      const t = tags[i];
+      if (!t.visible) continue;
+      pushPlacedBox2D(t.x0, t.y0, t.x1, t.y1);
+      if (t.leaderSeg) {
+        c.beginPath();
+        c.moveTo(t.leaderSeg.x0, t.leaderSeg.y0);
+        c.lineTo(t.leaderSeg.x1, t.leaderSeg.y1);
+        c.stroke();
+      }
+    }
+
+    // Pass 2: draw tag pills + borders + crisp amber labels above leader ticks
+    c.font = `900 ${fontSz}px ui-monospace, monospace`;
+    const borderW = Math.max(0.8, dpr * 0.8);
+    for (let i = 0; i < tags.length; i++) {
+      const t = tags[i];
+      if (!t.visible) continue;
+      c.fillStyle = "rgba(8, 14, 24, 0.90)";
+      c.fillRect(t.x0, t.y0, t.w, t.h);
+      c.strokeStyle = t.count >= 2 ? "rgba(251, 191, 36, 0.92)" : "rgba(251, 191, 36, 0.76)";
+      c.lineWidth = t.count >= 2 ? Math.max(1.0, dpr * 1.0) : borderW;
+      c.strokeRect(t.x0, t.y0, t.w, t.h);
       c.fillStyle = "#fde68a";
-      c.fillText(label, tx + tw * 0.5, ty + th * 0.5 + deps.dpr * 0.3);
+      c.fillText(t.label, t.x0 + t.w * 0.5, t.y0 + t.h * 0.5 + dpr * 0.3);
     }
     c.restore();
   }
