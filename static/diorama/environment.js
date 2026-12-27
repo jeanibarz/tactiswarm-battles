@@ -19,7 +19,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { PALETTE, SUN_DIR, HDR, setOverlay, makeRng } from './common.js?v=25';
 import {
   TILE_DOOR, THIN_H, LOW_H, WALL_H,
-  buildTileField, makeSunSampler, bakeFloor, createFloorDetailMaps,
+  buildTileField, makeSunSampler, createFloorDetailMaps,
   valueNoiseCanvas, cssHex, parseHexInt,
 } from './env_bake.js?v=29';
 import {
@@ -29,8 +29,11 @@ import {
   createDoorLeafGeometry, createStyleTextures,
 } from './env_walls.js?v=33';
 import { createFacade } from './env_facade.js?v=2';
-import { bakeRoofCanvas, createRoofs, roofFamily } from './env_roofs.js?v=4';
-import { createYardGrain, GROUNDS, paintYard } from './env_floor.js?v=4';
+import { createRoofs, roofFamily } from './env_roofs.js?v=4';
+import { createYardGrain, GROUNDS } from './env_floor.js?v=4';
+import { doorBaseTiles, paintFloor, paintRoofs, pictureInHand, pictureKey, stopPictures } from './map_paint.js?v=1';
+
+export { doorBaseTiles };
 
 const POLICY_HZ = 20;
 const FRAME_W = 1.6; // flat engraved rim around the map
@@ -412,28 +415,6 @@ export function buildBeaconBaseGeometry() {
   return bakeSiteProp(parts);
 }
 
-/**
- * Tiles to build a map from when it is shown part-way through a round (#373).
- *
- * Door leaves get an instance and a record only for tiles that are TILE_DOOR at build
- * time, and so do the jambs, lintel and floor bake. A viewer that starts after a breach
- * therefore has to build from the round's first map and then breach the doors, or it can
- * never put them back when the replay is scrubbed to before the breach.
- * Returns initTiles when they differ from tiles only where initTiles holds a door,
- * and null otherwise (no usable round start, or nothing breached yet).
- */
-export function doorBaseTiles(initTiles, tiles) {
-  if (!initTiles || !tiles || initTiles === tiles || initTiles.length !== tiles.length) return null;
-  let breached = false;
-  for (let i = 0; i < tiles.length; i++) {
-    const a = initTiles[i] || 0;
-    if (a === (tiles[i] || 0)) continue;
-    if (a !== TILE_DOOR) return null;
-    breached = true;
-  }
-  return breached ? initTiles : null;
-}
-
 export function createEnvironment(opts) {
   const { scene, mapGroup, renderer, quality, testMode, createArcGeometry } = opts;
   const lowTier = quality === 'low';
@@ -616,26 +597,45 @@ export function createEnvironment(opts) {
     return reuseCanvas || document.createElement('canvas');
   }
 
-  function hashTiles(tiles) {
-    let hsh = 2166136261;
-    for (let i = 0; i < tiles.length; i++) hsh = Math.imul(hsh ^ tiles[i], 16777619);
-    return (hsh >>> 0).toString(16);
+  /** The texture of a painted picture: from the worker when it has this map in hand, else painted here by `paint`. */
+  function paintedTexture(kind, key, cache, limit, paint) {
+    const canvas = lruEvictForCanvas(cache, limit);
+    const picture = pictureInHand(kind, key);
+    const tex = new THREE.Texture();
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAniso;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    const entry = { canvas, tex };
+    const show = () => {
+      if (picture && picture.bitmap) {
+        tex.image = picture.bitmap;
+        tex.flipY = false; // the worker turned it over: WebGL cannot do that to an ImageBitmap
+      } else {
+        paint(canvas);
+        tex.image = canvas;
+      }
+      tex.needsUpdate = true;
+    };
+    if (!picture || picture.settled) {
+      show();
+    } else {
+      awaited.add(picture);
+      picture.show = () => {
+        awaited.delete(picture);
+        if (cache.get(key) === entry) show(); // unless dropped meanwhile
+      };
+    }
+    return entry;
   }
-
-  function bakeKeyFor(mapPayload, tiles) {
-    const mapW = mapPayload.w || 64;
-    const mapH = mapPayload.h || 64;
-    const mapTheme = mapPayload.theme || {};
-    const style = typeof mapTheme.style === 'string' ? mapTheme.style : 'asphalt';
-    return `${quality}|m${mapPayload.map_id ?? 0}|${mapW}x${mapH}|${style}|${mapTheme.floor || ''}|${mapTheme.floorIndoor || ''}|${mapTheme.accent || ''}|${Array.isArray(mapTheme.shadowTint) ? mapTheme.shadowTint.join(',') : ''}|${(mapPayload.site_a || []).join(',')}|${(mapPayload.site_b || []).join(',')}|${hashTiles(tiles)}`;
-  }
+  const awaited = new Set(); // pictures the current textures still wait for
 
   function staticKeyFor(mapPayload, tiles) {
     const th = mapPayload.theme || {};
     const calloutsKey = Array.isArray(mapPayload.callouts)
       ? mapPayload.callouts.map((c) => `${c.label}:${c.x},${c.y}`).join(';')
       : '';
-    return `${bakeKeyFor(mapPayload, tiles)}|${mapPayload.map_name || ''}|${th.wallSide || ''}|${th.wallTop || ''}|${th.coverWood || ''}|${th.coverStone || ''}|${th.door || ''}|${th.tableTop || ''}|${th.keyLight || ''}|${th.skyFill || ''}|${th.groundBounce || ''}|${calloutsKey}`;
+    return `${pictureKey(mapPayload, tiles, quality)}|${mapPayload.map_name || ''}|${th.wallSide || ''}|${th.wallTop || ''}|${th.coverWood || ''}|${th.coverStone || ''}|${th.door || ''}|${th.tableTop || ''}|${th.keyLight || ''}|${th.skyFill || ''}|${th.groundBounce || ''}|${calloutsKey}`;
   }
 
   function matchesMap(mapPayload) {
@@ -1024,24 +1024,11 @@ export function createEnvironment(opts) {
     const isYard = Object.hasOwn(GROUNDS, style);
 
     // ---- Floor (LRU-cached; re-baked only on cache miss).
-    const key = bakeKeyFor(mapPayload, tiles);
-    const floorSize = lowTier ? 1024 : (highTier && (isYard || maxDim >= 96) ? 3072 : 2048);
-    const floorLimit = floorSize >= 3072 ? 2 : 3;
+    const key = pictureKey(mapPayload, tiles, quality);
+    const floorLimit = highTier && (isYard || maxDim >= 96) ? 2 : 3;
     let floorEntry = lruGet(floorCache, key);
     if (!floorEntry) {
-      const canvas = lruEvictForCanvas(floorCache, floorLimit);
-      const lightRes = lowTier ? 512 : 1024;
-      bakeFloor(canvas, mapPayload, field, sunVis, {
-        size: floorSize,
-        lightRes,
-        paintYard: isYard ? (g, o) => paintYard(g, { ...o, style, speckle: !highTier }) : null,
-      });
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = maxAniso;
-      tex.generateMipmaps = true;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
-      floorEntry = { canvas, tex };
+      floorEntry = paintedTexture('floor', key, floorCache, floorLimit, (canvas) => paintFloor(canvas, mapPayload, field, sunVis, quality));
       floorCache.set(key, floorEntry);
     }
     floorTex = floorEntry.tex;
@@ -1151,16 +1138,7 @@ export function createEnvironment(opts) {
     if (roofed) {
       let roofEntry = lruGet(roofCache, key);
       if (!roofEntry) {
-        const canvas = lruEvictForCanvas(roofCache, 2);
-        bakeRoofCanvas(canvas, field, wallGeo.roofPlan, wallGeo.roofCasters, {
-          size: lowTier ? 1024 : !highTier ? 2048 : maxDim >= 96 ? 4096 : 3072,
-          style,
-          shadowTint: mapTheme.shadowTint,
-        });
-        const tex = new THREE.CanvasTexture(canvas);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = maxAniso;
-        roofEntry = { canvas, tex };
+        roofEntry = paintedTexture('roof', key, roofCache, 2, (canvas) => paintRoofs(canvas, mapPayload, field, wallGeo, quality));
         roofCache.set(key, roofEntry);
       }
       roofTex = roofEntry.tex;
@@ -1737,6 +1715,7 @@ export function createEnvironment(opts) {
     }
     roofCache.clear();
     roofTex = null;
+    stopPictures(); // after the caches are empty, so that nothing is painted for them
     for (const geo of cachedGeoms) {
       try { geo.dispose(); } catch (_) {}
     }
@@ -1781,7 +1760,10 @@ export function createEnvironment(opts) {
     hasMap: () => floorMesh !== null,
     matchesMap,
     /** Resolves when every picture the current map needs has arrived. */
+    isPainted: () => awaited.size === 0,
     whenReady: () => Promise.all([yardGrain?.ready, facade?.ready, roofs.ready]),
     getStats: () => ({ lastBakeMs, mapW: curW, mapH: curH }),
+    // Materials that every map uses, for building their shaders before there is a map.
+    commonMaterials: [wallSideMat, wallTopMat, roofs.deck, thinCoverMat, lowCoverMat],
   };
 }

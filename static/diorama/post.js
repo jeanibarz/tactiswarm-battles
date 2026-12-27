@@ -45,11 +45,14 @@ const AGX_LOOK = { power: 1.35, sat: 1.0 };
 const TONEMAPS = { aces: 0, agx: 1, neutral: 2 };
 
 /**
- * Read the GPU renderer string from a throwaway WebGL2 context, so the real
- * context can be created with the right `antialias` flag for the tier.
+ * The GPU renderer string, from viewer/index.html's worker or (on other pages) a throwaway
+ * WebGL2 context, so the real one can be created with the right `antialias` flag for the tier.
  * Returns '' when it cannot tell.
  */
 export function probeRendererString() {
+  // viewer/index.html asks a worker. If that has not answered yet the machine is slow, and a second context here would
+  // hold the page up for as long as the real one (#974): the caller reads the name from the real context.
+  if (globalThis.TACTISWARM_GPU_START) return globalThis.TACTISWARM_GPU || '';
   let str = '';
   try {
     const c = document.createElement('canvas');
@@ -77,12 +80,11 @@ export function maxPixelRatio(quality, isSwiftShader) {
  *  - a transparent double-sided material is drawn twice, back then front, and marked dirty each time
  *    (built-in materials only: a ShaderMaterial is always drawn once);
  *  - posed bodies, instanced debris and rigid weapons took turns on the one built-in shadow material.
- * Call once, after every pooled object exists. Returns the shadow materials, for disposal.
+ * Call after every pooled object exists; to call it again, pass the shadow materials it returned (they need disposal).
  */
-export function keepProgramsSettled(scene) {
+export function keepProgramsSettled(scene, depthMats = null) {
   const depthMat = () => new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-  const skinnedDepthMat = depthMat();
-  const instancedDepthMat = depthMat();
+  const [skinnedDepthMat, instancedDepthMat] = depthMats || [depthMat(), depthMat()];
   scene.traverse((o) => {
     if (o.isLight) o.layers.enable(OVERLAY_LAYER);
     if (o.castShadow && o.isSkinnedMesh && !o.customDepthMaterial) o.customDepthMaterial = skinnedDepthMat;
@@ -367,6 +369,7 @@ export function createPost(renderer, cfg) {
       info,
       setSize() {},
       render() {},
+      compileSteps: () => [],
       dispose() {},
     };
   }
@@ -541,13 +544,28 @@ export function createPost(renderer, cfg) {
     pass(composite, prevTarget);
   }
 
+  /** One function per effect that builds its program ahead of the first frame, for the caller's compile queue. */
+  function compileSteps() {
+    // The output encoding is part of a program's identity, so each effect is built for the kind of target it draws to.
+    return [[downPrefilter, bloomDown[0]], [down, blurRTs[0]], [up, bloomUp[0]], [composite, null]].map(([material, target]) => () => {
+      const prevTarget = renderer.getRenderTarget();
+      quad.material = material;
+      renderer.setRenderTarget(target);
+      try {
+        renderer.compile(postScene, postCam);
+      } finally {
+        renderer.setRenderTarget(prevTarget);
+      }
+    });
+  }
+
   function dispose() {
     for (let i = 0; i < allRTs.length; i++) allRTs[i].dispose();
     for (let i = 0; i < materials.length; i++) materials[i].dispose();
     tri.dispose();
   }
 
-  return { enabled: true, info, setSize, render, dispose };
+  return { enabled: true, info, setSize, render, compileSteps, worldTarget: rtWorld, dispose };
 }
 
 // ---------------------------------------------------------------- studio IBL

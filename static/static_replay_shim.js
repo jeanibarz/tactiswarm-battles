@@ -220,6 +220,8 @@
     origInitMapVersion: 0,
     idx: 0,
     paused: false,
+    held: false, // the page is still loading: see hold()
+    heldFrameSent: false,
     pauseAt: NaN,
     keepMoment: false, // true when opened via a pinned ?t= link: preserve t=0 across battle switches
     keepByRound: false, // true when opened in ?match= mode on a league manifest: never drop back to K/N
@@ -548,6 +550,7 @@
       Number(bundle.schema_version) || Number(player.manifest && player.manifest.schema_version) || 1;
     player.battle = { ...bundle, voice, schema_version: schemaVersion, meta };
     player.idx = 0;
+    player.heldFrameSent = false;
     player.seekMap = null;
     // Sync the URL before painting the banner so an unknown ?match= fallback is already
     // canonical when updateBanner() checks byRoundMode().
@@ -661,6 +664,8 @@
 
   function tick() {
     if (!player.battle || player.paused) return;
+    // Held by the loading screen: the opening frame goes out (the 3D scene is built from it), the rest waits.
+    if (player.held && player.heldFrameSent) return;
     const steps = player.battle.steps;
     // Pause before the end-of-battle check, so a ?pause_at= on the last step (e.g. a
     // ?t= past the round, clamped there) pauses on it instead of loading the next battle.
@@ -684,6 +689,7 @@
       return;
     }
     const step = steps[player.idx++];
+    player.heldFrameSent = player.held;
     if (step.map) emit("map", { ...step.map, map_version: remapMapVersion(step.map.map_version) });
     emit("frame", {
       ...step.frame,
@@ -843,6 +849,11 @@
     manifest: () => player.manifest,
     pos: () => player.pos,
     next: (delta = 1) => nextBattle(delta),
+    // Keep the match on its opening frame while the page is still loading (true), then let it play (false).
+    hold: (on) => {
+      player.held = Boolean(on);
+      player.heldFrameSent = false;
+    },
     shareUrl,
     copyShareUrl,
     formatClock,
@@ -875,6 +886,7 @@
       }
       if (body.reset) {
         player.idx = 0;
+        player.heldFrameSent = false;
         player.seekMap = null;
         player.paused = false;
         player.pauseAt = NaN;

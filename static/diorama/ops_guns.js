@@ -13,7 +13,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import {
   MID_GUNMETAL, MID_STEEL, MID_WOOD, MID_POLYMER, MID_OPTIC, MID_RUBBER, MID_LEATHER, MID_CORDURA, SIDEARM_SCALE, LONG_GUN_WIDEN,
 } from './ops_constants.js?v=4';
-import { bake } from './ops_gear.js?v=9';
+import { bake } from './ops_gear.js?v=10';
 import { makeKit, mirrorZ, shadeContacts } from './ops_gunkit.js?v=2';
 
 const PI = Math.PI;

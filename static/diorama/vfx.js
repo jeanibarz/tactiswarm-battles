@@ -51,9 +51,9 @@ import {
   DECAL_VERT, DECAL_FRAG, DECAL_MUL_VERT, DECAL_MUL_FRAG,
   buildGibHeadGeometry, buildGibArmGeometry, buildGibLegGeometry, buildGibTorsoGeometry, buildGibFleshGeometry,
 } from './vfx_blood_decals.js?v=7';
-import { createSmokeSystem } from './vfx_smoke.js?v=3';
-import { BLAST_KINDS, createBlastSystem } from './vfx_blast.js?v=1';
-import { GUNFIRE_SPECS, createGunfireSystem, isDullCarbineShot } from './vfx_gunfire.js?v=1';
+import { createSmokeSystem } from './vfx_smoke.js?v=4';
+import { BLAST_KINDS, createBlastSystem } from './vfx_blast.js?v=2';
+import { GUNFIRE_SPECS, createGunfireSystem, isDullCarbineShot } from './vfx_gunfire.js?v=2';
 
 export {
   CANISTER_FUSE_TICKS, CANISTER_REST_Y, CANISTER_RELEASE_Y, canisterLandTick, canisterHeight, createCanisterTracker,
@@ -830,6 +830,7 @@ export function createVfx(deps) {
     getFrameNo: () => frameNo,
     getRecentHeBlast,
     onSmokeDisperse,
+    warmDraws: deps.warmDraws,
   });
 
 
@@ -838,12 +839,14 @@ export function createVfx(deps) {
     scene, camera, isSolidTile, tg, tm, tt, quadIndex, quadPos,
     slices: deps.quality === 'medium' ? 26 : 40,
     uniforms: { uTime, uArena, uSun, uKeyCol, uSkyCol },
+    warmDraws: deps.warmDraws,
   });
 
   // Gunfire system for owned tracers: flash cards, short streak, vapour thread, smoke wisps, impact jet/grit.
   const gunfire = createGunfireSystem({
     scene, low, tg, tm, quadIndex, quadPos,
     uniforms: { uPx, uArena, uKeyCol, uSkyCol },
+    warmDraws: deps.warmDraws,
   });
   const gunShotSeq = new Uint8Array(32);
   const _gunShot = {
@@ -3101,12 +3104,16 @@ export function createVfx(deps) {
     || (useDetailedHelmets ? deps.helmetPropGeoms : [tg(buildFallbackHelmetGeometry(0)), tg(buildFallbackHelmetGeometry(1))]).map((g) => [g, g, g]);
   // Height of an overturned helmet's origin when its lowest point touches the floor.
   const OVERTURNED_RX = 2.58;
-  const overturnedY = helmetGeoms.map((roles) => roles.map((g) => {
+  const overturnedHeights = new Map(); // measured on first use: the shapes may still be empty here
+  const overturnedY = (team, role) => {
+    const g = helmetGeoms[team][role];
+    if (overturnedHeights.has(g)) return overturnedHeights.get(g);
     const p = g.attributes.position;
     let drop = 0;
     for (let i = 0; i < p.count; i++) drop = Math.max(drop, p.getZ(i) * Math.sin(OVERTURNED_RX) - p.getY(i) * Math.cos(OVERTURNED_RX));
+    overturnedHeights.set(g, drop + 0.001);
     return drop + 0.001;
-  }));
+  };
   const MAX_POPPED_HELMETS = low ? 4 : 6;
   const poppedHelmetPool = [];
   for (let i = 0; i < MAX_POPPED_HELMETS; i++) {
@@ -3369,7 +3376,7 @@ export function createVfx(deps) {
     const h2 = bloodHash01(hx + hz, hy, seed + 821);
     const safe = clampSpawnOutOfSolid(hx, hz, fallbackX, fallbackZ, 0.20);
     const overturned = (seed & 4) !== 0;
-    const floorY = overturned ? overturnedY[tIdx][rIdx] : 0.005;
+    const floorY = overturned ? overturnedY(tIdx, rIdx) : 0.005;
     const restRx = overturned ? OVERTURNED_RX : 0.0;
     const ang = hitAng + (h0 - 0.5) * 0.85;
     let spd; let vy;

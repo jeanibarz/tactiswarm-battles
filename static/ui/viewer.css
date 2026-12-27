@@ -1,6 +1,6 @@
 /* TactiSwarm viewer stylesheet — flat split preserving exact cascade order. */
 @import url("./viewer_base.css?v=1");
-@import url("./viewer_hud.css?v=1");
+@import url("./viewer_hud.css?v=2");
 @import url("./viewer_drawer.css?v=1");
 @import url("./viewer_mobile.css?v=1");
 @import url("./viewer_broadcast.css?v=1");

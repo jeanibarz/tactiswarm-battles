@@ -277,7 +277,7 @@ void main() {
 `;
 
 /** Pool of blast clouds in one draw call; after the first frame the mesh is hidden while none is alive. */
-export function createBlastSystem({ scene, camera, slices, isSolidTile, tg, tm, tt, quadIndex, quadPos, uniforms }) {
+export function createBlastSystem({ scene, camera, slices, isSolidTile, tg, tm, tt, quadIndex, quadPos, uniforms, warmDraws = 2 }) {
   const perBlast = slices + SHEETS;
   const count = MAX_BLASTS * perBlast;
   const slice = new Float32Array(count * 2);
@@ -336,8 +336,12 @@ export function createBlastSystem({ scene, camera, slices, isSolidTile, tg, tm, 
 
   let live = 0;
   // The first frame draws one slice of a blast that is already over (nothing to see), so that the shader compiles
-  // while the map loads and not when the first grenade goes off.
-  let warmUp = 2;
+  // while the map loads and not when the first grenade goes off. `warmDraws: 0` when the caller sees to that.
+  let warmUp = warmDraws;
+  if (!warmUp) {
+    geom.instanceCount = 0;
+    mesh.visible = false;
+  }
   const camF = new THREE.Vector3();
   function rebuild(now) {
     camera.getWorldDirection(camF);

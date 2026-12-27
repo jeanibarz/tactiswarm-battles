@@ -943,7 +943,7 @@ function flushPool(pool) {
 
 // ---------------------------------------------------------------- Public System
 
-export function createGunfireSystem({ scene, low, tg, tm, quadIndex, quadPos, uniforms }) {
+export function createGunfireSystem({ scene, low, tg, tm, quadIndex, quadPos, uniforms, warmDraws = 2 }) {
   const uGunTime = { value: 0 };
   const sharedUniforms = { ...uniforms, uGunTime };
   const caps = low ? GUNFIRE_POOLS.low : GUNFIRE_POOLS.high;
@@ -985,7 +985,13 @@ export function createGunfireSystem({ scene, low, tg, tm, quadIndex, quadPos, un
   let recentSgCursor = 0;
 
   let gunTime = 0;
-  let warmUp = 2;
+  let warmUp = warmDraws; // 0: the caller has the shaders built, nothing to draw for them
+  if (!warmUp) {
+    for (const pool of pools) {
+      pool.geom.instanceCount = 0;
+      pool.mesh.visible = false;
+    }
+  }
 
   function emitFlash(p, spec, seed) {
     const dull = isDullCarbineShot(p.weapon, p.tick, p.owner);

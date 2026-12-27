@@ -12,10 +12,11 @@
  */
 import * as THREE from './vendor/three.module.min.js';
 import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/common.js?v=25';
-import { createPost, createStudioEnvironment, keepProgramsSettled, maxPixelRatio, probeRendererString } from './diorama/post.js?v=26';
-import { createVfx } from './diorama/vfx.js?v=36';
-import { createEnvironment } from './diorama/environment.js?v=34';
-import { createOperators } from './diorama/operators.js?v=40';
+import { createPost, createStudioEnvironment, keepProgramsSettled, maxPixelRatio, probeRendererString } from './diorama/post.js?v=27';
+import { createVfx } from './diorama/vfx.js?v=37';
+import { createEnvironment } from './diorama/environment.js?v=35';
+import { preparePictures } from './diorama/map_paint.js?v=1';
+import { createOperators } from './diorama/operators.js?v=41';
 import { createPbrTextures } from './diorama/pbr_textures.js?v=1';
 import { agentBoreZ, isPointVisibleToSquad, lowCoverOccludesZ, SIGHT_Z_STAND } from './diorama/vlos.js?v=28';
 import {
@@ -959,10 +960,32 @@ export function createDiorama3D(canvas, opts = {}) {
   let pendingDoorTiles = null;
   const pendingKillEvents = [];
   const compileQueue = [];
+  const laterQueue = [];
+  const effectRoots = new Set(); // what createVfx() put in the scene
   let compileIdx = 0;
   const compiledMatKeys = new Set();
   const pendingLinkPrograms = [];
-  let settled = false;
+  let settledDepthMats = null;
+  // Soldiers start on the small shader; wounds follow a few seconds into the match (see rigVariants in operators.js).
+  // Without parallel compiling that second shader would freeze a running match, so it is built up front there.
+  const plainRigs = hasParallelCompile && !testMode && !opts.woundsAtStart; // woundsAtStart: for offline renders, which draw few frames
+  let fullRigPrograms = null;
+  let framesDrawn = 0;
+  // The frame the page is waiting to show: phase 'warm' runs everything but the drawing on it, which models the bodies
+  // this match really uses.
+  let loadingFrame = null;
+  let loadingState = null;
+  let warming = false;
+  const textureQueue = [];
+  let texturesCollected = false;
+  let mapPainted = false; // the floor and roof pictures are in
+  let picturesCollected = false; // again, once the ground and wall photos are in
+  const PICTURES_GRACE_MS = 1500; // ground and wall photos are waited for, but a slow download does not hold the match
+  let picturesReady = false;
+  let linkedAt = 0;
+  let shapesTotal = 0;
+  let linkTotal = 0;
+  let woundsReady = !plainRigs;
   let initPhase = 'queued';
   let initReady = false;
   let initYields = 0;
@@ -1099,10 +1122,11 @@ export function createDiorama3D(canvas, opts = {}) {
         return;
       }
       pendingMapPayload = mapPayload;
+      if (plainRigs) preparePictures(mapPayload, quality);
       pendingDoorTiles = null;
       updateMapMetadata(mapPayload);
       resetAutoCamState();
-      if (initPhase === 'compile' || initPhase === 'link') {
+      if (['compile', 'shapes', 'warm', 'link'].includes(initPhase)) {
         remapQueuedDuringCompile = true;
         compileQueue.length = 0;
         compileIdx = 0;
@@ -1184,7 +1208,9 @@ export function createDiorama3D(canvas, opts = {}) {
       initError = null;
       throw err;
     }
-    if (!initReady) {
+    if (!initReady && !warming) {
+      loadingFrame = frame;
+      loadingState = state;
       stepCamera(dt);
       updateCameraTransform(st.shakeX || 0, st.shakeY || 0);
       if (!contextLost && !clearedWhileLoading) {
@@ -1553,8 +1579,10 @@ export function createDiorama3D(canvas, opts = {}) {
       reticleGroup.visible = false;
     }
 
+    if (warming) return;
     // Final WebGL render passes + telemetry counter
     renderFrame();
+    stepAfterStart();
     window.__dioramaFrames = (window.__dioramaFrames || 0) + 1;
   }
 
@@ -1601,6 +1629,9 @@ export function createDiorama3D(canvas, opts = {}) {
       maxCones: MAX_VISION_CONES,
       maxRays: MAX_VISION_RAYS,
       low: quality === 'low',
+      plainRigs,
+      deferPrewarm: true,
+      lazyShapes: true,
     });
     if (replayCamSource) ops.setWoundSource(replayCamSource);
     while (pendingKillEvents.length > 0) {
@@ -1609,6 +1640,7 @@ export function createDiorama3D(canvas, opts = {}) {
   }
 
   function initStepVfx() {
+    const before = new Set(scene.children);
     vfx = createVfx({
       scene,
       camera,
@@ -1620,6 +1652,7 @@ export function createDiorama3D(canvas, opts = {}) {
       getMapTiles: () => prevTiles,
       getCorpseInfo: ops.getCorpseInfo,
       clipPlanes: arenaClipPlanes,
+      warmDraws: plainRigs ? 0 : 2, // see laterQueue
       dropWeaponGeoms: ops.dropWeaponGeoms,
       dropWeaponGeomsByTeam: ops.dropWeaponGeomsByTeam,
       dropWeaponMat: ops.dropWeaponMat,
@@ -1658,6 +1691,7 @@ export function createDiorama3D(canvas, opts = {}) {
         return bestId >= 0 && ops.muzzleOf(bestId, out);
       },
     });
+    for (const child of scene.children) if (!before.has(child)) effectRoots.add(child);
   }
 
   // Procedural studio IBL (PMREM light-box) so metals, helmets and weapons reflect a
@@ -1675,6 +1709,9 @@ export function createDiorama3D(canvas, opts = {}) {
     if (pendingMapPayload) {
       const mp = pendingMapPayload;
       pendingMapPayload = null;
+      // The last map's meshes are about to be disposed: do not draw them any more.
+      const ofLastMap = (obj) => { for (let o = obj; o; o = o.parent) if (o === mapGroup) return true; return false; };
+      firstDraws.splice(0, firstDraws.length, ...firstDraws.filter(({ obj }) => !ofLastMap(obj)));
       applyMap(mp, true);
     }
     if (pendingDoorTiles) {
@@ -1684,41 +1721,154 @@ export function createDiorama3D(canvas, opts = {}) {
     }
   }
 
-  // Every pooled object exists by now, so one walk is enough.
+  // After the pooled objects exist, and again for each map built before the match starts.
   function initStepSettle() {
-    if (!settled) {
-      settled = true;
-      keepProgramsSettled(scene).forEach(trackMat);
-    }
+    if (!settledDepthMats) settledDepthMats = keepProgramsSettled(scene).map(trackMat);
+    else keepProgramsSettled(scene, settledDepthMats);
   }
 
+  function isShown(obj) {
+    if ((obj.isInstancedMesh && obj.count === 0) || obj.geometry.instanceCount === 0 || obj.geometry.drawRange.count === 0) return false;
+    for (let o = obj; o; o = o.parent) if (!o.visible) return false;
+    return true;
+  }
+
+  // Lists the shaders to build. Those of effects that the opening frame does not show (smoke, blasts, blood...) go to
+  // `laterQueue` instead: stepAfterStart() builds them beside the running match.
   function collectCompileQueue() {
     compileQueue.length = 0;
     compileIdx = 0;
+    laterQueue.length = 0;
+    sceneLights.length = 0;
     const queuedKeys = new Set();
-    scene.traverse((obj) => {
-      if (!(obj.isMesh || obj.isPoints || obj.isLine || obj.isSprite)) return;
+    const effects = [];
+    const add = (obj, queue) => {
       const mats = Array.isArray(obj.material) ? obj.material : (obj.material ? [obj.material] : null);
       if (!mats) return;
       const layer = (obj.layers.isEnabled(OVERLAY_LAYER) && !obj.layers.isEnabled(WORLD_LAYER))
         ? OVERLAY_LAYER
         : WORLD_LAYER;
       const meshKind = obj.isSkinnedMesh ? 'S' : (obj.isInstancedMesh ? 'I' : 'R');
-      for (let i = 0; i < mats.length; i++) {
-        const mat = mats[i];
+      const enqueue = (entry) => {
+        if (compiledMatKeys.has(entry.key) || queuedKeys.has(entry.key)) return;
+        queuedKeys.add(entry.key);
+        queue.push(entry);
+      };
+      for (const mat of mats) {
         if (!mat || !mat.uuid) continue;
-        const key = `${mat.uuid}|${layer}|${meshKind}`;
-        if (compiledMatKeys.has(key) || queuedKeys.has(key)) continue;
-        queuedKeys.add(key);
-        compileQueue.push({ key, obj, mat, layer });
+        enqueue({ key: `${mat.uuid}|${layer}|${meshKind}`, obj, mat, layer });
       }
+      if (renderer.shadowMap.enabled && obj.castShadow) {
+        if (!obj.customDepthMaterial && !rigidDepthMat) rigidDepthMat = trackMat(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }));
+        const depth = obj.customDepthMaterial || rigidDepthMat;
+        enqueue({ key: `${depth.uuid}|shadow|${meshKind}`, layer, obj, depth, build: () => compileShadowProgram(obj, depth) });
+      }
+    };
+    const startMats = new Set();
+    const visit = (obj, isEffect) => {
+      if (obj.isLight) sceneLights.push(obj);
+      if (obj.isMesh || obj.isPoints || obj.isLine || obj.isSprite) {
+        if (isEffect && plainRigs && !isShown(obj)) {
+          effects.push(obj);
+        } else {
+          add(obj, compileQueue);
+          startMats.add(obj.material);
+        }
+      }
+      for (const child of obj.children) visit(child, isEffect);
+    };
+    for (const child of scene.children) visit(child, effectRoots.has(child));
+    // An effect whose material is also on show elsewhere cannot be held back on its own.
+    for (const obj of effects) add(obj, startMats.has(obj.material) || Array.isArray(obj.material) ? compileQueue : laterQueue);
+    post.compileSteps().forEach((build, i) => {
+      const key = `post|${i}`;
+      if (!compiledMatKeys.has(key)) compileQueue.push({ key, layer: WORLD_LAYER, build });
     });
+  }
+
+  // The shadow pass picks its own material, which renderer.compile() does not know about: hand it that material the way
+  // the pass will use it (its target's encoding and the flipped side), so the first frame finds the program ready.
+  const SHADOW_SIDE = { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide };
+  let shadowProbeTarget = null;
+  let rigidDepthMat = null; // twin of the shadow pass's built-in material: same program
+  function compileShadowProgram(obj, depth) {
+    const prevMaterial = obj.material;
+    const drawn = Array.isArray(prevMaterial) ? prevMaterial[0] : prevMaterial;
+    const children = obj.children;
+    const prevTarget = renderer.getRenderTarget();
+    if (!shadowProbeTarget) shadowProbeTarget = new THREE.WebGLRenderTarget(1, 1);
+    depth.side = drawn.shadowSide ?? SHADOW_SIDE[drawn.side];
+    obj.material = depth;
+    obj.children = []; // compile() would walk into them with this target
+    renderer.setRenderTarget(shadowProbeTarget);
+    try {
+      renderer.compile(obj, camera, scene);
+    } finally {
+      obj.material = prevMaterial;
+      obj.children = children;
+      renderer.setRenderTarget(prevTarget);
+    }
+  }
+
+  // The graphics driver finishes a shader only when something is drawn with it, and all of them in one frame take over a
+  // second. So each new shader draws one of its objects as soon as it is ready, behind the loading screen, while the
+  // slower ones still compile. Nothing of it stays: the first real frame clears the canvas.
+  const FIRST_DRAW_LAYER = 30;
+  const firstDraws = [];
+  const sceneLights = [];
+  function drawReadyProgramsOnce(most = Infinity) {
+    let count = 0;
+    const sliceStart = performance.now();
+    for (let i = firstDraws.length - 1; i >= 0 && count < most && performance.now() - sliceStart < COMPILE_SLICE_MS; i--) {
+      const { prog, obj, depth } = firstDraws[i];
+      if (!prog.isReady() || obj.geometry.userData.unfilled) continue;
+      firstDraws.splice(i, 1);
+      count++;
+      const undo = [];
+      const set = (target, name, value) => {
+        const before = target[name];
+        undo.push(() => { target[name] = before; });
+        target[name] = value;
+      };
+      if (!obj.parent) { // a stand-in
+        scene.add(obj);
+        undo.push(() => scene.remove(obj));
+      }
+      for (let o = obj; o; o = o.parent) if (!o.visible) set(o, 'visible', true);
+      set(obj.layers, 'mask', 1 << FIRST_DRAW_LAYER);
+      set(camera.layers, 'mask', 1 << FIRST_DRAW_LAYER);
+      set(obj, 'frustumCulled', false);
+      if (!depth) for (const mat of [].concat(obj.material)) set(mat, 'visible', true);
+      if (obj.isInstancedMesh && obj.count === 0) set(obj, 'count', 1);
+      if (obj.geometry.instanceCount === 0) set(obj.geometry, 'instanceCount', 1);
+      if (depth) set(obj, 'material', depth);
+      for (const light of sceneLights) set(light.layers, 'mask', light.layers.mask | (1 << FIRST_DRAW_LAYER)); // lights count as part of a shader
+      set(renderer.shadowMap, 'autoUpdate', false);
+      const target = renderer.getRenderTarget();
+      renderer.setRenderTarget(depth ? shadowProbeTarget : (post.worldTarget || null));
+      try {
+        renderer.render(scene, camera);
+      } finally {
+        renderer.setRenderTarget(target);
+        undo.reverse().forEach((f) => f());
+      }
+    }
+    return firstDraws.length === 0;
   }
 
   function settleCompiledProgram(prog) {
     if (prog && typeof prog.getUniforms === 'function') {
       prog.getUniforms();
     }
+  }
+
+  // The walls' and roofs' shaders are among the slowest, and their materials exist before the map does.
+  function queueMapMaterials() {
+    const geometry = trackGeom(new THREE.BoxGeometry(1, 1, 1));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count * 3).fill(1), 3));
+    compileQueue.unshift(...(env.commonMaterials || []).map((mat) => ({
+      key: `${mat.uuid}|${WORLD_LAYER}|R`, obj: new THREE.Mesh(geometry, mat), mat, layer: WORLD_LAYER,
+    })));
   }
 
   function initStepCompileSlice() {
@@ -1735,7 +1885,8 @@ export function createDiorama3D(canvas, opts = {}) {
         const entry = compileQueue[compileIdx++];
         if (compiledMatKeys.has(entry.key)) continue;
         camera.layers.set(entry.layer);
-        renderer.compile(entry.obj, camera, scene);
+        if (entry.build) entry.build();
+        else renderer.compile(entry.obj, camera, scene);
         compiledMatKeys.add(entry.key);
         const curCount = programs ? programs.length : -1;
         const compiledNewProgram = prevCount >= 0 && curCount > prevCount;
@@ -1748,11 +1899,12 @@ export function createDiorama3D(canvas, opts = {}) {
             const prog = programs[p];
             if (hasParallelCompile && prog && typeof prog.isReady === 'function') {
               pendingLinkPrograms.push(prog);
+              if (entry.obj) firstDraws.push({ prog, obj: entry.obj, depth: entry.depth });
             } else {
               settleCompiledProgram(prog);
             }
           }
-          return false;
+          if (!hasParallelCompile) return false;
         }
         prevCount = curCount;
         if (performance.now() - sliceStart >= COMPILE_SLICE_MS) {
@@ -1765,20 +1917,122 @@ export function createDiorama3D(canvas, opts = {}) {
     return true;
   }
 
+  // Work that waited for the match to play: the effects' shaders, the soldiers' spare bodies and their full shader. All of
+  // it is built beside the match, and a material only takes part in a frame once its shader is ready.
+  const buildingLater = [];
+  function stepAfterStart() {
+    if (contextLost || !ops) return;
+    framesDrawn++;
+    if (framesDrawn === 30) ops.startPrewarm();
+    if (framesDrawn < 3) return;
+    const prevLayer = camera.layers.mask;
+    try {
+      if (laterQueue.length > 0) {
+        const entry = laterQueue.shift();
+        camera.layers.set(entry.layer);
+        const before = renderer.info.programs.length;
+        if (entry.build) entry.build();
+        else renderer.compile(entry.obj, camera, scene);
+        compiledMatKeys.add(entry.key);
+        const programs = renderer.info.programs.slice(before);
+        programs.forEach((prog) => firstDraws.push({ prog, obj: entry.obj, depth: entry.depth }));
+        buildingLater.push({ mat: entry.mat, programs });
+        return;
+      }
+      if (!woundsReady && !fullRigPrograms) {
+        camera.layers.set(WORLD_LAYER);
+        const before = renderer.info.programs.length;
+        renderer.compile(ops.rigVariants.sample(), camera, scene);
+        fullRigPrograms = renderer.info.programs.slice(before);
+        return;
+      }
+    } finally {
+      camera.layers.mask = prevLayer;
+    }
+    for (let i = buildingLater.length - 1; i >= 0; i--) {
+      const { mat, programs } = buildingLater[i];
+      if (!programs.every((p) => p.isReady())) continue;
+      if (mat) mat.visible = true;
+      buildingLater.splice(i, 1);
+    }
+    // Without post-processing the only target with the right shaders is the canvas that the match is playing on.
+    if (!post.worldTarget) firstDraws.length = 0;
+    if (firstDraws.length > 0) drawReadyProgramsOnce(1);
+    if (woundsReady || !fullRigPrograms.every((p) => p.isReady())) return;
+    if (ops.rigVariants.upgradeNext()) return;
+    woundsReady = true;
+  }
+
   function initStepLinkSlice() {
     if (contextLost || pendingLinkPrograms.length === 0) {
       pendingLinkPrograms.length = 0;
       return true;
     }
-    for (let i = 0; i < pendingLinkPrograms.length; i++) {
+    const sliceStart = performance.now();
+    for (let i = pendingLinkPrograms.length - 1; i >= 0 && performance.now() - sliceStart < COMPILE_SLICE_MS; i--) {
       const prog = pendingLinkPrograms[i];
       if (!prog || typeof prog.isReady !== 'function' || prog.isReady()) {
         pendingLinkPrograms.splice(i, 1);
         settleCompiledProgram(prog);
-        return pendingLinkPrograms.length === 0;
       }
     }
-    return false;
+    return pendingLinkPrograms.length === 0;
+  }
+
+  function initStepWarm() {
+    if (loadingFrame) {
+      warming = true;
+      try {
+        render(loadingFrame, loadingState);
+      } finally {
+        warming = false;
+      }
+    }
+  }
+
+  // Uploading a texture on its first use makes that frame wait, so all of them go up before it, one per step.
+  function collectTextures() {
+    texturesCollected = true;
+    if (contextLost || typeof renderer.initTexture !== 'function') return;
+    const seen = new Set();
+    const collect = (t) => {
+      if (t && t.isTexture && !t.isRenderTargetTexture && t.version > 0 && t.image && !seen.has(t)) {
+        seen.add(t);
+        textureQueue.push(t);
+      }
+    };
+    scene.traverse((obj) => {
+      const mats = Array.isArray(obj.material) ? obj.material : (obj.material ? [obj.material] : []);
+      for (const mat of mats) {
+        Object.values(mat).forEach(collect);
+        for (const u of [mat.uniforms, mat.userData.u]) if (u) Object.values(u).forEach((x) => collect(x && x.value));
+      }
+    });
+  }
+
+  // One texture upload and the first draws that can be made now. Runs while anything else is being waited for.
+  function stepGraphicsCard() {
+    if (contextLost) return true;
+    if (!mapPainted && (!env.isPainted || env.isPainted())) {
+      mapPainted = true;
+      texturesCollected = false;
+    }
+    if (!texturesCollected) collectTextures();
+    if (textureQueue.length > 0) renderer.initTexture(textureQueue.shift());
+    return drawReadyProgramsOnce();
+  }
+
+  function initStepLoaded() {
+    if (!initStepCompileSlice()) return false; // effects that the opening frame turned out to show
+    const drawn = stepGraphicsCard();
+    if (!initStepLinkSlice() || !drawn || !mapPainted) return false;
+    if (linkedAt === 0) linkedAt = performance.now();
+    if (!picturesReady && performance.now() - linkedAt < PICTURES_GRACE_MS) return false;
+    if (!picturesCollected) {
+      picturesCollected = true;
+      collectTextures();
+    }
+    return textureQueue.length === 0;
   }
 
   function scheduleNextStep() {
@@ -1808,11 +2062,20 @@ export function createDiorama3D(canvas, opts = {}) {
         initPhase = 'studio_env';
       } else if (initPhase === 'studio_env') {
         initStepStudioEnv();
-        initPhase = pendingMapPayload || pendingDoorTiles ? 'map' : 'settle';
+        // The soldiers' and effects' shaders do not depend on the map: have them compiled while it is built.
+        if (hasParallelCompile) {
+          initStepSettle();
+          collectCompileQueue();
+          queueMapMaterials();
+          initPhase = 'early';
+        } else {
+          initPhase = pendingMapPayload || pendingDoorTiles ? 'map' : 'settle';
+        }
+      } else if (initPhase === 'early') {
+        if (initStepCompileSlice()) initPhase = pendingMapPayload || pendingDoorTiles ? 'map' : 'settle';
       } else if (initPhase === 'map') {
         initStepMap();
-        initPhase = settled ? 'compile' : 'settle';
-        if (initPhase === 'compile') collectCompileQueue();
+        initPhase = 'settle';
       } else if (initPhase === 'settle') {
         initStepSettle();
         if (pendingMapPayload) {
@@ -1828,23 +2091,31 @@ export function createDiorama3D(canvas, opts = {}) {
         } else {
           const done = initStepCompileSlice();
           if (done) {
-            if (pendingMapPayload) {
-              initPhase = 'map';
-            } else if (pendingLinkPrograms.length > 0) {
-              initPhase = 'link';
-            } else {
-              initPhase = 'ready';
-              initReady = true;
-              finishInitPromise();
-              return;
-            }
+            initPhase = pendingMapPayload ? 'map' : 'shapes';
+            texturesCollected = false;
+            mapPainted = false;
+            textureQueue.length = 0;
+            shapesTotal = ops.shapesLeft ? ops.shapesLeft() : 0;
           }
         }
+      } else if (remapQueuedDuringCompile || pendingMapPayload) { // a new map while in 'shapes', 'warm' or 'link'
+        remapQueuedDuringCompile = false;
+        initPhase = 'map';
+      } else if (initPhase === 'shapes') {
+        if (!ops.stepShapes || ops.stepShapes()) initPhase = 'warm';
+        else stepGraphicsCard();
+      } else if (initPhase === 'warm') {
+        initStepWarm();
+        linkedAt = 0;
+        picturesReady = false;
+        picturesCollected = false;
+        env.whenReady().then(() => { picturesReady = true; });
+        collectCompileQueue();
+        linkTotal = pendingLinkPrograms.length;
+        initPhase = 'link';
       } else if (initPhase === 'link') {
-        if (remapQueuedDuringCompile || pendingMapPayload) {
-          remapQueuedDuringCompile = false;
-          initPhase = 'map';
-        } else if (initStepLinkSlice()) {
+        if (initStepLoaded()) {
+          for (const { mat } of laterQueue) if (mat) mat.visible = false; // until its shader is built
           initPhase = 'ready';
           initReady = true;
           finishInitPromise();
@@ -2080,6 +2351,28 @@ export function createDiorama3D(canvas, opts = {}) {
     return initPromise.then(() => (env ? env.whenReady() : undefined));
   }
 
+  // How far the stepped init is, for the loading screen: each phase's share of the measured load time, and what to call it.
+  const LOAD_PHASES = [
+    ['env', 0.08, 'Starting the 3D engine'], ['pbr', 0.04, 'Starting the 3D engine'], ['ops', 0.05, 'Starting the 3D engine'],
+    ['vfx', 0.05, 'Starting the 3D engine'], ['studio_env', 0.01, 'Starting the 3D engine'], ['early', 0.02, 'Building the map'],
+    ['map', 0.13, 'Building the map'], ['settle', 0.01, 'Building the map'], ['compile', 0.04, 'Building the map'], ['shapes', 0.24, 'Equipping the soldiers'],
+    ['warm', 0.08, 'Equipping the soldiers'], ['link', 0.25, 'Waiting for the graphics card'],
+  ];
+  function getLoadProgress() {
+    if (initReady) return { done: 1, step: 'Ready' };
+    let before = 0;
+    for (const [phase, share, step] of LOAD_PHASES) {
+      if (phase === initPhase) {
+        let part = 0;
+        if (phase === 'shapes' && shapesTotal > 0) part = 1 - ops.shapesLeft() / shapesTotal;
+        if (phase === 'link' && linkTotal > 0) part = 1 - pendingLinkPrograms.length / linkTotal;
+        return { done: before + share * part, step };
+      }
+      before += share;
+    }
+    return { done: 0, step: 'Starting the 3D engine' };
+  }
+
   function getStats() {
     return {
       isSwiftShader,
@@ -2096,6 +2389,7 @@ export function createDiorama3D(canvas, opts = {}) {
       initReady,
       initPhase,
       initYields,
+      woundsReady,
       initCompileDone: compileIdx,
       initCompileTotal: compileQueue.length,
       post: { ...post.info, environment: Boolean(scene.environment) },
@@ -2125,6 +2419,7 @@ export function createDiorama3D(canvas, opts = {}) {
     }
     canvas.removeEventListener('webglcontextlost', onContextLost);
     canvas.removeEventListener('webglcontextrestored', onContextRestored);
+    if (shadowProbeTarget) shadowProbeTarget.dispose();
     if (studioEnv) {
       if (scene.environment === studioEnv.texture) scene.environment = null;
       studioEnv.dispose();
@@ -2158,6 +2453,7 @@ export function createDiorama3D(canvas, opts = {}) {
     syncDoorTiles,
     whenReady,
     getStats,
+    getLoadProgress,
     dispose,
   };
 }

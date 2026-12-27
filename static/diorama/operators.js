@@ -51,24 +51,23 @@ import {
   EV_RUSH, EV_VAULT, EV_PRONE_ROLL, EV_SLIDE, EV_CROUCH_ROLL, EV_DIVE, EV_DUR,
   SH_SCALE, SH_HX, SH_HY, SH_HZ, _shEul, _shOff, _vMag, _qMagInv,
 } from './ops_constants.js?v=4';
-import { _yAxis, buildBodyGeometry, handsFor, buildVisorGeometry } from './ops_gear.js?v=9';
+import { _yAxis } from './ops_gear.js?v=10';
+import { fillShape, isModelled, modelInWorkers } from './ops_shapes.js?v=1';
 import { releaseHeadgear } from './ops_headgear.js?v=3';
 import { beltSide } from './ops_limbs.js?v=5';
 import {
-  buildWeaponGeometry, releaseGuns, buildAkBoltHandleGeometry, buildPistolSlideGeometry,
-  buildHolsteredPistolGeometry, buildSheathedKnifeGeometry, buildThrowCanisterGeometry,
-  buildPumpForendGeometry, buildMagGeometry, buildPoppedHelmetGeometry, buildShieldChassisGeometry,
-} from './ops_weapons.js?v=8';
+  releaseGuns, buildHolsteredPistolGeometry, buildSheathedKnifeGeometry, buildThrowCanisterGeometry,
+} from './ops_weapons.js?v=9';
 import { SLUNG_LENGTH, buildShieldPane } from './ops_shield.js?v=3';
 import {
   OPS_ENV_FALLBACK_GLSL, disposeFallbackDataTex, makeOpsDepthMaterial, makeRigMaterial, makeVisorMaterial, makePropMaterial, applyWoundMarks, SIL_VS, SIL_FS, HUD_VS, HUD_FS, CONE_VS, CONE_FS, DECAL_VS, DECAL_FS,
-} from './ops_materials.js?v=9';
+} from './ops_materials.js?v=10';
 import {
   _qEv, _qYaw, _evAxis, _evAnchor, bodyToWorld, _vx, _vy, _vz, _agById, _frPelvis, _frChest, _frHead, _farmHint, makePose, solveTorso, applyPose, plantFeet, stepGait, _evPiv, _hit, setBoneXY,
   PTT_DUR, PTT_COOLDOWN, PTT_LOCAL_X, PTT_LOCAL_Y, PTT_LOCAL_Z, _pttEntry, _pttSeen, evalPttEnvelope, collectPttCallouts, stepPttState,
-} from './ops_pose_ik.js?v=8';
+} from './ops_pose_ik.js?v=9';
 import { runSway, runWeight } from './motion_run.js?v=1';
-import { createCorpseSystem } from './ops_death.js?v=13';
+import { createCorpseSystem } from './ops_death.js?v=14';
 import { createWoundLog, makeWoundMarks } from './ops_wounds.js?v=1';
 
 export {
@@ -78,17 +77,14 @@ export {
   evalObjectiveWorkPose, evalMedicTriagePose,
 };
 
-// Finished shapes stay in memory for the life of the page: a second viewer (or one restarted after a lost WebGL
-// context) shares their vertex data instead of modelling every soldier again.
-const MODELLED = new Map();
-function modelled(key, build) {
-  if (!MODELLED.has(key)) MODELLED.set(key, build());
-  const src = MODELLED.get(key);
-  if (!src) return src;
+// While createOperators({ lazyShapes: true }) runs, shapes are handed out empty and listed here, so the caller can start
+// compiling shaders while workers model them. An empty shape carries `userData.unfilled` until stepShapes() fills it.
+let emptyShapes = null;
+function modelled(key) {
   const g = new THREE.BufferGeometry();
-  g.setIndex(src.index);
-  for (const name of Object.keys(src.attributes)) g.setAttribute(name, src.attributes[name]);
-  if (src.boundingSphere) g.boundingSphere = src.boundingSphere.clone();
+  if (!emptyShapes || isModelled(key)) return fillShape(g, key);
+  g.userData.unfilled = true;
+  emptyShapes.push([key, g]);
   return g;
 }
 
@@ -106,6 +102,15 @@ const ALERT_TICKS = 16;
 const ALERT_AFTER_SHOT = 30;
 
 export function createOperators(o) {
+  emptyShapes = o.lazyShapes ? [] : null;
+  try {
+    return buildOperators(o);
+  } finally {
+    emptyShapes = null;
+  }
+}
+
+function buildOperators(o) {
   const { scene, renderer, camera, trackGeom, trackMat, pbrTextures = null } = o;
   const sharedDetail = { value: 1.0 };
   const isSolidTile = typeof o.isSolidTile === 'function' ? o.isSolidTile : () => false;
@@ -127,20 +132,14 @@ export function createOperators(o) {
   // ---- shared geometries
   const bodyCache = new Map();
   // `left`, `right`: how each hand of a breacher holds, as behind the raised 'shield' or as for an aimed 'gun'
+  const bodyKey = (team, role, helmet, backShield, left, right) => (
+    `body|${team}|${role}|${helmet ? 1 : 0}|${backShield ? 1 : 0}|${role === 0 && !backShield ? `${left} ${right}` : ''}|${castShadows}`
+  );
   function bodyGeom(team, role, helmet, backShield, left = 'gun', right = 'gun') {
-    const body = `${team}|${role}|${helmet ? 1 : 0}|${backShield ? 1 : 0}`;
-    const key = `${body}|${role === 0 && !backShield ? `${left} ${right}` : ''}`;
+    const key = bodyKey(team, role, helmet, backShield, left, right);
     let g = bodyCache.get(key);
     if (!g) {
-      g = trackGeom(modelled(`body|${key}|${castShadows}`, () => {
-        const whole = `whole|${body}|${castShadows}`;
-        if (!MODELLED.has(whole)) {
-          MODELLED.set(whole, buildBodyGeometry(team, role, helmet, backShield, !castShadows, true));
-          const otherWhole = `whole|${team}|${role}|${helmet ? 1 : 0}|${backShield ? 0 : 1}|${castShadows}`;
-          if (role === 0 && MODELLED.has(otherWhole)) releaseHeadgear(team, role, helmet, !castShadows);
-        }
-        return handsFor(MODELLED.get(whole), left, right);
-      }));
+      g = trackGeom(modelled(key));
       bodyCache.set(key, g);
     }
     return g;
@@ -149,35 +148,35 @@ export function createOperators(o) {
   function visorGeom(team, role, helmet) {
     const key = `${team}|${role}|${helmet ? 1 : 0}`;
     if (visorCache.has(key)) return visorCache.get(key);
-    const g = modelled(`visor|${key}`, () => buildVisorGeometry(team, role, helmet));
+    const g = fillShape(new THREE.BufferGeometry(), `visor|${key}`); // null: this face shows no glass
     if (g) trackGeom(g);
     visorCache.set(key, g);
     return g;
   }
   const matVisor = trackMat(makeVisorMaterial());
   const liteGuns = !castShadows || !!o.low;
-  const heldGun = (team, w, lite) => trackGeom(modelled(`held|${team}|${w}|${lite}`, () => buildWeaponGeometry(w, team, w > 3, !(w === 1 && team === 0), w !== 3, lite)));
+  const heldGun = (team, w, lite) => trackGeom(modelled(`held|${team}|${w}|${lite}`));
   const weaponGeoms = [0, 1].map((team) => [0, 1, 2, 3, 4].map((w) => heldGun(team, w, liteGuns)));
   const farWeaponGeoms = !liteGuns ? [0, 1].map((team) => [0, 1, 2, 3, 4].map((w) => heldGun(team, w, true))) : weaponGeoms; // overview zoom
-  const magGeoms = [0, 1].map((team) => [trackGeom(modelled(`pump|${team}|${liteGuns}`, () => buildPumpForendGeometry(team, liteGuns))), ...[1, 2, 3].map((w) => trackGeom(modelled(`mag|${team}|${w}|${liteGuns}`, () => buildMagGeometry(w, team, liteGuns)))), null]);
-  const akBoltGeom = trackGeom(modelled(`bolt|${liteGuns}`, () => buildAkBoltHandleGeometry(liteGuns)));
-  const pistolSlideGeoms = [0, 1].map((t) => trackGeom(modelled(`slide|${t}|${liteGuns}`, () => buildPistolSlideGeometry(t, liteGuns))));
+  const magGeoms = [0, 1].map((team) => [trackGeom(modelled(`pump|${team}|${liteGuns}`)), ...[1, 2, 3].map((w) => trackGeom(modelled(`mag|${team}|${w}|${liteGuns}`))), null]);
+  const akBoltGeom = trackGeom(modelled(`bolt|${liteGuns}`));
+  const pistolSlideGeoms = [0, 1].map((t) => trackGeom(modelled(`slide|${t}|${liteGuns}`)));
   const holsteredPistolGeoms = [0, 1].map((t) => trackGeom(buildHolsteredPistolGeometry(t)));
   const sheathedKnifeGeoms = [0, 1].map((t) => trackGeom(buildSheathedKnifeGeometry(t)));
   const throwCanisterGeoms = [0, 1, 2].map((k) => trackGeom(buildThrowCanisterGeometry(k)));
-  const dropWeaponGeomsByTeam = [0, 1].map((t) => [0, 1, 2].map((w) => trackGeom(modelled(`dropped|${t}|${w}|${liteGuns}`, () => buildWeaponGeometry(w, t, true, true, true, liteGuns)))));
+  const dropWeaponGeomsByTeam = [0, 1].map((t) => [0, 1, 2].map((w) => trackGeom(modelled(`dropped|${t}|${w}|${liteGuns}`))));
   const clatterWeaponGeomsByTeam = [0, 1].map((t) => [
     dropWeaponGeomsByTeam[t][0],
     dropWeaponGeomsByTeam[t][1],
     dropWeaponGeomsByTeam[t][2],
-    trackGeom(modelled(`dropped|${t}|3|${liteGuns}`, () => buildWeaponGeometry(3, t, true, true, true, liteGuns))),
-    trackGeom(modelled(`dropped|${t}|4`, () => buildWeaponGeometry(4, t))),
+    trackGeom(modelled(`dropped|${t}|3|${liteGuns}`)),
+    trackGeom(modelled(`dropped|${t}|4`)),
   ]);
-  releaseGuns();
+  if (!emptyShapes) releaseGuns();
   const dropWeaponGeoms = dropWeaponGeomsByTeam[1];
   const clatterWeaponGeoms = clatterWeaponGeomsByTeam[1];
   // One per team, as other modules expect, plus every role's own helmet in `byRole`
-  const helmetsByRole = [0, 1].map((t) => [0, 1, 2].map((r) => trackGeom(modelled(`helmet|${t}|${r}|${castShadows}`, () => buildPoppedHelmetGeometry(t, r, !castShadows)))));
+  const helmetsByRole = [0, 1].map((t) => [0, 1, 2].map((r) => trackGeom(modelled(`helmet|${t}|${r}|${castShadows}`))));
   const helmetPropGeoms = Object.assign(helmetsByRole.map((g) => g[1]), { byRole: helmetsByRole });
   const dropWeaponMat = trackMat(makePropMaterial(false, pbrTextures, sharedDetail));
   const decalGeom = trackGeom(new THREE.PlaneGeometry(2.8, 2.8));
@@ -185,7 +184,7 @@ export function createOperators(o) {
   const stainGeom = trackGeom(new THREE.PlaneGeometry(4.4, 4.4));
 
   // Raised ballistic shield: one mesh for the board and its fittings, one for the transparent pane
-  const shieldChassisGeoms = [0, 1].map((t) => trackGeom(modelled(`shield|${t}|${castShadows}`, () => buildShieldChassisGeometry(t, !castShadows))));
+  const shieldChassisGeoms = [0, 1].map((t) => trackGeom(modelled(`shield|${t}|${castShadows}`)));
   const shieldGlassGeoms = [0, 1].map((t) => trackGeom(buildShieldPane(t)));
   const matShieldChassis = trackMat(makePropMaterial(false, pbrTextures, sharedDetail));
   const matShieldGlass = trackMat(new THREE.MeshStandardMaterial({
@@ -219,7 +218,9 @@ export function createOperators(o) {
   matShieldGlass.customProgramCacheKey = () => 'opsShieldGlassV1';
 
   // Corpse materials (desaturated, no rim) shared per team
-  const matDead = [0, 1].map((t) => trackMat(makeRigMaterial(t === 1 ? PALETTE.teamBlue : PALETTE.teamRed, 0, true, pbrTextures, sharedDetail, t, liteGuns)));
+  const rigMats = [];
+  const rigMat = (m) => { if (o.plainRigs) m.defines.OPS_PLAIN = ''; rigMats.push(m); return trackMat(m); };
+  const matDead = [0, 1].map((t) => rigMat(makeRigMaterial(t === 1 ? PALETTE.teamBlue : PALETTE.teamRed, 0, true, pbrTextures, sharedDetail, t, liteGuns)));
 
   // See-through silhouettes (drawn only where something nearer hides the operator).
   // An articulated body hides parts of itself (a knee in front of the far ankle, the weapon
@@ -423,9 +424,10 @@ export function createOperators(o) {
   const matOpsDepth = castShadows ? trackMat(makeOpsDepthMaterial()) : null;
   function makeSkinned(geometry, material, skeleton) {
     const mesh = new THREE.SkinnedMesh(geometry, material);
-    if (matOpsDepth && geometry.attributes.aJoint) mesh.customDepthMaterial = matOpsDepth;
+    if (matOpsDepth && (geometry.attributes.aJoint || geometry.userData.unfilled)) mesh.customDepthMaterial = matOpsDepth;
     mesh.bind(skeleton, identity);
     mesh.frustumCulled = false; // the bind-pose bounds say nothing about the posed body
+    mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 1.3); // for sorting only; three would pose every vertex to find it
     return mesh;
   }
   const pose = makePose();
@@ -436,7 +438,7 @@ export function createOperators(o) {
     const root = new THREE.Group();
     root.visible = false;
 
-    const mat = trackMat(makeRigMaterial(PALETTE.teamBlue, 0.55, false, pbrTextures, sharedDetail, 1, liteGuns));
+    const mat = rigMat(makeRigMaterial(PALETTE.teamBlue, 0.55, false, pbrTextures, sharedDetail, 1, liteGuns));
 
     const decalU = {
       uTeam: { value: new THREE.Color() },
@@ -648,7 +650,7 @@ export function createOperators(o) {
   } = createCorpseSystem({
     scene, trackGeom, trackMat, MAX_DOWNED, ORDER_BODY, castShadows, isSolidTile, getMapSize,
     teamCol, bodyGeom, visorGeom, matDead,
-    makeDeadMat: (t) => trackMat(makeRigMaterial(t === 1 ? PALETTE.teamBlue : PALETTE.teamRed, 0, true, pbrTextures, sharedDetail, t, liteGuns)),
+    makeDeadMat: (t) => rigMat(makeRigMaterial(t === 1 ? PALETTE.teamBlue : PALETTE.teamRed, 0, true, pbrTextures, sharedDetail, t, liteGuns)),
     matVisor, stainGeom,
     makeSkeleton, makeSkinned, motion, resetAllMotion, clock, pose, liveBones, woundLog, woundMarks: _woundMarks,
   });
@@ -4023,7 +4025,7 @@ export function createOperators(o) {
 
   // Prebuild every soldier body and visor combination in idle slices after load so helmet loss or shield swap never hitches mid-match.
   const prewarmQueue = [];
-  for (const helmet of [true, false]) {
+  for (const helmet of [true, false]) { // helmeted bodies first: a match opens with those
     for (const team of [0, 1]) {
       // Back-shield pairs sit adjacent so the breacher headgear cache is reused and released immediately.
       prewarmQueue.push([team, 0, helmet, false, 'gun', 'gun']);
@@ -4035,6 +4037,10 @@ export function createOperators(o) {
       prewarmQueue.push([team, 2, helmet, false, 'gun', 'gun']);
     }
   }
+  const prewarmKey = (i) => {
+    const [team, role, helmet, backShield, left, right] = prewarmQueue[i];
+    return bodyKey(team, role, helmet, backShield, left, right);
+  };
   let prewarmIdx = 0;
   let prewarmDisposed = false;
   let prewarmHandle = null;
@@ -4062,23 +4068,75 @@ export function createOperators(o) {
   function stepPrewarm() {
     prewarmHandle = null;
     if (prewarmDisposed) return;
+    if (modelling && modelling.pending.size > 0) { schedulePrewarm(); return; } // still coming from the workers
     // Skip entries already built (pool init or on-demand) and model at most one uncached whole body per slice.
     while (prewarmIdx < prewarmQueue.length) {
       const [team, role, helmet, backShield, left, right] = prewarmQueue[prewarmIdx++];
       const whole = `whole|${team}|${role}|${helmet ? 1 : 0}|${backShield ? 1 : 0}|${castShadows}`;
-      const needBuild = !MODELLED.has(whole);
+      const needBuild = !isModelled(whole) && !isModelled(prewarmKey(prewarmIdx - 1));
       bodyGeom(team, role, helmet, backShield, left, right);
       visorGeom(team, role, helmet);
       if (needBuild) break;
     }
     schedulePrewarm();
   }
-  schedulePrewarm();
+  // The caller can hold this back so it does not compete with loading, then call startPrewarm().
+  if (!o.deferPrewarm) schedulePrewarm();
+
+  // With `plainRigs`, soldiers start on the small OPS_PLAIN program, which draws an unmarked soldier exactly like the
+  // full one but cannot show wounds. The caller compiles the full program on `sample()` while the match plays, then
+  // calls `upgradeNext()` once per frame until it returns false, so no frame waits for a shader.
+  const rigVariants = {
+    plain: Boolean(o.plainRigs),
+    sample() {
+      const { skeleton } = pool[0];
+      const mesh = makeSkinned(pool[0].skin.geometry, trackMat(makeRigMaterial(PALETTE.teamBlue, 0.55, false, pbrTextures, sharedDetail, 1, liteGuns)), skeleton);
+      mesh.castShadow = pool[0].skin.castShadow;
+      mesh.receiveShadow = pool[0].skin.receiveShadow;
+      return mesh;
+    },
+    upgradeNext() {
+      const m = rigMats.find((x) => 'OPS_PLAIN' in x.defines);
+      if (m) {
+        delete m.defines.OPS_PLAIN;
+        m.needsUpdate = true;
+      }
+      this.plain = Boolean(m);
+      return this.plain;
+    },
+  };
+
+  // Fill the shapes handed out empty: from the workers when they run, else one per call here. True when none is left and
+  // the helmeted bodies are there.
+  const toFill = emptyShapes || [];
+  const openingBodies = prewarmQueue.map((_, i) => prewarmKey(i)).filter((_, i) => prewarmQueue[i][2]);
+  const modelling = emptyShapes
+    ? modelInWorkers([
+      ...[0, 1].map((team) => prewarmQueue.map((_, i) => prewarmKey(i)).filter((_, i) => prewarmQueue[i][0] === team)),
+      ...[0, 1].map((half) => toFill.map(([key]) => key).filter((key) => !key.startsWith('body|')).filter((_, i) => i % 2 === half)),
+    ])
+    : null;
+  function stepShapes() {
+    let modelledHere = false;
+    for (let i = toFill.length - 1; i >= 0; i--) {
+      const [key, g] = toFill[i];
+      if (!isModelled(key)) {
+        if (modelling.pending.has(key) || modelledHere) continue;
+        modelledHere = true;
+      }
+      fillShape(g, key);
+      delete g.userData.unfilled;
+      toFill.splice(i, 1);
+    }
+    if (toFill.length === 0) releaseGuns();
+    return toFill.length === 0 && !openingBodies.some((key) => modelling && modelling.pending.has(key));
+  }
 
   // Geometries and materials are tracked by the caller; the bone textures are ours.
   function dispose() {
     prewarmDisposed = true;
     cancelPrewarm();
+    if (modelling) modelling.stop();
     for (const t of [0, 1]) {
       for (const h of [false, true]) releaseHeadgear(t, 0, h, !castShadows);
     }
@@ -4088,6 +4146,8 @@ export function createOperators(o) {
 
   return {
     beginFrame, update, recordDowned, bufferKillEvent, clearDowned, reconcileDowned, setWoundSource, muzzleOf, getCorpseInfo, dispose,
-    dropWeaponGeoms, dropWeaponGeomsByTeam, dropWeaponMat, clatterWeaponGeoms, clatterWeaponGeomsByTeam, helmetPropGeoms,
+    dropWeaponGeoms, dropWeaponGeomsByTeam, dropWeaponMat, clatterWeaponGeoms, clatterWeaponGeomsByTeam, helmetPropGeoms, rigVariants,
+    stepShapes, shapesLeft: () => toFill.length,
+    startPrewarm: () => { if (prewarmHandle === null) schedulePrewarm(); },
   };
 }

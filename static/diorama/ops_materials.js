@@ -561,6 +561,8 @@ export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail
         '  sweatAmt = clamp((swCh + swUa) * uWound, 0.0, 1.0);',
         '  diffuseColor.rgb *= mix(1.0, 0.80, sweatAmt);',
         '}',
+        // OPS_PLAIN leaves out wounds, bandages and corpse blood, 3/4 of the compile time: see operators.js rigVariants.
+        '#ifndef OPS_PLAIN',
         'if (uMarkN.x + uMarkN.y + uMarkN.z > 0.5 && vPbrH.x < 0.5 && opsHasBone > 0.5) {',
         '  int fb = int(clamp(opsBoneId, 0.0, 12.0) + 0.5);',
         '  vec3 restP = vBodyPos + OPS_REST[fb];',
@@ -1179,8 +1181,10 @@ export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail
         '  }',
         '#endif',
         '}',
+        '#endif',
         'float soakWetAmt = 0.0;',
         'float soakRimDry = 0.0;',
+        '#ifndef OPS_PLAIN',
         'if (uDead > 0.01 && uWoundAge.x > 0.001 && opsWoundWeight > 0.01 && opsIsBodyHard < 0.5 && vPbrH.x < 0.5) {',
         '  float wBone1 = floor(uWoundPos.w + 0.5);',
         '  float wBone2 = floor(uWoundPos2.w + 0.5);',
@@ -1256,6 +1260,7 @@ export function makeRigMaterial(rimHex, rimGain, dead, pbrTextures, sharedDetail
         '    soakRimDry = rimDry;',
         '  }',
         '}',
+        '#endif',
         'vec3 opsBase = diffuseColor.rgb;',
         // Branchlessly decode semantic uFlashCol into grounded saturated core tint (0.08..0.20 max, never mannequin whiteout)
         'float flIsDink = step(0.85, uFlashCol.r) * step(0.75, uFlashCol.g) * (1.0 - step(0.72, uFlashCol.b));',

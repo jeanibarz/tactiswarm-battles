@@ -6,9 +6,9 @@ import * as THREE from '../vendor/three.module.min.js';
 import {
   BODY_SCALE, SPINE, SHOULDER_Y, NECK_Y, ANKLE_H, HIP_W, H_STAND, H_KNEEL, B_PELVIS, B_CHEST, B_HEAD, B_THIGH_L, B_SHIN_L, B_FOOT_L, B_THIGH_R, B_SHIN_R, B_FOOT_R, B_UARM_L, B_FARM_L, B_UARM_R, B_FARM_R, DC_STD, DC_SG, DC_DMR, DC_MELEE, DC_HEADSHOT, DC_HE, DC_PRONE, DC_FLANK, DC_NAMES, corpseSeed, clamp, lerp, wrapPi, N_BONES,
 } from './ops_constants.js?v=4';
-import { DECAL_VS, STAIN_FS, STAIN_MUL_FS, applyWoundMarks, clearWoundMarks } from './ops_materials.js?v=9';
-import { _hit, _killEv, solveTorso, applyPose } from './ops_pose_ik.js?v=8';
-import { makeRagdoll, startFrom, keepRoll, push, advance, poseBones, PT, STEP } from './ops_ragdoll.js?v=2';
+import { DECAL_VS, STAIN_FS, STAIN_MUL_FS, applyWoundMarks, clearWoundMarks } from './ops_materials.js?v=10';
+import { _hit, _killEv, solveTorso, applyPose } from './ops_pose_ik.js?v=9';
+import { makeRagdoll, startFrom, keepRoll, push, advance, poseBones, PT, STEP } from './ops_ragdoll.js?v=3';
 
 export function createCorpseSystem(ctx) {
   const {

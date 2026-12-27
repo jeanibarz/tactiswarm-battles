@@ -517,7 +517,8 @@ export function bake(list, skinned, uvGain = 1) {
   const texUv = new Float32Array(n * 2);
   const tan = new Float32Array(n * 3);
   const matIdAttr = new Float32Array(n);
-  const skinIndex = skinned ? new Uint16Array(n * 4) : null;
+  // Floats: from whole numbers, Direct3D compiles each soldier shader a second time, at its first draw.
+  const skinIndex = skinned ? new Float32Array(n * 4) : null;
   const skinWeight = skinned ? new Float32Array(n * 4) : null;
   // Second bone of a vertex near a joint: rest offset into its frame (xyz) and its share (w).
   const joint = skinned ? new Float32Array(n * 4) : null;
@@ -983,7 +984,7 @@ export function buildVisorGeometry(team, role, helmet) {
   const col = new Float32Array(n * 3);
   const pbr = new Float32Array(n * 3);
   const rim = new Float32Array(n * 2); // [rimEdge, baseAlpha]
-  const sIdx = new Uint16Array(n * 4);
+  const sIdx = new Float32Array(n * 4);
   const sWt = new Float32Array(n * 4);
   const idx = new Uint16Array(ni);
   let o = 0; let io = 0;

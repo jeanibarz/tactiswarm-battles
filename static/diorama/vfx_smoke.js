@@ -12,7 +12,7 @@ import { SUN_DIR } from './common.js?v=25';
 import {
   GLSL_NOISE, MAX_SMOKES, SMOKE_TTL_TICKS, TICKS_PER_SEC, clamp, hash01,
 } from './vfx_ballistics.js?v=3';
-import { buildBlastNoise } from './vfx_blast.js?v=1';
+import { buildBlastNoise } from './vfx_blast.js?v=2';
 
 const VOL_SLICES = 40;
 const VOL_Y_MIN = 0.02;
@@ -667,7 +667,7 @@ export function createSmokeSystem(ctx) {
   const {
     scene, camera, low, tg, tm, quadIndex, quadPos,
     uTime, uPx, uArena, uSun, uKeyCol, uSkyCol, getFrameNo,
-    getRecentHeBlast = null, onSmokeDisperse = null,
+    getRecentHeBlast = null, onSmokeDisperse = null, warmDraws = 2,
   } = ctx;
 
   const PUFFS = low ? 7 : 14;
@@ -758,7 +758,7 @@ export function createSmokeSystem(ctx) {
     volGeom.setAttribute('svP', volAttrP);
     volGeom.setAttribute('svQ', volAttrQ);
     volGeom.setAttribute('svD', volAttrD);
-    volGeom.instanceCount = 1;
+    volGeom.instanceCount = warmDraws > 0 ? 1 : 0;
 
     noiseTex = new THREE.Data3DTexture(buildBlastNoise(32), 32, 32, 32);
     noiseTex.format = THREE.RGFormat;
@@ -807,10 +807,10 @@ export function createSmokeSystem(ctx) {
     smokeVolume = new THREE.Mesh(volGeom, volMat);
     smokeVolume.name = 'smokeVolume';
     smokeVolume.frustumCulled = false;
-    smokeVolume.visible = true;
+    smokeVolume.visible = warmDraws > 0;
     smokeVolume.renderOrder = 17.5; // above layerAdd (17), below smokeMesh tactical ring (18)
     scene.add(smokeVolume);
-    volWarmUp = 2;
+    volWarmUp = warmDraws;
   }
 
   // Per-cloud state, keyed by position (frame smoke ids are list indices and get reused).
