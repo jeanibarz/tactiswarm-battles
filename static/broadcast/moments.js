@@ -84,6 +84,8 @@ export const DEFAULT_COALESCE_WINDOW_S = 0.2;
 export const DEFAULT_T1_MAX_QUEUE_DELAY_S = 1.5;
 
 // Tunable rule thresholds (mirroring src/broadcast/facts.py)
+const BLIND_ATTRIBUTION_MAX_S = 2.75;
+
 export const THRESHOLDS = Object.freeze({
   TRADE_WINDOW_S: 3.0,
   RAPID_CHAIN_WINDOW_S: 4.0,
@@ -100,7 +102,8 @@ export const THRESHOLDS = Object.freeze({
   UNTOUCHABLE_MIN_KILLS: 3,
   BLINDSIDE_MIN_KILLS: 2,
   BLINDSIDE_WINDOW_S: 3.0,
-  BLIND_ATTRIBUTION_MAX_TICKS: 55,
+  BLIND_ATTRIBUTION_MAX_S,
+  BLIND_ATTRIBUTION_MAX_TICKS: Math.round(BLIND_ATTRIBUTION_MAX_S * POLICY_HZ),
   SHIELD_WALL_MIN_BLOCKS: 5,
   STREAK_ON_FIRE_ROUNDS: 3,
   STREAK_UNSTOPPABLE_ROUNDS: 5,
@@ -884,6 +887,7 @@ export function extractRoundMoments(rawFrames, options = {}) {
   const tradeWindowTicks = Math.round(THRESHOLDS.TRADE_WINDOW_S * POLICY_HZ);
   const rapidWindowTicks = Math.round(THRESHOLDS.RAPID_CHAIN_WINDOW_S * POLICY_HZ);
   const blindsideWindowTicks = Math.round(THRESHOLDS.BLINDSIDE_WINDOW_S * POLICY_HZ);
+  const blindAttributionMaxTicks = Math.round(THRESHOLDS.BLIND_ATTRIBUTION_MAX_S * POLICY_HZ);
 
   let teamSize = 5;
   let humanSeat = -1;
@@ -1178,7 +1182,7 @@ export function extractRoundMoments(rawFrames, options = {}) {
           blindRec &&
           blindRec.flasherTeam === killerTeam &&
           blindRec.flasherId !== killerId &&
-          tick - blindRec.tick <= THRESHOLDS.BLIND_ATTRIBUTION_MAX_TICKS
+          tick - blindRec.tick <= blindAttributionMaxTicks
         ) {
           blindsideKills.push({
             tick,
