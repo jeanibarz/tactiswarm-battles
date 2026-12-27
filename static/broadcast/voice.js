@@ -37,7 +37,7 @@ export const VOICE_DURATION_CAP_PAD_S = 1.8;
 export const VOICE_DURATION_CAP_FALLBACK_S = 12.0;
 export const VOICE_CAP_FADE_S = 0.08;
 
-const SAFE_AUDIO_FILE_RE = /^[A-Za-z0-9._-]+\.(?:mp3|ogg)$/;
+const SAFE_AUDIO_FILE_RE = /^[A-Za-z0-9._-]+\.(?:mp3|ogg|wav)$/;
 const MAX_HISTORY_ENTRIES = 120;
 
 function clamp(v, lo, hi) {

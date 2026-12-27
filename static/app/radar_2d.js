@@ -102,6 +102,216 @@ export function computeAllyBadgeAnchorY({
   return baseTopY;
 }
 
+function rectsOverlap2D(ax0, ay0, ax1, ay1, bx0, by0, bx1, by1) {
+  return ax0 < bx1 && ax1 > bx0 && ay0 < by1 && ay1 > by0;
+}
+
+function rectOverlapArea2D(ax0, ay0, ax1, ay1, bx0, by0, bx1, by1) {
+  const ox = Math.min(ax1, bx1) - Math.max(ax0, bx0);
+  const oy = Math.min(ay1, by1) - Math.max(ay0, by0);
+  return ox > 0 && oy > 0 ? ox * oy : 0;
+}
+
+/**
+ * Compute the screen-space layout box for the armed bomb fuse countdown pill.
+ * Returns `null` when no bomb site is valid or `fuseRem <= 0`.
+ * Scales the font floor by `dpr` so HiDPI mobile viewports stay readable and
+ * clamps X/Y within canvas margins.
+ */
+export function computeSiteFusePillBox2D({
+  siteArr,
+  fuseRem,
+  fuseTotal = 240,
+  tile,
+  dpr = 1,
+  policyHz = 20,
+  canvasW = Infinity,
+  canvasH = Infinity,
+  measureWidth = null,
+}) {
+  if (!Array.isArray(siteArr) || siteArr.length < 3) return null;
+  if (!Number.isFinite(fuseRem) || fuseRem <= 0) return null;
+  if (!Number.isFinite(tile) || tile <= 0) return null;
+  const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  const safeHz = Number.isFinite(policyHz) && policyHz > 0 ? policyHz : 20;
+  const safeTotal = Number.isFinite(fuseTotal) && fuseTotal > 0 ? fuseTotal : 240;
+  const cxRaw = siteArr[0] * tile;
+  const cyRaw = siteArr[1] * tile;
+  const r = Math.max(2.5, siteArr[2]) * tile;
+  const secs = (fuseRem / safeHz).toFixed(1) + "s";
+  const fontPx = Math.max(Math.round(9 * safeDpr), Math.round(r * 0.3));
+  const fuseFrac = Math.max(0, Math.min(1, fuseRem / safeTotal));
+  const textW = typeof measureWidth === "function"
+    ? measureWidth(secs, fontPx)
+    : secs.length * fontPx * 0.62;
+  const padX = 6 * safeDpr;
+  const padY = 2.5 * safeDpr;
+  const pillW = textW + padX * 2;
+  const pillH = fontPx + padY * 2;
+  const margin = 4 * safeDpr;
+  let cx = cxRaw;
+  let pillYCenter = cyRaw + r * 0.3;
+  if (Number.isFinite(canvasW) && canvasW > 0) {
+    const minCx = Math.min(canvasW * 0.5, pillW * 0.5 + margin);
+    const maxCx = Math.max(minCx, canvasW - pillW * 0.5 - margin);
+    cx = Math.max(minCx, Math.min(maxCx, cx));
+  }
+  if (Number.isFinite(canvasH) && canvasH > 0) {
+    const minCy = Math.min(canvasH * 0.5, pillH * 0.5 + margin);
+    const maxCy = Math.max(minCy, canvasH - pillH * 0.5 - margin);
+    pillYCenter = Math.max(minCy, Math.min(maxCy, pillYCenter));
+  }
+  return {
+    secs,
+    fuseFrac,
+    cx,
+    pillYCenter,
+    pillW,
+    pillH,
+    fontPx,
+    x0: cx - pillW * 0.5,
+    y0: pillYCenter - pillH * 0.5,
+    x1: cx + pillW * 0.5,
+    y1: pillYCenter + pillH * 0.5,
+  };
+}
+
+/**
+ * Decide whether a dropped floor weapon's `SG`/`AR`/`DMR` text micro-tag should
+ * render. Callers MUST pass only currently visible alive non-downed operators
+ * (filtered through `isVisibleInView`) so unseen enemies can never suppress a
+ * drop tag and leak Fog-of-War presence.
+ */
+export function shouldShowDroppedWeaponTag({
+  dropX,
+  dropY,
+  tagBox,
+  agents = [],
+  fusePillBox = null,
+  tile,
+  dpr = 1,
+  combatRadiusTiles = 2.0,
+  combatMinOps = 2,
+  standOnTiles = 0.85,
+}) {
+  if (!tagBox || !Number.isFinite(tile) || tile <= 0) return true;
+  if (
+    fusePillBox &&
+    rectsOverlap2D(
+      tagBox.x0, tagBox.y0, tagBox.x1, tagBox.y1,
+      fusePillBox.x0, fusePillBox.y0, fusePillBox.x1, fusePillBox.y1
+    )
+  ) {
+    return false;
+  }
+  const baseRad = Math.max(4.5, tile * 0.58);
+  let nearbyOps = 0;
+  if (Array.isArray(agents)) {
+    for (let i = 0; i < agents.length; i++) {
+      const ag = agents[i];
+      if (!ag || !ag.alive || ag.downed) continue;
+      if (!Number.isFinite(ag.x) || !Number.isFinite(ag.y)) continue;
+      const distTiles = Math.hypot(ag.x - dropX, ag.y - dropY);
+      if (distTiles <= standOnTiles) return false;
+      if (distTiles <= combatRadiusTiles) {
+        nearbyOps++;
+        if (nearbyOps >= combatMinOps) return false;
+      }
+      const stanceScale = ag.vaulting ? 1.22 : (ag.prone ? 0.78 : (ag.crouched ? 0.90 : 1.0));
+      const half = baseRad * stanceScale * 1.15;
+      const ox = ag.x * tile;
+      const oy = ag.y * tile;
+      if (rectsOverlap2D(tagBox.x0, tagBox.y0, tagBox.x1, tagBox.y1, ox - half, oy - half, ox + half, oy + half)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * Pure non-mutating Y resolver for `RLD`/`CRCH`/`PRNE` posture pills.
+ * Tests vertical slots below and above the operator against `existingBoxes`
+ * (pre-inflated `postureBoxes2D`) and `keepOutBoxes` (raw/un-inflated rects
+ * such as the armed bomb fuse pill), clamps within `[minY, maxY - th]`, and
+ * picks the minimum-overlap candidate when every slot collides.
+ */
+export function resolvePosturePillY({
+  cx,
+  ty,
+  tw,
+  th,
+  flipY,
+  existingBoxes = [],
+  existingCount = 0,
+  keepOutBoxes = [],
+  dpr = 1,
+  minY = 0,
+  maxY = Infinity,
+}) {
+  const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  const pad = 1.5 * safeDpr;
+  const step = th + 2 * safeDpr;
+  const safeMinY = Number.isFinite(minY) ? minY : 0;
+  const safeMaxTop = Number.isFinite(maxY) ? Math.max(safeMinY, maxY - th) : Infinity;
+  const clampY = (y) => {
+    const lo = y < safeMinY ? safeMinY : y;
+    return lo > safeMaxTop ? safeMaxTop : lo;
+  };
+  const candidates = [
+    clampY(ty),
+    clampY(ty + step),
+    clampY(ty + 2 * step),
+    clampY(flipY),
+    clampY(flipY - step),
+    clampY(ty + 3 * step),
+  ];
+  const nExisting = Math.min(
+    Array.isArray(existingBoxes) ? existingBoxes.length : 0,
+    Math.max(0, Math.floor(existingCount || 0))
+  );
+  const nKeepOut = Array.isArray(keepOutBoxes) ? keepOutBoxes.length : 0;
+  const x0 = cx - tw * 0.5 - pad;
+  const x1 = cx + tw * 0.5 + pad;
+
+  let bestY = candidates[0];
+  let bestArea = Infinity;
+  let foundClean = false;
+
+  for (let a = 0; a < candidates.length; a++) {
+    const candY = candidates[a];
+    const y0 = candY - pad;
+    const y1 = candY + th + pad;
+    let overlapArea = 0;
+    for (let i = 0; i < nExisting; i++) {
+      const b = existingBoxes[i];
+      if (!b) continue;
+      overlapArea += rectOverlapArea2D(x0, y0, x1, y1, b.x0, b.y0, b.x1, b.y1);
+    }
+    for (let i = 0; i < nKeepOut; i++) {
+      const b = keepOutBoxes[i];
+      if (!b) continue;
+      overlapArea += rectOverlapArea2D(x0, y0, x1, y1, b.x0, b.y0, b.x1, b.y1);
+    }
+    if (overlapArea === 0) {
+      bestY = candY;
+      bestArea = 0;
+      foundClean = true;
+      break;
+    }
+    if (overlapArea < bestArea) {
+      bestArea = overlapArea;
+      bestY = candY;
+    }
+  }
+
+  return {
+    y: bestY,
+    box: { x0, y0: bestY - pad, x1, y1: bestY + th + pad },
+    collided: !foundClean,
+  };
+}
+
 /**
  * Compute a K3 badge leader-line segment connecting the outer edge of the
  * operator dot (`agentRad * 1.15`) to the nearest point on the badge box.
@@ -641,6 +851,33 @@ export function createRadar2D(deps) {
       displayFrame.armed_site === 2, displayFrame.defuse_prog || 0,
       displayFrame.fuse_remaining || 0, tile, now, frameFuseTotal);
 
+    // Pre-compute the armed bomb fuse pill box once so dropped-weapon tags,
+    // posture pills, nameplates, K3 badges, and floating callouts all dodge it,
+    // and paint the pill itself in the late high-priority HUD pass (step 13d).
+    const armedSiteArr = displayFrame.armed_site === 1
+      ? displayFrame.site_a
+      : (displayFrame.armed_site === 2 ? displayFrame.site_b : null);
+    const fusePillBox = (!isPiP && armedSiteArr)
+      ? computeSiteFusePillBox2D({
+          siteArr: armedSiteArr,
+          fuseRem: displayFrame.fuse_remaining || 0,
+          fuseTotal: frameFuseTotal,
+          tile,
+          dpr: deps.dpr,
+          policyHz: POLICY_HZ,
+          canvasW: w,
+          canvasH: h,
+          measureWidth: (txt, fontPx) => {
+            ctx.save();
+            ctx.font = `900 ${fontPx}px ui-monospace, monospace`;
+            const mw = ctx.measureText(txt).width;
+            ctx.restore();
+            return mw;
+          },
+        })
+      : null;
+    const fuseKeepOut = fusePillBox ? [fusePillBox] : null;
+
     // 3. Persistent Wall Scorch Decals & Brass Shell Casings (live only)
     if (!replayState.active) {
       for (let i = 0; i < scorchDecals.length; i++) {
@@ -729,11 +966,22 @@ export function createRadar2D(deps) {
     }
 
     // 6a. Dropped Floor Weapons (scavengable SG / AR / DMR with subtle amber shimmer)
+    // Filter visible alive operators ONCE so drop-tag suppression never leaks FOW presence.
     const drops = displayFrame.drops || [];
+    let visibleAliveOpsForDrops = null;
+    if (drops.length > 0) {
+      visibleAliveOpsForDrops = [];
+      for (let i = 0; i < agents.length; i++) {
+        const ag = agents[i];
+        if (!ag || !ag.alive || ag.downed) continue;
+        if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
+        visibleAliveOpsForDrops.push(ag);
+      }
+    }
     for (let i = 0; i < drops.length; i++) {
       const dr = drops[i];
       if (!honestObservers || isPointVisibleToSquad(dr.x, dr.y, honestObservers, fovDeg, visRange)) {
-        drawDroppedWeapon(ctx, dr, tile, now);
+        drawDroppedWeapon(ctx, dr, tile, now, visibleAliveOpsForDrops, fusePillBox);
       }
     }
 
@@ -797,7 +1045,7 @@ export function createRadar2D(deps) {
       const ag = agents[i];
       if (!ag.alive) continue;
       if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
-      drawOperator(ctx, ag, !replayState.active && humanState.active && ag.id === humanAgentId, tile, now, deps.followAgentId !== null && ag.id === deps.followAgentId, ruleFlags, rawAgentFor(rawAgentById, ag));
+      drawOperator(ctx, ag, !replayState.active && humanState.active && ag.id === humanAgentId, tile, now, deps.followAgentId !== null && ag.id === deps.followAgentId, ruleFlags, rawAgentFor(rawAgentById, ag), fuseKeepOut);
     }
 
     // 9. Incandescent Supersonic Hitscan Tracers
@@ -1071,7 +1319,8 @@ export function createRadar2D(deps) {
         now,
         isVisibleInView,
         humanAgentId,
-        rawAgentById
+        rawAgentById,
+        fusePillBox
       );
     } else if (!isPiP) {
       deps.last2DNameplateCount = 0;
@@ -1079,7 +1328,13 @@ export function createRadar2D(deps) {
 
     // 13c. K3 Ally Status Badges (collision-avoidant against operator dots, callsigns, and each other)
     if (!isPiP && displayFrame.comms && displayFrame.comms.enabled) {
-      drawAllyStatusBadges2D(ctx, displayFrame, agents, tile, w, h, isVisibleInView, rawAgentById);
+      drawAllyStatusBadges2D(ctx, displayFrame, agents, tile, w, h, isVisibleInView, rawAgentById, fusePillBox);
+    }
+
+    // 13d. Armed Bomb Fuse Countdown Pill (late high-priority HUD pass above operators/drops/smoke/fog)
+    if (!isPiP && fusePillBox) {
+      pushPlacedBox2D(fusePillBox.x0, fusePillBox.y0, fusePillBox.x1, fusePillBox.y1);
+      drawSiteFusePill2D(ctx, fusePillBox, deps.dpr);
     }
 
     // 14. Dramatic Floating Callouts (live only, nudged clear of placedBoxes2D & each other)
@@ -1439,33 +1694,33 @@ export function createRadar2D(deps) {
       c.stroke();
     }
 
-    // Stencil Site Letter & Fuse Countdown
+    // Stencil Site Letter (armed fuse countdown pill is painted in late HUD pass step 13d)
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.font = `900 ${Math.round(r * 0.52)}px ui-monospace, monospace`;
     c.fillStyle = isArmed ? baseCol : "rgba(245, 158, 11, 0.45)";
     c.fillText(label, cx, isArmed ? cy - r * 0.16 : cy);
+    c.restore();
+  }
 
-    if (isArmed) {
-      const secs = (fuseRem / POLICY_HZ).toFixed(1) + "s";
-      const fuseFontPx = Math.max(10, Math.round(r * 0.3));
-      c.font = `900 ${fuseFontPx}px ui-monospace, monospace`;
-      const fuseFrac = clamp(fuseRem / Math.max(1, fuseTotal || LEGACY_FUSE_TICKS), 0, 1);
-      const pillYCenter = cy + r * 0.3;
-      const textW = c.measureText(secs).width;
-      const padX = 6 * deps.dpr;
-      const padY = 2.5 * deps.dpr;
-      const pillW = textW + padX * 2;
-      const pillH = fuseFontPx + padY * 2;
-      traceRoundedRect2D(c, cx - pillW * 0.5, pillYCenter - pillH * 0.5, pillW, pillH, 4 * deps.dpr);
-      c.fillStyle = "rgba(6, 10, 18, 0.88)";
-      c.fill();
-      c.strokeStyle = fuseFrac <= 0.25 ? "#ef4444" : "rgba(249, 115, 22, 0.82)";
-      c.lineWidth = Math.max(1, deps.dpr);
-      c.stroke();
-      c.fillStyle = "#fef2f2";
-      c.fillText(secs, cx, pillYCenter);
-    }
+  function drawSiteFusePill2D(c, pill, dpr = 1) {
+    if (!pill) return;
+    const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+    c.save();
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.font = `900 ${pill.fontPx}px ui-monospace, monospace`;
+    traceRoundedRect2D(c, pill.x0, pill.y0, pill.pillW, pill.pillH, 4 * safeDpr);
+    c.shadowColor = "rgba(0, 0, 0, 0.55)";
+    c.shadowBlur = 5 * safeDpr;
+    c.fillStyle = "rgba(6, 10, 18, 0.92)";
+    c.fill();
+    c.shadowBlur = 0;
+    c.strokeStyle = pill.fuseFrac <= 0.25 ? "#ef4444" : "rgba(249, 115, 22, 0.88)";
+    c.lineWidth = Math.max(1.1, safeDpr * 1.15);
+    c.stroke();
+    c.fillStyle = "#fef2f2";
+    c.fillText(pill.secs, pill.cx, pill.pillYCenter);
     c.restore();
   }
 
@@ -1926,7 +2181,7 @@ export function createRadar2D(deps) {
     c.restore();
   }
 
-  function drawDroppedWeapon(c, dr, tile, now) {
+  function drawDroppedWeapon(c, dr, tile, now, visibleAliveOps = null, fusePillBox = null) {
     const cx = dr.x * tile;
     const cy = dr.y * tile;
     const w = dr.weapon ?? 1;
@@ -1975,7 +2230,8 @@ export function createRadar2D(deps) {
     }
     c.restore();
 
-    // Crisp weapon class micro-tag (SG / AR / DMR)
+    // Crisp weapon class micro-tag (SG / AR / DMR) — suppressed when occluded by
+    // visible alive operators, active combat knots, or the armed bomb fuse pill.
     const label = WEAPON_SHORT[w] || "AR";
     const fontSz = Math.max(7.5, Math.round(7.6 * deps.dpr));
     c.font = `900 ${fontSz}px ui-monospace, monospace`;
@@ -1984,13 +2240,24 @@ export function createRadar2D(deps) {
     const tw = c.measureText(label).width + 5 * deps.dpr;
     const th = fontSz + 3 * deps.dpr;
     const ly = cy - shimmerR * 1.08;
-    c.fillStyle = "rgba(8, 14, 24, 0.88)";
-    c.fillRect(cx - tw * 0.5, ly - th * 0.5, tw, th);
-    c.strokeStyle = "rgba(251, 191, 36, 0.72)";
-    c.lineWidth = Math.max(0.8, deps.dpr * 0.8);
-    c.strokeRect(cx - tw * 0.5, ly - th * 0.5, tw, th);
-    c.fillStyle = "#fde68a";
-    c.fillText(label, cx, ly + deps.dpr * 0.3);
+    const tagBox = { x0: cx - tw * 0.5, y0: ly - th * 0.5, x1: cx + tw * 0.5, y1: ly + th * 0.5 };
+    if (shouldShowDroppedWeaponTag({
+      dropX: dr.x,
+      dropY: dr.y,
+      tagBox,
+      agents: visibleAliveOps || [],
+      fusePillBox,
+      tile,
+      dpr: deps.dpr,
+    })) {
+      c.fillStyle = "rgba(8, 14, 24, 0.88)";
+      c.fillRect(tagBox.x0, tagBox.y0, tw, th);
+      c.strokeStyle = "rgba(251, 191, 36, 0.72)";
+      c.lineWidth = Math.max(0.8, deps.dpr * 0.8);
+      c.strokeRect(tagBox.x0, tagBox.y0, tw, th);
+      c.fillStyle = "#fde68a";
+      c.fillText(label, cx, ly + deps.dpr * 0.3);
+    }
     c.restore();
   }
 
@@ -2171,7 +2438,7 @@ export function createRadar2D(deps) {
     c.restore();
   }
 
-  function drawOperator(c, ag, isHuman, tile, now, isFollowed, ruleFlags = 0, rawAg = ag) {
+  function drawOperator(c, ag, isHuman, tile, now, isFollowed, ruleFlags = 0, rawAg = ag, fuseKeepOut = null) {
     const cx = ag.x * tile;
     const cy = ag.y * tile;
     const isVaulting = Boolean(ag.vaulting);
@@ -2522,7 +2789,7 @@ export function createRadar2D(deps) {
       c.font = `900 ${tagFont}px ui-monospace, monospace`;
       const tw = c.measureText("RLD").width + 5 * deps.dpr;
       const th = tagFont + 3.5 * deps.dpr;
-      const ty = placePosturePill2D(cx, bottomTagY, tw, th, by - th - 3 * deps.dpr);
+      const ty = placePosturePill2D(cx, bottomTagY, tw, th, by - th - 3 * deps.dpr, fuseKeepOut);
       if (ty >= bottomTagY) bottomTagY = ty + th + 2 * deps.dpr;
       c.fillStyle = "rgba(12, 18, 30, 0.9)";
       c.fillRect(cx - tw * 0.5, ty, tw, th);
@@ -2545,7 +2812,7 @@ export function createRadar2D(deps) {
       c.font = `900 ${tagFont}px ui-monospace, monospace`;
       const tw = c.measureText(postureTag).width + 5 * deps.dpr;
       const th = tagFont + 3 * deps.dpr;
-      const ty = placePosturePill2D(cx, bottomTagY, tw, th, by - th - 3 * deps.dpr);
+      const ty = placePosturePill2D(cx, bottomTagY, tw, th, by - th - 3 * deps.dpr, fuseKeepOut);
       c.fillStyle = "rgba(12, 18, 30, 0.88)";
       c.fillRect(cx - tw * 0.5, ty, tw, th);
       c.strokeStyle = isRvld
@@ -2767,7 +3034,7 @@ export function createRadar2D(deps) {
     c.closePath();
   }
 
-  function drawNameplatesAndRadio2D(c, displayFrame, agents, tile, canvasW, canvasH, now, isVisibleInView, humanAgentId, rawAgentById = null) {
+  function drawNameplatesAndRadio2D(c, displayFrame, agents, tile, canvasW, canvasH, now, isVisibleInView, humanAgentId, rawAgentById = null, fusePillBox = null) {
     const killEntries = getActiveKillEntries();
     const pulsedAgents = getActivePulsedAgents(displayFrame, now);
     const humanActiveNow = !replayState.active && humanState.active;
@@ -2821,6 +3088,14 @@ export function createRadar2D(deps) {
     }
     const postureObs = postureBoxesToObstacles(deps.postureBoxes2D, deps.postureBoxes2DCount, deps.dpr);
     for (let i = 0; i < postureObs.length; i++) obstacles.push(postureObs[i]);
+    if (fusePillBox) {
+      obstacles.push({
+        x: fusePillBox.cx,
+        y: fusePillBox.pillYCenter,
+        halfW: fusePillBox.pillW * 0.5,
+        halfH: fusePillBox.pillH * 0.5,
+      });
+    }
 
     c.save();
     const shown = [];
@@ -3029,7 +3304,7 @@ export function createRadar2D(deps) {
     }
   }
 
-  function drawAllyStatusBadges2D(c, displayFrame, agents, tile, canvasW, canvasH, isVisibleInView, rawAgentById = null) {
+  function drawAllyStatusBadges2D(c, displayFrame, agents, tile, canvasW, canvasH, isVisibleInView, rawAgentById = null, fusePillBox = null) {
     const comms = displayFrame && displayFrame.comms;
     if (!comms || !comms.enabled) return;
     const statuses = Array.isArray(comms.ally_statuses) ? comms.ally_statuses : [];
@@ -3084,6 +3359,14 @@ export function createRadar2D(deps) {
     }
     const postureObs = postureBoxesToObstacles(deps.postureBoxes2D, deps.postureBoxes2DCount, dpr);
     for (let i = 0; i < postureObs.length; i++) obstacles.push(postureObs[i]);
+    if (fusePillBox) {
+      obstacles.push({
+        x: fusePillBox.cx,
+        y: fusePillBox.pillYCenter,
+        halfW: fusePillBox.pillW * 0.5,
+        halfH: fusePillBox.pillH * 0.5,
+      });
+    }
 
     c.save();
     c.font = `700 ${fontPx}px ui-monospace, monospace`;

@@ -53,6 +53,9 @@ export function createMapBaker(deps) {
     };
 
     const mapTheme = deps.mapData.theme || {};
+    const floorRgb = parseHexRgb(mapTheme.floor, [9, 15, 26]);
+    const floorLum = (0.2126 * floorRgb[0] + 0.7152 * floorRgb[1] + 0.0722 * floorRgb[2]) / 255;
+    const isLightFloor = floorLum > 0.20;
     const accentRgb = rgbStr(mapTheme.accent, [56, 189, 248]);
     const wallTopColor = mapTheme.wall || mapTheme.wallTop || "#1e2d44";
     const wallSideColor = mapTheme.wallSide || scaleHex(wallTopColor, 0.58, "#111b2b");
@@ -207,12 +210,34 @@ export function createMapBaker(deps) {
       mapCtx.stroke();
 
       // Stencil label (skip on compact 2.5D PiP minimap)
+      // Add a subtle dark backing + crisp halo so spawn labels stay readable on bright maps (e.g. Sandgate).
       if (!isPiPMap && tag && (x1 - x0) >= tile * 3 && (y1 - y0) >= tile * 3) {
-        mapCtx.fillStyle = `rgba(${rgb}, 0.58)`;
-        mapCtx.font = `800 ${Math.max(7, Math.round(tile * 0.78))}px ui-monospace, "JetBrains Mono", monospace`;
+        const tagFontPx = Math.max(7, Math.round(tile * 0.78));
+        const tagCx = (x0 + x1) * 0.5;
+        const tagCy = (y0 + y1) * 0.5;
+        mapCtx.font = `800 ${tagFontPx}px ui-monospace, "JetBrains Mono", monospace`;
         mapCtx.textAlign = "center";
         mapCtx.textBaseline = "middle";
-        mapCtx.fillText(tag, (x0 + x1) * 0.5, (y0 + y1) * 0.5);
+        const tagW = mapCtx.measureText(tag).width + tile * 0.75;
+        const tagH = tagFontPx + tile * 0.36;
+        const bx = tagCx - tagW * 0.5;
+        const by = tagCy - tagH * 0.5;
+        const br = Math.max(2, tile * 0.22);
+        mapCtx.beginPath();
+        mapCtx.moveTo(bx + br, by);
+        mapCtx.arcTo(bx + tagW, by, bx + tagW, by + tagH, br);
+        mapCtx.arcTo(bx + tagW, by + tagH, bx, by + tagH, br);
+        mapCtx.arcTo(bx, by + tagH, bx, by, br);
+        mapCtx.arcTo(bx, by, bx + tagW, by, br);
+        mapCtx.closePath();
+        mapCtx.fillStyle = `rgba(6, 10, 18, ${isLightFloor ? 0.42 : 0.24})`;
+        mapCtx.fill();
+        mapCtx.lineJoin = "round";
+        mapCtx.strokeStyle = "rgba(4, 7, 13, 0.82)";
+        mapCtx.lineWidth = Math.max(2.0, tile * 0.20);
+        mapCtx.strokeText(tag, tagCx, tagCy);
+        mapCtx.fillStyle = `rgba(${rgb}, ${isLightFloor ? 0.90 : 0.80})`;
+        mapCtx.fillText(tag, tagCx, tagCy);
       }
       mapCtx.restore();
     };
