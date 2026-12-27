@@ -288,6 +288,7 @@ export function createSettingsController(deps) {
     replayState.speedOverride = null;
     if (wasActive || resetBattleKey !== null) {
       clearReplayAudioDedupe();
+      resetLegacyRadioState({ suppressFirst: true });
       deps.SFX.resetReplayTrackers();
     }
     resetReplayCameraState({ restoreOverview: resetBattleKey !== null, instant: true });
@@ -305,6 +306,7 @@ export function createSettingsController(deps) {
     replayState.isInstantReplay = false;
     replayState.speedOverride = null;
     clearReplayAudioDedupe();
+    resetLegacyRadioState({ suppressFirst: true });
     deps.SFX.resetReplayTrackers();
     resetReplayCameraState({ restoreOverview: true, instant: deps.prefersReducedMotion || testMode });
     deps.SFX.flushAcoustics();
@@ -320,6 +322,7 @@ export function createSettingsController(deps) {
     replayState.isInstantReplay = false;
     replayState.speedOverride = null;
     clearReplayAudioDedupe();
+    resetLegacyRadioState({ suppressFirst: true });
     deps.SFX.resetReplayTrackers();
     resetReplayCameraState({ restoreOverview: true, instant: deps.prefersReducedMotion || testMode });
     deps.SFX.flushAcoustics();
@@ -376,6 +379,7 @@ export function createSettingsController(deps) {
     );
     if (deps.followAgentId !== null) setFollowTarget(null);
     clearReplayAudioDedupe();
+    resetLegacyRadioState({ suppressFirst: true });
     deps.SFX.resetReplayTrackers();
 
     deps.instantReplayEntering = true;
@@ -852,10 +856,240 @@ export function createSettingsController(deps) {
     getDestination: () => deps.SFX.getMasterNode(),
     isMasterEnabled: () => deps.sfxEnabled && !muteMode,
     isOutputMuted: () => deps.SFX.isOutputMuted(),
-    initialVolume: savedRadioVol !== null ? savedRadioVol : 0.85,
+    initialVolume: savedRadioVol !== null ? savedRadioVol : 0.72,
     initialVoiceEnabled: savedRadioVoice !== null ? savedRadioVoice : true,
   });
   deps.commsAudio = commsAudio;
+
+  // Curated rising-edge fallback adapter for recorded / legacy battles where `comms.enabled === false`
+  // but `frame.radio_callouts` is populated. Kept self-contained in settings.js so index.html stays
+  // untouched and existing `commsAudio` test stubs remain 100% compatible.
+  const LEGACY_RADIO_HZ = Number.isFinite(POLICY_HZ) && POLICY_HZ > 0 ? POLICY_HZ : 20;
+  const RULE_COMMS_BLACKOUT_BIT = 1 << 2;
+  const legacyRadioState = {
+    prevByAgent: new Map(),
+    lastTick: -1,
+    lastRoundKey: "",
+    lastReplayActive: false,
+    suppressNext: false,
+    lastPlayedByKey: new Map(),
+    lastVoiceTick: -1e9,
+    lastVoicePriority: -1,
+    lastEarconTick: -1e9,
+    xrayTurn: 0,
+  };
+
+  function clearLegacyRadioCooldowns() {
+    legacyRadioState.lastPlayedByKey.clear();
+    legacyRadioState.lastVoiceTick = -1e9;
+    legacyRadioState.lastVoicePriority = -1;
+    legacyRadioState.lastEarconTick = -1e9;
+  }
+
+  function resetLegacyRadioState({ suppressFirst = false } = {}) {
+    legacyRadioState.prevByAgent.clear();
+    legacyRadioState.lastTick = -1;
+    legacyRadioState.lastRoundKey = "";
+    legacyRadioState.lastReplayActive = false;
+    legacyRadioState.suppressNext = Boolean(suppressFirst);
+    clearLegacyRadioCooldowns();
+    legacyRadioState.xrayTurn = 0;
+  }
+
+  function mapLegacyRadioCallout(co) {
+    if (!co || typeof co !== "object") return null;
+    const rawLabel = String(co.label || "").trim().toUpperCase();
+    if (!rawLabel) return null;
+    const speaker = Number.isFinite(Number(co.agent_id)) ? Math.trunc(Number(co.agent_id)) : 0;
+    const team = Number.isFinite(Number(co.team)) ? Math.trunc(Number(co.team)) : 0;
+    const base = { speaker, team, status: "live", earconOnly: false };
+
+    if (rawLabel === "BOMB A") return { ...base, kind_name: "BOMB", payload: 1, cat: "alert", priority: 3, cooldownS: 8 };
+    if (rawLabel === "BOMB B") return { ...base, kind_name: "BOMB", payload: 2, cat: "alert", priority: 3, cooldownS: 8 };
+    if (rawLabel === "BOMB") return { ...base, kind_name: "BOMB", payload: 0, cat: "alert", priority: 3, cooldownS: 8 };
+    if (rawLabel === "DOWN" || rawLabel === "ENEMY DOWN") {
+      return { ...base, kind_name: "ENEMY_DOWN", payload: 0, cat: "alert", priority: 3, cooldownS: 6 };
+    }
+    const contactMatch = rawLabel.match(/^CONTACT\s*[×X]\s*(\d+)$/);
+    if (contactMatch) {
+      const n = Math.max(1, parseInt(contactMatch[1], 10) || 1);
+      return { ...base, kind_name: "CONTACT", payload: n, cat: "alert", priority: 3, cooldownS: 9 };
+    }
+    if (rawLabel === "MULTIPLE") return { ...base, kind_name: "CONTACT", payload: 2, cat: "alert", priority: 3, cooldownS: 9 };
+    if (rawLabel === "CONTACT") return { ...base, kind_name: "CONTACT", payload: 1, cat: "alert", priority: 3, cooldownS: 9 };
+
+    if (rawLabel === "NOT HERE A") return { ...base, kind_name: "NOT_HERE", payload: 1, cat: "alert", priority: 2, cooldownS: 10 };
+    if (rawLabel === "NOT HERE B") return { ...base, kind_name: "NOT_HERE", payload: 2, cat: "alert", priority: 2, cooldownS: 10 };
+    if (rawLabel === "NOT HERE") return { ...base, kind_name: "NOT_HERE", payload: 0, cat: "alert", priority: 2, cooldownS: 10 };
+    if (rawLabel === "HEARD") return { ...base, kind_name: "HEARD", payload: 0, cat: "alert", priority: 2, cooldownS: 10 };
+    if (rawLabel === "FALL BACK") return { ...base, kind_name: "FALL_BACK", payload: 0, cat: "command", priority: 2, cooldownS: 10 };
+    if (rawLabel === "GO!" || rawLabel === "GO") return { ...base, kind_name: "GO", payload: 0, cat: "command", priority: 2, cooldownS: 10 };
+    if (rawLabel === "REGROUP") return { ...base, kind_name: "REGROUP", payload: 0, cat: "command", priority: 2, cooldownS: 12 };
+
+    if (rawLabel === "ROTATE A") return { ...base, kind_name: "ROTATE", payload: 1, cat: "command", priority: 1, cooldownS: 18 };
+    if (rawLabel === "ROTATE B") return { ...base, kind_name: "ROTATE", payload: 2, cat: "command", priority: 1, cooldownS: 18 };
+    if (rawLabel === "ROTATE") return { ...base, kind_name: "ROTATE", payload: 0, cat: "command", priority: 1, cooldownS: 18 };
+    if (rawLabel === "CLEAR") return { ...base, kind_name: "CLEAR", payload: 0, cat: "status", priority: 1, cooldownS: 12 };
+    if (rawLabel === "HOLD") return { ...base, kind_name: "HOLD", payload: 0, cat: "command", priority: 1, cooldownS: 12 };
+    if (rawLabel === "COVER ME") return { ...base, kind_name: "COVER_ME", payload: 0, cat: "request", priority: 1, cooldownS: 12 };
+    if (rawLabel === "I TAKE") return { ...base, kind_name: "I_TAKE", payload: 0, cat: "status", priority: 1, cooldownS: 12 };
+    if (rawLabel === "ROGER") return { ...base, kind_name: "YES", payload: 0, cat: "reply", priority: 0, cooldownS: 12 };
+    if (rawLabel === "NEGATIVE") return { ...base, kind_name: "NO", payload: 0, cat: "reply", priority: 0, cooldownS: 12 };
+
+    // Earcon-only micro-pivots (never fetch missing MP3s or speak mismatched phrases).
+    if (rawLabel === "PLANTING") return { ...base, kind_name: "PLANTING", payload: 0, cat: "alert", priority: 3, earconOnly: true, cooldownS: 8 };
+    if (rawLabel === "DEFUSING") return { ...base, kind_name: "DEFUSING", payload: 0, cat: "alert", priority: 3, earconOnly: true, cooldownS: 8 };
+    if (rawLabel === "BREACHING") return { ...base, kind_name: "BREACHING", payload: 0, cat: "alert", priority: 2, earconOnly: true, cooldownS: 8 };
+    if (rawLabel === "UTIL OUT" || rawLabel === "SMOKE OUT" || rawLabel === "FLASH OUT" || rawLabel === "FRAG OUT") {
+      return { ...base, kind_name: "UTIL_OUT", payload: 0, cat: "alert", priority: 1, earconOnly: true, cooldownS: 7 };
+    }
+
+    // Continuous-state spam & unintelligible emergent codes stay silent:
+    // SHIELD UP, NEED HEAL, RELOADING, BLINDED!, SUPPRESSED, PINNING, CROSSFIRE,
+    // HEALING, PUSHING, FLANK A/B, SCAVENGE, E0..E7.
+    return null;
+  }
+
+  function snapshotRadioCalloutsByAgent(callouts) {
+    const map = new Map();
+    if (!Array.isArray(callouts)) return map;
+    for (let i = 0; i < callouts.length; i++) {
+      const co = callouts[i];
+      if (!co || typeof co !== "object") continue;
+      const aid = Number(co.agent_id);
+      const ttl = Number(co.ttl);
+      if (!Number.isInteger(aid) || aid < 0 || !Number.isFinite(ttl) || ttl <= 0) continue;
+      const rawCode = Number(co.code);
+      map.set(aid, {
+        code: Number.isFinite(rawCode) ? rawCode : -1,
+        label: String(co.label || ""),
+        ttl,
+      });
+    }
+    return map;
+  }
+
+  function dispatchLegacyRadioCallouts(f, { focusedTeam, roundKey, replayActive, canPlayAudio, speed }) {
+    const tick = Number.isFinite(Number(f && f.tick)) ? Number(f.tick) : -1;
+    const blackout = ((Number(f && f.rule_flags) >>> 0) & RULE_COMMS_BLACKOUT_BIT) !== 0;
+    if (blackout) {
+      if (roundKey !== legacyRadioState.lastRoundKey) {
+        clearLegacyRadioCooldowns();
+      }
+      legacyRadioState.prevByAgent.clear();
+      legacyRadioState.lastTick = tick;
+      legacyRadioState.lastRoundKey = roundKey;
+      legacyRadioState.lastReplayActive = replayActive;
+      legacyRadioState.suppressNext = false;
+      return;
+    }
+
+    const rawCallouts = Array.isArray(f && f.radio_callouts) ? f.radio_callouts : [];
+    const nextMap = snapshotRadioCalloutsByAgent(rawCallouts);
+
+    // Same-tick redraw (e.g. view-mode toggle, showcase end-hold, setTeamIdentity): never re-emit.
+    if (
+      tick === legacyRadioState.lastTick &&
+      roundKey === legacyRadioState.lastRoundKey &&
+      replayActive === legacyRadioState.lastReplayActive
+    ) {
+      return;
+    }
+
+    const roundChanged = roundKey !== legacyRadioState.lastRoundKey;
+    const modeChanged = replayActive !== legacyRadioState.lastReplayActive;
+    const coldStart = legacyRadioState.lastTick < 0;
+    const backwardJump = !coldStart && tick >= 0 && tick < legacyRadioState.lastTick;
+    const forwardJump = !coldStart && tick >= 0 && tick - legacyRadioState.lastTick > 2;
+    const isDiscontinuity = legacyRadioState.suppressNext || coldStart || roundChanged || modeChanged || backwardJump || forwardJump;
+
+    if (isDiscontinuity) {
+      if (roundChanged || backwardJump || modeChanged) {
+        clearLegacyRadioCooldowns();
+      }
+      legacyRadioState.prevByAgent = nextMap;
+      legacyRadioState.lastTick = tick;
+      legacyRadioState.lastRoundKey = roundKey;
+      legacyRadioState.lastReplayActive = replayActive;
+      legacyRadioState.suppressNext = false;
+      return;
+    }
+
+    const fresh = [];
+    for (let i = 0; i < rawCallouts.length; i++) {
+      const co = rawCallouts[i];
+      if (!co || typeof co !== "object") continue;
+      const aid = Number(co.agent_id);
+      const ttl = Number(co.ttl);
+      if (!Number.isInteger(aid) || aid < 0 || !Number.isFinite(ttl) || ttl <= 0) continue;
+      const rawCode = Number(co.code);
+      const code = Number.isFinite(rawCode) ? rawCode : -1;
+      const label = String(co.label || "");
+      const prev = legacyRadioState.prevByAgent.get(aid);
+      if (!prev || prev.code !== code || prev.label !== label || ttl > prev.ttl) {
+        const mapped = mapLegacyRadioCallout(co);
+        if (mapped) fresh.push(mapped);
+      }
+    }
+
+    legacyRadioState.prevByAgent = nextMap;
+    legacyRadioState.lastTick = tick;
+    legacyRadioState.lastRoundKey = roundKey;
+    legacyRadioState.lastReplayActive = replayActive;
+
+    if (!canPlayAudio || fresh.length === 0) return;
+    if (Number.isFinite(speed) && speed > 2.5) return;
+
+    // Filter to audible team FIRST so unheard enemy callouts never consume cooldowns.
+    const eligible = focusedTeam === null
+      ? fresh
+      : fresh.filter((ev) => ev.team === focusedTeam);
+    if (eligible.length === 0) return;
+
+    // Sort by urgency desc, voiced ahead of earcon-only, alternating tie-break so Red never starves Blue.
+    const preferTeam = legacyRadioState.xrayTurn & 1;
+    eligible.sort((a, b) => {
+      if (b.priority !== a.priority) return b.priority - a.priority;
+      if (a.earconOnly !== b.earconOnly) return a.earconOnly ? 1 : -1;
+      const aPref = a.team === preferTeam ? 0 : 1;
+      const bPref = b.team === preferTeam ? 0 : 1;
+      return aPref - bPref;
+    });
+
+    const minVoiceGapTicks = Math.round(5.5 * LEGACY_RADIO_HZ);
+    const minUrgentVoiceGapTicks = Math.round(3.0 * LEGACY_RADIO_HZ);
+    const minEarconGapTicks = Math.round(1.5 * LEGACY_RADIO_HZ);
+
+    for (let i = 0; i < eligible.length; i++) {
+      const ev = eligible[i];
+      const cdKey = focusedTeam === null ? `x:${ev.kind_name}` : `${ev.team}:${ev.kind_name}`;
+      const cdTicks = Math.round((ev.cooldownS || 10) * LEGACY_RADIO_HZ);
+      const lastKeyTick = legacyRadioState.lastPlayedByKey.get(cdKey);
+      if (lastKeyTick !== undefined && tick - lastKeyTick < cdTicks) continue;
+
+      if (ev.earconOnly) {
+        if (tick - legacyRadioState.lastEarconTick < minEarconGapTicks) continue;
+        if (commsAudio.playCommsEvent(ev, { teamFilter: focusedTeam, speed })) {
+          legacyRadioState.lastPlayedByKey.set(cdKey, tick);
+          legacyRadioState.lastEarconTick = tick;
+          if (focusedTeam === null) legacyRadioState.xrayTurn = ev.team === 0 ? 1 : 0;
+          break;
+        }
+      } else {
+        const sinceVoice = tick - legacyRadioState.lastVoiceTick;
+        const allowUrgent = ev.priority >= 3 && ev.priority > legacyRadioState.lastVoicePriority && sinceVoice >= minUrgentVoiceGapTicks;
+        if (sinceVoice < minVoiceGapTicks && !allowUrgent) continue;
+        if (commsAudio.playCommsEvent(ev, { teamFilter: focusedTeam, speed })) {
+          legacyRadioState.lastPlayedByKey.set(cdKey, tick);
+          legacyRadioState.lastVoiceTick = tick;
+          legacyRadioState.lastVoicePriority = ev.priority;
+          legacyRadioState.lastEarconTick = tick;
+          if (focusedTeam === null) legacyRadioState.xrayTurn = ev.team === 0 ? 1 : 0;
+          break;
+        }
+      }
+    }
+  }
 
   deps.voiceScheduler = createVoiceScheduler({
     getAudioContext: () => deps.SFX.getAudioContext(),
@@ -941,22 +1175,48 @@ export function createSettingsController(deps) {
     const freshEvents = commsState.ingest(comms, f ? f.tick : 0, roundKey);
 
     const isHumanDropIn = Boolean(humanState.active || (f && typeof f.human_seat === "number" && f.human_seat >= 0));
+    const isHumanLiveDropIn = Boolean(isHumanDropIn && !(replayState && replayState.active));
     // Honest-view team scope for radio audio, standing command, net-busy badge, and comms log:
     // team 1 = Blue (CT), team 0 = Red (T), null = X-Ray (both teams).
-    const focusedTeam = (isHumanDropIn && comms && comms.human)
-      ? Number(comms.human.team)
+    // In live Drop-In (human_seat >= 0), force Red (0) even when comms.enabled is false and
+    // comms.human is absent so enemy Blue radio_callouts never leak into player audio.
+    const focusedTeam = isHumanLiveDropIn
+      ? ((comms && comms.human) ? Number(comms.human.team) : 0)
       : (deps.viewMode === "blue" ? 1 : (deps.viewMode === "red" ? 0 : null));
     const isReplayPaused = Boolean(replayState && replayState.active && !replayState.playing);
-    // Play operator radio audio on newly observed comms events (skip paused playback & rapid scrubbing).
-    if (enabled && freshEvents.length > 0 && !f.paused && !isReplayPaused) {
-      const spd = Number(
-        (replayState && replayState.active && replayState.speedOverride)
-          ? replayState.speedOverride
-          : (f.speed || 1.0)
-      );
+    const serverPaused = Boolean(deps.serverState && deps.serverState.paused);
+    const isInstantReplay = Boolean(replayState && replayState.isInstantReplay);
+    const canPlayRadioAudio = Boolean(
+      !Boolean(f && f.done) && !Boolean(f && f.paused) && !serverPaused && !isReplayPaused && !isInstantReplay
+    );
+    const spd = Number(
+      (replayState && replayState.active && replayState.speedOverride)
+        ? replayState.speedOverride
+        : ((f && f.speed) || 1.0)
+    );
+    // Play operator radio audio on newly observed comms events (skip paused playback, end-hold, Instant Replay & rapid scrubbing).
+    if (enabled && freshEvents.length > 0 && canPlayRadioAudio) {
       for (let i = 0; i < freshEvents.length; i++) {
         commsAudio.playCommsEvent(freshEvents[i], { teamFilter: focusedTeam, speed: spd });
       }
+    }
+    if (enabled) {
+      // Keep legacy tracker seeded silently when comms.enabled is true so toggling comms never double-fires.
+      if (roundKey !== legacyRadioState.lastRoundKey) {
+        clearLegacyRadioCooldowns();
+      }
+      legacyRadioState.prevByAgent = snapshotRadioCalloutsByAgent(f && f.radio_callouts);
+      legacyRadioState.lastTick = Number.isFinite(Number(f && f.tick)) ? Number(f.tick) : -1;
+      legacyRadioState.lastRoundKey = roundKey;
+      legacyRadioState.lastReplayActive = Boolean(replayState && replayState.active);
+    } else {
+      dispatchLegacyRadioCallouts(f, {
+        focusedTeam,
+        roundKey,
+        replayActive: Boolean(replayState && replayState.active),
+        canPlayAudio: canPlayRadioAudio,
+        speed: spd,
+      });
     }
 
     // Standing command banner (scoped strictly to focused team in drop-in or honest view).
@@ -1096,6 +1356,7 @@ export function createSettingsController(deps) {
     const mergedDoc = doc ? mergeVoiceDurationsIntoCommentary(doc, voice) : null;
     deps.commentaryTimeline = mergedDoc ? normalizeCommentaryDoc(mergedDoc, { battleId, factsHash }) : null;
     deps.activeCaptionId = null;
+    resetLegacyRadioState({ suppressFirst: true });
     commsAudio.reset();
     if (deps.voiceScheduler) {
       deps.voiceScheduler.loadCues(voice || null, deps.commentaryTimeline);

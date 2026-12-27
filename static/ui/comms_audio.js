@@ -20,8 +20,8 @@ export const RADIO_VOICE_STORAGE_KEY = "tactiswarm.radio_voice.v1";
 export const RADIO_AUDIO_BASE = "static/sfx/radio/";
 export const RADIO_VOICE_COUNT = 4;
 
-export const DEFAULT_RADIO_VOLUME = 0.85;
-export const RADIO_CASTER_DUCK_GAIN = 0.45;
+export const DEFAULT_RADIO_VOLUME = 0.72;
+export const RADIO_CASTER_DUCK_GAIN = 0.25;
 export const DEFAULT_MIN_EVENT_GAP_MS = 220;
 export const DEFAULT_MIN_SPEECH_GAP_MS = 1800;
 export const DEFAULT_MAX_SPEECH_WAIT_MS = 450;
@@ -126,7 +126,7 @@ export function saveRadioVoiceEnabled(enabled, storage) {
  * @returns {string | null}
  */
 export function getRadioClipId(ev) {
-  if (!ev || typeof ev !== "object") return null;
+  if (!ev || typeof ev !== "object" || ev.earconOnly) return null;
   const code = String(ev.kind_name || ev.code || "").trim().toUpperCase();
   const payload = Number(ev.payload ?? 0) | 0;
 
@@ -216,7 +216,9 @@ export function createCommsAudio({
   let voiceDirectFilter = null;
   let noiseBuf = null;
   let lastEventMs = -1e9;
+  let lastEventPriority = -1;
   let lastSpeechMs = -1e9;
+  let lastSpeechPriority = -1;
   let playedCount = 0;
   let spokenCount = 0;
   let lastClipKey = "";
@@ -600,8 +602,13 @@ export function createCommsAudio({
       return false;
     }
 
+    const hasExplicitPriority =
+      ev.priority !== undefined && ev.priority !== null && Number.isFinite(Number(ev.priority));
+    const priority = hasExplicitPriority ? Number(ev.priority) : 1;
     const nowMs = nowFn();
-    if (nowMs - lastEventMs < minEventGapMs) return false;
+    const canPreemptEvent = priority >= 3 && priority > lastEventPriority;
+    if (nowMs - lastEventMs < minEventGapMs && !canPreemptEvent) return false;
+    if (casterDucked && hasExplicitPriority && priority < 2) return false;
 
     const ac = getAudioContext();
     if (!ac || ac.state !== "running") return false;
@@ -610,6 +617,7 @@ export function createCommsAudio({
     const dest = chain.cue;
 
     lastEventMs = nowMs;
+    lastEventPriority = priority;
     playedCount += 1;
 
     const t0 = Number(ac.currentTime) || 0;
@@ -630,15 +638,16 @@ export function createCommsAudio({
     const voiceIdx = getRadioVoiceIndex(ev, voiceCount);
     const clipKey = clipId ? `v${voiceIdx}_${clipId}` : "";
     const isVoiceBusy = Boolean(activeVoiceSrc && t0 < activeVoiceEndS - 0.05);
+    const canPreemptSpeech = priority >= 3 && priority > lastSpeechPriority && nowMs - lastSpeechMs >= 600;
     const wantsVoice = Boolean(
       voiceEnabled &&
         !casterDucked &&
         clipKey &&
         !isVoiceBusy &&
-        nowMs - lastSpeechMs >= minSpeechGapMs
+        (nowMs - lastSpeechMs >= minSpeechGapMs || canPreemptSpeech)
     );
     const cachedBuf = wantsVoice ? clipCache.get(clipKey) || null : null;
-    const earconScale = cachedBuf ? 0.65 : 1.0;
+    const earconScale = cachedBuf ? 0.65 : (ev.earconOnly ? 0.72 : 1.0);
 
     // 1. PTT Key-Up click + subtle static burst (skipped for close-range direct shout).
     if (!direct) {
@@ -648,7 +657,7 @@ export function createCommsAudio({
 
     // 2. Per-class tactical earcon.
     const tCue = t0 + (direct ? 0.0 : 0.024);
-    if (code === "BOMB") {
+    if (code === "BOMB" || code === "PLANTING" || code === "DEFUSING") {
       scheduleTone(ac, dest, 1620, tCue, 0.055, 0.24 * earconScale, "sawtooth");
       scheduleTone(ac, dest, 1280, tCue + 0.06, 0.065, 0.22 * earconScale, "sawtooth");
     } else if (cat === "alert") {
@@ -681,7 +690,9 @@ export function createCommsAudio({
         startTime: voiceStart,
         addTailSquelch: true,
       });
-      if (!started && !direct) {
+      if (started) {
+        lastSpeechPriority = priority;
+      } else if (!direct) {
         scheduleSquelch(ac, dest, tCue + 0.13, 0.055, 0.13);
       }
     } else {
@@ -701,15 +712,19 @@ export function createCommsAudio({
             if (ac.state !== "running") return;
             const lateMs = nowFn() - reqMs;
             if (lateMs > maxSpeechWaitMs) return;
-            if (nowFn() - lastSpeechMs < minSpeechGapMs) return;
+            const allowAsyncSpeech =
+              nowFn() - lastSpeechMs >= minSpeechGapMs ||
+              (priority >= 3 && priority > lastSpeechPriority && nowFn() - lastSpeechMs >= 600);
+            if (!allowAsyncSpeech) return;
             if (activeVoiceSrc && (Number(ac.currentTime) || 0) < activeVoiceEndS - 0.05) return;
             const curChain = ensureChain(ac);
             if (!curChain) return;
-            startVoiceBuffer(ac, curChain, buf, clipKey, {
+            const started = startVoiceBuffer(ac, curChain, buf, clipKey, {
               direct,
               startTime: Math.max(Number(ac.currentTime) || 0, direct ? t0 : tCue + 0.085),
               addTailSquelch: !direct,
             });
+            if (started) lastSpeechPriority = priority;
           })
           .catch(() => {});
       }
@@ -721,7 +736,9 @@ export function createCommsAudio({
   function reset() {
     playbackEpoch += 1;
     lastEventMs = -1e9;
+    lastEventPriority = -1;
     lastSpeechMs = -1e9;
+    lastSpeechPriority = -1;
     stopActiveVoice();
   }
 
