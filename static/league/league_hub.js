@@ -667,6 +667,121 @@
     sec.hidden = false;
   }
 
+  const LIVE_HREF = "./?live=1";
+  const LIVE_LABEL = "Play live 5v5 AI or Human Drop-In (WASD + Mouse) in your browser";
+  const LIVE_PROBE_TIMEOUT_MS = 1500;
+  const LIVE_HEAD_MAX_CHARS = 64 * 1024;
+  let liveAvailable = false;
+
+  // Detect `<meta name="tactiswarm-live" content="1">` inside `<head>` without parsing HTML.
+  // Ignores HTML comments, `tactiswarm-live-v`, `content="0"`, and anything after `</head>`.
+  function hasLiveMetaTag(htmlText) {
+    if (typeof htmlText !== "string" || !htmlText) return false;
+    const headEnd = htmlText.search(/<\/head\s*>/i);
+    const slice = headEnd >= 0 ? htmlText.slice(0, headEnd) : htmlText;
+    const withoutComments = slice.replace(/<!--[\s\S]*?-->/g, "");
+    const metaTags = withoutComments.match(/<meta\b[^>]*>/gi);
+    if (!metaTags) return false;
+    for (const tag of metaTags) {
+      const nameMatch = tag.match(/\bname\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i);
+      const name = nameMatch ? (nameMatch[1] ?? nameMatch[2] ?? nameMatch[3] ?? "").trim().toLowerCase() : "";
+      if (name !== "tactiswarm-live") continue;
+      const contentMatch = tag.match(/\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i);
+      const content = contentMatch ? (contentMatch[1] ?? contentMatch[2] ?? contentMatch[3] ?? "").trim() : "";
+      if (content === "1") return true;
+    }
+    return false;
+  }
+
+  // Probe whether this exported site ships browser Live Mode (`sim.wasm`).
+  // Reads only `./index.html` up to `</head>` (always 200 OK on static exports, zero 404
+  // console noise and zero WASM bytes fetched) unless overridden by a window flag or local meta.
+  async function probeLiveAvailable(opts = {}) {
+    const win = "window" in opts ? opts.window : (typeof window !== "undefined" ? window : null);
+    if (win && typeof win.TACTISWARM_LIVE_AVAILABLE === "boolean") {
+      return win.TACTISWARM_LIVE_AVAILABLE;
+    }
+    const doc = "document" in opts ? opts.document : (typeof document !== "undefined" ? document : null);
+    if (doc && typeof doc.querySelector === "function") {
+      if (doc.querySelector('meta[name="tactiswarm-live"][content="1"]')) return true;
+    }
+    const fetchFn = "fetch" in opts ? opts.fetch : (typeof fetch === "function" ? fetch : null);
+    if (!fetchFn) return false;
+    const timeoutMs = Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : LIVE_PROBE_TIMEOUT_MS;
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    let reader = null;
+    try {
+      const res = await fetchFn("./index.html", {
+        cache: "no-cache",
+        signal: controller ? controller.signal : undefined,
+      });
+      if (!res || !res.ok) return false;
+      const ct = res.headers && typeof res.headers.get === "function" ? String(res.headers.get("content-type") || "") : "";
+      if (ct && !/\b(?:text\/html|application\/xhtml\+xml)\b/i.test(ct)) return false;
+      if (res.body && typeof res.body.getReader === "function") {
+        reader = res.body.getReader();
+        const decoder = typeof TextDecoder === "function" ? new TextDecoder("utf-8") : null;
+        let head = "";
+        while (head.length < LIVE_HEAD_MAX_CHARS) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value != null) {
+            head += decoder ? decoder.decode(value, { stream: true }) : String(value);
+          }
+          if (/<\/head\s*>/i.test(head)) {
+            reader.cancel().catch(() => {});
+            reader = null;
+            break;
+          }
+        }
+        if (decoder) head += decoder.decode();
+        return hasLiveMetaTag(head);
+      }
+      if (typeof res.text === "function") {
+        const text = await res.text();
+        return hasLiveMetaTag(text);
+      }
+      return false;
+    } catch (_err) {
+      return false;
+    } finally {
+      if (timer != null) clearTimeout(timer);
+      if (reader) reader.cancel().catch(() => {});
+    }
+  }
+
+  function livePillLink() {
+    return h("a", {
+      class: "live-pill",
+      href: LIVE_HREF,
+      "data-live-cta": "",
+      "aria-label": LIVE_LABEL,
+      title: LIVE_LABEL,
+    },
+    h("span", { class: "live-pill-dot", "aria-hidden": "true" }),
+    "Play Live ",
+    h("span", { class: "live-beta" }, "BETA"));
+  }
+
+  function syncTrainLiveLink() {
+    if (typeof document === "undefined" || typeof document.querySelector !== "function") return;
+    const links = document.querySelector(".train-links");
+    if (!links) return;
+    const existing = links.querySelector("[data-live-train-link]");
+    if (!liveAvailable) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing) return;
+    links.append(h("a", {
+      class: "small train-live-link",
+      href: LIVE_HREF,
+      "data-live-train-link": "",
+      "aria-label": LIVE_LABEL,
+    }, "No local setup? Play Live (Beta) →"));
+  }
+
   let rerender = () => {};
 
   function render(manifest) {
@@ -782,26 +897,39 @@
         h("div", { class: "rounds" }, tiles),
         h("div", { class: "hero-actions" },
           h("a", { class: "btn primary big", href: watchHref(nextBattle) }, started ? "Continue the match" : "Watch the match"),
+          liveAvailable ? livePillLink() : null,
           exhCount > 0
             ? h("a", { class: "exh-pill", href: "#exhibitionSec", "data-exhibition-anchor": "" },
                 h("span", { class: "exh-pill-dot", "aria-hidden": "true" }, "✦ "),
                 `Chaos Exhibition · ${exhCount} mode${exhCount === 1 ? "" : "s"} ↓`)
-            : null)));
+            : null),
+        liveAvailable
+          ? h("div", { class: "hero-live-note", "data-live-note": "" },
+              "Or jump straight into a live 5v5 match — drop in anytime with WASD + Mouse.")
+          : null));
     } else {
       const fin = league.matches.find((m) => m.stage === "final");
       const heroActions = [];
       if (fin && L.filmedBattles(fin).length) {
         heroActions.push(h("a", { class: "btn primary big", href: watchHref(L.filmedBattles(fin)[0]) }, "Watch the final again"));
       }
+      if (liveAvailable) {
+        heroActions.push(livePillLink());
+      }
       if (exhCount > 0) {
-        heroActions.push(h("a", { class: "btn big", href: "#exhibitionSec" }, "Play Chaos Exhibition →"));
+        heroActions.push(h("a", { class: "btn big", href: "#exhibitionSec" }, "Chaos Exhibition →"));
       }
       heroRow.append(h("div", { class: "hero" },
         h("span", { class: "kicker" }, "Season complete"),
         h("div", { class: "name", style: "font-size:30px;font-weight:800" }, league.champion ? `Champion: ${name(league.champion)}` : "No champion"),
         fin ? h("div", { class: "muted" }, `Final on ${fin.map_name}: ${name(fin.home)} ${fin.score[fin.home]}–${fin.score[fin.away]} ${name(fin.away)}`) : null,
-        heroActions.length ? h("div", { style: "display:flex;flex-wrap:wrap;gap:10px;align-items:center" }, heroActions) : null));
+        heroActions.length ? h("div", { class: "hero-actions" }, heroActions) : null,
+        liveAvailable
+          ? h("div", { class: "hero-live-note", "data-live-note": "" },
+              "Or jump straight into a live 5v5 match — drop in anytime with WASD + Mouse.")
+          : null));
     }
+    syncTrainLiveLink();
 
     // --- Followed team card.
     const ft = team(focus);
@@ -827,7 +955,9 @@
         h("div", {}, h("b", {}, rev.tableDay > 0 && fRow ? L.ordinal(fRow.position) : "—"), h("span", {}, "In the table")),
         h("div", {}, h("b", {}, `${won}–${shownFocus.length - won}`), h("span", {}, "Matches won–lost"))),
       svg("svg", { viewBox: "0 0 300 70", style: "width:100%;height:70px", role: "img", "aria-label": `Rating over the season: ${ratings.map((r) => Math.round(r)).join(", ")}` },
-        svg("polyline", { points: pts.join(" "), fill: "none", stroke: FOCUS, "stroke-width": "3" }),
+        ratings.length === 1
+          ? svg("line", { x1: "10", y1: "30", x2: "290", y2: "30", stroke: "#2e4568", "stroke-width": "1.5", "stroke-dasharray": "4 4", "data-elo-baseline": "" })
+          : svg("polyline", { points: pts.join(" "), fill: "none", stroke: FOCUS, "stroke-width": "3" }),
         svg("circle", { cx: pts[pts.length - 1].split(",")[0], cy: pts[pts.length - 1].split(",")[1], r: "5", fill: FOCUS }),
         svg("text", { x: "10", y: "66", fill: "#8ca0bc", "font-size": "11", "font-family": "monospace" }, `start ${Math.round(ft.start_rating)}`),
         svg("text", { x: "290", y: "66", fill: "#8ca0bc", "font-size": "11", "font-family": "monospace", "text-anchor": "end" },
@@ -1010,9 +1140,12 @@
     wireTrainCopy();
     const app = document.getElementById("app");
     try {
-      const res = await fetch("battles/manifest.json", { cache: "no-cache" });
-      if (!res.ok) throw new Error(`manifest: HTTP ${res.status}`);
-      const manifest = await res.json();
+      const liveProbe = probeLiveAvailable().catch(() => false);
+      const manifestReq = fetch("battles/manifest.json", { cache: "no-cache" });
+      const [manifestRes, hasLive] = await Promise.all([manifestReq, liveProbe]);
+      liveAvailable = Boolean(hasLive);
+      if (!manifestRes.ok) throw new Error(`manifest: HTTP ${manifestRes.status}`);
+      const manifest = await manifestRes.json();
       if (!manifest.league) throw new Error("this site has no league season");
       render(manifest);
       window.addEventListener("storage", () => render(manifest)); // progress from the viewer tab
@@ -1023,6 +1156,9 @@
       app.setAttribute("aria-busy", "false");
     }
   }
-  window.TactiSwarmLeagueHub = { roundEndings, resultsGrid, favouritesRecord, teamProfiles, topPlayCards, copyPromptText, exhibitionEntries };
+  window.TactiSwarmLeagueHub = {
+    roundEndings, resultsGrid, favouritesRecord, teamProfiles, topPlayCards,
+    copyPromptText, exhibitionEntries, hasLiveMetaTag, probeLiveAvailable,
+  };
   if (typeof document !== "undefined") main();
 })();

@@ -42,6 +42,13 @@ p{margin:0}
 .exh-pill{display:inline-flex;align-items:center;gap:6px;text-decoration:none;min-height:44px;max-width:100%;font:700 13px/1.2 var(--mono);color:var(--focus);background:rgba(245,158,11,.08);border:1px dashed rgba(245,158,11,.55);border-radius:999px;padding:10px 15px;white-space:normal;transition:border-color .15s,background-color .15s,color .15s}
 .exh-pill:hover{border-style:solid;border-color:var(--focus);background:rgba(245,158,11,.16);color:#fde68a}
 .exh-pill-dot{font-size:12px;line-height:1}
+.live-pill{display:inline-flex;align-items:center;gap:8px;text-decoration:none;min-height:44px;max-width:100%;font:800 13px/1.2 var(--mono);color:#6ee7b7;background:rgba(16,185,129,.14);border:1px solid rgba(52,211,153,.52);border-radius:999px;padding:10px 15px;white-space:normal;transition:border-color .15s,background-color .15s,color .15s}
+.live-pill:hover{color:#d1fae5;border-color:rgba(110,231,183,.85);background:rgba(16,185,129,.26);text-decoration:none}
+.live-pill-dot{width:7px;height:7px;border-radius:50%;flex:0 0 7px;background:var(--win);box-shadow:0 0 0 3px rgba(52,211,153,.20)}
+.live-beta{font:700 9.5px/1 var(--mono);letter-spacing:.06em;color:#06111c;background:var(--win);border-radius:4px;padding:3px 5px;flex-shrink:0}
+.hero-live-note{font-size:12.5px;line-height:1.35;color:var(--muted)}
+.train-live-link{color:#6ee7b7;font-weight:700;text-decoration:none}
+.train-live-link:hover{color:#d1fae5;text-decoration:underline}
 .side{flex:1 1 340px;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px 22px;display:flex;flex-direction:column;gap:12px}
 .tag{font:800 11px var(--mono);letter-spacing:.1em;color:#06111c;background:#fb7185;border-radius:6px;padding:5px 8px}
 .vs{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:16px}
@@ -167,7 +174,7 @@ footer.site-foot{max-width:1360px;margin:0 auto;padding:18px 32px 48px;border-to
 .exh-desc{font-size:13.5px;color:var(--soft);line-height:1.4}
 .exh-meta{font:600 12px var(--mono);color:var(--muted);overflow-wrap:anywhere}
 .exh-cta{margin-top:auto;padding-top:6px;font-size:13px;font-weight:700;color:#7dd3fc;min-height:28px;display:inline-flex;align-items:center}
-@media (prefers-reduced-motion:reduce){.train,.promptbar,.exh-card,.play,.exh-pill{transition:none}a.play:hover{transform:none}}
+@media (prefers-reduced-motion:reduce){.train,.promptbar,.exh-card,.play,.exh-pill,.live-pill{transition:none}a.play:hover{transform:none}}
 #error{display:none;padding:24px;border:1px solid #fb7185;border-radius:12px}
 @media (max-width:760px){header.top{padding:12px 16px;gap:10px}
   nav.top{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
@@ -289,6 +296,6 @@ footer.site-foot{max-width:1360px;margin:0 auto;padding:18px 32px 48px;border-to
 </footer>
 <script src="./static/ui/analytics.js?v=1" defer></script>
 <script src="./static/league/league_common.js?v=1"></script>
-<script src="./static/league/league_hub.js?v=1"></script>
+<script src="./static/league/league_hub.js?v=2"></script>
 </body>
 </html>

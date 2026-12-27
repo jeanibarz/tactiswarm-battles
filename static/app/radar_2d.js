@@ -349,6 +349,35 @@ export function createRadar2D(deps) {
     }
   }
 
+  function indexRawAgents(displayFrame) {
+    const rawById = new Map();
+    const rawAgents = displayFrame && Array.isArray(displayFrame.agents) ? displayFrame.agents : null;
+    if (!rawAgents) return rawById;
+    const limit = Number.isFinite(displayFrame.n_agents)
+      ? Math.min(Math.max(0, Math.floor(displayFrame.n_agents)), rawAgents.length)
+      : rawAgents.length;
+    for (let i = 0; i < limit; i++) {
+      const ra = rawAgents[i];
+      if (!ra || ra.id === undefined || ra.id === null) continue;
+      rawById.set(ra.id, ra);
+    }
+    return rawById;
+  }
+
+  function rawAgentFor(rawAgentById, ag) {
+    if (ag && ag.id !== undefined && ag.id !== null && rawAgentById && rawAgentById.has(ag.id)) {
+      const ra = rawAgentById.get(ag.id);
+      if (ra && (ra.team === undefined || ag.team === undefined || ra.team === ag.team)) return ra;
+    }
+    return ag;
+  }
+
+  function finiteDefenseValue(rawAg, ag, key) {
+    if (rawAg && Number.isFinite(rawAg[key])) return Math.max(0, rawAg[key]);
+    if (ag && Number.isFinite(ag[key])) return Math.max(0, ag[key]);
+    return 0;
+  }
+
   function render2DCanvas(now, displayFrame, agents, blueAgents, redAgents, humanAgentId, isPiP) {
     const mapW = Number(deps.mapData && (deps.mapData.w ?? deps.mapData.width)) || MAP_W;
     const mapH = Number(deps.mapData && (deps.mapData.h ?? deps.mapData.height)) || MAP_H;
@@ -761,12 +790,14 @@ export function createRadar2D(deps) {
     }
 
     // 8. Tactical Operators (Red Attack vs Blue Defend) with Weapon Silhouettes, Spread Wedge & Reload Arc
+    // Index raw displayFrame.agents so armor/shield bars and nameplate clearance never flicker on alpha overshoot.
+    const rawAgentById = indexRawAgents(displayFrame);
     deps.postureBoxes2DCount = 0;
     for (let i = 0; i < agents.length; i++) {
       const ag = agents[i];
       if (!ag.alive) continue;
       if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
-      drawOperator(ctx, ag, !replayState.active && humanState.active && ag.id === humanAgentId, tile, now, deps.followAgentId !== null && ag.id === deps.followAgentId, ruleFlags);
+      drawOperator(ctx, ag, !replayState.active && humanState.active && ag.id === humanAgentId, tile, now, deps.followAgentId !== null && ag.id === deps.followAgentId, ruleFlags, rawAgentFor(rawAgentById, ag));
     }
 
     // 9. Incandescent Supersonic Hitscan Tracers
@@ -1039,7 +1070,8 @@ export function createRadar2D(deps) {
         h,
         now,
         isVisibleInView,
-        humanAgentId
+        humanAgentId,
+        rawAgentById
       );
     } else if (!isPiP) {
       deps.last2DNameplateCount = 0;
@@ -1047,7 +1079,7 @@ export function createRadar2D(deps) {
 
     // 13c. K3 Ally Status Badges (collision-avoidant against operator dots, callsigns, and each other)
     if (!isPiP && displayFrame.comms && displayFrame.comms.enabled) {
-      drawAllyStatusBadges2D(ctx, displayFrame, agents, tile, w, h, isVisibleInView);
+      drawAllyStatusBadges2D(ctx, displayFrame, agents, tile, w, h, isVisibleInView, rawAgentById);
     }
 
     // 14. Dramatic Floating Callouts (live only, nudged clear of placedBoxes2D & each other)
@@ -2139,7 +2171,7 @@ export function createRadar2D(deps) {
     c.restore();
   }
 
-  function drawOperator(c, ag, isHuman, tile, now, isFollowed, ruleFlags = 0) {
+  function drawOperator(c, ag, isHuman, tile, now, isFollowed, ruleFlags = 0, rawAg = ag) {
     const cx = ag.x * tile;
     const cy = ag.y * tile;
     const isVaulting = Boolean(ag.vaulting);
@@ -2157,10 +2189,10 @@ export function createRadar2D(deps) {
     const suppression = clamp(ag.suppression ?? 0, 0, 1);
     const inCover = Boolean(ag.in_cover);
     const hasHelmet = Boolean(ag.has_helmet);
-    const armor = Math.max(0, ag.armor ?? 0);
-    const maxArmor = Math.max(0, ag.max_armor ?? 0);
-    const shieldHp = Math.max(0, ag.shield_hp ?? 0);
-    const maxShieldHp = Math.max(0, ag.max_shield_hp ?? 0);
+    const armor = finiteDefenseValue(rawAg, ag, "armor");
+    const maxArmor = finiteDefenseValue(rawAg, ag, "max_armor");
+    const shieldHp = finiteDefenseValue(rawAg, ag, "shield_hp");
+    const maxShieldHp = finiteDefenseValue(rawAg, ag, "max_shield_hp");
     const shieldUp = Boolean(ag.shield_up);
     const blindTicks = Math.max(0, ag.blind_ticks ?? 0);
 
@@ -2735,7 +2767,7 @@ export function createRadar2D(deps) {
     c.closePath();
   }
 
-  function drawNameplatesAndRadio2D(c, displayFrame, agents, tile, canvasW, canvasH, now, isVisibleInView, humanAgentId) {
+  function drawNameplatesAndRadio2D(c, displayFrame, agents, tile, canvasW, canvasH, now, isVisibleInView, humanAgentId, rawAgentById = null) {
     const killEntries = getActiveKillEntries();
     const pulsedAgents = getActivePulsedAgents(displayFrame, now);
     const humanActiveNow = !replayState.active && humanState.active;
@@ -2814,9 +2846,10 @@ export function createRadar2D(deps) {
       } else {
         const stanceScale = ag && ag.vaulting ? 1.22 : (ag && ag.prone ? 0.78 : (ag && ag.crouched ? 0.90 : 1.0));
         const rad = baseRad * stanceScale;
-        const maxArmor = ag ? (ag.max_armor || 0) : 0;
-        const maxShieldHp = ag ? (ag.max_shield_hp || 0) : 0;
-        const shieldHp = ag ? (ag.shield_hp || 0) : 0;
+        const rawAg = rawAgentFor(rawAgentById, ag);
+        const maxArmor = ag ? finiteDefenseValue(rawAg, ag, "max_armor") : 0;
+        const maxShieldHp = ag ? finiteDefenseValue(rawAg, ag, "max_shield_hp") : 0;
+        const shieldHp = ag ? finiteDefenseValue(rawAg, ag, "shield_hp") : 0;
         const armH = maxArmor > 0 ? Math.max(1.8, deps.dpr * 1.6) : 0;
         const shdH = (maxShieldHp > 0 && shieldHp > 0) ? Math.max(1.8, deps.dpr * 1.6) : 0;
         const hpTopY = plate.y * tile - rad - barH * 2.4 - (maxArmor > 0 ? armH + deps.dpr * 1.2 : 0) - (shdH > 0 ? shdH + deps.dpr * 1.1 : 0);
@@ -2996,7 +3029,7 @@ export function createRadar2D(deps) {
     }
   }
 
-  function drawAllyStatusBadges2D(c, displayFrame, agents, tile, canvasW, canvasH, isVisibleInView) {
+  function drawAllyStatusBadges2D(c, displayFrame, agents, tile, canvasW, canvasH, isVisibleInView, rawAgentById = null) {
     const comms = displayFrame && displayFrame.comms;
     if (!comms || !comms.enabled) return;
     const statuses = Array.isArray(comms.ally_statuses) ? comms.ally_statuses : [];
@@ -3023,9 +3056,10 @@ export function createRadar2D(deps) {
       if (!isVisibleInView(ag.x, ag.y, ag.team, ag)) continue;
       const stanceScale = ag.vaulting ? 1.22 : (ag.prone ? 0.78 : (ag.crouched ? 0.90 : 1.0));
       const rad = baseRad * stanceScale;
-      const maxArmor = ag.max_armor || 0;
-      const maxShieldHp = ag.max_shield_hp || 0;
-      const shieldHp = ag.shield_hp || 0;
+      const rawAg = rawAgentFor(rawAgentById, ag);
+      const maxArmor = finiteDefenseValue(rawAg, ag, "max_armor");
+      const maxShieldHp = finiteDefenseValue(rawAg, ag, "max_shield_hp");
+      const shieldHp = finiteDefenseValue(rawAg, ag, "shield_hp");
       const armH = maxArmor > 0 ? Math.max(1.8, dpr * 1.6) : 0;
       const shdH = (maxShieldHp > 0 && shieldHp > 0) ? Math.max(1.8, dpr * 1.6) : 0;
       const topY = ag.y * tile - rad - barH * 2.4 - (maxArmor > 0 ? armH + dpr * 1.2 : 0) - (shdH > 0 ? shdH + dpr * 1.1 : 0);
