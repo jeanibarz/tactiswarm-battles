@@ -6,9 +6,9 @@
 import * as THREE from '../vendor/three.module.min.js';
 import {
   RIM_GAIN, CONE_Y, HDR,
-} from './ops_constants.js?v=5';
+} from './ops_constants.js?v=6';
 import { BLOOD_GLSL } from './blood_optics.js?v=1';
-import { BONE_REST, BLOOD_SLOTS, HOLE_SLOTS } from './ops_wounds.js?v=1';
+import { BONE_REST, BLOOD_SLOTS, HOLE_SLOTS } from './ops_wounds.js?v=2';
 
 const BONE_PARENT = [-1, 0, 1, 0, 3, 4, 0, 6, 7, 1, 9, 1, 11];
 const OPS_REST_GLSL = `const vec3 OPS_REST[${BONE_REST.length}] = vec3[${BONE_REST.length}](${BONE_REST.map((p) => `vec3(${p[0].toFixed(4)}, ${p[1].toFixed(4)}, ${p[2].toFixed(4)})`).join(', ')});`;

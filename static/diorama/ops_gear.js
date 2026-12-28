@@ -5,15 +5,15 @@
 import * as THREE from '../vendor/three.module.min.js';
 import {
   TAU, THIGH, SHIN, HIP_W, SHOULDER_Y, NECK_Y, HEAD_SCALE, UARM, FARM, B_PELVIS, B_CHEST, B_HEAD, B_THIGH_L, B_SHIN_L, B_FOOT_L, B_THIGH_R, B_SHIN_R, B_FOOT_R, B_UARM_L, B_FARM_L, B_UARM_R, B_FARM_R, MID_RIPSTOP, MID_CORDURA, MID_KEVLAR, MID_TITANIUM, MID_SKIN, MID_KNIT, MID_SHEMAGH, MID_LEATHER, MID_RUBBER, MID_GUNMETAL, MID_STEEL, MID_WOOD, MID_POLYMER, MID_OPTIC, MID_CANVAS, MID_PATCH, COL, MAT_FATIGUE, MAT_SKIN, MAT_RUBBER, MAT_LEATHER, MAT_FDE, MAT_ARMOR, MAT_ALTYN, MAT_GUN, MAT_STEEL, MAT_OPTIC, clamp, PALETTE, lerp, smooth01,
-} from './ops_constants.js?v=5';
+} from './ops_constants.js?v=6';
 import {
   WRIST_Y, armSurface, beltSide, buildBootLaces, buildBootSole, buildBootUpper, buildHand, buildJacketHem, buildKneePad, buildSleeve, buildTrouserLeg, legSurface, strapBand,
-} from './ops_limbs.js?v=5';
+} from './ops_limbs.js?v=6';
 import {
   CT_SHIRT, CT_TROUSERS, CT_WEB, HOLDS, T_STRAP, band, buildMantle, buildOutfit, buildThighPockets, onCloth, onFace, roundRect, softPad, trunkSurface,
-} from './ops_torso.js?v=3';
-import { SHIELDS, SLUNG_LENGTH, shieldParts } from './ops_shield.js?v=3';
-import { HOOD_HEX, SKULL, buildHeadGlass, buildHeadgear, wearsHoodMask } from './ops_headgear.js?v=3';
+} from './ops_torso.js?v=4';
+import { SHIELDS, SLUNG_LENGTH, shieldParts } from './ops_shield.js?v=4';
+import { HOOD_HEX, SKULL, buildHeadGlass, buildHeadgear, wearsHoodMask } from './ops_headgear.js?v=4';
 
 // ---------------- Geometry baking (merged, vertex coloured, skinned, `pbr` attribute) ----------------
 export const _m4 = new THREE.Matrix4();
@@ -625,7 +625,8 @@ export function buildBodyGeometry(team, role, helmet, backShield, lite = false, 
   const L = [];
   // team 1 = Blue (Counter-Terrorist / Defend), team 0 = Red (Terrorist / Attack)
   const isBlue = team === 1;
-  const teamHex = isBlue ? PALETTE.teamBlue : PALETTE.teamRed;
+  // Use muted brick-oxblood cloth on Red mantle shoulder flashes instead of bright UI teamRed pink.
+  const teamHex = isBlue ? PALETTE.teamBlue : COL.tCrimsonBright;
   const colFatigue = isBlue ? CT_SHIRT : COL.tFatigue;
   const colTrousers = isBlue ? CT_TROUSERS : COL.tTrousers;
   const colBoot = isBlue ? COL.boots : COL.tBoot;
@@ -858,12 +859,12 @@ export function buildBodyGeometry(team, role, helmet, backShield, lite = false, 
     for (const sz of [-1, 1]) {
       const z = sz * 0.097;
       const tank = latheY([[0, -0.170], [0.046, -0.168], [0.060, -0.154], [0.063, -0.138], [0.063, 0.150], [0.060, 0.176], [0.049, 0.196], [0.032, 0.208], [0.026, 0.212], [0.026, 0.226], [0, 0.226]], round(28));
-      back(tank.translate(0, 0, z), isBlue ? 0x3f474f : 0x4a4d3c, MAT_FDE, MID_POLYMER);
-      // valve body, hand wheel and outlet
-      back(new THREE.CylinderGeometry(0.0250, 0.0285, 0.022, round(20)).translate(0, 0.232, z), 0x9aa3ab, MAT_STEEL, MID_STEEL);
-      back(new THREE.CylinderGeometry(0.0135, 0.0150, 0.034, round(16)).translate(0, 0.258, z), 0xa2abb3, MAT_STEEL, MID_STEEL);
-      back(new THREE.TorusGeometry(0.0235, 0.0052, 6, round(20)).rotateX(PI_2).translate(0, 0.280, z), isBlue ? COL.gunDark : COL.tCrimson, MAT_RUBBER, MID_RUBBER);
-      for (let k = 0; k < 3; k++) back(new THREE.BoxGeometry(0.044, 0.005, 0.006).rotateY((k * Math.PI) / 3).translate(0, 0.280, z), 0xa2abb3, MAT_STEEL, MID_STEEL);
+      back(tank.translate(0, 0, z), isBlue ? 0x353c43 : 0x3d4034, MAT_ARMOR, MID_GUNMETAL);
+      // dull brushed-steel valve body (keeps overhead Smoker twin-cap silhouette) with dark rubberized hand wheel
+      back(new THREE.CylinderGeometry(0.0250, 0.0285, 0.022, round(20)).translate(0, 0.232, z), 0x838b92, MAT_GUN, MID_STEEL);
+      back(new THREE.CylinderGeometry(0.0135, 0.0150, 0.034, round(16)).translate(0, 0.258, z), 0x8a9299, MAT_GUN, MID_STEEL);
+      back(new THREE.TorusGeometry(0.0235, 0.0052, 6, round(20)).rotateX(PI_2).translate(0, 0.280, z), isBlue ? COL.gunDark : 0x3e322c, MAT_RUBBER, MID_RUBBER);
+      for (let k = 0; k < 3; k++) back(new THREE.BoxGeometry(0.044, 0.005, 0.006).rotateY((k * Math.PI) / 3).translate(0, 0.280, z), 0x7b8289, MAT_GUN, MID_GUNMETAL);
       // it ends in a regulator on the chest
       const chestOut = isBlue ? 0.036 : 0.012;
       const port = onCloth(trunkSurface(bulk, 0), 0.196, sz * 0.66)(0, 0, chestOut, [0, 0, 0]);

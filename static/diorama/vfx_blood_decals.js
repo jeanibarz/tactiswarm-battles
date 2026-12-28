@@ -5,7 +5,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { GLSL_NOISE, bloodHash01, clamp, mergePropParts, vfxChamferBox, vfxLatheY } from './vfx_ballistics.js?v=4';
 import { BLOOD_GLSL } from './blood_optics.js?v=1';
-import { COL, HEAD_SCALE } from './ops_constants.js?v=5';
+import { COL, HEAD_SCALE } from './ops_constants.js?v=6';
 export { bloodHash01 };
 
 // ---------- Expressive Death Classification & Deterministic Helpers (V3D-4) ----------
@@ -372,10 +372,17 @@ float bBeadLayer(vec2 uv, float fr, vec2 sd, float rLo, float rHi, float thr, fl
       float cs = cos(ang);
       float sn = sin(ang);
       vec2 rl = vec2(lp.x * cs - lp.y * sn, lp.x * sn + lp.y * cs);
-      float sz = hash21(id + vec2(13.7, 3.1));
+      float szRaw = hash21(id + vec2(13.7, 3.1));
+      // Skew toward fine specks with occasional larger splashes so drops never read as uniform polka dots.
+      float sz = szRaw * szRaw;
       float dr = mix(rLo, rHi, sz);
-      float aspect = mix(0.76, 1.0, hash21(id + vec2(17.1, 7.3)));
-      float dd = length(vec2(rl.x, rl.y / aspect)) - dr;
+      float aspect = mix(0.56, 0.96, hash21(id + vec2(17.1, 7.3)));
+      vec2 ep = vec2(rl.x, rl.y / aspect);
+      float el = length(ep);
+      vec2 rn = el > 1e-4 ? ep / el : vec2(1.0, 0.0);
+      float wob = (rn.x * rn.x - rn.y * rn.y) * (hash21(id + vec2(21.3, 4.7)) - 0.5) * 0.26
+                + rn.x * rn.y * (hash21(id + vec2(29.7, 8.1)) - 0.5) * 0.32;
+      float dd = el - dr * (1.0 + wob);
       float c = 1.0 - smoothstep(-aw, aw, dd);
       if (c > best) {
         best = c;
@@ -422,12 +429,16 @@ vec4 bloodDecalEval(int kind, vec2 uv, float r, float seed, float radius, float 
   } else if (kind == 5) {
     vec2 sd = vec2(seed * 23.1, seed * 41.7);
     if (radius < 0.22) {
-      // Wounded drip: 2-4 smooth separated beads, never a solid disc.
+      // Wounded drip: warped irregular splashes + tiny satellite specks, never uniform polka dots.
+      vec2 wv = vec2(vnoise(uv * 5.2 + sd), vnoise(uv * 5.2 + sd + vec2(4.1, 7.3))) - 0.5;
+      vec2 uvw = uv + wv * 0.095;
       float hb = 0.0;
-      float beads = bBeadLayer(uv, 2.8, sd, 0.22, 0.36, 0.42, 0.98, hb);
-      float edgeFade = smoothstep(1.0, 0.70, r);
-      cov = beads * edgeFade * 0.92;
-      hMm = hb * edgeFade;
+      float hs = 0.0;
+      float beads = bBeadLayer(uvw, 4.2, sd, 0.16, 0.40, 0.52, 0.98, hb);
+      float specks = bBeadLayer(uvw, 8.6, sd + vec2(9.7, 3.5), 0.08, 0.22, 0.62, 0.56, hs);
+      float edgeFade = smoothstep(0.96, 0.54, r + (wv.x * 0.18));
+      cov = max(beads, specks * 0.85) * edgeFade * 0.92;
+      hMm = (beads >= specks ? hb : hs) * edgeFade;
       dry = 0.12 + (1.0 - clamp(hMm / 0.75, 0.0, 1.0)) * 0.16;
       meniscus = cov * smoothstep(0.90, 0.25, cov);
     } else {

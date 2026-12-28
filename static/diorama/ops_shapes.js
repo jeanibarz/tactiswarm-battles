@@ -2,12 +2,12 @@
 // therefore be modelled here or in a worker (shape_worker.js), which is how a first visit spends its loading time on
 // several processor cores instead of one.
 import * as THREE from '../vendor/three.module.min.js';
-import { buildBodyGeometry, buildVisorGeometry, handsFor } from './ops_gear.js?v=10';
-import { releaseHeadgear } from './ops_headgear.js?v=3';
+import { buildBodyGeometry, buildVisorGeometry, handsFor } from './ops_gear.js?v=11';
+import { releaseHeadgear } from './ops_headgear.js?v=4';
 import {
   buildWeaponGeometry, buildAkBoltHandleGeometry, buildPistolSlideGeometry, buildPumpForendGeometry, buildMagGeometry,
   buildPoppedHelmetGeometry, buildShieldChassisGeometry,
-} from './ops_weapons.js?v=10';
+} from './ops_weapons.js?v=11';
 
 // Finished shapes stay in memory for the life of the page: a second viewer (or one restarted after a lost WebGL
 // context) shares their vertex data instead of modelling every soldier again.
@@ -109,7 +109,7 @@ export function modelInWorkers(lists) {
       silence = setTimeout(stop, 6000);
     };
     try {
-      worker = new Worker(new URL('./shape_worker.js?v=2', import.meta.url), { type: 'module' });
+      worker = new Worker(new URL('./shape_worker.js?v=3', import.meta.url), { type: 'module' });
     } catch (_) {
       continue;
     }

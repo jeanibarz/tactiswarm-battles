@@ -13,10 +13,10 @@
 import * as THREE from './vendor/three.module.min.js';
 import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/common.js?v=25';
 import { createPost, createStudioEnvironment, keepProgramsSettled, maxPixelRatio, probeRendererString } from './diorama/post.js?v=27';
-import { createVfx } from './diorama/vfx.js?v=38';
-import { createEnvironment } from './diorama/environment.js?v=35';
+import { createVfx } from './diorama/vfx.js?v=39';
+import { createEnvironment } from './diorama/environment.js?v=36';
 import { preparePictures } from './diorama/map_paint.js?v=1';
-import { createOperators } from './diorama/operators.js?v=42';
+import { createOperators } from './diorama/operators.js?v=43';
 import { createPbrTextures } from './diorama/pbr_textures.js?v=1';
 import { agentBoreZ, isPointVisibleToSquad, lowCoverOccludesZ, SIGHT_Z_STAND } from './diorama/vlos.js?v=28';
 import {
@@ -1424,6 +1424,7 @@ export function createDiorama3D(canvas, opts = {}) {
     const sb = frame.site_b;
     const siteAArmed = Boolean(frame.site_a_armed) || frame.armed_site === 1;
     const siteBArmed = Boolean(frame.site_b_armed) || frame.armed_site === 2;
+    const bombDetonated = Boolean(frame.done && frame.win_reason === 3);
     const siteAVis = curHonestTeam < 0 || Boolean(sa && sa.length >= 2 && isVisibleInView(sa[0], sa[1], -1));
     const siteBVis = curHonestTeam < 0 || Boolean(sb && sb.length >= 2 && isVisibleInView(sb[0], sb[1], -1));
     const rawDefuse = frame.defuse_prog || 0;
@@ -1435,8 +1436,8 @@ export function createDiorama3D(canvas, opts = {}) {
     const fuseTotal = (Number.isFinite(frame.plant_fuse_ticks) && frame.plant_fuse_ticks > 0)
       ? frame.plant_fuse_ticks
       : LEGACY_FUSE_TICKS;
-    env.updateSite(0, sa, siteAProg, siteAArmed, siteADefuse, frame.fuse_remaining || 0, nowMs, fuseTotal);
-    env.updateSite(1, sb, siteBProg, siteBArmed, siteBDefuse, frame.fuse_remaining || 0, nowMs, fuseTotal);
+    env.updateSite(0, sa, siteAProg, siteAArmed, siteADefuse, frame.fuse_remaining || 0, nowMs, fuseTotal, bombDetonated);
+    env.updateSite(1, sb, siteBProg, siteBArmed, siteBDefuse, frame.fuse_remaining || 0, nowMs, fuseTotal, bombDetonated);
     const worldPerPx = (camera.top - camera.bottom) / Math.max(1, viewHeight);
     env.update(nowSec, camZoom, worldPerPx);
 

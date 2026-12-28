@@ -11,8 +11,8 @@ import {
   N_BONES,
   SPINE, SHOULDER_Y, SHOULDER_W, NECK_Y, HIP_W, THIGH, SHIN, UARM,
   clamp, wrapPi, idHash,
-} from './ops_constants.js?v=5';
-import { classifyBallisticHit } from './vfx_blood_decals.js?v=7';
+} from './ops_constants.js?v=6';
+import { classifyBallisticHit } from './vfx_blood_decals.js?v=8';
 
 export const BLOOD_SLOTS = 4;
 export const HOLE_SLOTS = 6;

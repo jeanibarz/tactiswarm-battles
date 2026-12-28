@@ -50,9 +50,9 @@ import {
   classifyDeathKill, classifyBallisticHit, findBackSpatterWall,
   DECAL_VERT, DECAL_FRAG, DECAL_MUL_VERT, DECAL_MUL_FRAG,
   buildGibHeadGeometry, buildGibArmGeometry, buildGibLegGeometry, buildGibTorsoGeometry, buildGibFleshGeometry,
-} from './vfx_blood_decals.js?v=7';
-import { createSmokeSystem } from './vfx_smoke.js?v=4';
-import { BLAST_KINDS, createBlastSystem } from './vfx_blast.js?v=2';
+} from './vfx_blood_decals.js?v=8';
+import { createSmokeSystem } from './vfx_smoke.js?v=5';
+import { BLAST_KINDS, createBlastSystem } from './vfx_blast.js?v=3';
 import { GUNFIRE_SPECS, createGunfireSystem, isDullCarbineShot } from './vfx_gunfire.js?v=2';
 
 export {
@@ -1868,7 +1868,7 @@ export function createVfx(deps) {
       addDetDecal(0, w.wx, hy, w.wz, 0.05 + 0.05 * bloodHash01(x + k, z, seed + 7), C.concrete, 0.5, 0.95, seed + 701 + k, w.nx, 0, w.nz, w.maxY);
       detDust(w.wx, hy, w.wz, w.nx, w.nz, 1, C.concreteDust, 0.5, 0.5, 0.06, 0.34, 0.5, Math.hypot(w.wx - x, w.wz - z) / 90, seed + 801 + k);
     }
-    addDetDecal(8, x, 0.041, z, big ? 6.4 : 2.9, C.soot, 0.8, 0.86, seed + 41);
+    addDetDecal(8, x, 0.041, z, big ? 9.6 : 2.9, C.soot, 0.8, 0.86, seed + 41);
   }
 
   function heExplosionBurst(x, z) {
@@ -2566,11 +2566,18 @@ export function createVfx(deps) {
       const h0 = bloodHash01(x, z, seed + k * 17 + 5);
       const h1 = bloodHash01(z, x, seed + k * 23 + 9);
       const h2 = bloodHash01(x + z, y, seed + k * 31 + 13);
-      const ang = h0 * 6.2832;
-      const spd = speed * (0.35 + h1 * 0.65);
+      const h3 = bloodHash01(x - z, k, seed + k * 37 + 17);
+      // Slight 3-lobe angular clustering + jittered gaps breaks evenly spaced firework spokes.
+      const ang = h0 * 6.2832 + Math.sin(h0 * 18.85 + seed * 0.37) * 0.34 + (h3 - 0.5) * 0.42;
+      // Power-skewed speeds: dense slower embers trailing a few fast hot leaders.
+      const spd = speed * (0.18 + Math.pow(h1, 1.9) * 0.96);
+      const vy = 0.25 + Math.pow(h2, 1.35) * 4.4;
+      const life = 0.11 + (1 - 0.35 * h1) * (0.10 + h3 * 0.24);
+      const grav = 11 + h2 * 6;
+      const drag = 2.1 + h3 * 2.8;
       emit(layerAdd, K_SPARK, x, y, z,
-        nx * spd * 0.7 + Math.cos(ang) * spd * 0.75, 0.6 + h2 * 3.0, nz * spd * 0.7 + Math.sin(ang) * spd * 0.75,
-        0.16 + h1 * 0.20, (k & 1) === 0 ? cA : cB, gain, 1, 0.028, 0.011, 13, 3.2, h0, 0, 0.034, delay || 0);
+        nx * spd * 0.7 + Math.cos(ang) * spd * 0.75, vy, nz * spd * 0.7 + Math.sin(ang) * spd * 0.75,
+        life, (k & 1) === 0 ? cA : cB, gain, 1, 0.020 + h2 * 0.016, 0.008 + h3 * 0.007, grav, drag, h0, 0, 0.026 + h1 * 0.018, delay || 0);
     }
   }
 

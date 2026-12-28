@@ -1,5 +1,5 @@
 // Models the shapes it is sent the keys of, one message per finished shape. See modelInWorkers() in ops_shapes.js.
-import { packShape } from './ops_shapes.js?v=2';
+import { packShape } from './ops_shapes.js?v=3';
 
 globalThis.onmessage = ({ data: keys }) => {
   const sent = new Map();

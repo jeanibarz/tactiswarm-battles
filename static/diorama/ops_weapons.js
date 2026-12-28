@@ -5,13 +5,13 @@
 import * as THREE from '../vendor/three.module.min.js';
 import {
   MID_TITANIUM, MID_GUNMETAL, MID_STEEL, MID_WOOD, MID_RUBBER, MID_CANVAS, MID_PATCH, COL, MAT_WOOD, MAT_RUBBER, MAT_ALTYN, MAT_GUN, MAT_GUN_PARK, MAT_GUN_ANOD, MAT_GUN_POLY, MAT_STEEL, MAT_FATIGUE, THROW_FLASH, THROW_HE, SIDEARM_SCALE,
-} from './ops_constants.js?v=5';
+} from './ops_constants.js?v=6';
 import {
   part, chamferBox, extrudeXY, bake,
-} from './ops_gear.js?v=10';
-import { buildGun, releaseGuns } from './ops_guns.js?v=5';
-import { shieldParts } from './ops_shield.js?v=3';
-import { HEAD_M, HEAD_Y, looseHelmetParts } from './ops_headgear.js?v=3';
+} from './ops_gear.js?v=11';
+import { buildGun, releaseGuns } from './ops_guns.js?v=6';
+import { shieldParts } from './ops_shield.js?v=4';
+import { HEAD_M, HEAD_Y, looseHelmetParts } from './ops_headgear.js?v=4';
 
 const WEAPON_UV = 2.2; // finer finish grain than body gear
 

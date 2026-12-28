@@ -190,11 +190,14 @@ float cloud(vec3 p, float detail) {
     lumps = lumps * 0.56 + (n2.g * 0.6 + n2.r * 0.4) * 0.27 + n3.r * 0.17;
     gLump = lumps;
   }
-  // Later the wind opens large holes in it and carries the lower part off, so it never settles into a ball.
-  float holes = texture(uNoise, p * vec3(0.26, 0.17, 0.26) + s.yzx).r;
-  edge -= late * (3.4 * max(0.0, holes - 0.40) + 0.5 * smoothstep(0.1, -0.7, p.y));
-  float wear = 1.05 * smoothstep(0.08, 0.80, vT.y);
-  return smoothstep(0.0, mix(0.32, 0.85, late), edge - r + (lumps - 0.50) * mix(1.5, 5.2, late) - wear * (0.35 + 0.65 * r)) * smoothstep(1.27, mix(1.02, 0.62, late), max(r, whole));
+  // Later the wind opens multi-scale holes and tears small grenade clouds into wisps instead of one smooth lump.
+  float small = smoothstep(2.2, 1.4, vQ.x);
+  float holes = texture(uNoise, p * vec3(0.38, 0.28, 0.38) + s.yzx).r;
+  float holes2 = texture(uNoise, p * vec3(1.10, 0.85, 1.10) + s.zxy + (n1.rgr - 0.5) * 0.52).r;
+  float carve = (3.8 + 2.2 * small) * max(0.0, holes - mix(0.40, 0.28, small)) + (1.8 + 2.4 * small) * max(0.0, holes2 - mix(0.44, 0.36, small));
+  edge -= late * (carve + 0.55 * smoothstep(0.1, -0.7, p.y));
+  float wear = mix(1.05, 1.38, small) * smoothstep(0.08, 0.80, vT.y);
+  return smoothstep(0.0, mix(0.32, mix(0.85, 0.52, small), late), edge - r + (lumps - 0.50) * mix(1.5, 5.4, late) - wear * (0.35 + 0.65 * r)) * smoothstep(1.27, mix(1.02, 0.62, late), max(r, whole));
 }
 
 vec3 glow(float heat) {
@@ -212,23 +215,25 @@ void main() {
   float air = openAir(vW);
   if (air < 0.01) discard;
   if (vT.w > 0.5) {
-    // Dust sheet: a front that runs out fast, streaked away from the burst, thinning behind it.
+    // Dust sheet: a front that runs out fast as one warped uneven sheet (no radial petals), thinning behind it.
     vec2 d = vW.xz - vO.xz;
     float r = length(d);
     float front = vQ.y * (0.10 + 0.88 * (1.0 - exp(-a / 0.17)));
     if (r > front) discard;
     vec2 dir = d / max(r, 1e-3);
     float g = 1.0 / sqrt(vQ.x);
-    float n = texture(uNoise, vec3(dir * 0.9 + vR.x, r * 0.05 * g - a * 0.12)).r;
-    float fine = texture(uNoise, vec3(dir * 2.3 + vR.x * 1.9, 0.3)).r;
-    float u = r / (front * clamp(0.42 + 0.70 * n + 0.36 * fine, 0.62, 1.0)); // uneven tongues of dust, not a ring
+    vec2 wp2 = d * (0.16 * g) - dir * (a * 0.14);
+    vec2 warp = (texture(uNoise, vec3(wp2 + vR.x, a * 0.08 + vS * 0.20)).rg - 0.5) * 1.15;
+    float n = texture(uNoise, vec3(wp2 * 1.10 + warp * 0.55 + vR.x, vS * 0.25 + a * 0.05)).r;
+    float fine = texture(uNoise, vec3(wp2 * 2.55 - warp * 0.40 + vR.x * 1.9, 0.3 + vS * 0.30)).r;
+    float u = r / (front * clamp(0.60 + 0.36 * n + 0.22 * fine, 0.62, 1.06)); // uneven billowing sheet, not radial spokes
     vec2 roll = d - dir * a * 1.4;
-    vec2 m2 = texture(uNoise, vec3(roll * 0.085 * g, vS * 0.25 + vR.x)).rg;
+    vec2 m2 = texture(uNoise, vec3(roll * 0.095 * g + warp * 0.22, vS * 0.25 + vR.x)).rg;
     float m = mix(m2.r, m2.g, 0.35);
-    float f = texture(uNoise, vec3(roll * 0.27 * g + (m2 - 0.5) * 0.35, vS * 0.5 + a * 0.06)).r;
-    float ragged = smoothstep(1.0, 0.55, u + (0.5 - f) * 0.7) * smoothstep(1.0, 0.80, u);
-    float body = mix(0.35, 1.0, smoothstep(0.20, 0.80, u));
-    float puffs = smoothstep(0.22, 0.66, m * 0.45 + f * 0.30 + n * 0.28);
+    float f = texture(uNoise, vec3(roll * 0.29 * g + (m2 - 0.5) * 0.38, vS * 0.5 + a * 0.06)).r;
+    float ragged = smoothstep(1.0, 0.44, u + (0.5 - f) * 0.82) * smoothstep(1.0, 0.72, u) * smoothstep(front, front * 0.78, r);
+    float body = mix(0.42, 1.0, smoothstep(0.18, 0.76, u));
+    float puffs = smoothstep(0.18, 0.64, m * 0.44 + f * 0.28 + n * 0.30);
     float low = smoothstep(1.0, 0.15, vS + (0.5 - m) * 0.9);
     float fade = smoothstep(0.0, 0.10, a) * exp(-a / 0.55) * smoothstep(1.0, 0.45, vT.y);
     alpha = 1.0 - exp(-ragged * body * puffs * low * fade * 1.10);

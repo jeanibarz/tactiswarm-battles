@@ -156,15 +156,15 @@ export const COL = {
   ctAzureDark: 0x185684,
   ctHeadsetOd: 0x5c6348, // olive-drab Peltor ComTac active headset cups
   ctHeadsetPad: 0x1b1e22,
-  // T (Red / Attack): gritty insurgent / paramilitary khaki-olive, crimson shemagh & armband
+  // T (Red / Attack): gritty insurgent / paramilitary khaki-olive, weathered brick-oxblood cloth bands (distinct from bright arterial blood)
   tFatigue: 0x82775a,
   tVest: 0x3f3327,
   tTrousers: 0x625b48,
   tAltyn: 0x433b35,
-  tCrimson: 0x7e1924,
-  tCrimsonBright: 0x992230,
-  tShemagh: 0x6f1a22,
-  tShemaghDark: 0x380f14,
+  tCrimson: 0x5c2320,
+  tCrimsonBright: 0x6f2d26,
+  tShemagh: 0x542420,
+  tShemaghDark: 0x2d1513,
   // Shared tactical gear
   pouch: 0x232830,
   tPouch: 0x554938,

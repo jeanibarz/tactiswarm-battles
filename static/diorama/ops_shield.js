@@ -14,8 +14,8 @@ import * as THREE from '../vendor/three.module.min.js';
 import {
   MID_GUNMETAL, MID_STEEL, MID_POLYMER, MID_OPTIC, MID_RUBBER, MID_CORDURA, MID_KEVLAR, MID_TITANIUM, MID_PATCH, MID_CANVAS,
   SH_HX, SH_HY, SH_HZ, clamp, smooth01,
-} from './ops_constants.js?v=5';
-import { fbm, noise3 } from './ops_headgear.js?v=3';
+} from './ops_constants.js?v=6';
+import { fbm, noise3 } from './ops_headgear.js?v=4';
 import { makeKit, shadeContacts } from './ops_gunkit.js?v=3';
 
 const PI = Math.PI;

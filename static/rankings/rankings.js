@@ -643,7 +643,7 @@
         h("h2", { id: "pwTitle" }, "Head-to-head matrix"),
         h("div", { class: "small muted" },
           omittedCount > 0
-            ? `${omittedCount} Season 1 team(s) omitted until Season 1 is revealed. At least two visible Confirmed or Anchor entries are needed to render pairwise differences.`
+            ? "Season 1 teams are omitted until revealed. At least two visible Confirmed or Anchor entries are needed to render pairwise differences."
             : "At least two Confirmed or Anchor entries are needed to render pairwise differences."));
     }
     const labelOf = (id) => {
@@ -693,7 +693,7 @@
     }
 
     const omittedNote = omittedCount > 0
-      ? ` ${omittedCount} Season 1 team(s) omitted until revealed.`
+      ? " Season 1 teams are omitted until revealed."
       : "";
     return h("section", { class: "panel", id: "pairwiseCard", "aria-labelledby": "pwTitle" },
       h("div", { class: "section-head" },

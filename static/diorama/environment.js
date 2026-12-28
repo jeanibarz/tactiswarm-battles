@@ -1474,19 +1474,23 @@ export function createEnvironment(opts) {
    * which: 0 = A, 1 = B. Colour and intensity only: nothing here toggles lights or
    * material flags, so arming a bomb never recompiles a shader.
    */
-  function updateSite(which, siteArr, prog, isArmed, defuseProg, fuseRem, nowMs, fuseTotal = 240) {
+  function updateSite(which, siteArr, prog, isArmed, defuseProg, fuseRem, nowMs, fuseTotal = 240, detonated = false) {
     const sv = sites[which];
     if (!siteArr || siteArr.length < 3) {
       sv.group.visible = false;
       return;
     }
     sv.group.visible = true;
+    // Once the bomb has detonated (win_reason === 3), clear the live C4 prop and active beacon/rings.
+    const activeArmed = Boolean(isArmed && !detonated);
+    const activeProg = detonated ? 0 : prog;
+    const activeDefuse = detonated ? 0 : defuseProg;
     const r = Math.max(2.5, siteArr[2]);
     sv.group.position.set(siteArr[0], 0, siteArr[1]);
     sv.armArc.scale.set(r, 1, r);
     sv.defuseArc.scale.set(r, 1, r);
     // Offset site chip toward the north rim so operators fighting on-site do not collide with it.
-    sv.isUrgent = isArmed || (prog > 0.01);
+    sv.isUrgent = activeArmed || (activeProg > 0.01);
     if (sv.isUrgent) {
       sv.sprite.position.set(0, 2.85, -r * 0.68);
     } else {
@@ -1497,13 +1501,13 @@ export function createEnvironment(opts) {
     let fuseFrac = 0;
 
     // Strictly FOW-honest: driven only by already FOW-masked isArmed / prog / defuseProg.
-    sv.c4Mesh.visible = Boolean(isArmed || prog > 0.01);
+    sv.c4Mesh.visible = Boolean(activeArmed || activeProg > 0.01);
 
-    if (isArmed) {
+    if (activeArmed) {
       // Beep faster as the fuse runs down (scaled by actual per-episode fuse length).
       const total = fuseTotal > 0 ? fuseTotal : 240;
       fuseFrac = clamp((fuseRem || 0) / total, 0, 1);
-      const isDefusing = defuseProg > 0.01;
+      const isDefusing = activeDefuse > 0.01;
       urgencyBand = fuseFrac <= 0.25 ? 2 : (fuseFrac <= 0.5 ? 1 : 0);
       const rate = fuseFrac <= 0.25 ? 0.02 : fuseFrac <= 0.5 ? 0.012 : 0.007;
       const pulse = 0.5 + 0.5 * Math.sin(nowMs * rate);
@@ -1517,7 +1521,7 @@ export function createEnvironment(opts) {
       sv.beaconGlowU.value.multiplyScalar(HDR.objective * (0.45 + 1.15 * sharp));
       sv.defuseMesh.visible = isDefusing;
       if (isDefusing) {
-        sv.defuseMesh.scale.setScalar(0.7 + 0.3 * clamp(defuseProg * 2.5, 0, 1));
+        sv.defuseMesh.scale.setScalar(0.7 + 0.3 * clamp(activeDefuse * 2.5, 0, 1));
         sv.defuseGlowU.value.copy(cDefuse).multiplyScalar(HDR.teamGlow * (0.7 + 0.55 * (0.5 + 0.5 * Math.sin(nowMs * 0.018))));
       }
       sv.glowDisc.renderOrder = 1;
@@ -1558,14 +1562,14 @@ export function createEnvironment(opts) {
       sv.armGeom.setDrawRange(0, fuseSegs * 6);
       sv.armArc.visible = fuseSegs > 0;
       sv.defuseMat.color.copy(cDefuse).multiplyScalar(lowTier ? 1.0 : 1.25);
-      const defSegs = isDefusing ? Math.round(clamp(defuseProg, 0, 1) * ARC_SEGMENTS) : 0;
+      const defSegs = isDefusing ? Math.round(clamp(activeDefuse, 0, 1) * ARC_SEGMENTS) : 0;
       sv.defuseGeom.setDrawRange(0, defSegs * 6);
       sv.defuseArc.visible = defSegs > 0;
     } else {
-      const planting = prog > 0.01;
+      const planting = activeProg > 0.01;
       const blink = planting ? 0.5 + 0.5 * Math.sin(nowMs * 0.012) : 0;
       if (planting) {
-        const ps = 0.55 + 0.45 * clamp(prog, 0, 1);
+        const ps = 0.55 + 0.45 * clamp(activeProg, 0, 1);
         sv.c4Mesh.scale.setScalar(ps);
         sv.c4GlowU.value.copy(cAmber).multiplyScalar(0.9 + 1.1 * blink);
         sv.beaconGlowU.value.copy(cAmber).multiplyScalar(HDR.objective * (0.45 + 0.55 * blink));
@@ -1587,18 +1591,18 @@ export function createEnvironment(opts) {
       sv.waveMat.opacity = 0;
 
       sv.armMat.color.copy(cHot).multiplyScalar(lowTier ? 1.0 : 1.3);
-      const armSegs = planting ? Math.round(clamp(prog, 0, 1) * ARC_SEGMENTS) : 0;
+      const armSegs = planting ? Math.round(clamp(activeProg, 0, 1) * ARC_SEGMENTS) : 0;
       sv.armGeom.setDrawRange(0, armSegs * 6);
       sv.armArc.visible = armSegs > 0;
       sv.defuseGeom.setDrawRange(0, 0);
       sv.defuseArc.visible = false;
     }
 
-    const fuseTenths = isArmed ? Math.max(0, Math.round((fuseRem || 0) * 10 / POLICY_HZ)) : -1;
-    const key = `${isArmed ? 1 : 0}_${fuseTenths}_${Math.round(clamp(prog || 0, 0, 1) * 20)}_${Math.round(clamp(defuseProg || 0, 0, 1) * 20)}_${urgencyBand}`;
+    const fuseTenths = activeArmed ? Math.max(0, Math.round((fuseRem || 0) * 10 / POLICY_HZ)) : -1;
+    const key = `${activeArmed ? 1 : 0}_${fuseTenths}_${Math.round(clamp(activeProg || 0, 0, 1) * 20)}_${Math.round(clamp(activeDefuse || 0, 0, 1) * 20)}_${urgencyBand}`;
     if (key !== sv.lastKey) {
       sv.lastKey = key;
-      drawSiteLabel(sv, isArmed, fuseTenths, prog || 0, defuseProg || 0, urgencyBand, fuseFrac);
+      drawSiteLabel(sv, activeArmed, fuseTenths, activeProg || 0, activeDefuse || 0, urgencyBand, fuseFrac);
     }
   }
 

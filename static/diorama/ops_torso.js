@@ -12,8 +12,8 @@ import {
   MID_RIPSTOP, MID_CORDURA, MID_SHEMAGH, MID_LEATHER, MID_RUBBER, MID_GUNMETAL, MID_STEEL, MID_POLYMER, MID_CANVAS, MID_PATCH,
   COL, PALETTE, MAT_FATIGUE, MAT_ARMOR, MAT_RUBBER, MAT_LEATHER, MAT_GUN, MAT_STEEL, MAT_FDE,
   clamp, lerp, smooth01,
-} from './ops_constants.js?v=5';
-import { CLOTH_TILE, closeSeam, foldAt, foldTone, legSurface } from './ops_limbs.js?v=5';
+} from './ops_constants.js?v=6';
+import { CLOTH_TILE, closeSeam, foldAt, foldTone, legSurface } from './ops_limbs.js?v=6';
 
 const PI = Math.PI;
 // Blue-grey combat uniform: light enough to stand out from the near-black vest and from the dark floors.
@@ -403,7 +403,8 @@ export function buildOutfit(L, { team, role, bulk, lite, kit }) {
     ? { shirt: CT_SHIRT, vest: COL.ctVest, pouch: COL.pouch, strap: CT_WEB, web: CT_WEB, belt: CT_WEB }
     : { shirt: COL.tFatigue, vest: COL.tVest, pouch: COL.tPouch, strap: T_STRAP, web: T_STRAP, belt: COL.tBoot };
   const accent = blue ? COL.ctAzure : COL.tCrimsonBright;
-  const teamHex = blue ? PALETTE.teamBlue : PALETTE.teamRed;
+  // Use muted brick-oxblood cloth on Red shoulder flashes instead of bright UI teamRed pink.
+  const teamHex = blue ? PALETTE.teamBlue : COL.tCrimsonBright;
   const add = (bone, g, hex, mat, matId, ao = 1, glow = 0) => part(L, bone, g, hex, glow, 0, 0, 0, 0, 0, 0, 1, 1, 1, mat[0], mat[1], matId, ao);
   const chest = (g, hex, mat, matId, ao) => add(B_CHEST, g, hex, mat, matId, ao);
   const RR = (w, h, r, o) => roundRect(w, h, r, lite ? { ...o, step: 0.06, corner: 1 } : o);

@@ -374,7 +374,6 @@ table.mx {
 .mx td.pos { background: rgba(16, 185, 129, 0.12); color: var(--win); }
 .mx td.neg { background: rgba(251, 113, 133, 0.12); color: var(--loss); }
 .mx td.even { background: rgba(140, 160, 188, 0.08); color: var(--soft); }
-.mx td.masked { background: #141c2c; color: var(--muted); }
 .mx .cell-wdl { display: block; font-size: 10.5px; color: var(--muted); }
 
 .mobile-h2h { display: none; flex-direction: column; gap: 8px; }

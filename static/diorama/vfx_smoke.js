@@ -12,7 +12,7 @@ import { SUN_DIR } from './common.js?v=25';
 import {
   GLSL_NOISE, MAX_SMOKES, SMOKE_TTL_TICKS, TICKS_PER_SEC, clamp, hash01,
 } from './vfx_ballistics.js?v=4';
-import { buildBlastNoise } from './vfx_blast.js?v=2';
+import { buildBlastNoise } from './vfx_blast.js?v=3';
 
 const VOL_SLICES = 40;
 const VOL_Y_MIN = 0.02;

@@ -8,8 +8,8 @@ import {
   BODY_SCALE, THIGH, SHIN, ANKLE_H, HIP_W, SPINE, SHOULDER_Y, SHOULDER_W, NECK_Y, HEAD_C, HEAD_TOP, UARM, FARM, N_BONES,
   B_PELVIS, B_CHEST, B_HEAD, B_THIGH_L, B_SHIN_L, B_FOOT_L, B_THIGH_R, B_SHIN_R, B_FOOT_R, B_UARM_L, B_FARM_L, B_UARM_R, B_FARM_R,
   clamp, smooth01,
-} from './ops_constants.js?v=5';
-import { setBoneXY, setBoneYX } from './ops_pose_ik.js?v=9';
+} from './ops_constants.js?v=6';
+import { setBoneXY, setBoneYX } from './ops_pose_ik.js?v=10';
 
 const dist = (x, y, z = 0) => Math.sqrt(x * x + y * y + z * z); // several times faster than the built-in hypot
 // Points: hips, waist (chest pivot), shoulders, head centre, then elbow + palm and knee + ankle + toe of each side.

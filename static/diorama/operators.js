@@ -50,25 +50,25 @@ import {
   clamp, lerp, smooth01, wrapPi, approachAngle, flEnv, idHash, evalCalmIdle,
   EV_RUSH, EV_VAULT, EV_PRONE_ROLL, EV_SLIDE, EV_CROUCH_ROLL, EV_DIVE, EV_DUR,
   SH_SCALE, SH_HX, SH_HY, SH_HZ, _shEul, _shOff, _vMag, _qMagInv,
-} from './ops_constants.js?v=5';
-import { _yAxis } from './ops_gear.js?v=10';
-import { fillShape, isModelled, modelInWorkers } from './ops_shapes.js?v=2';
-import { releaseHeadgear } from './ops_headgear.js?v=3';
-import { beltSide } from './ops_limbs.js?v=5';
+} from './ops_constants.js?v=6';
+import { _yAxis } from './ops_gear.js?v=11';
+import { fillShape, isModelled, modelInWorkers } from './ops_shapes.js?v=3';
+import { releaseHeadgear } from './ops_headgear.js?v=4';
+import { beltSide } from './ops_limbs.js?v=6';
 import {
   releaseGuns, buildHolsteredPistolGeometry, buildSheathedKnifeGeometry, buildThrowCanisterGeometry,
-} from './ops_weapons.js?v=10';
-import { SLUNG_LENGTH, buildShieldPane } from './ops_shield.js?v=3';
+} from './ops_weapons.js?v=11';
+import { SLUNG_LENGTH, buildShieldPane } from './ops_shield.js?v=4';
 import {
   OPS_ENV_FALLBACK_GLSL, disposeFallbackDataTex, makeOpsDepthMaterial, makeRigMaterial, makeVisorMaterial, makePropMaterial, applyWoundMarks, SIL_VS, SIL_FS, HUD_VS, HUD_FS, CONE_VS, CONE_FS, DECAL_VS, DECAL_FS,
-} from './ops_materials.js?v=10';
+} from './ops_materials.js?v=11';
 import {
   _qEv, _qYaw, _evAxis, _evAnchor, bodyToWorld, _vx, _vy, _vz, _agById, _frPelvis, _frChest, _frHead, _farmHint, makePose, solveTorso, applyPose, plantFeet, stepGait, _evPiv, _hit, setBoneXY,
   PTT_DUR, PTT_COOLDOWN, PTT_LOCAL_X, PTT_LOCAL_Y, PTT_LOCAL_Z, _pttEntry, _pttSeen, evalPttEnvelope, collectPttCallouts, stepPttState,
-} from './ops_pose_ik.js?v=9';
+} from './ops_pose_ik.js?v=10';
 import { runSway, runWeight } from './motion_run.js?v=1';
-import { createCorpseSystem } from './ops_death.js?v=14';
-import { createWoundLog, makeWoundMarks } from './ops_wounds.js?v=1';
+import { createCorpseSystem } from './ops_death.js?v=15';
+import { createWoundLog, makeWoundMarks } from './ops_wounds.js?v=2';
 
 export {
   FLINCH_NONE, FLINCH_ARMOR_GRAZE, FLINCH_ARMOR_BREAK, FLINCH_FLESH_HEAVY, FLINCH_SHIELD_SHATTER,
