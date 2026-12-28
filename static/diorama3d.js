@@ -13,10 +13,10 @@
 import * as THREE from './vendor/three.module.min.js';
 import { OVERLAY_LAYER, WORLD_LAYER, pickQuality, setOverlay } from './diorama/common.js?v=25';
 import { createPost, createStudioEnvironment, keepProgramsSettled, maxPixelRatio, probeRendererString } from './diorama/post.js?v=27';
-import { createVfx } from './diorama/vfx.js?v=37';
+import { createVfx } from './diorama/vfx.js?v=38';
 import { createEnvironment } from './diorama/environment.js?v=35';
 import { preparePictures } from './diorama/map_paint.js?v=1';
-import { createOperators } from './diorama/operators.js?v=41';
+import { createOperators } from './diorama/operators.js?v=42';
 import { createPbrTextures } from './diorama/pbr_textures.js?v=1';
 import { agentBoreZ, isPointVisibleToSquad, lowCoverOccludesZ, SIGHT_Z_STAND } from './diorama/vlos.js?v=28';
 import {
@@ -1655,9 +1655,12 @@ export function createDiorama3D(canvas, opts = {}) {
       warmDraws: plainRigs ? 0 : 2, // see laterQueue
       dropWeaponGeoms: ops.dropWeaponGeoms,
       dropWeaponGeomsByTeam: ops.dropWeaponGeomsByTeam,
+      farDropWeaponGeomsByTeam: ops.farDropWeaponGeomsByTeam,
       dropWeaponMat: ops.dropWeaponMat,
       clatterWeaponGeoms: ops.clatterWeaponGeoms,
       clatterWeaponGeomsByTeam: ops.clatterWeaponGeomsByTeam,
+      farClatterWeaponGeomsByTeam: ops.farClatterWeaponGeomsByTeam,
+      isOverviewZoom: () => camera.isOrthographicCamera && (viewHeight * camera.zoom) / Math.max(1e-3, camera.top - camera.bottom) < 32,
       helmetPropGeoms: ops.helmetPropGeoms,
       getViewHeight: () => viewHeight,
       getMapSize: () => {

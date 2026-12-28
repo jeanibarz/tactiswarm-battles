@@ -30,7 +30,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import {
   PALETTE, HDR, setOverlay,
-  TAU, HUD_TOP_PX, BODY_SCALE, WEAPON_MUZZLE, WEAPON_BORE_Y, WEAPON_SUPPORT, WEAPON_SUPPORT_Y, WEAPON_SCALE, WEAPON_MAG_GRIP, WEAPON_MAG_BOTTOM, WEAPON_CHARGE, SIDEARM_SCALE,
+  TAU, HUD_TOP_PX, BODY_SCALE, WEAPON_MUZZLE, weaponMuzzle, WEAPON_BORE_Y, WEAPON_SUPPORT, WEAPON_SUPPORT_Y, WEAPON_SCALE, WEAPON_MAG_GRIP, WEAPON_MAG_BOTTOM, WEAPON_CHARGE, SIDEARM_SCALE_BY_TEAM, SIDEARM_SCALE_YZ_BY_TEAM,
   RECOIL_AMP, RECOIL_DECAY, RECOIL_PITCH, RECOIL_KICK, BURST_AMP, BURST_CLIMB, BURST_DECAY, BURST_SPAN,
   ARM_IK_MAX, DRAW_TICKS, MELEE_TICKS, RIM_GAIN, CONE_Y, CONE_STRENGTH, CONE_STRENGTH_XRAY,
   B_PELVIS, B_CHEST, B_HEAD, B_THIGH_L, B_SHIN_L, B_FOOT_L,
@@ -50,14 +50,14 @@ import {
   clamp, lerp, smooth01, wrapPi, approachAngle, flEnv, idHash, evalCalmIdle,
   EV_RUSH, EV_VAULT, EV_PRONE_ROLL, EV_SLIDE, EV_CROUCH_ROLL, EV_DIVE, EV_DUR,
   SH_SCALE, SH_HX, SH_HY, SH_HZ, _shEul, _shOff, _vMag, _qMagInv,
-} from './ops_constants.js?v=4';
+} from './ops_constants.js?v=5';
 import { _yAxis } from './ops_gear.js?v=10';
-import { fillShape, isModelled, modelInWorkers } from './ops_shapes.js?v=1';
+import { fillShape, isModelled, modelInWorkers } from './ops_shapes.js?v=2';
 import { releaseHeadgear } from './ops_headgear.js?v=3';
 import { beltSide } from './ops_limbs.js?v=5';
 import {
   releaseGuns, buildHolsteredPistolGeometry, buildSheathedKnifeGeometry, buildThrowCanisterGeometry,
-} from './ops_weapons.js?v=9';
+} from './ops_weapons.js?v=10';
 import { SLUNG_LENGTH, buildShieldPane } from './ops_shield.js?v=3';
 import {
   OPS_ENV_FALLBACK_GLSL, disposeFallbackDataTex, makeOpsDepthMaterial, makeRigMaterial, makeVisorMaterial, makePropMaterial, applyWoundMarks, SIL_VS, SIL_FS, HUD_VS, HUD_FS, CONE_VS, CONE_FS, DECAL_VS, DECAL_FS,
@@ -159,12 +159,16 @@ function buildOperators(o) {
   const weaponGeoms = [0, 1].map((team) => [0, 1, 2, 3, 4].map((w) => heldGun(team, w, liteGuns)));
   const farWeaponGeoms = !liteGuns ? [0, 1].map((team) => [0, 1, 2, 3, 4].map((w) => heldGun(team, w, true))) : weaponGeoms; // overview zoom
   const magGeoms = [0, 1].map((team) => [trackGeom(modelled(`pump|${team}|${liteGuns}`)), ...[1, 2, 3].map((w) => trackGeom(modelled(`mag|${team}|${w}|${liteGuns}`))), null]);
+  const farMagGeoms = !liteGuns ? [0, 1].map((team) => [trackGeom(modelled(`pump|${team}|true`)), ...[1, 2, 3].map((w) => trackGeom(modelled(`mag|${team}|${w}|true`))), null]) : magGeoms;
   const akBoltGeom = trackGeom(modelled(`bolt|${liteGuns}`));
+  const farAkBoltGeom = !liteGuns ? trackGeom(modelled('bolt|true')) : akBoltGeom;
   const pistolSlideGeoms = [0, 1].map((t) => trackGeom(modelled(`slide|${t}|${liteGuns}`)));
+  const farPistolSlideGeoms = !liteGuns ? [0, 1].map((t) => trackGeom(modelled(`slide|${t}|true`))) : pistolSlideGeoms;
   const holsteredPistolGeoms = [0, 1].map((t) => trackGeom(buildHolsteredPistolGeometry(t)));
   const sheathedKnifeGeoms = [0, 1].map((t) => trackGeom(buildSheathedKnifeGeometry(t)));
   const throwCanisterGeoms = [0, 1, 2].map((k) => trackGeom(buildThrowCanisterGeometry(k)));
   const dropWeaponGeomsByTeam = [0, 1].map((t) => [0, 1, 2].map((w) => trackGeom(modelled(`dropped|${t}|${w}|${liteGuns}`))));
+  const farDropWeaponGeomsByTeam = !liteGuns ? [0, 1].map((t) => [0, 1, 2].map((w) => trackGeom(modelled(`dropped|${t}|${w}|true`)))) : dropWeaponGeomsByTeam;
   const clatterWeaponGeomsByTeam = [0, 1].map((t) => [
     dropWeaponGeomsByTeam[t][0],
     dropWeaponGeomsByTeam[t][1],
@@ -172,6 +176,13 @@ function buildOperators(o) {
     trackGeom(modelled(`dropped|${t}|3|${liteGuns}`)),
     trackGeom(modelled(`dropped|${t}|4`)),
   ]);
+  const farClatterWeaponGeomsByTeam = !liteGuns ? [0, 1].map((t) => [
+    farDropWeaponGeomsByTeam[t][0],
+    farDropWeaponGeomsByTeam[t][1],
+    farDropWeaponGeomsByTeam[t][2],
+    trackGeom(modelled(`dropped|${t}|3|true`)),
+    clatterWeaponGeomsByTeam[t][4],
+  ]) : clatterWeaponGeomsByTeam;
   if (!emptyShapes) releaseGuns();
   const dropWeaponGeoms = dropWeaponGeomsByTeam[1];
   const clatterWeaponGeoms = clatterWeaponGeomsByTeam[1];
@@ -1268,7 +1279,11 @@ function buildOperators(o) {
     const pxPerUnitY = pxPerUnit * Math.cos(48 * Math.PI / 180);
     // Fade micro-normal amplitude smoothly with pixels-per-meter to prevent 2.5D ortho shimmer
     sharedDetail.value = camera.isOrthographicCamera ? clamp((pxPerUnit - 14) / 22, 0, 1) : 1.0;
-    const heldGeoms = camera.isOrthographicCamera && pxPerUnit < 32 ? farWeaponGeoms : weaponGeoms; // a gun is under 35 px long
+    const useFar = Boolean(camera.isOrthographicCamera && pxPerUnit < 32); // a gun is under 35 px long
+    const heldGeoms = useFar ? farWeaponGeoms : weaponGeoms;
+    const activeMagGeoms = useFar ? farMagGeoms : magGeoms;
+    const activeAkBoltGeom = useFar ? farAkBoltGeom : akBoltGeom;
+    const activePistolSlideGeoms = useFar ? farPistolSlideGeoms : pistolSlideGeoms;
     // radio bubble: centre at +1.25 world, 1.35 world units tall (screen-facing sprite)
     const hudLiftWorld = Math.max(0, (HUD_TOP_PX * uHudScale.value + 2 + 0.6 * pxPerUnit) / Math.max(1e-3, pxPerUnitY) - 1.25);
 
@@ -1381,8 +1396,8 @@ function buildOperators(o) {
       const wantProne = Boolean(ag.prone) !== Boolean(ag.posture_shift);
 
       rig.weapon.geometry = heldGeoms[team][dispW];
-      if (rig.team !== team || rig.dispW !== dispW) {
-        const mg = magGeoms[team][dispW];
+      if (rig.team !== team || rig.dispW !== dispW || rig.useFar !== useFar) {
+        const mg = activeMagGeoms[team][dispW];
         if (mg) {
           rig.magMesh.geometry = mg;
           rig.magMesh.visible = true;
@@ -1390,11 +1405,11 @@ function buildOperators(o) {
           rig.magMesh.visible = false;
         }
         if (team === 0 && dispW === 1) {
-          rig.boltMesh.geometry = akBoltGeom;
+          rig.boltMesh.geometry = activeAkBoltGeom;
           rig.weapon.add(rig.boltMesh);
           rig.boltMesh.visible = true;
         } else if (dispW === 3) {
-          rig.boltMesh.geometry = pistolSlideGeoms[team];
+          rig.boltMesh.geometry = activePistolSlideGeoms[team];
           rig.weapon.add(rig.boltMesh);
           rig.boltMesh.visible = true;
         } else {
@@ -1403,6 +1418,7 @@ function buildOperators(o) {
         }
         rig.boltMesh.position.set(0, 0, 0);
         rig.dispW = dispW;
+        rig.useFar = useFar;
       }
       if (rig.team !== team) {
         rig.team = team;
@@ -2193,8 +2209,9 @@ function buildOperators(o) {
       const wSpr = slashW > 0 ? spr * gunDown * (1 - m.shieldK) * (1 - slashW) : spr * gunDown * (1 - m.shieldK);
       const carryW = smooth01(m.carryK) * gunDown * up * (1 - cK) * (1 - m.shieldK) * (1 - rk) * (1 - tk) * (1 - wk) * (1 - hk) * (1 - slashW)
         * (1 - m.pistolK) * (1 - m.knifeK) * (1 - m.blindK) * (1 - m.drawK) * (1 - vs) * (1 - wSpr) * (1 - brake);
-      // bladed firing stance: support shoulder forward (squared more when crouching for SCBA/kit clearance & during shield-break stumble; more bladed when prone for shoulder weld & DMR reach)
-      let blade = (lerp(lerp(0.56, 0.42, cK), 0.65, pe) + (roleW > 0 ? (ROLE_BLADE_DELTA[role] + (idHash(aid, 3) - 0.5) * 0.06) * roleW : 0))
+      // bladed firing stance: support shoulder forward (squared more when crouching for SCBA/kit clearance & during shield-break stumble; keep DMR crouched blade forward enough for natural forend reach except during throws; more bladed when prone for shoulder weld & DMR reach)
+      const cBlade = dispW === 2 ? lerp(0.68, 0.42, tk) : 0.42;
+      let blade = (lerp(lerp(0.56, cBlade, cK), 0.65, pe) + (roleW > 0 ? (ROLE_BLADE_DELTA[role] + (idHash(aid, 3) - 0.5) * 0.06) * roleW : 0))
         * (1 - m.sprintK * (1 - 0.85 * brake)) * (1 - m.shieldK) * (1 - 0.65 * flFlingW) * (1 - 0.6 * carryW);
       if (m.pistolK > 0.001) blade *= (1 - 0.55 * m.pistolK);
       if (m.knifeK > 0.001) blade += 0.16 * m.knifeK * (1 - m.sprintK * (1 - 0.85 * brake)) * (1 - m.shieldK) * (1 - 0.4 * pe);
@@ -2830,7 +2847,7 @@ function buildOperators(o) {
       // Plant / defuse floor-safe weapon sling tucked snug against right flank/thigh (clears knee & floor)
       if (wk > 0.001) {
         const slingY = Math.max(0.28, P.py + 0.16);
-        const maxDownPitch = -Math.asin(clamp((slingY - 0.09) / Math.max(0.25, WEAPON_MUZZLE[dispW] * WEAPON_SCALE), 0.18, 0.85));
+        const maxDownPitch = -Math.asin(clamp((slingY - 0.09) / Math.max(0.25, weaponMuzzle(dispW, team) * WEAPON_SCALE), 0.18, 0.85));
         gx = lerp(gx, P.px + 0.04, wk);
         gy = lerp(gy, slingY, wk);
         gz = lerp(gz, P.pz + 0.16, wk);
@@ -2985,9 +3002,9 @@ function buildOperators(o) {
         rz = lerp(rz, gz, nk);
       }
       if (m.pistolK > 0.001) {
-        // The pistol grip is shorter and sits further back than a rifle's
-        const upG = 0.018 * ws * m.pistolK * (1 - slashW);
-        const backG = 0.012 * ws * m.pistolK * (1 - slashW);
+        // Scale pistol trigger-hand offset with each sidearm's real length/height so palms stay seated.
+        const upG = 0.018 * (SIDEARM_SCALE_YZ_BY_TEAM[team] / 0.76) * ws * m.pistolK * (1 - slashW);
+        const backG = (team === 0 ? 0.0072 : 0.0115) * ws * m.pistolK * (1 - slashW);
         rx += ux * upG - fx * backG;
         ry += uy * upG - fy * backG;
         rz += uz * upG - fz * backG;
@@ -3259,7 +3276,7 @@ function buildOperators(o) {
             const slU = clamp(m.recoilT / 0.085, 0, 1);
             const slShot = (m.recoilW === 3 && m.recoilT >= 0 && m.recoilT < 0.085 && !ag.downed)
               ? (slU < 0.24 ? slU / 0.24 : 1 - smooth01((slU - 0.24) / 0.76)) * clamp(m.recoilAmp / 0.34, 0.5, 1.0) * 0.056 : 0;
-            rig.boltMesh.position.set(-Math.max(slReload, slShot) * SIDEARM_SCALE, 0, 0);
+            rig.boltMesh.position.set(-Math.max(slReload, slShot) * SIDEARM_SCALE_BY_TEAM[team], 0, 0);
           } else {
             rig.boltMesh.position.set(0, 0, 0);
           }
@@ -3640,7 +3657,7 @@ function buildOperators(o) {
       _farmHint[3] = 0; _farmHint[7] = 0;
 
       // Hoist muzzle & head-crown body-local anchors so evade clearance & world anchors stay lockstep
-      const mzl = WEAPON_MUZZLE[dispW] * ws;
+      const mzl = weaponMuzzle(dispW, team) * ws;
       const mbx = gx + fx * mzl + ux * WEAPON_BORE_Y * ws;
       const mby = gy + fy * mzl + uy * WEAPON_BORE_Y * ws;
       const mbz = gz + fz * mzl + uz * WEAPON_BORE_Y * ws;
@@ -4146,7 +4163,7 @@ function buildOperators(o) {
 
   return {
     beginFrame, update, recordDowned, bufferKillEvent, clearDowned, reconcileDowned, setWoundSource, muzzleOf, getCorpseInfo, dispose,
-    dropWeaponGeoms, dropWeaponGeomsByTeam, dropWeaponMat, clatterWeaponGeoms, clatterWeaponGeomsByTeam, helmetPropGeoms, rigVariants,
+    dropWeaponGeoms, dropWeaponGeomsByTeam, farDropWeaponGeomsByTeam, dropWeaponMat, clatterWeaponGeoms, clatterWeaponGeomsByTeam, farClatterWeaponGeomsByTeam, helmetPropGeoms, rigVariants,
     stepShapes, shapesLeft: () => toFill.length,
     startPrewarm: () => { if (prewarmHandle === null) schedulePrewarm(); },
   };

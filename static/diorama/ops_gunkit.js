@@ -264,7 +264,8 @@ export function makeKit(lite = false) {
   // Round face looking along the barrel (bore, lens). `bulge` makes it a dome, like coated glass.
   function disc(r, x, y, z = 0, dirX = 1, { segs = 20, bulge = 0 } = {}) {
     const m = mesh();
-    const n = lite ? 9 : segs;
+    // Match turn()'s lite segment count so lenses close the full ring of their surrounding tube/bell.
+    const n = lite ? Math.max(8, Math.round(segs * 0.45)) : segs;
     const o = m.v(x + dirX * bulge, y, z, dirX, 0, 0, bulge ? 1.6 : 1);
     const k = bulge ? 0.5 : 0;
     const e = Array.from({ length: n }, (_, i) => { const a = (i / n) * TAU; return m.v(x, y + r * Math.cos(a), z + r * Math.sin(a), dirX, k * Math.cos(a), k * Math.sin(a)); });

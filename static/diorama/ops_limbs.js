@@ -11,7 +11,7 @@ import {
   TAU, THIGH, SHIN, ANKLE_H, HIP_W, UARM, FARM,
   B_PELVIS, B_SHIN_L, B_THIGH_L, B_FOOT_L, B_UARM_L, B_FARM_L, B_THIGH_R, B_SHIN_R, B_FOOT_R, B_UARM_R, B_FARM_R,
   clamp, lerp, smooth01,
-} from './ops_constants.js?v=4';
+} from './ops_constants.js?v=5';
 import { FOLDS, FOLD_STEP } from './ops_folds.js?v=1';
 
 /** Cloth width that holds one repeat of the ripstop weave (uvScaleForMat), so the weave closes at a seam. */

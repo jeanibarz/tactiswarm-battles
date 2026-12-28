@@ -9,7 +9,7 @@
  * shaders on the first frame rather than on the first shot.
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { FLOOR_Y, clamp } from './vfx_ballistics.js?v=3';
+import { FLOOR_Y, clamp } from './vfx_ballistics.js?v=4';
 
 export const GUN_STRIDE = 16; // floats per instance: 4 x vec4
 export const GUN_WIND_X = 0.22; // common drift shared by thread, smoke, and hanging dust (m/s)

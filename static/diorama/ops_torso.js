@@ -12,7 +12,7 @@ import {
   MID_RIPSTOP, MID_CORDURA, MID_SHEMAGH, MID_LEATHER, MID_RUBBER, MID_GUNMETAL, MID_STEEL, MID_POLYMER, MID_CANVAS, MID_PATCH,
   COL, PALETTE, MAT_FATIGUE, MAT_ARMOR, MAT_RUBBER, MAT_LEATHER, MAT_GUN, MAT_STEEL, MAT_FDE,
   clamp, lerp, smooth01,
-} from './ops_constants.js?v=4';
+} from './ops_constants.js?v=5';
 import { CLOTH_TILE, closeSeam, foldAt, foldTone, legSurface } from './ops_limbs.js?v=5';
 
 const PI = Math.PI;

@@ -8,7 +8,7 @@
  * while the game is paused, and a rewind, a new round or a change of view removes it.
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { hash01 } from './vfx_ballistics.js?v=3';
+import { hash01 } from './vfx_ballistics.js?v=4';
 
 export const MAX_BLASTS = 6;
 export const BLAST_RAYS = 128; // directions in which the distance to the first wall is stored

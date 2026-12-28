@@ -5,7 +5,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import {
   TAU, THIGH, SHIN, HIP_W, SHOULDER_Y, NECK_Y, HEAD_SCALE, UARM, FARM, B_PELVIS, B_CHEST, B_HEAD, B_THIGH_L, B_SHIN_L, B_FOOT_L, B_THIGH_R, B_SHIN_R, B_FOOT_R, B_UARM_L, B_FARM_L, B_UARM_R, B_FARM_R, MID_RIPSTOP, MID_CORDURA, MID_KEVLAR, MID_TITANIUM, MID_SKIN, MID_KNIT, MID_SHEMAGH, MID_LEATHER, MID_RUBBER, MID_GUNMETAL, MID_STEEL, MID_WOOD, MID_POLYMER, MID_OPTIC, MID_CANVAS, MID_PATCH, COL, MAT_FATIGUE, MAT_SKIN, MAT_RUBBER, MAT_LEATHER, MAT_FDE, MAT_ARMOR, MAT_ALTYN, MAT_GUN, MAT_STEEL, MAT_OPTIC, clamp, PALETTE, lerp, smooth01,
-} from './ops_constants.js?v=4';
+} from './ops_constants.js?v=5';
 import {
   WRIST_Y, armSurface, beltSide, buildBootLaces, buildBootSole, buildBootUpper, buildHand, buildJacketHem, buildKneePad, buildSleeve, buildTrouserLeg, legSurface, strapBand,
 } from './ops_limbs.js?v=5';

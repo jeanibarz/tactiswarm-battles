@@ -7,7 +7,7 @@ import { releaseHeadgear } from './ops_headgear.js?v=3';
 import {
   buildWeaponGeometry, buildAkBoltHandleGeometry, buildPistolSlideGeometry, buildPumpForendGeometry, buildMagGeometry,
   buildPoppedHelmetGeometry, buildShieldChassisGeometry,
-} from './ops_weapons.js?v=9';
+} from './ops_weapons.js?v=10';
 
 // Finished shapes stay in memory for the life of the page: a second viewer (or one restarted after a lost WebGL
 // context) shares their vertex data instead of modelling every soldier again.
@@ -109,7 +109,7 @@ export function modelInWorkers(lists) {
       silence = setTimeout(stop, 6000);
     };
     try {
-      worker = new Worker(new URL('./shape_worker.js?v=1', import.meta.url), { type: 'module' });
+      worker = new Worker(new URL('./shape_worker.js?v=2', import.meta.url), { type: 'module' });
     } catch (_) {
       continue;
     }

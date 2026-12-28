@@ -3,18 +3,18 @@
  * Makarov PM (DOM-free, imported by ops_weapons.js).
  *
  * Weapon frame: barrel on +X, +Y up, +Z to the right, grip at the origin, butt near x = -0.27.
- * 1 unit is 1.188 m in the world (WEAPON_SCALE x BODY_SCALE). Long guns have the real length; the pistols share one
- * muzzle point and are longer than real. Cross-sections are about 1.3 times real so barrels survive the overview zoom.
+ * 1 unit is 1.188 m in the world (WEAPON_SCALE x BODY_SCALE). Long guns and both pistols use real lengths;
+ * cross-sections are about 1.3 times real so barrels survive the overview zoom.
  *
  * Each part belongs to a group the game moves on its own: body, mag, bolt, slide, or magBody (the part of a
  * pistol magazine that the grip hides). A gun is modelled once, then its groups are put together as needed.
  */
 import * as THREE from '../vendor/three.module.min.js';
 import {
-  MID_GUNMETAL, MID_STEEL, MID_WOOD, MID_POLYMER, MID_OPTIC, MID_RUBBER, MID_LEATHER, MID_CORDURA, SIDEARM_SCALE, LONG_GUN_WIDEN,
-} from './ops_constants.js?v=4';
+  MID_GUNMETAL, MID_STEEL, MID_WOOD, MID_POLYMER, MID_OPTIC, MID_RUBBER, MID_LEATHER, MID_CORDURA, SIDEARM_SCALE_BY_TEAM, SIDEARM_SCALE_YZ_BY_TEAM, LONG_GUN_WIDEN,
+} from './ops_constants.js?v=5';
 import { bake } from './ops_gear.js?v=10';
-import { makeKit, mirrorZ, shadeContacts } from './ops_gunkit.js?v=2';
+import { makeKit, mirrorZ, shadeContacts } from './ops_gunkit.js?v=3';
 
 const PI = Math.PI;
 const BORE = 0.052; // barrel axis height shared by the long guns
@@ -109,7 +109,7 @@ function trigger(K, add, x1, y1, top, bow = -0.031) {
 
 function weaponLight(K, add, x, y, z) {
   add('body', DARK, K.turn([[x, 0], [x, 0.0088], [x + 0.004, 0.0102], [x + 0.012, 0.0102], [x + 0.013, 0.0090], [x + 0.016, 0.0090], [x + 0.017, 0.0102], [x + 0.050, 0.0102], [x + 0.057, 0.0142], [x + 0.066, 0.0142], [x + 0.067, 0.0132], [x + 0.069, 0.0132], [x + 0.070, 0.0142], [x + 0.080, 0.0142], [x + 0.080, 0.0118], [x + 0.0765, 0.0112]], y, z, { segs: 24 }));
-  add('body', GLASS_LED, K.disc(0.0115, x + 0.0768, y, z, 1, { bulge: 0.0012 }), 0.12);
+  add('body', GLASS_LED, K.disc(0.0115, x + 0.0768, y, z, 1, { segs: 24, bulge: 0.0012 }), 0.12);
   add('body', ANOD, shift(K.solid(rect(x + 0.020, y - 0.0065, x + 0.042, y + 0.0065, 0.002), Math.abs(z) * 0.62, { b: 0.0012 }), 0, 0, z * 0.60));
   add('body', BARE, K.pin(x + 0.031, y, Math.abs(z) + 0.0098, 0.0030, Math.sign(z)));
 }
@@ -150,7 +150,17 @@ function arReceiver(K, add, x1, w0, w1, width) {
     add('body', PARK, K.pin(0.0035, 0.0165, h - 0.0024, 0.0062, s, { h: 0.0022 }));
     add('body', BARE, shift(K.solid([[-0.0045, -0.0028, 0.002], [0.0165, -0.0020, 0.0018], [0.0165, 0.0020, 0.0018], [-0.0045, 0.0028, 0.002]], 0.0024, { b: 0.0009 }).rotateZ(0.35), 0.0035, 0.0165, s * (h + 0.0008)));
     for (const [px, py, r] of [[-0.024, 0.026, 0.0034], [0.030, 0.010, 0.0023], [0.047, 0.014, 0.0023], [x1 - 0.020, 0.027, 0.0036]]) add('body', BARE, K.pin(px, py, h - 0.0026, r, s, { h: 0.0010 }));
+    // Machined receiver forging relief: upper step bevel, seam wear strip, fire-selector stop ticks
+    add('body', DARK, shift(K.solid(rect(-0.026, 0.0665, x1 - 0.014, 0.0710, 0.0015), 0.0010, { b: 0.0004 }), 0, 0, s * (h * 0.86 - 0.0004)));
+    add('body', BARE, shift(K.solid(rect(-0.028, 0.0338, x1 - 0.012, 0.0352, 0.0004), 0.0008, { b: 0 }), 0, 0, s * (h - 0.0029)));
+    for (const ang of [-1.20, 0.0, 1.35]) {
+      add('body', BARE, shift(K.solid(rect(0.0110, -0.0011, 0.0170, 0.0011, 0.0004), 0.0008, { b: 0 }).rotateZ(ang), 0.0035, 0.0165, s * (h - 0.0021)));
+    }
   }
+  // Left-side rollmark recess panel seated flush on the wider magazine well wall + worn brass-deflector leading edge
+  add('body', DARK, shift(K.solid(rect(w0 + 0.006, 0.0035, w1 - 0.006, 0.0145, 0.0012), 0.0010, { b: 0.0004 }), 0, 0, -(h - 0.0011)));
+  add('body', BARE, shift(K.solid(rect(w0 + 0.012, 0.0080, w1 - 0.012, 0.0100, 0.0005), 0.0008, { b: 0 }), 0, 0, -(h - 0.0009)));
+  add('body', BARE, shift(K.solid([[0.0425, 0.0485], [0.0452, 0.0485], [0.0452, 0.0680], [0.0425, 0.0680]], 0.0014, { b: 0.0004 }), 0, 0, h + 0.0044));
   trigger(K, add, w0 - 0.006, -0.018, 0.003);
   // Pistol grip: tang, finger swell, ribbed sides, capped base
   add('body', POLY, K.loft([[-0.010, 0.008, 0.0225, 0.0135, 3.4], [-0.0095, -0.008, 0.0195, 0.0138, 3.0], [-0.0085, -0.030, 0.0190, 0.0142, 2.8], [-0.0110, -0.052, 0.0195, 0.0150, 2.8], [-0.0165, -0.076, 0.0190, 0.0150, 3.0], [-0.0205, -0.093, 0.0205, 0.0155, 3.4]], { round: 0.0022, sub: 3 }));
@@ -237,8 +247,8 @@ function carbine(K, add) {
   // Flip-side magnifier: ribbed tube, clamp ring, hinge
   const my = 0.1235;
   add('body', DARK, K.turn([[-0.0300, 0.0138], [-0.0300, 0.0172], [-0.0200, 0.0178], [-0.0185, 0.0164], [-0.0165, 0.0164], [-0.0150, 0.0178], [-0.0120, 0.0178], [-0.0080, 0.0150], [0.0160, 0.0150], [0.0210, 0.0178], [0.0300, 0.0178], [0.0310, 0.0168], [0.0330, 0.0168], [0.0340, 0.0178], [0.0360, 0.0174], [0.0360, 0.0140], [0.0330, 0.0136]], my, 0, { segs: 30 }));
-  add('body', LENS, K.disc(0.0140, -0.0288, my, 0, -1, { bulge: 0.0014 }), 0.05);
-  add('body', LENS_AMBER, K.disc(0.0140, 0.0335, my, 0, 1, { bulge: 0.0014 }), 0.05);
+  add('body', LENS, K.disc(0.0140, -0.0288, my, 0, -1, { segs: 30, bulge: 0.0014 }), 0.05);
+  add('body', LENS_AMBER, K.disc(0.0140, 0.0335, my, 0, 1, { segs: 30, bulge: 0.0014 }), 0.05);
   add('body', ANOD, K.turn([[-0.0030, 0.0146], [-0.0030, 0.0176], [0.0100, 0.0176], [0.0100, 0.0146]], my, 0, { segs: 26 }));
   add('body', ANOD, K.solid([[-0.006, 0.0885], [0.016, 0.0885], [0.016, 0.0985, 0.002], [0.011, 0.1100], [-0.002, 0.1100], [-0.006, 0.0985, 0.002]], 0.0250, { b: 0.0018 }));
   add('body', BARE, K.pin(0.005, 0.0940, 0.0125, 0.0040, -1, { h: 0.0040 }));
@@ -292,8 +302,8 @@ function marksman(K, add) {
   add('body', DARK, K.turn(turret, 0, 0, { segs: 26 }).rotateZ(PI / 2).translate(0.070, sy + 0.0140, 0));
   add('body', DARK, K.turn(turret, 0, 0, { segs: 26 }).rotateY(-PI / 2).translate(0.070, sy, 0.0140));
   add('body', DARK, K.turn([[0, 0.0105], [0.007, 0.0105], [0.009, 0.0092], [0.009, 0]], 0, 0, { segs: 22 }).rotateY(PI / 2).translate(0.070, sy, -0.0140));
-  add('body', LENS_AMBER, K.disc(0.0204, 0.2125, sy, 0, 1, { segs: 28, bulge: 0.0022 }), 0.05);
-  add('body', LENS, K.disc(0.0172, -0.0590, sy, 0, -1, { segs: 24, bulge: 0.0016 }), 0.05);
+  add('body', LENS_AMBER, K.disc(0.0204, 0.2125, sy, 0, 1, { segs: 36, bulge: 0.0022 }), 0.05);
+  add('body', LENS, K.disc(0.0172, -0.0590, sy, 0, -1, { segs: 36, bulge: 0.0016 }), 0.05);
   // Folded bipod: swivel base, springs, two-stage legs, rubber feet
   add('body', PARK, K.solid([[0.470, 0.0085, 0.002], [0.510, 0.0085, 0.003], [0.510, 0.0225, 0.001], [0.470, 0.0225, 0.001]], 0.0300, { b: 0.0024 }));
   for (const s of [-1, 1]) {
@@ -329,10 +339,21 @@ function kalashReceiver(K, add, x1, coverEnd, stamped) {
   add('body', ANOD, K.solidX(arch(1), -0.056, coverEnd, { b: 0.0026 }));
   for (const rx of stamped ? [-0.034, 0.002, 0.038, 0.074] : [-0.030, 0.020, 0.070]) add('body', ANOD, K.solidX(arch(1.055), rx, rx + 0.0085, { b: 0.0011, edge: 1.35 }));
   add('body', BARE, K.solidX(rect(-0.0050, 0.0700, 0.0050, 0.0790, 0.002), -0.0610, -0.0545, { b: 0.0010 })); // recoil-spring button
-  // Ejection cut under the cover, selector lever
+  // Ejection cut under the cover, selector lever, stamped detent notches, seam wear & left optic dovetail rail
   add('body', VOID, shift(K.solid([[0.050, 0.0560, 0.002], [0.146, 0.0560, 0.002], [0.146, 0.0700, 0.004], [0.050, 0.0700, 0.003]], 0.0010, { b: 0 }), 0, 0, hz + 0.0002));
+  add('body', BARE, shift(K.solid(rect(0.050, 0.0548, 0.146, 0.0562, 0.0004), 0.0008, { b: 0 }), 0, 0, hz + 0.0004));
   add('body', PARK, shift(K.solid([[-0.026, 0.0245, 0.005], [-0.018, 0.0245, 0.005], [0.070, 0.0335, 0.003], [0.082, 0.0300, 0.002], [0.084, 0.0370, 0.002], [0.070, 0.0415, 0.004], [-0.018, 0.0385, 0.006], [-0.028, 0.0350, 0.005]], 0.0030, { b: 0.0010, edge: 1.6 }), 0, 0, hz + 0.0018));
   add('body', BARE, K.pin(-0.020, 0.0312, hz + 0.0034, 0.0042, 1, { h: 0.0014 }));
+  for (const s of [-1, 1]) {
+    add('body', BARE, shift(K.solid(rect(-0.052, 0.0648, coverEnd - 0.002, 0.0660, 0.0004), 0.0008, { b: 0 }), 0, 0, s * (hz + 0.0004)));
+  }
+  add('body', BARE, shift(K.solid(rect(x1 - 0.038, 0.0390, x1 - 0.012, 0.0445, 0.0008), 0.0008, { b: 0 }), 0, 0, -(hz + 0.0003)));
+  if (stamped) {
+    // Visible stamped selector detent notches ahead of the lever tip + AK-74M Warsaw Pact dovetail optic rail
+    for (const ny of [0.0305, 0.0365, 0.0425]) add('body', BARE, shift(K.solid(rect(0.085, ny, 0.095, ny + 0.0016, 0.0004), 0.0008, { b: 0 }), 0, 0, hz + 0.0004));
+    add('body', DARK, shift(K.solid(rect(-0.024, 0.0320, 0.068, 0.0490, 0.0018), 0.0042, { b: 0.0008, edge: 1.4 }), 0, 0, -(hz + 0.0022)));
+    for (const rx of [-0.012, 0.022, 0.056]) add('body', BARE, K.pin(rx, 0.0405, hz + 0.0042, 0.0028, -1, { dome: true, h: 0.0012, segs: 10 }));
+  }
   // Rear sight block, leaf with its slider
   add('body', PARK, K.solid([[coverEnd - 0.002, 0.0600], [x1 + 0.012, 0.0600], [x1 + 0.012, 0.0800, 0.002], [x1 + 0.002, 0.0905, 0.004], [coverEnd + 0.004, 0.0920, 0.003], [coverEnd - 0.002, 0.0880, 0.002]], 0.0270, { b: 0.0022 }));
   add('body', DARK, K.solid([[coverEnd + 0.002, 0.0925], [x1 + 0.004, 0.0905], [x1 + 0.004, 0.0932], [coverEnd + 0.002, 0.0965, 0.001]], 0.0120, { b: 0.0008 }));
@@ -399,7 +420,7 @@ function dragunov(K, add) {
   add('body', WOOD, K.solid([
     [0.0120, 0.0045, 0.003], [0.0070, -0.0300, 0.012], [0.0080, -0.0500, 0.012], [-0.0030, -0.0960, 0.007], [-0.0380, -0.0920, 0.007], [-0.0360, -0.0600, 0.012], [-0.120, -0.0520, 0.030], [-0.240, -0.0700, 0.020],
     [-0.262, -0.0670, 0.003], [-0.262, 0.0520, 0.003], [-0.100, 0.0620, 0.010], [-0.0540, 0.0600], [-0.0540, 0.0045],
-  ], 0.0320, { b: 0.0085, edge: 1.04, holes: [[[-0.0480, -0.0100, 0.010], [-0.0700, 0.0290, 0.010], [-0.226, 0.0250, 0.012], [-0.226, -0.0420, 0.012], [-0.124, -0.0260, 0.030], [-0.0440, -0.0340, 0.008]]] }));
+  ], 0.0320, { b: 0.0062, edge: 1.04, holes: [[[-0.0740, -0.0100, 0.010], [-0.0820, 0.0290, 0.010], [-0.226, 0.0250, 0.012], [-0.226, -0.0420, 0.012], [-0.124, -0.0260, 0.030], [-0.0720, -0.0340, 0.008]]] }));
   add('body', HIDE, K.loft([[-0.112, 0.0640, 0.0100, 0.0170, 2.6], [-0.140, 0.0665, 0.0125, 0.0185, 2.6], [-0.200, 0.0640, 0.0120, 0.0182, 2.6], [-0.226, 0.0600, 0.0090, 0.0165, 2.6]], { round: 0.005, sub: 3 }));
   for (const x of [-0.136, -0.200]) add('body', PARK, K.solidX(mirrorZ([[0.0176, 0.0470], [0.0190, 0.0600, 0.003], [0.0186, 0.0740, 0.006], [0.0070, 0.0790, 0.003]]), x - 0.0030, x + 0.0030, { b: 0.0008 }));
   add('body', PARK, K.solid([[-0.2600, 0.0550, 0.002], [-0.2720, 0.0510, 0.004], [-0.2740, -0.0100], [-0.2720, -0.0660, 0.004], [-0.2600, -0.0700, 0.002]], 0.0330, { b: 0.0026 }));
@@ -434,8 +455,8 @@ function dragunov(K, add) {
   add('body', PSO, K.turn(knob, 0, 0, { segs: 24 }).rotateZ(PI / 2).translate(0.018, sy + 0.0200, sz));
   add('body', DARK, K.turn(knob, 0, 0, { segs: 24 }).rotateY(-PI / 2).translate(0.018, sy, sz + 0.0200));
   add('body', PSO, K.turn([[0, 0.0088], [0.022, 0.0088], [0.024, 0.0076], [0.024, 0]], 0, 0, { segs: 18 }).rotateZ(-PI / 2).translate(0.040, sy - 0.0160, sz));
-  add('body', LENS_AMBER, K.disc(0.0167, 0.1990, sy, sz, 1, { segs: 24, bulge: 0.0018 }), 0.05);
-  add('body', LENS, K.disc(0.0175, -0.1010, sy, sz, -1, { segs: 20, bulge: 0.0014 }), 0.05);
+  add('body', LENS_AMBER, K.disc(0.0167, 0.1990, sy, sz, 1, { segs: 32, bulge: 0.0018 }), 0.05);
+  add('body', LENS, K.disc(0.0175, -0.1010, sy, sz, -1, { segs: 28, bulge: 0.0014 }), 0.05);
   longGunMag(K, add, 2, true);
 }
 
@@ -450,7 +471,7 @@ function shotgun(K, add, blue) {
   ], 0.0375, { b: 0.0092, edge: 1.12 }));
   add('body', blue ? POLY : ANOD, K.solid([[-0.034, 0.0080], [0.098, 0.0080], [0.092, -0.0020, 0.003], [-0.030, -0.0020, 0.003]], 0.0250, { b: 0.0016 }));
   add('body', BARE, K.solid(rect(0.100, 0.0042, 0.150, 0.0080, 0.001), 0.0200, { b: 0.0010 })); // shell lifter
-  // Ejection port (right): cut edge, dark inside, bright bolt with its extractor
+  // Ejection port (right): cut edge, dark inside, bright bolt with its extractor, milled left rollmark + wear strips
   const hz = 0.01875;
   add('body', PARK, shift(K.solid(rect(0.036, 0.0360, 0.122, 0.0670, 0.008), 0.0014, { b: 0.0006, edge: 1.7, holes: [rect(0.0385, 0.0385, 0.1195, 0.0645, 0.007)] }), 0, 0, hz + 0.0002));
   add('body', VOID, shift(K.solid(rect(0.037, 0.0370, 0.121, 0.0660, 0.007), 0.0008, { b: 0 }), 0, 0, hz));
@@ -511,6 +532,8 @@ function shotgun(K, add, blue) {
     add('body', PARK, K.solid([[0.5700, 0.0640], [0.5980, 0.0640], [0.5950, 0.0860, 0.002], [0.5880, 0.0880, 0.001]], 0.0090, { b: 0.0014 }));
     weaponLight(K, add, 0.4350, 0.0230, 0.0310);
   } else {
+    // Anti-glare milled top ribs along classic 870 receiver crest (unrailed variant)
+    for (const rz of [-0.0065, 0, 0.0065]) add('body', DARK, shift(K.solid(rect(-0.006, 0.0752, 0.142, 0.0768, 0.0004), 0.0024, { b: 0.0003 }), 0, 0, rz));
     add('body', PARK, K.solid([[0.5580, 0.0645], [0.5980, 0.0645], [0.5980, 0.0725, 0.001], [0.5880, 0.0740, 0.002]], 0.0085, { b: 0.0012 }));
     add('body', BRASS, K.turn([[0, 0], [0.0008, 0.0034], [0.0034, 0.0050], [0.0066, 0.0050], [0.0094, 0.0034], [0.0102, 0]], 0, 0, { segs: 16, edge: 1 }).translate(0.5860, 0.0775, 0), 0.05);
   }
@@ -535,7 +558,7 @@ function shield(K, add, fin) {
   for (const x of [0.2160, 0.4570]) add('body', fin, K.turn([[x, 0.0140], [x, 0.0205], [x + 0.0070, 0.0205], [x + 0.0070, 0.0140]], BORE, 0, { segs: 28 }));
 }
 
-// ---------------- Sidearms (modelled at 1 / SIDEARM_SCALE, muzzle face at x = 0.200)
+// ---------------- Sidearms (authored at muzzle x = 0.200, scaled per pistol via SIDEARM_SCALE_BY_TEAM)
 
 function glock(K, add) {
   add('slide', ANOD, K.solidX(mirrorZ([[0.0195, 0.0330], [0.0195, 0.0640, 0.004], [0.0140, 0.0740, 0.003]]), -0.0420, 0.1960, { b: 0.0026 }));
@@ -551,15 +574,15 @@ function glock(K, add) {
   // Frame: dust cover with an accessory slot, beavertail, stippled grip, undercut guard
   add('body', POLY, K.solid([[-0.0460, 0.0350, 0.004], [-0.0300, 0.0300, 0.006], [-0.0300, 0.0120, 0.004], [0.0140, 0.0120], [0.0180, 0.0235, 0.003], [0.0740, 0.0235, 0.004], [0.0830, 0.0170, 0.004], [0.1880, 0.0170, 0.004], [0.1880, 0.0350, 0.001]], 0.0355, { b: 0.0035, edge: 1.2 }));
   add('body', VOID, K.solid(rect(0.1000, 0.0205, 0.1060, 0.0250), 0.0362, { b: 0 }));
-  add('body', POLY, K.loft([[-0.0130, 0.0220, 0.0280, 0.0165, 3.4], [-0.0115, 0.0020, 0.0255, 0.0168, 3.2], [-0.0165, -0.0300, 0.0260, 0.0175, 3.2], [-0.0220, -0.0600, 0.0265, 0.0178, 3.2], [-0.0265, -0.0880, 0.0270, 0.0182, 3.4]], { round: 0.0020, sub: 4 }));
-  for (const s of [-1, 1]) add('body', DARK, shift(K.solid([[-0.0330, 0.0000, 0.004], [0.0060, 0.0000, 0.004], [-0.0060, -0.0740, 0.004], [-0.0440, -0.0740, 0.004]], 0.0020, { b: 0.0009, edge: 1.2 }), 0, 0, s * 0.0172));
+  add('body', POLY, K.loft([[-0.0150, 0.0220, 0.0295, 0.0200, 3.4], [-0.0140, 0.0020, 0.0285, 0.0212, 3.2], [-0.0190, -0.0300, 0.0295, 0.0220, 3.2], [-0.0245, -0.0600, 0.0305, 0.0224, 3.2], [-0.0285, -0.0880, 0.0310, 0.0222, 3.4]], { round: 0.0020, sub: 4 }));
+  for (const s of [-1, 1]) add('body', DARK, shift(K.solid([[-0.0370, 0.0000, 0.004], [0.0060, 0.0000, 0.004], [-0.0060, -0.0740, 0.004], [-0.0480, -0.0740, 0.004]], 0.0020, { b: 0.0009, edge: 1.2 }), 0, 0, s * 0.0216));
   add('body', POLY, K.solid([[0.0130, 0.0265], [0.0800, 0.0265, 0.004], [0.0800, -0.0150, 0.006], [0.0680, -0.0220, 0.006], [0.0100, -0.0220, 0.004]], 0.0150, { b: 0.0024, edge: 1.2, holes: [[[0.0200, 0.0225, 0.004], [0.0720, 0.0225, 0.006], [0.0720, -0.0110, 0.006], [0.0640, -0.0165, 0.005], [0.0180, -0.0165, 0.005]]] }));
   add('body', PARK, K.solid([[0.0380, 0.0245], [0.0500, 0.0245], [0.0450, 0.0040], [0.0500, -0.0090, 0.001], [0.0430, -0.0100, 0.001], [0.0390, 0.0040]], 0.0080, { b: 0.0016 }));
   add('body', PARK, shift(K.solid(rect(0.0300, 0.0290, 0.0520, 0.0340, 0.001), 0.0020, { b: 0.0006 }), 0, 0, -0.0182));
   // Compact light under the dust cover
   add('body', DARK, K.solid([[0.1080, -0.0080, 0.004], [0.1660, -0.0080, 0.003], [0.1660, 0.0160, 0.002], [0.1080, 0.0160, 0.003]], 0.0300, { b: 0.0036 }));
   add('body', DARK, K.turn([[0.1640, 0.0125], [0.1680, 0.0136], [0.1840, 0.0136], [0.1840, 0.0112], [0.1810, 0.0106]], 0.0030, 0, { segs: 24 }));
-  add('body', GLASS_LED, K.disc(0.0108, 0.1812, 0.0030, 0, 1, { bulge: 0.0010 }), 0.10);
+  add('body', GLASS_LED, K.disc(0.0108, 0.1812, 0.0030, 0, 1, { segs: 24, bulge: 0.0010 }), 0.10);
   add('mag', DARK, shift(K.solid(rect(-0.0290, -0.0060, 0.0290, 0.0060, 0.002), 0.0385, { b: 0.0018 }).rotateZ(0.16), -0.0285, -0.0955, 0));
   add('magBody', PARK, K.solid([[-0.0260, 0.0100], [0.0060, 0.0100], [-0.0090, -0.0900], [-0.0420, -0.0850]], 0.0240, { b: 0.0020 }));
 }
@@ -579,11 +602,11 @@ function makarov(K, add) {
   // Slim frame, one-piece plastic grip wrapped around the back, ring hammer, thin guard
   add('body', DARK, K.solid([[-0.0440, 0.0360, 0.005], [-0.0300, 0.0300, 0.004], [-0.0300, 0.0140, 0.003], [0.0140, 0.0140], [0.0170, 0.0235, 0.003], [0.0740, 0.0235, 0.006], [0.0900, 0.0290, 0.006], [0.1840, 0.0300, 0.004], [0.1840, 0.0370, 0.001]], 0.0270, { b: 0.0026 }));
   add('body', DARK, K.loft([[-0.0080, 0.0200, 0.0230, 0.0120, 4.0], [-0.0160, -0.0300, 0.0230, 0.0120, 4.0], [-0.0240, -0.0800, 0.0230, 0.0120, 4.0]], { round: 0.0010, sub: 2 }));
-  add('body', [0x50250f, 0.40, 0.03, MID_POLYMER, 3], K.loft([[-0.0120, 0.0160, 0.0215, 0.0168, 3.0], [-0.0165, -0.0140, 0.0225, 0.0180, 2.8], [-0.0220, -0.0440, 0.0235, 0.0184, 2.8], [-0.0280, -0.0770, 0.0235, 0.0176, 3.0]], { round: 0.0030, sub: 4 }));
-  for (const s of [-1, 1]) add('body', BARE, K.pin(-0.0215, -0.0420, 0.0182, 0.0052, s, { h: 0.0010 }));
+  add('body', [0x50250f, 0.40, 0.03, MID_POLYMER, 3], K.loft([[-0.0110, 0.0160, 0.0260, 0.0206, 3.0], [-0.0155, -0.0140, 0.0282, 0.0218, 2.8], [-0.0205, -0.0440, 0.0295, 0.0224, 2.8], [-0.0260, -0.0770, 0.0290, 0.0228, 3.0]], { round: 0.0030, sub: 4 }));
+  for (const s of [-1, 1]) add('body', BARE, K.pin(-0.0205, -0.0420, 0.0222, 0.0052, s, { h: 0.0010 }));
   add('body', DARK, K.solid([[0.0130, 0.0260], [0.0740, 0.0260, 0.004], [0.0730, -0.0060, 0.010], [0.0560, -0.0200, 0.010], [0.0080, -0.0200, 0.004]], 0.0110, { b: 0.0018, holes: [[[0.0190, 0.0220, 0.004], [0.0680, 0.0220, 0.006], [0.0670, -0.0040, 0.010], [0.0540, -0.0150, 0.008], [0.0160, -0.0150, 0.005]]] }));
   add('body', PARK, K.solid([[0.0360, 0.0240], [0.0470, 0.0240], [0.0410, 0.0040], [0.0450, -0.0080, 0.001], [0.0390, -0.0090, 0.001], [0.0350, 0.0050]], 0.0070, { b: 0.0014 }));
-  add('body', PARK, K.solid([[-0.0420, 0.0400, 0.002], [-0.0330, 0.0400, 0.002], [-0.0360, 0.0580, 0.002], [-0.0480, 0.0640, 0.005], [-0.0560, 0.0580, 0.005], [-0.0500, 0.0500, 0.004]], 0.0090, { b: 0.0016, holes: [circle(-0.0480, 0.0570, 0.0030, 8)] }));
+  add('body', PARK, K.solid([[-0.0420, 0.0400, 0.002], [-0.0330, 0.0400, 0.002], [-0.0360, 0.0580, 0.002], [-0.0480, 0.0640, 0.005], [-0.0560, 0.0580, 0.005], [-0.0500, 0.0500, 0.004]], 0.0090, { b: 0.0016, holes: [circle(-0.0475, 0.0560, 0.0024, 8)] }));
   add('mag', DARK, shift(K.solid(rect(-0.0240, -0.0050, 0.0240, 0.0050, 0.002), 0.0300, { b: 0.0016 }).rotateZ(0.16), -0.0280, -0.0850, 0));
   add('magBody', PARK, K.solid([[-0.0240, 0.0100], [0.0040, 0.0100], [-0.0110, -0.0820], [-0.0390, -0.0780]], 0.0190, { b: 0.0016 }));
 }
@@ -598,7 +621,7 @@ function groups(w, team, lite) {
   if (built.has(key)) return built.get(key);
   const parts = [];
   BUILDERS[`${team}|${w}`](makeKit(lite), (group, fin, g, glow = 0) => parts.push({ group, g, fin, glow }));
-  const s = w === 3 ? [SIDEARM_SCALE, SIDEARM_SCALE, SIDEARM_SCALE] : [1, 1, LONG_GUN_WIDEN];
+  const s = w === 3 ? [SIDEARM_SCALE_BY_TEAM[team], SIDEARM_SCALE_YZ_BY_TEAM[team], SIDEARM_SCALE_YZ_BY_TEAM[team]] : [1, 1, LONG_GUN_WIDEN];
   for (const p of parts) p.g.scale(...s);
   shadeContacts(parts.filter((p) => p.group !== 'magBody'));
   const out = {};

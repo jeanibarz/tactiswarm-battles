@@ -4,8 +4,8 @@
  */
 import { TILE_WALL, TILE_THIN_COVER, TILE_LOW_COVER, TILE_DOOR } from './env_bake.js?v=29';
 import {
-  _magDummy, clamp, vfxChamferBox, mergePropParts, vfxExtrudeXY,
-} from './vfx_ballistics.js?v=3';
+  _col, _magDummy, clamp, vfxChamferBox, mergePropParts, vfxExtrudeXY,
+} from './vfx_ballistics.js?v=4';
 
 // ---------- Rounds stopped by waist-high cover ----------
 // The sim reports three different stops as hit kind 2 ("thin cover"): a penetrable wall, a door,
@@ -195,6 +195,7 @@ export function makeDebrisState(maxCount, defaultMaxAge) {
 }
 export function stepDebrisPool(state, maxCount, inst, dt, floorY, grav, bounceRest, restRz, fadeSec) {
   let activeCount = 0;
+  let wroteColor = false;
   for (let i = 0; i < maxCount; i++) {
     const m = state[i];
     if (!m.active) continue;
@@ -247,10 +248,16 @@ export function stepDebrisPool(state, maxCount, inst, dt, floorY, grav, bounceRe
     _magDummy.rotation.set(m.rx, m.ry, m.rz);
     _magDummy.scale.set(m.sx * sc, m.sy * sc, m.sz * sc);
     _magDummy.updateMatrix();
-    inst.setMatrixAt(activeCount++, _magDummy.matrix);
+    const slotIdx = activeCount++;
+    inst.setMatrixAt(slotIdx, _magDummy.matrix);
+    if (m.color >= 0 && typeof inst.setColorAt === 'function') {
+      inst.setColorAt(slotIdx, _col.setHex(m.color));
+      wroteColor = true;
+    }
   }
   inst.count = activeCount;
   inst.visible = activeCount > 0;
   if (activeCount > 0) inst.instanceMatrix.needsUpdate = true;
+  if (wroteColor && inst.instanceColor) inst.instanceColor.needsUpdate = true;
 }
 

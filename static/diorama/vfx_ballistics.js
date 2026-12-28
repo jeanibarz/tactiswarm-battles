@@ -12,16 +12,27 @@ export const WEAPON_EJECT_SPEC = Object.freeze({
   0: Object.freeze({ back: 0.64, right: 0.03 }), // SG (muzzle 0.62, port 0.08)
   1: Object.freeze({ back: 0.59, right: 0.03 }), // AR (muzzle 0.58, port 0.085)
   2: Object.freeze({ back: 0.85, right: 0.03 }), // DMR (muzzle 0.80, port 0.085)
-  3: Object.freeze({ back: 0.12, right: 0.02 }), // Pistol (Glock 19 / Makarov PM, muzzle 0.152)
+  3: Object.freeze({ back: 0.093, right: 0.02 }), // Pistol default (Glock 19, muzzle 0.121)
 });
+export const WEAPON_EJECT_SPEC_BY_TEAM = Object.freeze([
+  Object.freeze({
+    0: WEAPON_EJECT_SPEC[0],
+    1: WEAPON_EJECT_SPEC[1],
+    2: WEAPON_EJECT_SPEC[2],
+    3: Object.freeze({ back: 0.084, right: 0.02 }), // Makarov PM (muzzle 0.107)
+  }),
+  WEAPON_EJECT_SPEC,
+]);
 
 /**
  * Receiver ejection-port world coordinates derived from the muzzle position (mx, my, mz) and
  * horizontal firing unit vector (ux, uz). Falls back to AR spec for unknown weapon ids.
+ * Optional `team` (0 = Red/Makarov, 1 = Blue/Glock) selects exact per-pistol port offset.
  * Writes into `out` when provided so hot paths allocate zero objects.
  */
-export function computeEjectionPort(mx, my, mz, ux, uz, weapon, out = null) {
-  const spec = WEAPON_EJECT_SPEC[weapon] || WEAPON_EJECT_SPEC[1];
+export function computeEjectionPort(mx, my, mz, ux, uz, weapon, out = null, team = 1) {
+  const table = WEAPON_EJECT_SPEC_BY_TEAM[team === 0 ? 0 : 1];
+  const spec = table[weapon] || table[1];
   const safeUx = Number.isFinite(ux) ? ux : 1;
   const safeUz = Number.isFinite(uz) ? uz : 0;
   const safeMx = Number.isFinite(mx) ? mx : 0;
@@ -836,10 +847,11 @@ export function vfxLatheY(profile, segs = 14) {
 // Differentiated M84 flashbang / M18 smoke / M67 HE tactical canisters (1 draw call, < 1999 verts).
 
 export function buildSpentMagGeometry() {
+  // Neutral multiply base so spentMagInst instanceColor matches exact gun mag finishes (e.g. Blue HK416 tan 0x857252).
   return mergePropParts([
-    { g: vfxExtrudeXY([[-0.056, -0.090], [0.056, -0.090], [0.064, 0.005], [0.090, 0.088], [-0.024, 0.096], [-0.050, 0.005]], 0.054, 0.006, 1), hex: 0x2d333d, glow: 0, rx: Math.PI / 2 },
-    { g: vfxChamferBox(0.100, 0.048, 0.026, 0.004), hex: 0x6a7482, glow: 0, px: -0.004, py: 0, pz: -0.094 },
-    { g: vfxChamferBox(0.128, 0.062, 0.030, 0.005), hex: 0x1b1f26, glow: 0, px: 0.033, py: 0, pz: 0.088, ry: -0.24 },
+    { g: vfxExtrudeXY([[-0.056, -0.090], [0.056, -0.090], [0.064, 0.005], [0.090, 0.088], [-0.024, 0.096], [-0.050, 0.005]], 0.054, 0.006, 1), hex: 0xffffff, glow: 0, rx: Math.PI / 2 },
+    { g: vfxChamferBox(0.100, 0.048, 0.026, 0.004), hex: 0xc0c6ce, glow: 0, px: -0.004, py: 0, pz: -0.094 },
+    { g: vfxChamferBox(0.128, 0.062, 0.030, 0.005), hex: 0x7c7872, glow: 0, px: 0.033, py: 0, pz: 0.088, ry: -0.24 },
   ], true);
 }
 

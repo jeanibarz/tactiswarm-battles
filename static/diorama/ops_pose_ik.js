@@ -10,7 +10,7 @@ import {
   B_THIGH_R, B_SHIN_R, B_FOOT_R, B_UARM_L, B_FARM_L, B_UARM_R, B_FARM_R,
   ROLE_FOOT_HALF_W, ROLE_FOOT_STAGGER,
   clamp, lerp, smooth01, idHash,
-} from './ops_constants.js?v=4';
+} from './ops_constants.js?v=5';
 import { _m4, _p } from './ops_gear.js?v=10';
 
 export const _qEv = new THREE.Quaternion();

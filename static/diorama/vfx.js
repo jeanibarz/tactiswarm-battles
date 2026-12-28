@@ -41,10 +41,10 @@ import {
   COVER_STOP_REACH, JERSEY_FACE_HALF, CRATE_FACE_HALF,
   classifyCoverStop, findDoorCrossing,
   buildDoorPlankGeometry, makeDebrisState, stepDebrisPool,
-} from './vfx_cover_breach.js?v=4';
+} from './vfx_cover_breach.js?v=5';
 import {
   WEAPON_EJECT_SPEC, computeEjectionPort, shouldDropSpentMag, K_GLOW, K_SPARK, K_STAR, K_CHIP, K_RING, K_PUFF, K_BEAM, K_POOL, K_CONE, K_ARC, STRIDE, FLOOR_Y, TRACER_Y, SMOKE_TTL_TICKS, TICKS_PER_SEC, LEGACY_FUSE_TICKS, MAX_SMOKES, MAX_FLASH_CANISTERS, MAX_MAGS, MAX_HULLS, MAX_PLANKS, MAX_HEAL_TETHERS, MAX_DROPS, MAX_GHOSTS, MAX_FRAME_RINGS, MAX_SOUND_RINGS, MAX_NAMEPLATES, MAX_DECALS, MAX_GIB_HEAD, MAX_GIB_ARM, MAX_GIB_LEG, MAX_GIB_TORSO, MAX_GIB_FLESH, RADIO_COS_PITCH, RADIO_SIN_PITCH, NAMEPLATE_CANVAS_W, NAMEPLATE_CANVAS_H, PARTICLE_VERT, PARTICLE_FRAG, GHOST_HOLO_VERT, GHOST_HOLO_FRAG, HEAL_TETHER_VERT, HEAL_TETHER_FRAG, _col, _magDummy, lin, clamp, rnd, hash01, soundVisualRadius, traceRoundedRect, hexCss, createUnitCircleLineGeometry, createCornerBracketGeometry, mergePropParts, buildSpentMagGeometry, buildShotgunHullGeometry, buildBrassCasingGeometry, buildDropCradleGeometry, buildGhostGeometry, createWeaponTagTexture, _bakeCol, vfxLatheY,
-} from './vfx_ballistics.js?v=3';
+} from './vfx_ballistics.js?v=4';
 import {
   smooth01, bloodHash01, fallbackDismemberMask, eventHasDeathFlag, validWeaponId,
   classifyDeathKill, classifyBallisticHit, findBackSpatterWall,
@@ -949,7 +949,7 @@ export function createVfx(deps) {
   const _ejectPort = { x: 0, y: 0, z: 0, back: 0, right: 0 };
 
   // (mx, my, mz) is the muzzle itself, so the flash follows the shooter's posture.
-  function muzzleFlash(mx, my, mz, ux, uz, weapon) {
+  function muzzleFlash(mx, my, mz, ux, uz, weapon, team = 1) {
     if (!Number.isFinite(ux) || !Number.isFinite(uz)) return;
     const rx = -uz;
     const rz = ux;
@@ -957,7 +957,7 @@ export function createVfx(deps) {
     const pz = mz - uz * 0.14;
     const c68 = 0.375;
     const s68 = 0.927;
-    const ep = computeEjectionPort(mx, my, mz, ux, uz, weapon, _ejectPort);
+    const ep = computeEjectionPort(mx, my, mz, ux, uz, weapon, _ejectPort, team);
 
     if (weapon === 0) {
       // W0 Shotgun (12-ga breacher): roaring wide flash, billowing powder cloud, unburnt embers, 3D hull.
@@ -1471,7 +1471,7 @@ export function createVfx(deps) {
       gunfire.spawnShot(_gunShot);
 
       if (emitMuzzle) {
-        const ep = computeEjectionPort(fx, fy, fz, ux, uz, weapon, _ejectPort);
+        const ep = computeEjectionPort(fx, fy, fz, ux, uz, weapon, _ejectPort, team);
         const spec = GUNFIRE_SPECS[weapon] || GUNFIRE_SPECS[1];
         const mSeed = (detEySeed ^ Math.imul((weapon | 0) + 3, 0x27d4eb2f)) >>> 0;
         if (weapon === 0) {
@@ -1565,7 +1565,7 @@ export function createVfx(deps) {
 
       // Muzzle end and impact end are fog-tested separately: seeing a shooter must not
       // reveal what the round hit behind a wall, and vice versa.
-      if (emitMuzzle) muzzleFlash(fx, fy, fz, ux, uz, weapon);
+      if (emitMuzzle) muzzleFlash(fx, fy, fz, ux, uz, weapon, team);
       if (vicVisible) {
         if (stop) coverImpact(stop, ey, weapon, segDelay + travel);
         else {
@@ -1955,11 +1955,20 @@ export function createVfx(deps) {
   spentMagInst.frustumCulled = false;
   spentMagInst.castShadow = false;
   spentMagInst.receiveShadow = !low;
+  const _magInitCol = new THREE.Color(0x2d333d);
+  for (let i = 0; i < MAX_MAGS; i++) spentMagInst.setColorAt(i, _magInitCol);
   scene.add(spentMagInst);
   const magState = makeDebrisState(MAX_MAGS, 7.0);
   let magCursor = 0;
 
-  function spawnSpentMag(x, z, aim, weapon = 1, crouched = false, prone = false) {
+  function spentMagColor(weapon, team) {
+    // Pre-compensated for mergePropParts()'s 0.73 linear cap so rendered albedo matches ops_guns.js finishes.
+    if (weapon === 1) return team === 1 ? 0x998460 : 0x593020; // HK416 tan (0x857252) / AK-74 bakelite (0x4c281a)
+    if (weapon === 2) return team === 1 ? 0x4e5257 : 0x5e6268; // SR-25 polymer (0x43474b) / SVD parkerized (0x50545a)
+    return 0x4e5358; // pistols / fallback (DARK 0x43474c)
+  }
+
+  function spawnSpentMag(x, z, aim, weapon = 1, crouched = false, prone = false, team = 0) {
     const m = magState[magCursor];
     magCursor = (magCursor + 1) % MAX_MAGS;
     const fx = Math.cos(aim);
@@ -1976,6 +1985,7 @@ export function createVfx(deps) {
     m.bounced = false;
     m.settled = false;
     m.floorY = 0;
+    m.color = spentMagColor(weapon, team);
     m.x = x + fx * fwdOff + lx * leftOff;
     m.y = prone ? 0.24 : crouched ? 0.62 : 0.96;
     m.z = z + fz * fwdOff + lz * leftOff;
@@ -3051,7 +3061,7 @@ export function createVfx(deps) {
   }
 
   // Non-drop clatter weapon pool: pooled REGULAR THREE.Mesh (NOT InstancedMesh -> 0 countActiveGibs interference, 0 DC idle).
-  const CLATTER_CENTER_X = [-0.19, -0.17, -0.29, -0.08, -0.12]; // spin about the gun's middle
+  const CLATTER_CENTER_X = [-0.19, -0.17, -0.29, -0.052, -0.12]; // spin about the gun's middle
   const CLATTER_SCALE = [1.12, 1.12, 1.12, 1.22, 1.25];
   // Height of a gun lying on its side: its real half-width on the side it lands on, plus a hair of
   // clearance. `side` is the sign of its quarter turn about the barrel (+1 puts +Z down).
@@ -3063,6 +3073,9 @@ export function createVfx(deps) {
   const CLATTER_WALL_PAD = [0.36, 0.36, 0.44, 0.18, 0.18];
   const useDetailedClatter = Array.isArray(deps.clatterWeaponGeoms) && deps.clatterWeaponGeoms.length === 5;
   const useTeamClatter = useDetailedClatter && Array.isArray(deps.clatterWeaponGeomsByTeam) && deps.clatterWeaponGeomsByTeam.length === 2;
+  const useFarDropGeoms = useTeamDrops && Array.isArray(deps.farDropWeaponGeomsByTeam) && deps.farDropWeaponGeomsByTeam.length === 2;
+  const useFarClatterGeoms = useTeamClatter && Array.isArray(deps.farClatterWeaponGeomsByTeam) && deps.farClatterWeaponGeomsByTeam.length === 2;
+  const isOverviewLod = () => typeof deps.isOverviewZoom === 'function' && Boolean(deps.isOverviewZoom());
   const clatterGeoms = useDetailedClatter
     ? deps.clatterWeaponGeoms
     : [
@@ -3224,7 +3237,9 @@ export function createVfx(deps) {
       : ((seed & 2) ? 1 : -1);
     const detailedW = useDetailedClatter || (useDetailedDrops && w < 3);
     const tIdx = (ag && ag.team === 1) ? 1 : 0;
-    slot.mesh.geometry = useTeamClatter ? deps.clatterWeaponGeomsByTeam[tIdx][w] : clatterGeoms[w];
+    const clatterBank = (useFarClatterGeoms && isOverviewLod()) ? deps.farClatterWeaponGeomsByTeam : deps.clatterWeaponGeomsByTeam;
+    slot.mesh.geometry = useTeamClatter ? clatterBank[tIdx][w] : clatterGeoms[w];
+    slot.team = tIdx;
     slot.mesh.position.set(detailedW ? CLATTER_CENTER_X[w] : 0, 0, 0);
     slot.mesh.scale.setScalar(CLATTER_SCALE[w]);
 
@@ -4620,7 +4635,7 @@ export function createVfx(deps) {
         );
         if (magRes.resetDropped) magDropped[id] = 0;
         if (magRes.drop) {
-          spawnSpentMag(ag.x, ag.y, ag.aim || 0, ag.weapon, Boolean(ag.crouched), Boolean(ag.prone));
+          spawnSpentMag(ag.x, ag.y, ag.aim || 0, ag.weapon, Boolean(ag.crouched), Boolean(ag.prone), ag.team === 1 ? 1 : 0);
           magDropped[id] = 1;
         }
         if (alive && visAg) evadeFx(ag, id);
@@ -4678,6 +4693,15 @@ export function createVfx(deps) {
       }
     }
     stepClatterWeapons(simPhysStep);
+    if (useFarClatterGeoms) {
+      const clatterBank = isOverviewLod() ? deps.farClatterWeaponGeomsByTeam : deps.clatterWeaponGeomsByTeam;
+      for (let i = 0; i < MAX_CLATTER_WEAPONS; i++) {
+        const s = clatterWeaponPool[i];
+        if (!s.active) continue;
+        const wantG = clatterBank[s.team || 0][s.weapon];
+        if (s.mesh.geometry !== wantG) s.mesh.geometry = wantG;
+      }
+    }
     stepPoppedHelmets(simPhysStep);
 
     // ---- Bomb & Objective drama ----
@@ -5046,7 +5070,8 @@ export function createVfx(deps) {
       if (useTeamDrops) {
         const storedT = dropTeamByKey.get(dropKeyOf(drId, drQx, drQy, drW));
         const tIdx = (storedT === 0 || storedT === 1) ? storedT : ((dr.team === 0 || dr.team === 1) ? dr.team : 1);
-        const wantG = deps.dropWeaponGeomsByTeam[tIdx][wIdx];
+        const dropBank = (useFarDropGeoms && isOverviewLod()) ? deps.farDropWeaponGeomsByTeam : deps.dropWeaponGeomsByTeam;
+        const wantG = dropBank[tIdx][wIdx];
         if (slot.meshes[wIdx].geometry !== wantG) slot.meshes[wIdx].geometry = wantG;
       }
       let cScale = 0.96 + 0.07 * pulse;

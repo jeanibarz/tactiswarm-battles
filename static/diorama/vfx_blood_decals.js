@@ -3,9 +3,9 @@
  * floor/wall decal GLSL shaders and 3D dismembered gib geometry builders.
  */
 import * as THREE from '../vendor/three.module.min.js';
-import { GLSL_NOISE, bloodHash01, clamp, mergePropParts, vfxChamferBox, vfxLatheY } from './vfx_ballistics.js?v=3';
+import { GLSL_NOISE, bloodHash01, clamp, mergePropParts, vfxChamferBox, vfxLatheY } from './vfx_ballistics.js?v=4';
 import { BLOOD_GLSL } from './blood_optics.js?v=1';
-import { COL, HEAD_SCALE } from './ops_constants.js?v=4';
+import { COL, HEAD_SCALE } from './ops_constants.js?v=5';
 export { bloodHash01 };
 
 // ---------- Expressive Death Classification & Deterministic Helpers (V3D-4) ----------

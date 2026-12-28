@@ -8,19 +8,32 @@ import { PALETTE, HDR, setOverlay } from './common.js?v=25';
 export const TAU = Math.PI * 2;
 export const HUD_TOP_PX = 9 + 13 * 0.5; // uOffset.y + uSize.y / 2: top of the bars above the anchor, css px
 export const BODY_SCALE = 1.1;
-export const SIDEARM_SCALE = 0.76; // pistols and knives: authored geometry -> service size
+export const SIDEARM_SCALE = 0.76; // knives: authored geometry -> service size
+export const SIDEARM_SCALE_BY_TEAM = [0.535, 0.605]; // X length: Makarov PM (~162 mm) / Glock 19 (~186 mm)
+export const SIDEARM_SCALE_YZ_BY_TEAM = [0.625, 0.605]; // Y/Z height & width: Makarov PM (~127 x 34 mm grip-fitted) / Glock 19 (~136 x 32 mm incl. sights/light)
 export const LONG_GUN_WIDEN = 1.18;
-export const WEAPON_MUZZLE = [0.62, 0.58, 0.80, 0.200 * SIDEARM_SCALE, 0.35 * SIDEARM_SCALE]; // grip-relative, before weapon scale
+export const WEAPON_MUZZLE_BY_TEAM = [
+  [0.62, 0.58, 0.80, 0.200 * SIDEARM_SCALE_BY_TEAM[0], 0.35 * SIDEARM_SCALE],
+  [0.62, 0.58, 0.80, 0.200 * SIDEARM_SCALE_BY_TEAM[1], 0.35 * SIDEARM_SCALE],
+];
+export const WEAPON_MUZZLE = [0.62, 0.58, 0.80, 0.200 * SIDEARM_SCALE_BY_TEAM[1], 0.35 * SIDEARM_SCALE]; // grip-relative, before weapon scale (default pistol = Glock 19)
+export function weaponMuzzle(w, team = 1) {
+  const row = WEAPON_MUZZLE_BY_TEAM[team === 0 ? 0 : 1];
+  return row[w] ?? WEAPON_MUZZLE[w];
+}
 export const WEAPON_BORE_Y = 0.05; // bore axis above the grip, before weapon scale
 export const WEAPON_SUPPORT = [0.27, 0.31, 0.38, 0.025, 0.0]; // support-hand position along the barrel, before weapon scale
 export const WEAPON_SUPPORT_Y = [-0.012, 0.006, 0.006, -0.015, -0.015]; // support palm height: just under the forend
 export const WEAPON_SCALE = 1.08;
 // Reload anchors in the weapon frame, indexed [team][weapon]. MAG: where the hand holds the magazine
 // base. CHARGE: charging handle / slide [forward, up, right, stroke].
-const PIS = SIDEARM_SCALE;
+const PIS0 = SIDEARM_SCALE_BY_TEAM[0];
+const PIS1 = SIDEARM_SCALE_BY_TEAM[1];
+const PIS0_Y = SIDEARM_SCALE_YZ_BY_TEAM[0];
+const PIS1_Y = SIDEARM_SCALE_YZ_BY_TEAM[1];
 export const WEAPON_MAG_GRIP = [
-  [null, [0.179, -0.124], [0.143, -0.068], [-0.029 * PIS, -0.086 * PIS], null],
-  [null, [0.135, -0.127], [0.130, -0.104], [-0.030 * PIS, -0.094 * PIS], null],
+  [null, [0.179, -0.124], [0.143, -0.068], [-0.029 * PIS0, -0.086 * PIS0_Y], null],
+  [null, [0.135, -0.127], [0.130, -0.104], [-0.030 * PIS1, -0.094 * PIS1_Y], null],
 ];
 // Lowest corner of a seated rifle magazine, for floor clearance during rolls: [team][weapon] = [forward, up].
 export const WEAPON_MAG_BOTTOM = [
@@ -28,8 +41,8 @@ export const WEAPON_MAG_BOTTOM = [
   [null, [0.110, -0.153], [0.097, -0.123]],
 ];
 export const WEAPON_CHARGE = [
-  [null, [0.122, 0.064, 0.042, 0.062], [0.122, 0.064, 0.042, 0.062], [0.012 * PIS, 0.056 * PIS, -0.024 * PIS, 0.068 * PIS], null],
-  [null, [-0.044, 0.080, -0.028, 0.070], [-0.044, 0.080, -0.028, 0.070], [0.012 * PIS, 0.056 * PIS, -0.024 * PIS, 0.068 * PIS], null],
+  [null, [0.122, 0.064, 0.042, 0.062], [0.122, 0.064, 0.042, 0.062], [0.012 * PIS0, 0.056 * PIS0_Y, -0.024 * PIS0_Y, 0.068 * PIS0], null],
+  [null, [-0.044, 0.080, -0.028, 0.070], [-0.044, 0.080, -0.028, 0.070], [0.012 * PIS1, 0.056 * PIS1_Y, -0.024 * PIS1_Y, 0.068 * PIS1], null],
 ];
 export const RECOIL_AMP = [1.0, 0.42, 0.78, 0.34, 0.0];
 export const RECOIL_DECAY = [12, 19, 14, 26, 16];

@@ -12,7 +12,7 @@ import {
   TAU, BODY_SCALE, HEAD_SCALE, B_HEAD, COL, clamp, lerp, smooth01,
   MID_CORDURA, MID_KEVLAR, MID_TITANIUM, MID_SKIN, MID_KNIT, MID_SHEMAGH, MID_LEATHER, MID_RUBBER, MID_GUNMETAL, MID_STEEL, MID_POLYMER, MID_OPTIC, MID_CANVAS, MID_PATCH,
   MAT_FATIGUE, MAT_SKIN, MAT_RUBBER, MAT_LEATHER, MAT_GUN, MAT_GUN_POLY, MAT_STEEL,
-} from './ops_constants.js?v=4';
+} from './ops_constants.js?v=5';
 
 const PI = Math.PI;
 export const HEAD_M = HEAD_SCALE * BODY_SCALE; // head-bone units -> world metres

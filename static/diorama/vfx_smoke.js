@@ -11,7 +11,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { SUN_DIR } from './common.js?v=25';
 import {
   GLSL_NOISE, MAX_SMOKES, SMOKE_TTL_TICKS, TICKS_PER_SEC, clamp, hash01,
-} from './vfx_ballistics.js?v=3';
+} from './vfx_ballistics.js?v=4';
 import { buildBlastNoise } from './vfx_blast.js?v=2';
 
 const VOL_SLICES = 40;
