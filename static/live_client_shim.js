@@ -15,7 +15,7 @@
   const RealEventSource = window.__TS_REAL_ES || window.EventSource;
   const ALLOWED_BOT_LABELS = new Set(["tactical", "rush", "hold"]);
   const DEFAULT_LIVE_ASSETS = {
-    worker: "./static/live_worker.js?v=ccf3d8209b93",
+    worker: "./static/live_worker.js?v=cc34f6a00ed8",
     frameBuilder: "./static/live_frame_builder.js?v=db26bbac44c5",
     simJs: "./static/wasm/sim.js?v=099f00656dc0",
     simWasm: "./static/wasm/sim.wasm?v=2ad60b80c1b2",

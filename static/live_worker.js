@@ -1978,7 +1978,7 @@ function applyControl(body) {
   if (Number.isInteger(body.map_id)) {
     let mid = body.map_id;
     const totalMaps = Object.keys(F.MAPS).length || 20;
-    if (mid < 0) mid = (session.mapId + 1) % totalMaps;
+    if (mid === -1) mid = (session.mapId + 1) % totalMaps;
     if (F.MAPS[mid] && mid !== session.mapId) {
       session.mapId = mid;
       needReinit = true;
@@ -2078,7 +2078,7 @@ function applyControl(body) {
     }
     post({ type: "frame", payload: session.latestFrame });
   }
-  return { ok: true, state: st, map_changed: mapChanged, map: mp || undefined };
+  return { ok: true, type: "state", state: st, map_changed: mapChanged, map: mp || undefined };
 }
 
 function applyHumanInput(body) {
