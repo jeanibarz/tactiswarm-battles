@@ -38,9 +38,10 @@ export const FEATURE_NAMES = Object.freeze([
 export const DEFAULT_WIN_PROB_MODEL_URL = new URL("./win_prob_model.json", import.meta.url).href;
 
 function clamp(val, lo, hi) {
-  if (val < lo) return lo;
-  if (val > hi) return hi;
-  return val;
+  const n = Number(val);
+  if (Number.isNaN(n) || n < lo) return lo;
+  if (n > hi) return hi;
+  return n;
 }
 
 function sigmoid(z) {
@@ -64,6 +65,12 @@ function safeInt(val, fallback = 0) {
   return Number.isFinite(n) ? Math.trunc(n) : fallback;
 }
 
+function safePosNum(val) {
+  if (typeof val === "boolean" || val === null || val === undefined) return null;
+  const n = Number(val);
+  return Number.isFinite(n) && n > 0.0 ? n : null;
+}
+
 function siteCoords(armedSite, frame, initMap) {
   const key = armedSite === 1 ? "site_a" : armedSite === 2 ? "site_b" : null;
   if (!key) return null;
@@ -83,7 +90,7 @@ function siteCoords(armedSite, frame, initMap) {
  * Extract raw team & objective aggregates from a viewer/replay frame object.
  * Matches `src/broadcast/win_prob.py:extract_state_summary` identically.
  */
-export function extractStateSummary(frame, initMap = null) {
+export function extractStateSummary(frame, initMap = null, tickHz = null) {
   const f = frame && typeof frame === "object" ? frame : {};
   const agents = Array.isArray(f.agents) ? f.agents : [];
   const rawTs = safeInt(f.team_size, 0);
@@ -171,8 +178,13 @@ export function extractStateSummary(frame, initMap = null) {
   const defuseProg = clamp(safeNum(f.defuse_prog, 0.0), 0.0, 1.0);
   const fuseRemaining = Math.max(0, safeInt(f.fuse_remaining, 0));
 
-  const fuseRemainingS = fuseRemaining / TICK_HZ;
-  const defuseTotalS = defuseTicks / TICK_HZ;
+  const effHz =
+    safePosNum(tickHz) ??
+    safePosNum(f.tick_hz) ??
+    (initMap && typeof initMap === "object" ? safePosNum(initMap.tick_hz) : null) ??
+    TICK_HZ;
+  const fuseRemainingS = fuseRemaining / effHz;
+  const defuseTotalS = defuseTicks / effHz;
   const defuseRemainingS = Math.max(0.0, (1.0 - defuseProg) * defuseTotalS);
   const defuseMarginS = armed ? fuseRemainingS - defuseRemainingS : null;
 
@@ -276,8 +288,8 @@ export function extractFeaturesFromSummary(summary) {
   ];
 }
 
-export function extractFeaturesFromFrame(frame, initMap = null) {
-  return extractFeaturesFromSummary(extractStateSummary(frame, initMap));
+export function extractFeaturesFromFrame(frame, initMap = null, tickHz = null) {
+  return extractFeaturesFromSummary(extractStateSummary(frame, initMap, tickHz));
 }
 
 export function validateModelSpec(model) {
@@ -317,6 +329,13 @@ export function validateModelSpec(model) {
     if (method !== "none" && method !== "platt" && method !== "isotonic") {
       throw new RangeError(`unsupported calibration method: ${String(method)}`);
     }
+    if (method === "platt") {
+      for (const k of ["a", "b"]) {
+        if (Object.prototype.hasOwnProperty.call(cal, k) && (typeof cal[k] !== "number" || !Number.isFinite(cal[k]))) {
+          throw new RangeError(`non-finite platt calibration ${k}: ${String(cal[k])}`);
+        }
+      }
+    }
     if (method === "isotonic") {
       if (
         !Array.isArray(cal.knots_x) ||
@@ -326,6 +345,33 @@ export function validateModelSpec(model) {
       ) {
         throw new RangeError("isotonic calibration requires matching knots_x/knots_y arrays");
       }
+      for (const v of cal.knots_x) {
+        if (typeof v !== "number" || !Number.isFinite(v)) {
+          throw new RangeError(`non-finite isotonic knots_x value: ${String(v)}`);
+        }
+      }
+      for (const v of cal.knots_y) {
+        if (typeof v !== "number" || !Number.isFinite(v)) {
+          throw new RangeError(`non-finite isotonic knots_y value: ${String(v)}`);
+        }
+      }
+    }
+  }
+  if (model.prob_clip !== undefined && model.prob_clip !== null) {
+    if (!Array.isArray(model.prob_clip) || model.prob_clip.length !== 2) {
+      throw new RangeError("win_prob prob_clip must be a 2-element [lo, hi] array");
+    }
+    const [lo, hi] = model.prob_clip;
+    if (
+      typeof lo !== "number" ||
+      typeof hi !== "number" ||
+      !Number.isFinite(lo) ||
+      !Number.isFinite(hi) ||
+      lo < 0.0 ||
+      hi > 1.0 ||
+      lo > hi
+    ) {
+      throw new RangeError(`invalid win_prob prob_clip: ${String(model.prob_clip)}`);
     }
   }
   return model;
@@ -385,8 +431,8 @@ export function predictFromFeatures(features, model) {
 /**
  * Evaluate heuristic P(Red wins) for a single simulation/replay frame.
  */
-export function predictFrameWinProb(frame, { initMap = null, model = null } = {}) {
-  const summary = extractStateSummary(frame, initMap);
+export function predictFrameWinProb(frame, { initMap = null, model = null, tickHz = null } = {}) {
+  const summary = extractStateSummary(frame, initMap, tickHz);
   if (summary.done) {
     if (summary.winner === 0) return 1.0;
     if (summary.winner === 1) return 0.0;
@@ -403,7 +449,7 @@ export function predictFrameWinProb(frame, { initMap = null, model = null } = {}
 /**
  * Compute sorted `[{ tick, wp_heur }]` series for a round's frames.
  */
-export function evaluateFramesWinProb(frames, { initMap = null, model = null } = {}) {
+export function evaluateFramesWinProb(frames, { initMap = null, model = null, tickHz = null } = {}) {
   if (!Array.isArray(frames) || frames.length === 0) return [];
   const out = [];
   for (let i = 0; i < frames.length; i++) {
@@ -411,7 +457,7 @@ export function evaluateFramesWinProb(frames, { initMap = null, model = null } =
     const fr = raw && typeof raw === "object" && raw.frame ? raw.frame : raw;
     if (!fr || typeof fr !== "object") continue;
     const tick = safeInt(fr.tick, 0);
-    const wp = Math.round(predictFrameWinProb(fr, { initMap, model }) * 1e6) / 1e6;
+    const wp = Math.round(predictFrameWinProb(fr, { initMap, model, tickHz }) * 1e6) / 1e6;
     if (out.length > 0 && out[out.length - 1].tick === tick) {
       out[out.length - 1] = { tick, wp_heur: wp };
     } else {

@@ -1510,6 +1510,17 @@ function resolveHumanAgentId(seat, snap) {
   return seat < blueIds.length ? blueIds[seat] : -1;
 }
 
+function clampHumanSeat(seat, snap) {
+  // Out-of-range seats return -1 (spectator) to match test_live_client.py contracts
+  // while keeping session.humanSeat consistent with resolveHumanAgentId().
+  if (!Number.isInteger(seat) || seat < 0) return -1;
+  const refSnap = snap || session.prevSnap;
+  if (!refSnap || !Array.isArray(refSnap.agents)) return Math.min(11, seat);
+  const blueIds = resolveBlueAgentIds(refSnap);
+  if (blueIds.length <= 0 || seat >= blueIds.length) return -1;
+  return seat;
+}
+
 function resetHumanQueues() {
   const h = session.human;
   h.crouch = false;
@@ -1573,6 +1584,9 @@ function initSim(presetId, mapId, mapSeed, bumpMap) {
     session.mapId = F.readSnapMapId(simMod.HEAPU8.subarray(snapPtr, snapPtr + F.SIZEOF_SNAPSHOT), 0);
   }
   session.prevSnap = snap;
+  if (session.humanSeat >= 0) {
+    session.humanSeat = clampHumanSeat(session.humanSeat, snap);
+  }
   syncHumanSeatInWasm(-1, resolveHumanAgentId(session.humanSeat, snap));
   const initCommsStats =
     ((snap.rule_flags & F.RULES.TEAM_COMMS) !== 0 && isCommsSupported())
@@ -1605,6 +1619,9 @@ function resetRound(newSeed, bumpMap) {
   resetHumanQueues();
   const snap = readSnapshotFromWasm();
   session.prevSnap = snap;
+  if (session.humanSeat >= 0) {
+    session.humanSeat = clampHumanSeat(session.humanSeat, snap);
+  }
   session.humanPostureId = resolveHumanAgentId(session.humanSeat, snap);
   const resetCommsStats =
     ((snap.rule_flags & F.RULES.TEAM_COMMS) !== 0 && isCommsSupported())
@@ -2020,7 +2037,7 @@ function applyControl(body) {
   if (Number.isInteger(body.human_seat)) {
     const prevSeat = session.humanSeat;
     const prevAgentId = resolveHumanAgentId(prevSeat, session.prevSnap);
-    session.humanSeat = Math.max(-1, Math.min(11, body.human_seat));
+    session.humanSeat = clampHumanSeat(body.human_seat, session.prevSnap);
     if (prevSeat !== session.humanSeat) {
       humanSeatChanged = true;
       resetHumanQueues();

@@ -20,6 +20,7 @@ export function createHudStateController(deps) {
     WEAPON_SHORT,
     ammoCqbOn,
     bluePipEls,
+    cancelClutchSlowMo,
     canvasFrame,
     chrome,
     clamp,
@@ -729,6 +730,7 @@ export function createHudStateController(deps) {
       if (deps.followAgentId !== null) setFollowTarget(null);
     }
     if (!wasHuman && humanState.active) {
+      if (typeof cancelClutchSlowMo === "function") cancelClutchSlowMo(true);
       deps.drawerOpenBeforeHuman = chrome.isDrawerOpen();
       document.documentElement.classList.add("human-mode");
       chrome.setDrawerOpen(false);

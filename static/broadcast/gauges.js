@@ -23,9 +23,10 @@ export const SWING_COALESCE_TICKS = 10;
 export const COMEBACK_CARD_THRESHOLD = 0.15;
 
 function clamp(v, lo, hi) {
-  if (v < lo) return lo;
-  if (v > hi) return hi;
-  return v;
+  const n = Number(v);
+  if (Number.isNaN(n) || n < lo) return lo;
+  if (n > hi) return hi;
+  return n;
 }
 
 function safeInt(v, fallback = null) {
@@ -866,7 +867,8 @@ export function renderGaugesHud(els, state) {
 
   const s = state.summary;
   const masked = Boolean(state.honestMasked);
-  const wpRed = masked ? 0.5 : clamp(Number(state.wpRed ?? 0.5), 0, 1);
+  const rawWp = Number(state.wpRed ?? 0.5);
+  const wpRed = masked || !Number.isFinite(rawWp) ? 0.5 : clamp(rawWp, 0, 1);
   const bluePct = Math.round((1 - wpRed) * 100);
   const redPct = 100 - bluePct;
 
@@ -910,18 +912,22 @@ export function renderGaugesHud(els, state) {
   const blueUtilFrac = clamp(s.blue_util / maxUtil, 0, 1);
   const redUtilFrac = clamp(s.red_util / maxUtil, 0, 1);
 
-  if (els.blueHpVal) els.blueHpVal.textContent = maskBlue ? "FOG" : `${Math.round(s.blue_eff_hp)}`;
+  const blueEffHp = Number.isFinite(Number(s.blue_eff_hp)) ? Number(s.blue_eff_hp) : 0;
+  const redEffHp = Number.isFinite(Number(s.red_eff_hp)) ? Number(s.red_eff_hp) : 0;
+  const blueUtil = Number.isFinite(Number(s.blue_util)) ? Number(s.blue_util) : 0;
+  const redUtil = Number.isFinite(Number(s.red_util)) ? Number(s.red_util) : 0;
+  if (els.blueHpVal) els.blueHpVal.textContent = maskBlue ? "FOG" : `${Math.round(blueEffHp)}`;
   if (els.blueHpFill) els.blueHpFill.style.width = `${maskBlue ? 0 : Math.round(blueHpFrac * 100)}%`;
   if (els.blueAmmoVal) els.blueAmmoVal.textContent = maskBlue ? "--" : `${Math.round(blueAmmoFrac * 100)}%`;
   if (els.blueAmmoFill) els.blueAmmoFill.style.width = `${maskBlue ? 0 : Math.round(blueAmmoFrac * 100)}%`;
-  if (els.blueUtilVal) els.blueUtilVal.textContent = maskBlue ? "--" : `${s.blue_util}`;
+  if (els.blueUtilVal) els.blueUtilVal.textContent = maskBlue ? "--" : `${blueUtil}`;
   if (els.blueUtilFill) els.blueUtilFill.style.width = `${maskBlue ? 0 : Math.round(blueUtilFrac * 100)}%`;
 
-  if (els.redHpVal) els.redHpVal.textContent = maskRed ? "FOG" : `${Math.round(s.red_eff_hp)}`;
+  if (els.redHpVal) els.redHpVal.textContent = maskRed ? "FOG" : `${Math.round(redEffHp)}`;
   if (els.redHpFill) els.redHpFill.style.width = `${maskRed ? 0 : Math.round(redHpFrac * 100)}%`;
   if (els.redAmmoVal) els.redAmmoVal.textContent = maskRed ? "--" : `${Math.round(redAmmoFrac * 100)}%`;
   if (els.redAmmoFill) els.redAmmoFill.style.width = `${maskRed ? 0 : Math.round(redAmmoFrac * 100)}%`;
-  if (els.redUtilVal) els.redUtilVal.textContent = maskRed ? "--" : `${s.red_util}`;
+  if (els.redUtilVal) els.redUtilVal.textContent = maskRed ? "--" : `${redUtil}`;
   if (els.redUtilFill) els.redUtilFill.style.width = `${maskRed ? 0 : Math.round(redUtilFrac * 100)}%`;
 
   // Blinded / suppressed micro-status chips

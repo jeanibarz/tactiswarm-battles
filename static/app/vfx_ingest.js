@@ -219,7 +219,7 @@ export function createVfxIngest(deps) {
       const restore = deps.clutchRestoreSpeed;
       deps.clutchRestoreSpeed = null;
       deps.SFX.setTimeScale(restore !== null ? restore : 1.0);
-      if (restore !== null && !humanState.active) {
+      if (restore !== null) {
         postControl({ speed: restore });
       }
     }, 650);

@@ -645,10 +645,10 @@ export function mergeAndTierMarkers(
         const nextTier = Math.max(bestMatch.tier, mTier);
         if (mTier > bestMatch._momentTier) {
           bestMatch._momentTier = mTier;
-          bestMatch.tier = nextTier;
           bestMatch.isMoment = true;
-          bestMatch.peak = nextTier >= 3;
           if (isFuture || bestMatch.tick > safeCurrent) {
+            bestMatch.tier = Math.min(bestMatch.tier, 2);
+            bestMatch.peak = false;
             bestMatch.concealed = true;
             bestMatch.color = HIGHLIGHT_CONCEALED_COLOR;
             bestMatch.label = `${fmtTime(tick)} · Highlight`;
@@ -657,6 +657,8 @@ export function mergeAndTierMarkers(
             bestMatch.wpRed = null;
             bestMatch.swingDelta = null;
           } else {
+            bestMatch.tier = nextTier;
+            bestMatch.peak = nextTier >= 3;
             bestMatch.concealed = false;
             bestMatch.color = mTier >= 3 ? HIGHLIGHT_CONCEALED_COLOR : teamColor(mo.team);
             bestMatch.detail = momentDetail;
@@ -672,7 +674,7 @@ export function mergeAndTierMarkers(
           idx,
           tick,
           pct: pctFor(idx, tick),
-          tier: mTier,
+          tier: isFuture ? 1 : mTier,
           kind: "moment",
           color: isFuture || mTier >= 3 ? HIGHLIGHT_CONCEALED_COLOR : teamColor(mo.team),
           label: standaloneLabel,
@@ -681,7 +683,7 @@ export function mergeAndTierMarkers(
           extraCount: 0,
           extraLabels: [],
           isMoment: true,
-          peak: mTier >= 3,
+          peak: isFuture ? false : mTier >= 3,
           concealed: isFuture,
           wpBlue: !isFuture && wpPair ? wpPair.wpBlue : null,
           wpRed: !isFuture && wpPair ? wpPair.wpRed : null,

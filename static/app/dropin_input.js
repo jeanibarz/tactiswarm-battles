@@ -183,7 +183,9 @@ export function createDropinInput(deps) {
         e.preventDefault();
         keys.clear();
         humanState.fireDown = false;
+        humanState.altHold = null;
         setHumanPosture(false, false);
+        sendHumanInput({ fire: false }, true);
         postControl({ human_seat: -1 });
         return;
       }
@@ -362,6 +364,8 @@ export function createDropinInput(deps) {
       return;
     }
     if (chrome.hasOpenOverlay()) return;
+    const isAltHoldKey = e.code === "AltLeft" || e.code === "AltRight";
+    if (e.ctrlKey || e.metaKey || (e.altKey && !isAltHoldKey && !humanState.altHold)) return;
     if (["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "ShiftLeft", "ShiftRight"].includes(e.code)) {
       e.preventDefault();
       if (!keys.has(e.code)) {
@@ -446,8 +450,10 @@ export function createDropinInput(deps) {
       e.preventDefault();
       const prev = humanState.altHold;
       humanState.altHold = null;
-      setHumanPosture(prev.crouch, prev.prone);
-      if (humanState.active) sendHumanInput(null, true);
+      if (humanState.active) {
+        setHumanPosture(prev.crouch, prev.prone);
+        sendHumanInput(null, true);
+      }
       return;
     }
     if (keys.delete(e.code) && humanState.active) {

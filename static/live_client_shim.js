@@ -15,10 +15,10 @@
   const RealEventSource = window.__TS_REAL_ES || window.EventSource;
   const ALLOWED_BOT_LABELS = new Set(["tactical", "rush", "hold"]);
   const DEFAULT_LIVE_ASSETS = {
-    worker: "./static/live_worker.js?v=cc34f6a00ed8",
+    worker: "./static/live_worker.js?v=d75f1450e320",
     frameBuilder: "./static/live_frame_builder.js?v=66f909d4277d",
     simJs: "./static/wasm/sim.js?v=099f00656dc0",
-    simWasm: "./static/wasm/sim.wasm?v=cc2d23b43349",
+    simWasm: "./static/wasm/sim.wasm?v=dd230363e34c",
   };
   const LIVE_VERSION_META_NAME = "tactiswarm-live-v";
   const SAFE_VERSION_TOKEN_RE = /^[A-Za-z0-9._-]{1,64}$/;
