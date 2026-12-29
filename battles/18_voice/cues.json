@@ -6,80 +6,89 @@
  "bitrate": "64k",
  "voice_version": "v2",
  "synthesis_mode": "voice_clone",
- "total_audio_s": 28.961,
- "total_bytes": 237672,
+ "total_audio_s": 39.769,
+ "total_bytes": 324693,
  "cues": [
   {
    "id": "r1_l001",
    "file": "r1_l001.mp3",
    "t_start": 0.8,
-   "duration_s": 5.68,
+   "duration_s": 4.88,
    "speaker": "colour",
    "emotion": "calm",
-   "bytes": 46125
+   "bytes": 39789
   },
   {
    "id": "r1_l002",
    "file": "r1_l002.mp3",
-   "t_start": 8.61,
-   "duration_s": 4.96,
+   "t_start": 9.55,
+   "duration_s": 5.84,
    "speaker": "colour",
-   "emotion": "calm",
-   "bytes": 40365
+   "emotion": "tense",
+   "bytes": 47469
   },
   {
    "id": "r1_l003",
    "file": "r1_l003.mp3",
-   "t_start": 15.15,
-   "duration_s": 1.719,
+   "t_start": 16.8,
+   "duration_s": 2.489,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 14637
+   "bytes": 20589
   },
   {
    "id": "r1_l004",
    "file": "r1_l004.mp3",
-   "t_start": 17.32,
-   "duration_s": 2.43,
+   "t_start": 18.0,
+   "duration_s": 4.16,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 20205
+   "bytes": 34029
   },
   {
    "id": "r1_l005",
    "file": "r1_l005.mp3",
-   "t_start": 19.49,
-   "duration_s": 3.6,
+   "t_start": 23.2,
+   "duration_s": 4.0,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 29421
+   "bytes": 32685
   },
   {
    "id": "r1_l006",
    "file": "r1_l006.mp3",
-   "t_start": 23.95,
-   "duration_s": 2.252,
-   "speaker": "pbp",
-   "emotion": "hype",
-   "bytes": 18861
+   "t_start": 27.16,
+   "duration_s": 6.08,
+   "speaker": "colour",
+   "emotion": "calm",
+   "bytes": 49389
   },
   {
    "id": "r1_l007",
    "file": "r1_l007.mp3",
-   "t_start": 25.84,
-   "duration_s": 4.4,
-   "speaker": "pbp",
-   "emotion": "hype",
-   "bytes": 35949
+   "t_start": 34.2,
+   "duration_s": 6.16,
+   "speaker": "colour",
+   "emotion": "calm",
+   "bytes": 49965
   },
   {
    "id": "r1_l008",
    "file": "r1_l008.mp3",
-   "t_start": 29.42,
-   "duration_s": 3.92,
+   "t_start": 60.0,
+   "duration_s": 2.0,
+   "speaker": "pbp",
+   "emotion": "tense",
+   "bytes": 16749
+  },
+  {
+   "id": "r1_l009",
+   "file": "r1_l009.mp3",
+   "t_start": 63.19,
+   "duration_s": 4.16,
    "speaker": "colour",
-   "emotion": "hype",
-   "bytes": 32109
+   "emotion": "calm",
+   "bytes": 34029
   }
  ]
 }

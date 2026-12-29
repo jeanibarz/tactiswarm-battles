@@ -6,22 +6,22 @@
  "bitrate": "64k",
  "voice_version": "v2",
  "synthesis_mode": "voice_clone",
- "total_audio_s": 18.018,
- "total_bytes": 149499,
+ "total_audio_s": 30.385,
+ "total_bytes": 249813,
  "cues": [
   {
    "id": "r1_l001",
    "file": "r1_l001.mp3",
    "t_start": 0.8,
-   "duration_s": 5.04,
+   "duration_s": 4.88,
    "speaker": "colour",
    "emotion": "calm",
-   "bytes": 40941
+   "bytes": 39789
   },
   {
    "id": "r1_l002",
    "file": "r1_l002.mp3",
-   "t_start": 7.9,
+   "t_start": 9.25,
    "duration_s": 1.778,
    "speaker": "pbp",
    "emotion": "hype",
@@ -30,8 +30,8 @@
   {
    "id": "r1_l003",
    "file": "r1_l003.mp3",
-   "t_start": 9.15,
-   "duration_s": 2.904,
+   "t_start": 11.42,
+   "duration_s": 2.889,
    "speaker": "pbp",
    "emotion": "hype",
    "bytes": 23853
@@ -39,38 +39,56 @@
   {
    "id": "r1_l004",
    "file": "r1_l004.mp3",
-   "t_start": 11.61,
-   "duration_s": 2.785,
+   "t_start": 14.05,
+   "duration_s": 3.491,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 23085
+   "bytes": 28653
   },
   {
    "id": "r1_l005",
    "file": "r1_l005.mp3",
-   "t_start": 14.64,
-   "duration_s": 1.422,
+   "t_start": 17.68,
+   "duration_s": 1.896,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 12141
+   "bytes": 15981
   },
   {
    "id": "r1_l006",
    "file": "r1_l006.mp3",
-   "t_start": 16.24,
-   "duration_s": 1.6,
+   "t_start": 19.85,
+   "duration_s": 4.96,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 13677
+   "bytes": 40365
   },
   {
    "id": "r1_l007",
    "file": "r1_l007.mp3",
-   "t_start": 18.41,
-   "duration_s": 2.489,
+   "t_start": 24.2,
+   "duration_s": 4.571,
+   "speaker": "colour",
+   "emotion": "tense",
+   "bytes": 37485
+  },
+  {
+   "id": "r1_l008",
+   "file": "r1_l008.mp3",
+   "t_start": 29.85,
+   "duration_s": 3.12,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 20781
+   "bytes": 25581
+  },
+  {
+   "id": "r1_l009",
+   "file": "r1_l009.mp3",
+   "t_start": 33.81,
+   "duration_s": 2.8,
+   "speaker": "colour",
+   "emotion": "calm",
+   "bytes": 23085
   }
  ]
 }

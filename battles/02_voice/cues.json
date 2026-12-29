@@ -6,62 +6,80 @@
  "bitrate": "64k",
  "voice_version": "v2",
  "synthesis_mode": "voice_clone",
- "total_audio_s": 19.3,
- "total_bytes": 158670,
+ "total_audio_s": 18.833,
+ "total_bytes": 156648,
  "cues": [
   {
    "id": "r1_l001",
    "file": "r1_l001.mp3",
-   "t_start": 0.8,
-   "duration_s": 5.68,
-   "speaker": "colour",
-   "emotion": "calm",
-   "bytes": 46125
+   "t_start": 17.25,
+   "duration_s": 2.015,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 16941
   },
   {
    "id": "r1_l002",
    "file": "r1_l002.mp3",
-   "t_start": 9.4,
-   "duration_s": 2.548,
+   "t_start": 19.71,
+   "duration_s": 3.04,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 25005
+  },
+  {
+   "id": "r1_l003",
+   "file": "r1_l003.mp3",
+   "t_start": 23.5,
+   "duration_s": 2.56,
    "speaker": "pbp",
    "emotion": "hype",
    "bytes": 21165
   },
   {
-   "id": "r1_l003",
-   "file": "r1_l003.mp3",
-   "t_start": 12.14,
-   "duration_s": 2.311,
-   "speaker": "pbp",
-   "emotion": "hype",
-   "bytes": 19245
-  },
-  {
    "id": "r1_l004",
    "file": "r1_l004.mp3",
-   "t_start": 14.6,
-   "duration_s": 3.087,
+   "t_start": 25.54,
+   "duration_s": 2.193,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 25389
+   "bytes": 18285
   },
   {
    "id": "r1_l005",
    "file": "r1_l005.mp3",
-   "t_start": 18.1,
-   "duration_s": 2.074,
+   "t_start": 27.43,
+   "duration_s": 1.6,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 17325
+   "bytes": 13677
   },
   {
    "id": "r1_l006",
    "file": "r1_l006.mp3",
-   "t_start": 20.56,
-   "duration_s": 3.6,
+   "t_start": 29.32,
+   "duration_s": 1.185,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 29421
+   "bytes": 10221
+  },
+  {
+   "id": "r1_l007",
+   "file": "r1_l007.mp3",
+   "t_start": 30.92,
+   "duration_s": 2.96,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 24429
+  },
+  {
+   "id": "r1_l008",
+   "file": "r1_l008.mp3",
+   "t_start": 34.11,
+   "duration_s": 3.28,
+   "speaker": "colour",
+   "emotion": "calm",
+   "bytes": 26925
   }
  ]
 }
