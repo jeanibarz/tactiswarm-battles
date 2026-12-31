@@ -13,6 +13,7 @@ export function createHudStateController(deps) {
     RULE_LEGACY_ACOUSTICS,
     RULE_LEGACY_DEFUSE,
     RULE_LEGACY_FLASH,
+    RULE_LEGACY_LOADOUT,
     RULE_PAPER_WALLS,
     RULE_PROXIMITY_RADIO,
     RULE_RICOCHET,
@@ -276,6 +277,7 @@ export function createHudStateController(deps) {
       if (rf & RULE_LEGACY_DEFUSE) pushRuleTag("LEGACY DEFUSE");
       if (rf & RULE_LEGACY_ACOUSTICS) pushRuleTag("LEGACY ACOUSTICS");
       if (rf & RULE_LEGACY_FLASH) pushRuleTag("LEGACY FLASH");
+      if ((rf & RULE_LEGACY_LOADOUT) !== 0) pushRuleTag("LEGACY LOADOUT");
     }
     if (rf & RULE_HE_GRENADES) pushRuleTag("HE FRAGS");
     if (ui.ruleChip) {
@@ -327,8 +329,14 @@ export function createHudStateController(deps) {
         ui.humanHpPill.classList.toggle("mid", hAg.alive && hpFrac > 0.35 && hpFrac <= 0.65);
       }
       ui.humanSmokes.textContent = hAg.smokes ?? 0;
-      const isHumanHe = ((rf & RULE_HE_GRENADES) !== 0) && hAg.role === 2;
-      ui.humanUtilLabel.textContent = (hAg.role === 0) ? "Flash" : (isHumanHe ? "HE" : "Smoke");
+      const era7He = ((rf & RULE_HE_GRENADES) !== 0) && ((rf & RULE_LEGACY_LOADOUT) === 0);
+      const legacyScoutHe = ((rf & RULE_HE_GRENADES) !== 0) && ((rf & RULE_LEGACY_LOADOUT) !== 0) && hAg.role === 2;
+      ui.humanUtilLabel.textContent = (hAg.role === 0) ? "Flash" : (legacyScoutHe ? "HE" : "Smoke");
+      if (ui.humanHeWrap && ui.humanHeCharges) {
+        const showHe = era7He && hAg.role === 0;
+        ui.humanHeWrap.hidden = !showHe;
+        if (showHe) ui.humanHeCharges.textContent = hAg.he_charges ?? 0;
+      }
       const w = hAg.weapon ?? hAg.role ?? 1;
       const ammo = hAg.ammo ?? 0;
       const maxAmmo = Math.max(1, hAg.max_ammo ?? 24);

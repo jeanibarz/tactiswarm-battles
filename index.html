@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>TactiSwarm League — a season of AI teams</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1322'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='bold' font-size='14' fill='%2338bdf8'%3ETS%3C/text%3E%3C/svg%3E" />
-<link rel="stylesheet" href="./static/ui/tokens.css?v=1" />
-<link rel="stylesheet" href="./static/ui/viewer_base.css?v=4" />
-<link rel="stylesheet" href="./static/ui/viewer_hud.css?v=4" />
-<link rel="stylesheet" href="./static/ui/viewer_drawer.css?v=2" />
-<link rel="stylesheet" href="./static/ui/viewer_mobile.css?v=4" />
-<link rel="stylesheet" href="./static/ui/viewer_broadcast.css?v=5" />
+<link rel="stylesheet" href="./static/ui/tokens.css?v=3" />
+<link rel="stylesheet" href="./static/ui/viewer_base.css?v=5" />
+<link rel="stylesheet" href="./static/ui/viewer_hud.css?v=6" />
+<link rel="stylesheet" href="./static/ui/viewer_drawer.css?v=4" />
+<link rel="stylesheet" href="./static/ui/viewer_mobile.css?v=7" />
+<link rel="stylesheet" href="./static/ui/viewer_broadcast.css?v=6" />
 <link rel="stylesheet" href="./static/ui/viewer_replay.css?v=4" />
 <script src="./static/ui/chord_guard.js?v=2" defer></script>
 <style>
@@ -59,7 +59,7 @@
 <meta name="twitter:image" content="https://www.jean-ibarz.com/tactiswarm/static/og-card.png">
 <meta name="twitter:image:alt" content="A 5v5 TactiSwarm League round replayed in the 2.5D browser viewer.">
 <link rel="modulepreload" href="./static/diorama/vlos.js?v=28">
-<link rel="modulepreload" href="./static/ui/chrome.js?v=2">
+<link rel="modulepreload" href="./static/ui/chrome.js?v=4">
 <link rel="modulepreload" href="./static/ui/display_modes.js?v=1">
 <link rel="modulepreload" href="./static/broadcast/callsigns.js?v=1">
 <link rel="modulepreload" href="./static/broadcast/killfeed.js?v=1">
@@ -84,7 +84,7 @@
 <link rel="modulepreload" href="./static/app/radar_2d.js?v=7">
 <link rel="modulepreload" href="./static/app/hud_state.js?v=1">
 <link rel="modulepreload" href="./static/app/network.js?v=1">
-<link rel="modulepreload" href="./static/app/dropin_input.js?v=4">
+<link rel="modulepreload" href="./static/app/dropin_input.js?v=5">
 <link rel="modulepreload" href="./static/diorama/common.js?v=25">
 <link rel="modulepreload" href="./static/diorama/post.js?v=27">
 <link rel="modulepreload" href="./static/diorama/vfx.js?v=39">
@@ -127,12 +127,13 @@
 <link rel="modulepreload" href="./static/vendor/three.module.min.js">
 <link rel="modulepreload" href="./static/diorama3d.js?v=38">
 <script src="./static/league/league_common.js?v=3"></script>
-<meta name="tactiswarm-live-v" content="shim=8923082cff64,worker=d75f1450e320,frameBuilder=66f909d4277d,simJs=099f00656dc0,simWasm=bbb681d6134b">
+<meta name="tactiswarm-live-v" content="shim=c46760b3a7fe,worker=d75f1450e320,frameBuilder=8747f6432420,simJs=099f00656dc0,simWasm=72b196d9cf3c">
 <script src="./static/static_replay_shim.js?v=4"></script>
-<script src="./static/league/league_overlay.js?v=5"></script>
+<script src="./static/league/league_overlay.js?v=7"></script>
 <meta name="tactiswarm-live" content="1">
 </head>
 <body>
+<a class="skip-link" href="#arenaStage">Skip to main arena</a>
 <script>
   // Starting the graphics process takes up to a second on a first visit. Ask for it here, in a worker, while the page
   // and the 3D modules are still arriving. ensureDiorama() waits for the answer; probeRendererString() in
@@ -252,7 +253,7 @@
           <span id="modeLabel">Broadcast</span><span class="mode-custom-dot" aria-hidden="true"></span><span class="caret">▾</span>
         </button>
         <div class="popover-panel mode-popover" id="modePopover" role="menu" hidden>
-          <div class="popover-title"><span>Display Mode</span><span>Shift 1–4</span></div>
+          <div class="popover-title" role="presentation"><span>Display Mode</span><span>Shift 1–4</span></div>
           <button type="button" class="popover-item mode-opt active" data-ui-mode="broadcast" role="menuitemradio" aria-checked="true">
             <span class="mode-opt-text"><b>Broadcast</b><small>Clean esports HUD, zero center occlusion</small></span><kbd class="item-key wide">⇧1</kbd>
           </button>
@@ -265,8 +266,8 @@
           <button type="button" class="popover-item mode-opt" data-ui-mode="cinema" role="menuitemradio" aria-checked="false">
             <span class="mode-opt-text"><b>Cinema</b><small>Full-bleed arena, auto-hiding chrome</small></span><kbd class="item-key wide">U</kbd>
           </button>
-          <div class="popover-sep"></div>
-          <button type="button" class="popover-item mode-customize" id="modeCustomizeBtn">
+          <div class="popover-sep" role="separator"></div>
+          <button type="button" class="popover-item mode-customize" id="modeCustomizeBtn" role="menuitem">
             <span>Customize display settings…</span><span class="item-right">⚙ <kbd class="item-key">,</kbd></span>
           </button>
         </div>
@@ -325,7 +326,7 @@
             <button type="button" class="popover-item on" id="captionsToggle" data-setting="captions" title="Toggle Broadcast Commentary Captions [C]" aria-pressed="true">
               <span>Captions</span><span class="item-right"><kbd class="item-key">C</kbd><span class="item-state" data-state>ON</span></span>
             </button>
-            <button type="button" class="popover-item sub-item" id="captionRatingsToggle" data-setting="captionRatings" title="Show 👍 / 👎 rating buttons on captions (also ?rate=1)" aria-pressed="false">
+            <button type="button" class="popover-item sub-item" id="captionRatingsToggle" data-setting="captionRatings" title="Show 👍 / 👎 rating buttons on captions (stored locally in this browser; also ?rate=1)" aria-pressed="false">
               <span>Caption Rating Buttons</span><span class="item-state" data-state>OFF</span>
             </button>
             <button type="button" class="popover-item on" id="pipToggle" data-setting="pipMode" title="2D PiP minimap in 2.5D: Auto shows it when zoomed in or following an operator" aria-pressed="true">
@@ -444,7 +445,7 @@
         <button type="button" class="showcase-intro-dismiss" id="showcaseIntroDismiss" aria-label="Dismiss intro banner" title="Dismiss">×</button>
       </div>
     </div>
-    <div class="arena-stage" id="arenaStage">
+    <div class="arena-stage" id="arenaStage" tabindex="-1">
       <div class="arena-top-band" id="arenaTopBand">
       <div class="arena-meta" id="arenaMeta">
         <span class="meta-chip accent" id="ruleChip" style="display:none">PAPER WALLS</span>
@@ -476,7 +477,7 @@
               </div>
               <div class="bg-bars">
                 <div class="bg-metric" title="Blue effective HP (HP + armor + shield)">
-                  <span class="bg-mlbl">HP</span>
+                  <span class="bg-mlbl">EHP</span>
                   <span class="bg-mtrack"><span class="bg-mfill hp blue" id="bgBlueHpFill" style="width:100%"></span></span>
                   <span class="bg-mval" id="bgBlueHpVal">--</span>
                 </div>
@@ -500,7 +501,7 @@
               </div>
               <div class="bg-bars">
                 <div class="bg-metric" title="Red effective HP (HP + armor + shield)">
-                  <span class="bg-mlbl">HP</span>
+                  <span class="bg-mlbl">EHP</span>
                   <span class="bg-mtrack"><span class="bg-mfill hp red" id="bgRedHpFill" style="width:100%"></span></span>
                   <span class="bg-mval" id="bgRedHpVal">--</span>
                 </div>
@@ -558,6 +559,7 @@
       <div class="arena-canvas-slot" id="arenaCanvasSlot">
       <!-- Covers the arena until the first complete 3D picture is drawn; see updateLoadScreen(). -->
       <div class="load-screen" id="loadScreen" hidden>
+        <canvas class="load-preview-canvas" id="loadPreviewCanvas" aria-hidden="true"></canvas>
         <div class="load-screen-box">
           <div class="load-screen-title">PREPARING THE ARENA</div>
           <div class="load-screen-track" id="loadScreenBar" role="progressbar" aria-label="Loading the 3D match" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="loadScreenFill"></i></div>
@@ -638,7 +640,7 @@
           <span class="human-slot-strip" id="humanSlotStrip" hidden><span class="human-slot" id="humanSlotPrimary"><span class="kbd">1</span><b data-slot-name>AR</b><span data-slot-ammo>24/24</span></span><span class="human-slot" id="humanSlotPistol"><span class="kbd">2</span><b data-slot-name>PIS</b><span data-slot-ammo>12/12</span></span></span>
           <span class="human-armor-pill" id="humanArmorPill">A<b id="humanArmor">60</b> · <b id="humanHelmet">HLM</b></span>
           <span class="human-shield-pill" id="humanShieldPill" style="display:none">SHD <b id="humanShield">80/80</b> · <b id="humanShieldState">UP</b></span>
-          <span class="human-util-pill"><b id="humanUtilLabel">Flash</b> ×<b id="humanSmokes">2</b></span>
+          <span class="human-util-pill"><b id="humanUtilLabel">Flash</b> ×<b id="humanSmokes">2</b><span id="humanHeWrap" hidden> · <b>HE</b> ×<b id="humanHeCharges">2</b> <span class="kbd">G</span></span></span>
           <span class="human-stance-pill" id="humanCrouchKbd">WALK</span>
           <span class="human-eye-pill" id="humanEyePill" title="Eye 1.60 m · Bore 1.52 m (clears 0.90 m low cover)">1.60m</span>
           <span class="human-conceal-pill" id="humanConcealPill" title="Stationary non-firing prone cuts enemy spotting range to 0.45×" hidden>CONCEALED</span>
@@ -684,7 +686,7 @@
       <button type="button" class="replay-btn replay-nav-btn" id="replayNextEventBtn" aria-label="Next event marker" title="Next Event Marker [Alt+→]">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
       </button>
-      <span class="replay-time" id="replayTime">0.0/35.0s</span>
+      <span class="replay-time" id="replayTime" title="Clip elapsed / total duration (includes post-plant and outro)" aria-label="Clip time">0.0/35.0s</span>
       <button type="button" class="audio-caster-cue" id="audioCasterCue" hidden title="Click to enable AI casters &amp; tactical audio">Casters ready</button>
       <button type="button" class="replay-btn live-btn" id="replayLiveBtn" title="Jump to Live [L]">LIVE ⏭</button>
       <button type="button" class="replay-btn autocam-btn active" id="autoCamBtn" aria-pressed="true" title="Automatic Broadcast Camera Focus (2.5D) [A]">
@@ -760,42 +762,8 @@
     </div>
 
     <div class="drawer-body">
-      <!-- TAB 1: MATCH (100% above fold at 1280x720) -->
+      <!-- TAB 1: MATCH (Spectator-first order: Roster & Objectives above Match Summary/Provenance) -->
       <div class="drawer-pane active" id="paneMatch" role="tabpanel" data-pane="match" aria-labelledby="tabMatch">
-        <!-- Showcase Recorded Battle Info & Semantic CC BY 4.0 Credits -->
-        <div id="replayShimBanner" role="status" data-showcase-only>
-          <div class="shim-head">
-            <span>Recorded AI Battle <span data-k="idx">…</span></span>
-            <div class="shim-nav">
-              <button type="button" data-k="prev" aria-label="Previous battle" title="Previous battle">◀</button>
-              <button type="button" data-k="next" aria-label="Next battle" title="Next battle">▶</button>
-            </div>
-          </div>
-          <div class="shim-row"><b class="blue">BLUE (CT)</b> <span data-k="blue">…</span></div>
-          <div class="shim-sub" data-k="blue-meta"></div>
-          <div class="shim-row"><b class="red">RED (T)</b> <span data-k="red">…</span></div>
-          <div class="shim-sub" data-k="red-meta"></div>
-          <div class="shim-meta">
-            5v5 tactical shooter played by self-play AI teams, replayed in your browser.<span class="desktop-key-copy"> Press V for 2D radar.</span>
-            <a href="https://www.jean-ibarz.com/" target="_blank" rel="noopener noreferrer" title="Back to the CV">by Jean Ibarz</a>
-          </div>
-          <div class="rotate-cue" id="rotateCue" hidden>
-            <span>Rotate phone for widescreen arena</span>
-            <button type="button" id="rotateCueDismiss" aria-label="Dismiss rotate hint">×</button>
-          </div>
-          <div class="shim-links">
-            <a href="./mechanics.html" target="_blank" rel="noopener noreferrer">Game guide</a>
-            <a href="https://github.com/jeanibarz/tactiswarm-train" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
-            <a href="https://github.com/jeanibarz/tactiswarm-train" target="_blank" rel="noopener noreferrer" data-support-link aria-label="Support TactiSwarm on GitHub (opens in a new tab)">Support ↗</a>
-          </div>
-          <div class="shim-credits">
-            Sounds from freesound.org, CC0 except the smoke grenade by pfranzen and the bomb
-            detonation by Benboncan
-            (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>).
-            <a href="static/sfx/CREDITS.md" target="_blank" rel="noopener">All sound credits</a>
-          </div>
-        </div>
-
         <button type="button" class="dropin-btn" id="dropInBtn" data-live-only>
           ▶ Play Red #1 (T · WASD + Mouse)
         </button>
@@ -854,6 +822,40 @@
           </div>
         </div>
 
+        <!-- Showcase Recorded Battle Info, Collapsible Provenance & Semantic CC BY 4.0 Credits -->
+        <div id="replayShimBanner" role="status" data-showcase-only>
+          <div class="shim-head">
+            <span>Recorded AI Battle <span data-k="idx">…</span></span>
+            <div class="shim-nav">
+              <button type="button" data-k="prev" aria-label="Previous battle" title="Previous battle">◀</button>
+              <button type="button" data-k="next" aria-label="Next battle" title="Next battle">▶</button>
+            </div>
+          </div>
+          <div class="shim-row"><b class="blue">BLUE (CT)</b> <span data-k="blue">…</span></div>
+          <div class="shim-sub" data-k="blue-meta"></div>
+          <div class="shim-row"><b class="red">RED (T)</b> <span data-k="red">…</span></div>
+          <div class="shim-sub" data-k="red-meta"></div>
+          <div class="shim-meta">
+            5v5 tactical shooter played by self-play AI teams, replayed in your browser.<span class="desktop-key-copy"> Press V for 2D radar.</span>
+            <a href="https://www.jean-ibarz.com/" target="_blank" rel="noopener noreferrer" title="Back to the CV">by Jean Ibarz</a>
+          </div>
+          <div class="rotate-cue" id="rotateCue" hidden>
+            <span>Rotate phone for widescreen arena</span>
+            <button type="button" id="rotateCueDismiss" aria-label="Dismiss rotate hint">×</button>
+          </div>
+          <div class="shim-links">
+            <a href="./mechanics.html" target="_blank" rel="noopener noreferrer">Game guide</a>
+            <a href="https://github.com/jeanibarz/tactiswarm-train" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+            <a href="https://github.com/jeanibarz/tactiswarm-train" target="_blank" rel="noopener noreferrer" data-support-link aria-label="Support TactiSwarm on GitHub (opens in a new tab)">Support ↗</a>
+          </div>
+          <div class="shim-credits">
+            Sounds from freesound.org, CC0 except the smoke grenade by pfranzen and the bomb
+            detonation by Benboncan
+            (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>).
+            <a href="static/sfx/CREDITS.md" target="_blank" rel="noopener">All sound credits</a>
+          </div>
+        </div>
+
         <!-- Post-Battle / Match Operator Titles Summary -->
         <div class="section titles-section" id="titlesSection">
           <div class="section-head">
@@ -875,7 +877,7 @@
         <!-- Live Event Feed -->
         <div class="section event-log-section">
           <div class="section-head"><span>LIVE EVENTS</span></div>
-          <div class="event-log" id="eventLog"></div>
+          <div class="event-log" id="eventLog" tabindex="0" role="log" aria-label="Match event log"></div>
         </div>
       </div>
 
@@ -1099,7 +1101,7 @@
             <h3>Camera</h3>
             <ul class="shortcut-list">
               <li><span>2D Radar ↔ 2.5D Diorama</span><span class="kbd">V</span></li>
-              <li><span>Reset Camera (or Slider Start)</span><span class="kbd">Home</span></li>
+              <li><span>Reset Camera (Jump to Start on Slider)</span><span class="kbd">Home</span></li>
               <li><span>Auto-Cam Focus (2.5D)</span><span class="kbd">A</span></li>
               <li><span>Fullscreen</span><span class="kbd">F</span></li>
             </ul>
@@ -1110,7 +1112,7 @@
               <li><span>Inspector Panel (Info)</span><span class="kbd">I</span></li>
               <li><span>Nameplates Toggle / Cycle</span><span><span class="kbd">N</span> / <span class="kbd">Shift</span>+<span class="kbd">N</span></span></li>
               <li><span>Captions / Radio Bubbles</span><span><span class="kbd">C</span> / <span class="kbd">B</span></span></li>
-              <li><span>Broadcast Gauges / Moment Alerts</span><span><span class="kbd">G</span> / <span class="kbd">Q</span></span></li>
+              <li><span>Broadcast Gauges (Spectator) / Alerts</span><span><span class="kbd">G</span> / <span class="kbd">Q</span></span></li>
               <li><span>Display Mode (Broadcast–Cinema)</span><span><span class="kbd">Shift</span>+<span class="kbd">1–4</span></span></li>
               <li><span>Focus / Cinema (toggle; set ⇧3 / ⇧4)</span><span><span class="kbd">H</span> / <span class="kbd">U</span></span></li>
               <li><span>Display &amp; HUD Settings</span><span class="kbd">,</span></li>
@@ -1140,6 +1142,7 @@
           <li><span>Knee-Slide from a Sprint (Dynamic Movement)</span><span class="kbd">Shift+C</span></li>
           <li><span>Prone Toggle</span><span class="kbd">Z</span></li>
           <li><span>Throw Utility (Flash / Smoke)</span><span class="kbd">E</span></li>
+          <li><span>Throw HE Frag (Breacher, Era-7)</span><span class="kbd">G</span></li>
           <li><span>Tactical Ping</span><span class="kbd">Q</span></li>
           <li><span>Reload / Swap Weapon</span><span><span class="kbd">R</span> / <span class="kbd">F</span></span></li>
           <li><span>Primary / Pistol / Quick-Knife (Ammo &amp; CQB rules)</span><span><span class="kbd">1</span> / <span class="kbd">2</span> / <span class="kbd">X</span></span></li>
@@ -1148,7 +1151,7 @@
       </div>
     </div>
     <div class="dialog-foot">
-      <span style="font-family:var(--mono);font-size:10px;color:var(--text-dim);">Right-drag pans 2.5D · Click operator to Follow</span>
+      <span style="font-family:var(--mono);font-size:11px;color:var(--text-dim);">Right-drag pans 2.5D · Click operator to Follow</span>
       <div class="dialog-foot-links" id="helpDialogLinks">
         <a class="dialog-foot-link" href="https://github.com/jeanibarz/tactiswarm-train" target="_blank" rel="noopener noreferrer">GitHub ↗<span class="sr-only"> (opens in new tab)</span></a>
         <a class="dialog-guide-link" id="guideLink" href="./mechanics.html">Guide</a>
@@ -1171,7 +1174,7 @@ import {
   isPointVisibleToSquad as isPointVisibleToSquadVlos,
   lowCoverOccludesZ,
 } from "./static/diorama/vlos.js?v=28";
-import { initChrome } from "./static/ui/chrome.js?v=2";
+import { initChrome } from "./static/ui/chrome.js?v=4";
 import {
   applyPreset,
   applySettingPatch,
@@ -1284,7 +1287,7 @@ import { createRosterUi } from "./static/app/roster_ui.js?v=1";
 import { createRadar2D, resolvePosturePillY } from "./static/app/radar_2d.js?v=7";
 import { createHudStateController } from "./static/app/hud_state.js?v=1";
 import { createNetworkController } from "./static/app/network.js?v=1";
-import { createDropinInput } from "./static/app/dropin_input.js?v=4";
+import { createDropinInput } from "./static/app/dropin_input.js?v=5";
 (() => {
   "use strict";
 
@@ -1313,6 +1316,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=4";
   const RULE_LEGACY_DEFUSE = 1 << 17;
   const RULE_LEGACY_ACOUSTICS = 1 << 29;
   const RULE_LEGACY_FLASH = 1 << 30;
+  const RULE_LEGACY_LOADOUT = (1 << 31) >>> 0;
   const RULE_HE_GRENADES = 1 << 23;
   const TS_HE_WARN_TICKS = 15;
   const LEGACY_FUSE_TICKS = 240;
@@ -1648,6 +1652,8 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=4";
     humanKiaNote: document.getElementById("humanKiaNote"),
     humanUtilLabel: document.getElementById("humanUtilLabel"),
     humanSmokes: document.getElementById("humanSmokes"),
+    humanHeWrap: document.getElementById("humanHeWrap"),
+    humanHeCharges: document.getElementById("humanHeCharges"),
     engineBanner: document.getElementById("engineBanner"),
     dropInBtn: document.getElementById("dropInBtn"),
     pauseBtn: document.getElementById("pauseBtn"),
@@ -2077,6 +2083,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=4";
     RULE_LEGACY_ACOUSTICS,
     RULE_LEGACY_DEFUSE,
     RULE_LEGACY_FLASH,
+    RULE_LEGACY_LOADOUT,
     RULE_PAPER_WALLS,
     RULE_PROXIMITY_RADIO,
     RULE_RICOCHET,
@@ -2748,10 +2755,56 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=4";
   const loadScreenStep = document.getElementById("loadScreenStep");
   const loadScreen2d = document.getElementById("loadScreen2d");
   const LOAD_OFFER_2D_MS = 4000;
+  const LOAD_TIMEOUT_MS = 25000;
   let bootingInto3D = wantInitial25D;
   let loadHoldsMatch = false;
   let loadShownAt = 0; // 0: not shown
   let loadShownPct = 0;
+  let loadTimeoutTimer = null;
+  let loadTimedOut = false;
+
+  function clearLoadPreviewTimer() {
+    if (loadTimeoutTimer !== null) {
+      clearTimeout(loadTimeoutTimer);
+      loadTimeoutTimer = null;
+    }
+  }
+
+  function drawLoadPreview2D(im) {
+    const pCanvas = document.getElementById("loadPreviewCanvas");
+    if (!im || !im.tiles || !pCanvas || !loadScreen || loadScreen.hidden) return;
+    const pCtx = typeof pCanvas.getContext === "function" ? pCanvas.getContext("2d") : null;
+    if (!pCtx) return;
+    const cols = Number(im.w || im.cols || 64);
+    const rows = Number(im.h || im.rows || 64);
+    const tiles = im.tiles;
+    if (!(cols > 0 && rows > 0 && tiles.length >= cols * rows)) return;
+    const rect = loadScreen.getBoundingClientRect();
+    const cw = Math.max(320, Math.round(rect && rect.width ? rect.width : 640));
+    const ch = Math.max(200, Math.round(rect && rect.height ? rect.height : 400));
+    if (pCanvas.width !== cw) pCanvas.width = cw;
+    if (pCanvas.height !== ch) pCanvas.height = ch;
+    pCtx.fillStyle = "#060b14";
+    pCtx.fillRect(0, 0, cw, ch);
+    const scale = Math.min(cw / cols, ch / rows);
+    const ox = (cw - cols * scale) * 0.5;
+    const oy = (ch - rows * scale) * 0.5;
+    pCtx.fillStyle = "#0e1726";
+    pCtx.fillRect(ox, oy, cols * scale, rows * scale);
+    pCtx.fillStyle = "#1f2e47";
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const t = tiles[r * cols + c];
+        if (t === 1) pCtx.fillRect(ox + c * scale, oy + r * scale, Math.ceil(scale), Math.ceil(scale));
+        else if (t === 2) {
+          pCtx.fillStyle = "#2b4263";
+          pCtx.fillRect(ox + c * scale, oy + r * scale, Math.ceil(scale), Math.ceil(scale));
+          pCtx.fillStyle = "#1f2e47";
+        }
+      }
+    }
+    loadScreen.classList.add("has-preview");
+  }
 
   function holdMatch(on) {
     loadHoldsMatch = on;
@@ -2768,8 +2821,13 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=4";
   // Returns whether the arena is covered.
   function updateLoadScreen(now) {
     if (!isLoading3D()) {
+      clearLoadPreviewTimer();
+      loadTimedOut = false;
       if (loadShownAt || !loadScreen.hidden) {
         loadScreen.hidden = true;
+        loadScreen.classList.remove("has-preview");
+        const pCanvas = document.getElementById("loadPreviewCanvas");
+        if (pCanvas) { pCanvas.width = 0; pCanvas.height = 0; }
         loadShownAt = 0;
         pipForceRedraw = true;
       }
@@ -2779,8 +2837,17 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=4";
     if (!loadShownAt) {
       loadShownAt = now || 1;
       loadShownPct = 0;
+      loadTimedOut = false;
       loadScreen2d.hidden = true;
       loadScreen.hidden = false;
+      clearLoadPreviewTimer();
+      loadTimeoutTimer = setTimeout(() => {
+        if (!loadScreen.hidden && isLoading3D()) {
+          loadTimedOut = true;
+          loadScreen2d.hidden = false;
+          loadScreenStep.textContent = "3D view is taking longer than expected — switch to 2D radar or refresh.";
+        }
+      }, LOAD_TIMEOUT_MS);
     }
     if (loadScreen2d.hidden && now - loadShownAt >= LOAD_OFFER_2D_MS) loadScreen2d.hidden = false;
     const p = diorama && typeof diorama.getLoadProgress === "function" ? diorama.getLoadProgress() : { done: 0, step: "Downloading the match" };
@@ -2788,11 +2855,12 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=4";
     loadShownPct = Math.max(loadShownPct, Math.round(p.done * 100));
     loadScreenFill.style.transform = `scaleX(${loadShownPct / 100})`;
     loadScreenBar.setAttribute("aria-valuenow", String(loadShownPct));
-    if (loadScreenStep.textContent !== p.step) loadScreenStep.textContent = p.step;
+    if (!loadTimedOut && loadScreenStep.textContent !== p.step) loadScreenStep.textContent = p.step;
     return true;
   }
 
   loadScreen2d.addEventListener("click", () => {
+    clearLoadPreviewTimer();
     bootingInto3D = false;
     deferInitial2DBake = false;
     setRenderMode("2d");
@@ -3264,6 +3332,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=4";
     if (im && im.tiles) {
       const imTiles = Array.isArray(im.tiles) ? im.tiles.slice() : Array.from(im.tiles);
       mapTilesByVersion.set(im.map_version ?? base, imTiles);
+      if (isLoading3D()) drawLoadPreview2D(im);
     }
     for (let i = 0; i < detail.steps.length; i++) {
       const step = detail.steps[i];
@@ -3429,9 +3498,31 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=4";
     if (now - fpsLastMs >= 400) {
       const fps = Math.round((fpsFrames * 1000) / (now - fpsLastMs));
       if (ui.fpsBadge) {
-        ui.fpsBadge.textContent = `${fps} FPS`;
-        ui.fpsBadge.classList.toggle("fps-warn", fps >= 25 && fps < 45);
-        ui.fpsBadge.classList.toggle("fps-low", fps < 25);
+        const dfNow = typeof getDisplayFrame === "function" ? getDisplayFrame() : null;
+        const isPaused = Boolean(
+          replayState && replayState.active
+            ? !replayState.playing
+            : (serverState && serverState.paused) || (dfNow && dfNow.paused)
+        );
+        const st = diorama && typeof diorama.getStats === "function" ? diorama.getStats() : null;
+        const isSoftware = Boolean(st && st.isSwiftShader);
+        if (isPaused) {
+          ui.fpsBadge.textContent = "PAUSED";
+          ui.fpsBadge.title = `Renderer idle while paused (${fps} FPS loop)`;
+          ui.fpsBadge.classList.remove("fps-warn", "fps-low");
+          ui.fpsBadge.classList.add("fps-sw");
+        } else if (isSoftware) {
+          ui.fpsBadge.textContent = `${fps} FPS · SW`;
+          ui.fpsBadge.title = "Software WebGL renderer detected (SwiftShader)";
+          ui.fpsBadge.classList.remove("fps-warn", "fps-low");
+          ui.fpsBadge.classList.add("fps-sw");
+        } else {
+          ui.fpsBadge.textContent = `${fps} FPS`;
+          ui.fpsBadge.title = "Live render frame rate";
+          ui.fpsBadge.classList.remove("fps-sw");
+          ui.fpsBadge.classList.toggle("fps-warn", fps >= 25 && fps < 45);
+          ui.fpsBadge.classList.toggle("fps-low", fps < 25);
+        }
       }
       if (showPerfHud && ui.perfHud && !ui.perfHud.hidden) {
         if (ui.perfFps) ui.perfFps.textContent = String(fps);

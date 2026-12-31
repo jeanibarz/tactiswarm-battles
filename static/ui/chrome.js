@@ -204,6 +204,65 @@ export function initChrome({ onAction = () => {} } = {}) {
     return false;
   }
 
+  const sidebarEl = document.querySelector(".sidebar");
+  const escapeStack = typeof window !== "undefined" && window.TactiSwarmChordGuard && typeof window.TactiSwarmChordGuard.createEscapeStack === "function"
+    ? window.TactiSwarmChordGuard.createEscapeStack()
+    : null;
+  if (typeof window !== "undefined" && escapeStack) {
+    window.TactiSwarmEscapeStack = escapeStack;
+  }
+
+  function trapDrawerTab(e) {
+    if (e.key !== "Tab" || !sidebarEl || window.innerWidth >= 900 || !drawerOpen) return;
+    const items = [...sidebarEl.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      .filter((n) => n.offsetParent !== null || (typeof n.getClientRects === "function" && n.getClientRects().length > 0));
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (!sidebarEl.contains(document.activeElement)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+      return;
+    }
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+  if (sidebarEl) {
+    sidebarEl.addEventListener("keydown", trapDrawerTab);
+  }
+
+  function syncDrawerModalState() {
+    const isMobModal = drawerOpen && window.innerWidth < 900;
+    if (sidebarEl) {
+      if (isMobModal) {
+        sidebarEl.setAttribute("role", "dialog");
+        sidebarEl.setAttribute("aria-modal", "true");
+        if (escapeStack) escapeStack.push("mobileDrawer", () => {
+          if (window.innerWidth < 900 && drawerOpen) {
+            setDrawerOpen(false, { focusReturn: true });
+            return true;
+          }
+          return false;
+        });
+      } else {
+        sidebarEl.removeAttribute("aria-modal");
+        if (sidebarEl.getAttribute("role") === "dialog") sidebarEl.removeAttribute("role");
+        if (escapeStack) escapeStack.remove("mobileDrawer");
+      }
+    }
+    const lgModalOpen = Boolean(document.querySelector(".lg-veil"));
+    const stage = document.getElementById("arenaStage");
+    const top = document.querySelector("header.topbar");
+    if (stage) stage.inert = isMobModal || lgModalOpen;
+    if (top) top.inert = isMobModal || lgModalOpen;
+    if (sidebarEl) sidebarEl.inert = lgModalOpen;
+  }
+
   function closeAllPopovers(restoreFocus = false) {
     if (!activePopover) return false;
     const { trigger, panel } = activePopover;
@@ -212,6 +271,7 @@ export function initChrome({ onAction = () => {} } = {}) {
       if (pair.panel === panel) pair.trigger.setAttribute("aria-expanded", "false");
     }
     activePopover = null;
+    if (escapeStack) escapeStack.remove("popover");
     if (restoreFocus && trigger && trigger.isConnected) {
       try { trigger.focus(); } catch (_) {}
     }
@@ -227,8 +287,21 @@ export function initChrome({ onAction = () => {} } = {}) {
     }
     closeAllPopovers(false);
     panel.hidden = false;
+    const panelRole = panel.getAttribute("role");
+    if ((panelRole === "dialog" || panelRole === "alertdialog") && !panel.hasAttribute("aria-modal")) {
+      panel.setAttribute("aria-modal", "false");
+    }
     trigger.setAttribute("aria-expanded", "true");
     activePopover = { trigger, panel };
+    if (escapeStack) {
+      escapeStack.push("popover", () => {
+        if (activePopover) {
+          closeAllPopovers(true);
+          return true;
+        }
+        return false;
+      });
+    }
     clampPopoverPosition(panel);
     revealAutoHideChrome();
     onAction({ type: "overlayChange", open: true });
@@ -251,6 +324,17 @@ export function initChrome({ onAction = () => {} } = {}) {
       e.stopPropagation();
       if (e.detail > 0) trigger.blur();
       openPopover(trigger, panel);
+    });
+    // APG non-modal popover focusout: dismiss only when focus moves to a real element outside {trigger, panel}.
+    // relatedTarget === null happens on scrollbar drags/window blur and must not self-dismiss.
+    panel.addEventListener("focusout", (e) => {
+      if (!activePopover || activePopover.panel !== panel) return;
+      const next = e.relatedTarget;
+      if (!next) return;
+      if (typeof Node !== "undefined" && next instanceof Node) {
+        if (panel.contains(next) || trigger.contains(next)) return;
+      }
+      closeAllPopovers(false);
     });
   }
 
@@ -319,6 +403,15 @@ export function initChrome({ onAction = () => {} } = {}) {
     } catch (_) {
       helpDialog.setAttribute("open", "");
     }
+    if (escapeStack) {
+      escapeStack.push("helpDialog", () => {
+        if (helpDialog && helpDialog.open) {
+          helpDialog.close();
+          return true;
+        }
+        return false;
+      });
+    }
     onAction({ type: "overlayChange", open: true });
   }
 
@@ -336,11 +429,12 @@ export function initChrome({ onAction = () => {} } = {}) {
       if (e.target === helpDialog) helpDialog.close();
     });
     helpDialog.addEventListener("close", () => {
+      if (escapeStack) escapeStack.remove("helpDialog");
       onAction({ type: "overlayChange", open: hasOpenOverlay() });
       scheduleAutoHideCheck();
       const target = dialogReturnFocus;
       dialogReturnFocus = null;
-      if (target && target instanceof HTMLElement && target.isConnected) {
+      if (target && typeof HTMLElement !== "undefined" && target instanceof HTMLElement && target.isConnected) {
         try { target.focus(); } catch (_) {}
       }
     });
@@ -623,6 +717,7 @@ export function initChrome({ onAction = () => {} } = {}) {
     }
     refreshFloatingFollow();
     syncHudDensity();
+    syncDrawerModalState();
     onAction({ type: "drawerChange", open: drawerOpen, userAction });
   }
 
@@ -664,10 +759,55 @@ export function initChrome({ onAction = () => {} } = {}) {
   syncHudDensity();
   syncFullscreenUi();
 
+  // Dynamically keep mobile sheet & backdrop flush above #replayBar + #mobileActionBar + viewport safe-area padding
+  const mobReplayBarEl = document.getElementById("replayBar");
+  const mobActionBarEl = document.getElementById("mobileActionBar");
+  function syncMobBarHeight() {
+    if (!root || !root.style) return;
+    if (!mobReplayBarEl || window.innerWidth >= 900 || typeof mobReplayBarEl.getBoundingClientRect !== "function") {
+      if (typeof root.style.removeProperty === "function") root.style.removeProperty("--ts-mob-bar-h");
+      return;
+    }
+    const r = mobReplayBarEl.getBoundingClientRect();
+    let fromBottom = 0;
+    if (typeof window.innerHeight === "number" && window.innerHeight > 0 && r.top > 0) {
+      fromBottom = Math.ceil(window.innerHeight - r.top) + 6;
+    } else if (mobActionBarEl && typeof mobActionBarEl.getBoundingClientRect === "function") {
+      const ar = mobActionBarEl.getBoundingClientRect();
+      if (typeof window.innerHeight === "number" && window.innerHeight > 0 && ar.top > 0) {
+        fromBottom = Math.ceil(window.innerHeight - ar.top) + 6;
+      }
+    }
+    if (fromBottom <= 0) fromBottom = Math.ceil(r.height) + 62;
+    if (fromBottom > 0 && typeof root.style.setProperty === "function") {
+      root.style.setProperty("--ts-mob-bar-h", `${fromBottom}px`);
+    }
+  }
+  syncMobBarHeight();
+  if (typeof ResizeObserver === "function") {
+    const mobRo = new ResizeObserver(syncMobBarHeight);
+    if (mobReplayBarEl) mobRo.observe(mobReplayBarEl);
+    if (mobActionBarEl) mobRo.observe(mobActionBarEl);
+  }
+  // Auto-close mobile sheet whenever a bottom-bar action/popover button is clicked
+  for (const bid of ["mobileViewBtn", "mobileAudioBtn", "mobileLayersBtn", "mobileFowBtn", "mobileMatchBtn"]) {
+    const bEl = document.getElementById(bid);
+    if (bEl) {
+      bEl.addEventListener("click", () => {
+        if (window.innerWidth < 900 && drawerOpen) {
+          setDrawerOpen(false, { userAction: true });
+        }
+      }, true);
+    }
+  }
   // Auto-collapse drawer when crossing down into mobile (< 900px) so the Bottom Sheet starts closed
   let prevWasMobile = window.innerWidth < 900;
   function handleViewportMobileCross() {
     const isNowMobile = window.innerWidth < 900;
+    syncMobBarHeight();
+    if (!isNowMobile) {
+      syncDrawerModalState();
+    }
     if (isNowMobile && !prevWasMobile && drawerOpen) {
       setDrawerOpen(false);
     }
@@ -681,13 +821,9 @@ export function initChrome({ onAction = () => {} } = {}) {
   }
   window.addEventListener("resize", handleViewportMobileCross, { passive: true });
 
-  const escapeStack = typeof window !== "undefined" && window.TactiSwarmChordGuard && typeof window.TactiSwarmChordGuard.createEscapeStack === "function"
-    ? window.TactiSwarmChordGuard.createEscapeStack()
-    : null;
-
   function dismissTopLayer() {
-    if (escapeStack) {
-      return escapeStack.runTop();
+    if (escapeStack && escapeStack.runTop()) {
+      return true;
     }
     if (helpDialog && helpDialog.open) {
       helpDialog.close();
@@ -706,37 +842,6 @@ export function initChrome({ onAction = () => {} } = {}) {
       return true;
     }
     return false;
-  }
-
-  if (escapeStack) {
-    escapeStack.push("roundCard", () => {
-      if (roundEndCardWrap && !roundEndCardWrap.hidden) {
-        onAction({ type: "dismissRoundCard" });
-        return true;
-      }
-      return false;
-    });
-    escapeStack.push("mobileDrawer", () => {
-      if (window.innerWidth < 900 && drawerOpen) {
-        setDrawerOpen(false, { focusReturn: true });
-        return true;
-      }
-      return false;
-    });
-    escapeStack.push("popover", () => {
-      if (activePopover) {
-        closeAllPopovers(true);
-        return true;
-      }
-      return false;
-    });
-    escapeStack.push("helpDialog", () => {
-      if (helpDialog && helpDialog.open) {
-        helpDialog.close();
-        return true;
-      }
-      return false;
-    });
   }
 
   function sync(snapshot = {}) {

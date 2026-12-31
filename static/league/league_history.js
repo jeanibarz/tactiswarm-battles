@@ -484,6 +484,14 @@
 
     async function load() {
       if (loaded || loading) return;
+      const manifest = typeof getManifest === "function" ? getManifest() : null;
+      if (manifest && manifest.history_available === false) {
+        seasonsDoc = { schema: 1, seasons: [] };
+        modelsDoc = { schema: 1, models: [] };
+        loaded = true;
+        render();
+        return;
+      }
       loading = true;
       loadError = null;
       render();
@@ -719,10 +727,9 @@
       const models = Array.isArray(modelsDoc && modelsDoc.models) ? modelsDoc.models : [];
       if (!seasons.length && !models.length) {
         container.replaceChildren(h("div", { class: "box" },
-          h("div", { class: "kicker" }, "No archive yet"),
+          h("div", { class: "kicker" }, "Inaugural season"),
           h("div", { class: "small muted" },
-            "This site export does not include history/seasons.json or history/models.json yet. " +
-            "Run tools/backfill_site_history.py on the site repo or publish a full season to populate the archive.")));
+            "Season 1 is the first archived season. Multi-season standings and model progression comparisons will appear here after Season 2 concludes.")));
         return;
       }
 
@@ -838,7 +845,7 @@
           h("div", { class: "small muted" },
             hiddenLiveSeasonId
               ? "Active season results are excluded from the timeline, W–L, peak Elo, and championships until finished or revealed."
-              : "Archive totals aggregate every deduplicated season stored in history/seasons.json.")),
+              : "Archive totals aggregate every deduplicated season recorded in the public archive.")),
 
         h("section", { class: "box hist-section", "aria-labelledby": "histArchiveTitle" },
           h("div", { class: "hist-section-head" },

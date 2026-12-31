@@ -3,8 +3,11 @@
   /* Layer scale (strictly ordered above legacy viewer chrome 10..20 and popovers 60..70) */
   --z-canvas: 0;
   --z-hud: 10;
+  --z-banner: 20;
   --z-track: 20;
+  --z-bar: 30;
   --z-overlay: 30;
+  --z-sheet: 50;
   --z-popover: 70;
   --z-modal: 90;
   --z-toast: 100;
@@ -22,11 +25,44 @@
   --ts-accent: #38bdf8;
   --ts-focus: #38bdf8;
 
+  /* Opaque KIA roster tokens (WCAG AA >= 4.5:1 without alpha-opacity washout) */
+  --ts-kia-bg: #131c2a;
+  --ts-kia-border: #334155;
+  --ts-kia-ink: #b8c7db;
+  --ts-kia-blue: #7dd3fc;
+  --ts-kia-red: #fda4af;
+  --ts-kia-danger: #fca5a5;
+
   /* Hit-target & type-floor tokens */
-  --ts-hit-desktop: 28px;
+  --ts-hit-desktop: 32px;
   --ts-hit-touch: 44px;
   --ts-type-micro: 11px;
   --ts-type-label: 12px;
+}
+
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: var(--z-toast, 100);
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--ts-accent, #38bdf8);
+  color: #06111c;
+  font: 800 13px/1.2 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  text-decoration: none;
+  border: 2px solid #e0f2fe;
+  transform: translateY(-220%);
+  transition: transform 0.12s ease;
+}
+.skip-link:focus,
+.skip-link:focus-visible {
+  transform: translateY(0);
+  outline: 3px solid #f59e0b;
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skip-link { transition: none; }
 }
 
 .sr-only {
@@ -43,7 +79,8 @@
 
 /* Shared visible keyboard focus outline on scrollable data regions */
 .tablewrap:focus-visible,
-.matrix-wrap:focus-visible {
+.matrix-wrap:focus-visible,
+#eventLog:focus-visible {
   outline: 2px solid var(--ts-focus);
   outline-offset: 2px;
 }

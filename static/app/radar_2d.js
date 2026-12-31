@@ -333,7 +333,7 @@ function computeOperatorHudMetrics(ag, rawAg, tile, dpr = 1, isHuman = false, ca
   const armH = maxArmor > 0 ? Math.max(1.8, safeDpr * 1.6) : 0;
   const shdH = (maxShieldHp > 0 && shieldHp > 0) ? Math.max(1.8, safeDpr * 1.6) : 0;
   const stH = Math.max(1.6, safeDpr * 1.4);
-  const numUtilityPips = ag.smokes || 0;
+  const numUtilityPips = (ag.smokes || 0) + (ag.he_charges || 0);
   const pipsW = numUtilityPips > 0 ? (numUtilityPips * 3.2 + 1.3) * safeDpr : 0;
   const stackH = barH
     + (maxArmor > 0 ? safeDpr * 1.1 + armH + safeDpr * 1.0 : safeDpr * 1.1)
@@ -1106,6 +1106,7 @@ export function createRadar2D(deps) {
     ROLE_GLYPH,
     RULE_HE_GRENADES,
     RULE_LEGACY_FLASH,
+    RULE_LEGACY_LOADOUT,
     RULE_PAPER_WALLS,
     SIGHT_Z_STAND,
     TIGHT_SPREAD_RAD,
@@ -3752,15 +3753,17 @@ export function createRadar2D(deps) {
       c.restore();
     }
 
-    // Tiny utility charge pips beside HP bar (crimson for Scout HE under RULE_HE_GRENADES)
-    const isHeCarrier = ((ruleFlags & RULE_HE_GRENADES) !== 0) && ag.role === 2;
+    // Tiny utility charge pips beside HP bar (crimson for HE: Breacher under Era-7, Scout under LEGACY_LOADOUT)
+    const legacyScoutHe = ((ruleFlags & RULE_HE_GRENADES) !== 0) && ((ruleFlags & RULE_LEGACY_LOADOUT) !== 0) && ag.role === 2;
+    const utilCount = ag.smokes || 0;
+    const heCount = ag.he_charges || 0;
     const pipR = deps.dpr * 1.3;
-    for (let s = 0; s < numUtilityPips; s++) {
+    for (let s = 0; s < utilCount + heCount; s++) {
       const pipXRaw = bx + barW + (s + 1) * deps.dpr * 3.2;
       const pipX = hasW
         ? clamp(pipXRaw, edgeM + pipR, Math.max(edgeM + pipR, canvasW - edgeM - pipR))
         : pipXRaw;
-      c.fillStyle = isHeCarrier ? "#ef4444" : "#cbd5e1";
+      c.fillStyle = (legacyScoutHe || s >= utilCount) ? "#ef4444" : "#cbd5e1";
       c.beginPath();
       c.arc(pipX, by + barH * 0.5, pipR, 0, Math.PI * 2);
       c.fill();

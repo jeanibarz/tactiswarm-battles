@@ -163,8 +163,16 @@ export function createDropinInput(deps) {
         try { document.activeElement.blur(); } catch (_) {}
         return;
       }
-      // Allow Home precedence when #replaySlider itself is focused
-      if (e.code !== "Home" || document.activeElement?.id !== "replaySlider") {
+      // Allow Home, playback step/toggle, and Alt+Arrow event stepping when #replaySlider itself is focused
+      const isSliderFocused = document.activeElement?.id === "replaySlider";
+      const allowSliderChord = isSliderFocused && !e.ctrlKey && !e.metaKey && (
+        e.code === "Home" ||
+        e.code === "Space" ||
+        e.code === "BracketLeft" ||
+        e.code === "BracketRight" ||
+        ((e.code === "ArrowLeft" || e.code === "ArrowRight") && e.altKey)
+      );
+      if (!allowSliderChord) {
         return;
       }
     }
@@ -267,8 +275,8 @@ export function createDropinInput(deps) {
       toggleRadio();
       return;
     }
-    // Global [G] Broadcast Gauges HUD toggle
-    if (e.code === "KeyG" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    // Global [G] Broadcast Gauges HUD toggle (scoped to spectator so Drop-In [G] throws HE)
+    if (!humanState.active && e.code === "KeyG" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       toggleGauges();
       return;
@@ -369,7 +377,8 @@ export function createDropinInput(deps) {
         if (replayState.isInstantReplay && instantReplayMachine.getState().active) {
           if (!chrome.hasOpenOverlay() && !document.querySelector(".lg-veil")) {
             const ae = document.activeElement;
-            if (!ae || !ae.matches || !ae.matches('button, a, [role="button"], [role="tab"], [role="switch"], [role="menuitem"], input, select, textarea')) {
+            const isSliderSpace = e.code === "Space" && ae?.id === "replaySlider";
+            if (isSliderSpace || !ae || !ae.matches || !ae.matches('button, a, [role="button"], [role="tab"], [role="switch"], [role="menuitem"], input, select, textarea')) {
               e.preventDefault();
               skipInstantReplay();
               return;
@@ -379,11 +388,12 @@ export function createDropinInput(deps) {
       }
       if (e.code === "Space" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (chrome.hasOpenOverlay()) return;
-        if (chordGuard && typeof chordGuard.shouldIgnoreSingleKey === "function" && chordGuard.shouldIgnoreSingleKey(e)) {
+        const ae = document.activeElement;
+        const isSliderSpace = ae?.id === "replaySlider";
+        if (!isSliderSpace && chordGuard && typeof chordGuard.shouldIgnoreSingleKey === "function" && chordGuard.shouldIgnoreSingleKey(e)) {
           return;
         }
-        const ae = document.activeElement;
-        if (ae && ae.matches && ae.matches('button, a, [role="button"], [role="tab"], [role="switch"], [role="menuitem"], input, select, textarea')) {
+        if (!isSliderSpace && ae && ae.matches && ae.matches('button, a, [role="button"], [role="tab"], [role="switch"], [role="menuitem"], input, select, textarea')) {
           return;
         }
         if (!canPlayChord()) return;
@@ -455,6 +465,10 @@ export function createDropinInput(deps) {
     } else if (e.code === "KeyE" && !e.repeat) {
       e.preventDefault();
       sendHumanInput({ smoke: true }, true);
+    } else if (e.code === "KeyG" && !e.repeat) {
+      // RFC #1561: Breacher HE frag grenade (CS2 muscle memory)
+      e.preventDefault();
+      sendHumanInput({ he: true }, true);
     } else if (e.code === "KeyQ" && !e.repeat) {
       e.preventDefault();
       sendHumanInput({ ping: true }, true);

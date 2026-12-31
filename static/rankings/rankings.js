@@ -438,7 +438,7 @@
         svg.append(
           svgEl(
             "text",
-            { x: W - M.r + 8, y: rl.ly + 4, fill: rl.textFill, "font-size": 10.5, "font-family": "var(--mono)", "text-anchor": "start" },
+            { x: W - M.r + 8, y: rl.ly + 4, fill: rl.textFill, "font-size": 11, "font-family": "var(--mono)", "text-anchor": "start" },
             rl.label
           )
         );
@@ -465,6 +465,8 @@
     // Deduplicated unique UTC date ticks with generous spacing so labels never overlap or clip.
     const drawnTicks = [];
     const seenDates = new Set();
+    const eraHitLayer = svgEl("g", { "aria-hidden": "true" });
+    const eraDotLayer = svgEl("g", {});
     polylinePts.forEach((pt) => {
       const cx = xAtPt(pt);
       if (cx == null) return;
@@ -507,13 +509,17 @@
         "aria-label": label,
       });
       const showTip = () => { tooltipEl.textContent = label; };
+      const hit = svgEl("circle", { cx, cy, r: 22, fill: "transparent", style: "cursor:pointer" });
+      hit.addEventListener("mouseenter", showTip);
+      hit.addEventListener("click", showTip);
       dot.addEventListener("mouseenter", showTip);
       dot.addEventListener("focus", showTip);
       dot.addEventListener("click", showTip);
       dot.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); showTip(); }
       });
-      svg.append(dot);
+      eraHitLayer.append(hit);
+      eraDotLayer.append(dot);
       if (dateTxt !== "—" && !seenDates.has(dateTxt)) {
         const lastTickX = drawnTicks.length ? drawnTicks[drawnTicks.length - 1] : -Infinity;
         if (cx - lastTickX >= 76) {
@@ -522,13 +528,14 @@
           svg.append(
             svgEl(
               "text",
-              { x: cx, y: H - 14, fill: "#94a3b8", "font-size": 10.5, "font-family": "var(--mono)", "text-anchor": "middle" },
+              { x: cx, y: H - 14, fill: "#94a3b8", "font-size": 11, "font-family": "var(--mono)", "text-anchor": "middle" },
               dateTxt
             )
           );
         }
       }
     });
+    svg.append(eraHitLayer, eraDotLayer);
 
     const fallbackRows = [
       ...pts.map((pt) =>
@@ -619,7 +626,7 @@
       svg.append(
         svgEl(
           "text",
-          { x: xAt(step), y: H - 14, fill: "#8ca0bc", "font-size": 10.5, "font-family": "var(--mono)", "text-anchor": "middle" },
+          { x: xAt(step), y: H - 14, fill: "#8ca0bc", "font-size": 11, "font-family": "var(--mono)", "text-anchor": "middle" },
           fmtStep(Math.round(step))
         )
       );
@@ -627,6 +634,8 @@
 
     const legendItems = [];
     const fallbackRows = [];
+    const trajHitLayer = svgEl("g", { "aria-hidden": "true" });
+    const trajDotLayer = svgEl("g", {});
     trajs.forEach((tr, ti) => {
       const color = SERIES_COLORS[ti % SERIES_COLORS.length];
       legendItems.push(
@@ -662,12 +671,19 @@
           "aria-label": label,
         });
         const showTip = () => { tooltipEl.textContent = label; };
+        const hit = svgEl("circle", { cx, cy, r: 22, fill: "transparent", style: "cursor:pointer" });
+        hit.addEventListener("mouseenter", showTip);
+        hit.addEventListener("click", showTip);
         dot.addEventListener("mouseenter", showTip);
         dot.addEventListener("focus", showTip);
         dot.addEventListener("click", showTip);
-        svg.append(dot);
+        dot.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); showTip(); }
+        });
+        trajHitLayer.append(hit);
+        trajDotLayer.append(dot);
         if (pt.significant_drop) {
-          svg.append(
+          trajDotLayer.append(
             svgEl(
               "text",
               { x: cx, y: cy - 10, fill: "#fda4af", "font-size": 11, "text-anchor": "middle", "aria-hidden": "true" },
@@ -685,6 +701,7 @@
         );
       });
     });
+    svg.append(trajHitLayer, trajDotLayer);
 
     return h("div", { style: "display:flex;flex-direction:column;gap:10px" },
       h("div", { class: "chart-legend" }, legendItems),
@@ -788,11 +805,11 @@
 
     const headRow = h("tr", {},
       h("th", { scope: "col" }, "Row vs Col"),
-      ids.map((colId) => h("th", { scope: "col", title: labelOf(colId) }, labelOf(colId).slice(0, 12))));
+      ids.map((colId, ci) => h("th", { scope: "col", title: `#${ci + 1} ${labelOf(colId)}`, "aria-label": `#${ci + 1} ${labelOf(colId)}` }, `#${ci + 1}`)));
 
-    const bodyRows = ids.map((rowId) =>
+    const bodyRows = ids.map((rowId, ri) =>
       h("tr", {},
-        h("th", { scope: "row", title: labelOf(rowId) }, labelOf(rowId)),
+        h("th", { scope: "row", title: `#${ri + 1} ${labelOf(rowId)}` }, `#${ri + 1} ${labelOf(rowId)}`),
         ids.map((colId) => {
           if (rowId === colId) return h("td", { class: "self" }, "—");
           const rowObj = hasOwn(cells, rowId) ? cells[rowId] : null;
@@ -831,13 +848,23 @@
       ? " Season 1 teams are omitted until revealed."
       : "";
     const visibleTotalEntries = guarded.entries.filter((e) => !e.hidden).length;
+    const matrixWrap = h("div", { class: "tablewrap matrix-wrap", tabindex: "0", role: "region", "aria-label": "Head-to-head matchup matrix" },
+      h("table", { class: "mx" }, h("thead", {}, headRow), h("tbody", {}, bodyRows)));
+    const matrixShell = h("div", { class: "matrix-shell" }, matrixWrap);
+    const syncMatrixFade = () => {
+      const atEnd = matrixWrap.scrollWidth - matrixWrap.clientWidth - matrixWrap.scrollLeft <= 2;
+      matrixShell.classList.toggle("at-end", atEnd);
+    };
+    matrixWrap.addEventListener("scroll", syncMatrixFade, { passive: true });
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(syncMatrixFade);
+    else setTimeout(syncMatrixFade, 0);
     return h("section", { class: "panel", id: "pairwiseCard", "aria-labelledby": "pwTitle" },
       h("div", { class: "section-head" },
         h("div", {},
           h("h2", { id: "pwTitle" }, `Head-to-head matrix (${ids.length}×${ids.length})`),
-          h("div", { class: "small muted" }, `Showing ${ids.length} of ${visibleTotalEntries} visible entries (Confirmed/Anchor models only, capped at K ≤ 16). Cells show ΔElo ± 1.96·SE_diff and pooled W–D–L. Symbols: ▲ row stronger · ▼ row weaker · ≈ indistinguishable.${omittedNote}`))),
-      h("div", { class: "tablewrap matrix-wrap", tabindex: "0", role: "region", "aria-label": "Head-to-head matchup matrix" },
-        h("table", { class: "mx" }, h("thead", {}, headRow), h("tbody", {}, bodyRows))),
+          h("div", { class: "small muted" }, `Showing ${ids.length} of ${visibleTotalEntries} visible entries (Confirmed/Anchor models only, capped at K ≤ 16). Cells show ΔElo ± 1.96·SE_diff and pooled W–D–L. Symbols: ▲ row stronger · ▼ row weaker · ≈ indistinguishable.${omittedNote}`)),
+        h("span", { class: "matrix-scroll-hint", "aria-hidden": "true" }, "Scroll matrix →")),
+      matrixShell,
       h("div", { class: "mobile-h2h", "aria-label": "Compact head-to-head matchups" }, mobileItems));
   }
 

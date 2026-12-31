@@ -64,16 +64,68 @@
   display: flex;
 }
 .drawer-pane[data-pane="match"] {
-  overflow: hidden;
+  overflow-y: auto;
 }
 .drawer-pane::-webkit-scrollbar { width: 6px; }
 .drawer-pane::-webkit-scrollbar-track { background: transparent; }
 .drawer-pane::-webkit-scrollbar-thumb { background: #1e2d47; border-radius: 3px; }
 .event-log-section {
   flex: 1;
-  min-height: 0;
+  min-height: 120px;
   display: flex;
   flex-direction: column;
+}
+.lg-prov-details {
+  margin-top: 4px;
+  border: 1px solid var(--border-dim);
+  border-radius: 6px;
+  background: rgba(8, 13, 22, 0.72);
+  padding: 2px 6px;
+}
+.lg-prov-details > summary {
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #7dd3fc;
+  padding: 3px 0;
+  list-style-position: inside;
+}
+.lg-prov-grid {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 3px 8px;
+  margin: 4px 0 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.35;
+}
+.lg-prov-grid dt {
+  color: var(--text-muted);
+  font-weight: 700;
+}
+.lg-prov-grid dd {
+  margin: 0;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.lg-copy-sha {
+  appearance: none;
+  border: 1px solid var(--border-dim);
+  background: rgba(15, 23, 42, 0.9);
+  color: #cbd5e1;
+  border-radius: 4px;
+  font: 700 11px/1 var(--mono);
+  padding: 3px 6px;
+  cursor: pointer;
+}
+.lg-copy-sha:hover {
+  border-color: #38bdf8;
+  color: #e0f2fe;
 }
 .arena-seed-row {
   display: flex;
@@ -260,8 +312,16 @@
   opacity: 0.88;
 }
 .roster-row.kia {
-  opacity: 0.42;
+  background: var(--ts-kia-bg, #131c2a);
+  border-color: var(--ts-kia-border, #334155);
+  color: var(--ts-kia-ink, #b8c7db);
+  opacity: 1;
 }
+.roster-row.kia.team-blue .roster-callsign { color: var(--ts-kia-blue, #7dd3fc); }
+.roster-row.kia.team-red .roster-callsign { color: var(--ts-kia-red, #fda4af); }
+.roster-row.kia .roster-weap,
+.roster-row.kia .roster-role-meta { color: var(--ts-kia-ink, #b8c7db); }
+.roster-row.kia .roster-hp-num.st-kia { color: var(--ts-kia-danger, #fca5a5); }
 .roster-row.hl-kill:where(.team-blue) {
   border-color: rgba(56, 189, 248, 0.88);
   background: rgba(56, 189, 248, 0.17);
@@ -402,7 +462,7 @@
   color: var(--text-muted);
 }
 .roster-row.low-hp .roster-hp-num { color: #fca5a5; }
-.roster-hp-num.st-kia { color: #f87171; }
+.roster-hp-num.st-kia { color: var(--ts-kia-danger, #fca5a5); }
 
 /* Drop-In Hero Button */
 .dropin-btn {

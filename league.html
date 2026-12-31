@@ -6,7 +6,7 @@
 <title>TactiSwarm League — season hub</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1322'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='bold' font-size='14' fill='%2338bdf8'%3ETS%3C/text%3E%3C/svg%3E" />
 <meta name="description" content="One recorded season of a 5v5 tactical league between AI teams: results, table, knockout and replays.">
-<link rel="stylesheet" href="./static/ui/tokens.css?v=1">
+<link rel="stylesheet" href="./static/ui/tokens.css?v=3">
 <style>
 :root{--bg:#060a10;--panel:#0c121e;--panel2:#111a2b;--line:#1c2a42;--line2:#2e4568;--text:#e2e8f0;--soft:#cbd5e1;--muted:#8ca0bc;
   --accent:#38bdf8;--focus:#f59e0b;--win:#34d399;--loss:#fda4af;--mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace}
@@ -38,18 +38,21 @@ p{margin:0}
 .view-tab{font:700 12.5px/1 Inter,system-ui,sans-serif;padding:7px 12px;border-radius:7px;border:0;background:transparent;color:var(--muted);cursor:pointer;white-space:nowrap}
 .view-tab:hover{color:var(--text)}
 .view-tab[aria-selected="true"]{background:var(--accent);color:#06111c}
+.nav-menu-btn{display:none;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--panel2);color:var(--text);font:700 13px Inter,system-ui,sans-serif;cursor:pointer}
 .tab-panel[hidden]{display:none}
+body:has(#historyPanel:not([hidden])) #train{display:none}
 #seasonPanel:not([hidden]){display:flex;flex-direction:column;gap:16px}
 #historyPanel:not([hidden]){display:flex;flex-direction:column;gap:16px}
 .team-cell{display:flex;flex-direction:column;gap:4px;min-width:0}
 .team-title-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
 .model-pill{display:inline-flex;align-items:center;max-width:100%;font:600 11px/1.25 var(--mono);color:#bae6fd;background:#0d2236;border:1px solid rgba(56,189,248,.35);border-radius:6px;padding:2px 6px;overflow-wrap:anywhere}
 .model-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:2px}
-.spec-chip{display:inline-flex;align-items:center;font:600 10.5px/1.2 var(--mono);color:var(--soft);background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:2px 6px;white-space:nowrap}
+#seasonPill{min-width:196px;min-height:24px;display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}
+.spec-chip{display:inline-flex;align-items:center;font:600 11px/1.2 var(--mono);color:var(--soft);background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:2px 6px;white-space:nowrap}
 .model-spec{margin-top:2px}
 .model-spec summary{cursor:pointer;font:600 11px/1.2 var(--mono);color:var(--muted);list-style:none;display:inline-flex;align-items:center;gap:4px}
 .model-spec summary:hover{color:var(--accent)}
-.model-spec summary::before{content:"▸";font-size:10px}
+.model-spec summary::before{content:"▸";font-size:11px}
 .model-spec[open] summary::before{content:"▾"}
 .model-spec-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:4px 10px;margin-top:6px;padding:8px 10px;background:#09101c;border:1px solid var(--line);border-radius:8px;font:500 11px/1.35 var(--mono);color:var(--soft)}
 .model-spec-grid b{color:var(--muted);font-weight:600}
@@ -126,7 +129,7 @@ p{margin:0}
 .live-pill{display:inline-flex;align-items:center;gap:8px;text-decoration:none;min-height:44px;max-width:100%;font:800 13px/1.2 var(--mono);color:#6ee7b7;background:rgba(16,185,129,.14);border:1px solid rgba(52,211,153,.52);border-radius:999px;padding:10px 15px;white-space:normal;transition:border-color .15s,background-color .15s,color .15s}
 .live-pill:hover{color:#d1fae5;border-color:rgba(110,231,183,.85);background:rgba(16,185,129,.26);text-decoration:none}
 .live-pill-dot{width:7px;height:7px;border-radius:50%;flex:0 0 7px;background:var(--win);box-shadow:0 0 0 3px rgba(52,211,153,.20)}
-.live-beta{font:700 9.5px/1 var(--mono);letter-spacing:.06em;color:#06111c;background:var(--win);border-radius:4px;padding:3px 5px;flex-shrink:0}
+.live-beta{font:700 11px/1 var(--mono);letter-spacing:.06em;color:#06111c;background:var(--win);border-radius:4px;padding:3px 5px;flex-shrink:0}
 .hero-live-note{font-size:12.5px;line-height:1.35;color:var(--muted)}
 .train-live-link{color:#6ee7b7;font-weight:700;text-decoration:none}
 .train-live-link:hover{color:#d1fae5;text-decoration:underline}
@@ -170,7 +173,7 @@ p{margin:0}
 .play-head,.play-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
 .play .title{font:800 15px/1.2 var(--mono);letter-spacing:.04em;color:var(--focus);overflow-wrap:anywhere}
 .play .kicker{font-size:11px;line-height:1.25}
-.play-tier{font:800 9.5px/1 var(--mono);letter-spacing:.06em;color:#06111c;background:var(--focus);border-radius:4px;padding:3px 5px;flex-shrink:0}
+.play-tier{font:800 11px/1 var(--mono);letter-spacing:.06em;color:#06111c;background:var(--focus);border-radius:4px;padding:3px 5px;flex-shrink:0}
 .play-meta{display:flex;flex-wrap:wrap;gap:2px 8px;font-size:12.5px;line-height:1.3;color:var(--soft);min-width:0}
 .play-map{overflow-wrap:anywhere}
 .play-teams{color:var(--muted);overflow-wrap:anywhere}
@@ -253,8 +256,8 @@ footer.site-foot{max-width:1360px;margin:0 auto;padding:18px 32px 48px;border-to
 .exh-card{background:var(--panel);border:1px dashed var(--line2);border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:8px;min-width:0;color:var(--text);text-decoration:none;transition:border-color .15s,background-color .15s}
 .exh-card:hover{border-color:var(--accent);border-style:solid;background:#0e1726}
 .exh-badges{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.exh-tag{font:800 10.5px/1.2 var(--mono);letter-spacing:.08em;color:#06111c;background:var(--focus);border-radius:6px;padding:4px 7px}
-.exh-twist{font:800 10.5px/1.2 var(--mono);letter-spacing:.06em;color:var(--accent);background:#0d2a3d;border:1px solid rgba(56,189,248,.4);border-radius:6px;padding:3px 7px}
+.exh-tag{font:800 11px/1.2 var(--mono);letter-spacing:.08em;color:#06111c;background:var(--focus);border-radius:6px;padding:4px 7px}
+.exh-twist{font:800 11px/1.2 var(--mono);letter-spacing:.06em;color:var(--accent);background:#0d2a3d;border:1px solid rgba(56,189,248,.4);border-radius:6px;padding:3px 7px}
 .exh-title{font-size:18px;font-weight:800;line-height:1.2}
 .exh-desc{font-size:13.5px;color:var(--soft);line-height:1.4}
 .exh-meta{font:600 12px var(--mono);color:var(--muted);overflow-wrap:anywhere}
@@ -262,15 +265,24 @@ footer.site-foot{max-width:1360px;margin:0 auto;padding:18px 32px 48px;border-to
 @media (prefers-reduced-motion:reduce){.train,.promptbar,.exh-card,.play,.exh-pill,.live-pill{transition:none}a.play:hover{transform:none}}
 #error{display:none;padding:24px;border:1px solid #fb7185;border-radius:12px}
 /* Zero-CLS quiet skeleton reservation: clears deterministically when #app sets aria-busy="false" */
+main#app[aria-busy="true"] #topPlays:not([hidden]) { min-height: 112px; }
 main#app[aria-busy="true"] #seasonSec { min-height: 220px; border-radius: 14px; background: #0c121e; border: 1px solid var(--line); }
-main#app[aria-busy="true"] #heroRow { min-height: 290px; border-radius: 16px; background: #0c121e; border: 1px solid var(--line); }
-main#app[aria-busy="true"] #tableRow { min-height: 360px; border-radius: 14px; background: #0c121e; border: 1px solid var(--line); }
-main#app[aria-busy="true"] #treeSec { min-height: 210px; border-radius: 14px; background: #0c121e; border: 1px solid var(--line); }
-@media (max-width:760px){header.top{padding:12px 16px;gap:10px}
-  nav.top{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+main#app[aria-busy="true"] #heroRow { min-height: 410px; border-radius: 16px; background: #0c121e; border: 1px solid var(--line); }
+main#app[aria-busy="true"] #tableRow { min-height: 420px; border-radius: 14px; background: #0c121e; border: 1px solid var(--line); }
+main#app[aria-busy="true"] #treeSec { min-height: 250px; border-radius: 14px; background: #0c121e; border: 1px solid var(--line); }
+@media (max-width:760px){
+  header.top{padding:8px 12px;padding-top:calc(8px + env(safe-area-inset-top));gap:8px;flex-wrap:wrap;align-items:center}
+  header.top .brand{flex:1 1 auto;min-width:0;gap:8px;flex-wrap:nowrap}
+  header.top #seasonPill{display:none}
+  .nav-menu-btn{display:inline-flex;min-height:44px;flex-shrink:0}
+  nav.top{display:none;width:100%;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding-top:4px}
+  nav.top.is-open{display:grid}
   nav.top .btn{min-height:44px;justify-content:center;text-align:center;padding:8px 10px;font-size:13px;line-height:1.15}
   nav.top .btn.primary{grid-column:1 / -1}
-  main{padding:16px 16px 48px;gap:18px}.hero,.side{padding:18px}.train{padding:18px}
+  .view-tab{min-height:44px;padding:10px 14px}
+  label.toggle{min-height:44px;padding:4px 0}
+  .pick{min-height:44px}
+  main{padding:14px 16px calc(48px + env(safe-area-inset-bottom));gap:18px}.hero,.side{padding:18px}.train{padding:18px}
   .cards{grid-template-columns:minmax(0,1fr)}
   #bestPlay{min-height:44px}
   .plays-nav{display:inline-flex}
@@ -283,7 +295,7 @@ main#app[aria-busy="true"] #treeSec { min-height: 210px; border-radius: 14px; ba
   .train-steps{grid-template-columns:minmax(0,1fr)}.promptbar .btn{width:100%;justify-content:center}
   .vs{grid-template-columns:minmax(0,1fr);gap:8px;text-align:center}.vs .col,.vs .r{align-items:center;text-align:center}
   .vs .name{font-size:22px}.vs .score{font-size:30px}.rounds{grid-template-columns:minmax(0,1fr)}h1{font-size:24px}
-  footer.site-foot{padding:16px 16px 40px}.site-foot-links a{min-height:44px}}
+  footer.site-foot{padding:16px 16px calc(40px + env(safe-area-inset-bottom))}.site-foot-links a{min-height:44px}}
 </style>
 <link rel="canonical" href="https://www.jean-ibarz.com/tactiswarm/league.html">
 <meta property="og:type" content="website">
@@ -301,15 +313,18 @@ main#app[aria-busy="true"] #treeSec { min-height: 210px; border-radius: 14px; ba
 <meta name="twitter:description" content="One recorded season of a 5v5 tactical league between AI teams: results, table, knockout and replays.">
 <meta name="twitter:image" content="https://www.jean-ibarz.com/tactiswarm/static/og-card.png">
 <meta name="twitter:image:alt" content="A 5v5 TactiSwarm League round replayed in the 2.5D browser viewer.">
+<meta name="tactiswarm-live" content="1">
 </head>
 <body>
+<a class="skip-link" href="#app">Skip to main content</a>
 <header class="top">
   <div class="brand">
     <div class="mark" aria-hidden="true">TS</div>
     <b>TactiSwarm <span>League</span></b>
     <span class="pill" id="seasonPill">SEASON</span>
   </div>
-  <nav class="top" aria-label="Site">
+  <button type="button" class="nav-menu-btn" id="navMenuBtn" aria-expanded="false" aria-controls="siteMobileNav">☰ Menu</button>
+  <nav class="top" id="siteMobileNav" aria-label="Site">
     <a class="btn primary" id="watchTop" href="./">Arena</a>
     <a class="btn" href="./rankings.html">AI Ladder</a>
     <a class="btn" href="./mechanics.html">Guide</a>
@@ -317,7 +332,7 @@ main#app[aria-busy="true"] #treeSec { min-height: 210px; border-radius: 14px; ba
     <a class="btn" href="https://github.com/jeanibarz/tactiswarm-train" target="_blank" rel="noopener noreferrer">GitHub ↗<span class="sr-only"> (opens in new tab)</span></a>
   </nav>
 </header>
-<main id="app" aria-busy="true">
+<main id="app" aria-busy="true" tabindex="-1">
   <section class="intro">
     <div class="intro-head">
       <div class="intro-copy">
@@ -403,7 +418,7 @@ main#app[aria-busy="true"] #treeSec { min-height: 210px; border-radius: 14px; ba
 </footer>
 <script src="./static/ui/analytics.js?v=1" defer></script>
 <script src="./static/league/league_common.js?v=3"></script>
-<script src="./static/league/league_history.js?v=2"></script>
-<script src="./static/league/league_hub.js?v=5"></script>
+<script src="./static/league/league_history.js?v=3"></script>
+<script src="./static/league/league_hub.js?v=7"></script>
 </body>
 </html>

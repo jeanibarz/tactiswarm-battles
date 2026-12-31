@@ -469,7 +469,7 @@
         "Pick the winner on the next match card, before round 1. Each call is scored against the rating favourite once you watch the result."));
     }
     if (rec.pending) lines.push(h("div", { class: "small muted" }, `${rec.pending} pick${rec.pending === 1 ? "" : "s"} waiting for a result.`));
-    if (state.sealed) lines.push(h("div", { class: "small muted", "data-pickem-sealed": "" }, "Picks are closed: “Show every result” was turned on in this browser."));
+    if (state.sealed) lines.push(h("div", { class: "small muted", "data-pickem-sealed": "" }, "Picks are closed: “Show every result” was turned on in this browser (browser-local state)."));
     if (rec.picked) {
       const status = h("span", { class: "small muted", role: "status", "aria-live": "polite" });
       const copy = h("button", { type: "button", class: "btn", id: "pickemCopy", style: "align-self:flex-start;white-space:normal" }, "Copy spoiler-free Pick'Em scorecard");
@@ -478,7 +478,7 @@
       });
       lines.push(h("div", { style: "display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px" }, copy, status));
     }
-    return h("div", { class: "box", id: "pickemBox" }, h("div", { class: "kicker" }, "Pick'Em: you vs the ratings"), lines);
+    return h("div", { class: "box", id: "pickemBox" }, h("div", { class: "kicker" }, "Pick'Em: you vs the ratings (saved locally in this browser)"), lines);
   }
 
   // Clipboard, then the share sheet, then a prompt to copy by hand. Never rejects.
@@ -804,6 +804,7 @@
     const doc = "document" in opts ? opts.document : (typeof document !== "undefined" ? document : null);
     if (doc && typeof doc.querySelector === "function") {
       if (doc.querySelector('meta[name="tactiswarm-live"][content="1"]')) return true;
+      if (doc.querySelector('meta[name="tactiswarm-live"][content="0"]')) return false;
     }
     const fetchFn = "fetch" in opts ? opts.fetch : (typeof fetch === "function" ? fetch : null);
     if (!fetchFn) return false;
@@ -1236,7 +1237,9 @@
     });
     tableRow.replaceChildren(
       h("div", { style: "flex:2 1 640px;min-width:0;display:flex;flex-direction:column;gap:14px" },
-        h("h2", {}, rev.tableDay > 0 ? `Standings after matchday ${rev.tableDay}` : "Teams, by starting rating"),
+        h("h2", {},
+          rev.tableDay > 0 ? `Standings after matchday ${rev.tableDay} ` : "Teams, by starting rating ",
+          h("span", { class: "pill", id: "seasonEloScaleBadge", style: "vertical-align:middle" }, "Season Elo")),
         h("div", { class: "tablewrap", tabindex: "0", role: "region", "aria-label": "League standings table" }, h("table", { class: "st" },
           h("thead", {}, h("tr", {}, ["#", "Team · type", "Rating", "W–L", "Rounds ±", "Last 3"].map((t) => h("th", { scope: "col" }, t)))),
           tbody)),
@@ -1323,6 +1326,28 @@
 
   async function main() {
     wireTrainCopy();
+    const navMenuBtn = document.getElementById("navMenuBtn");
+    const siteNav = document.getElementById("siteMobileNav");
+    if (navMenuBtn && siteNav) {
+      navMenuBtn.addEventListener("click", () => {
+        const open = navMenuBtn.getAttribute("aria-expanded") === "true";
+        navMenuBtn.setAttribute("aria-expanded", String(!open));
+        siteNav.classList.toggle("is-open", !open);
+      });
+      siteNav.addEventListener("click", (ev) => {
+        if (ev.target && ev.target.closest && ev.target.closest("a")) {
+          navMenuBtn.setAttribute("aria-expanded", "false");
+          siteNav.classList.remove("is-open");
+        }
+      });
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape" && navMenuBtn.getAttribute("aria-expanded") === "true") {
+          navMenuBtn.setAttribute("aria-expanded", "false");
+          siteNav.classList.remove("is-open");
+          navMenuBtn.focus();
+        }
+      });
+    }
     const app = document.getElementById("app");
     let loadedManifest = null;
     let manifestSettled = false;

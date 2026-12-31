@@ -6,8 +6,8 @@
 <title>TactiSwarm AI Ladder — anchored Elo rankings</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1322'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='bold' font-size='14' fill='%2338bdf8'%3ETS%3C/text%3E%3C/svg%3E" />
 <meta name="description" content="Anchored, side-aware Bradley-Terry Elo rankings, progression curves, and head-to-head uncertainty for TactiSwarm AI models.">
-<link rel="stylesheet" href="./static/ui/tokens.css?v=1">
-<link rel="stylesheet" href="./static/rankings/rankings.css?v=3">
+<link rel="stylesheet" href="./static/ui/tokens.css?v=3">
+<link rel="stylesheet" href="./static/rankings/rankings.css?v=6">
 <link rel="canonical" href="https://www.jean-ibarz.com/tactiswarm/rankings.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="TactiSwarm League">
@@ -26,13 +26,15 @@
 <meta name="twitter:image:alt" content="A 5v5 TactiSwarm League round replayed in the 2.5D browser viewer.">
 </head>
 <body>
+<a class="skip-link" href="#app">Skip to main content</a>
 <header class="top">
   <div class="brand">
     <div class="mark" aria-hidden="true">TS</div>
     <b>TactiSwarm <span>AI Ladder</span></b>
     <span class="pill" id="ladderMetaPill">ANCHORED BT-MLE</span>
   </div>
-  <nav class="top" aria-label="Site">
+  <button type="button" class="nav-menu-btn" id="navMenuBtn" aria-expanded="false" aria-controls="siteMobileNav">☰ Menu</button>
+  <nav class="top" id="siteMobileNav" aria-label="Site">
     <a class="btn primary" href="./">Arena</a>
     <a class="btn" href="./league.html">Season</a>
     <a class="btn" href="./mechanics.html">Guide</a>
@@ -41,11 +43,11 @@
   </nav>
 </header>
 
-<main id="app" aria-busy="true">
+<main id="app" aria-busy="true" tabindex="-1">
   <section class="intro">
     <span class="kicker">Anchored side-aware Bradley-Terry ratings</span>
-    <h1>Model Elo Ladder &amp; Progression Curves</h1>
-    <p class="lead">Direct head-to-head AI ratings calibrated against frozen staircase anchors (<code>bot:tactical = 1400</code> pinned outside competitive rank). Competitive ordering uses <code>rank_score = Elo − 2·SE<sub>local</sub></code>; each physics era resets its own axis.</p>
+    <h1>Model Elo Ladder &amp; Progression Curves <span class="badge tag" id="ladderEloScaleBadge">Ladder Elo</span></h1>
+    <p class="lead">Direct head-to-head AI ratings calibrated against frozen staircase anchors (<code>bot:tactical = 1400</code> pinned outside competitive rank — distinct from BO3 Season Elo on the Season hub). Competitive ordering uses <code>rank_score = Elo − 2·SE<sub>local</sub></code>; each physics era resets its own axis.</p>
   </section>
 
   <section id="spoilerBanner" class="banner spoiler-banner" role="region" aria-label="Season 1 spoiler guard" hidden>
@@ -71,14 +73,38 @@
     <strong>Methodology:</strong> Batch, order-invariant, anchored, side-aware Bradley-Terry MLE (<code>λ = 1e-4</code>, per-map <code>β<sub>T,m</sub></code>, quasi-likelihood overdispersion <code>φ = √max(1, G²/df)</code>). <code>SE<sub>local</sub></code> holds anchor rungs fixed and drives <code>Confirmed</code>/<code>Provisional</code> badges plus <code>rank_score = Elo − 2·SE<sub>local</sub></code>; <code>SE<sub>anchor</sub></code> reports absolute-scale uncertainty vs <code>bot:tactical = 1400</code>. Pairwise cells report <code>ΔElo ± 1.96·SE<sub>diff</sub></code> from the full covariance matrix. No BO3 outcomes, brackets, or replay links appear on this page.
   </div>
   <div class="site-foot-links">
-    <a href="./league.html">Season hub</a>
-    <a href="./mechanics.html">Game guide</a>
+    <a href="./league.html">Season</a>
+    <a href="./mechanics.html">Guide</a>
     <a href="./join.txt">join.txt</a>
   </div>
 </footer>
 
 <script src="./static/ui/analytics.js?v=1" defer></script>
 <script src="./static/league/league_common.js?v=3"></script>
-<script src="./static/rankings/rankings.js?v=2"></script>
+<script src="./static/rankings/rankings.js?v=5"></script>
+<script>
+(() => {
+  const btn = document.getElementById("navMenuBtn"), nav = document.getElementById("siteMobileNav");
+  if (!btn || !nav) return;
+  btn.addEventListener("click", () => {
+    const open = btn.getAttribute("aria-expanded") === "true";
+    btn.setAttribute("aria-expanded", String(!open));
+    nav.classList.toggle("is-open", !open);
+  });
+  nav.addEventListener("click", (ev) => {
+    if (ev.target && ev.target.closest && ev.target.closest("a")) {
+      btn.setAttribute("aria-expanded", "false");
+      nav.classList.remove("is-open");
+    }
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && btn.getAttribute("aria-expanded") === "true") {
+      btn.setAttribute("aria-expanded", "false");
+      nav.classList.remove("is-open");
+      btn.focus();
+    }
+  });
+})();
+</script>
 </body>
 </html>

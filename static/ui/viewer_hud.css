@@ -40,6 +40,8 @@
 .canvas-frame {
   position: relative;
   flex-shrink: 0;
+  width: 100%;
+  height: 100%;
   border-radius: 10px;
   border: 1px solid #1f3250;
   box-shadow:
@@ -67,7 +69,7 @@
   font-size: 11px;
   overflow: visible;
   position: relative;
-  z-index: 18;
+  z-index: var(--z-track, 20);
   container-type: inline-size;
 }
 @container (max-width: 680px) {
@@ -1073,7 +1075,8 @@ html.human-mode .kf-row {
 
 /* Broadcast Gauges HUD (Win-Prob Bar, Curve, Alive Pips, Team Resources) */
 .broadcast-gauges {
-  width: 284px;
+  contain: layout;
+  width: 312px;
   max-width: 100%;
   padding: 6px 8px;
   border-radius: 8px;
@@ -1176,9 +1179,10 @@ html.human-mode .kf-row {
   min-height: 12px;
 }
 .bg-team-tag {
-  font-size: 9px;
+  font-family: var(--sans);
+  font-size: 11px;
   font-weight: 800;
-  letter-spacing: 0.04em;
+  letter-spacing: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2088,6 +2092,11 @@ html.human-mode .kf-row {
 }
 .engine-banner.visible { display: block; }
 
+html.human-mode #broadcastGauges,
+html.human-mode #replayShimBanner .lg-prov-details {
+  display: none !important;
+}
+
 /* Loading screen over the arena (index.html updateLoadScreen) */
 .load-screen {
   position: absolute;
@@ -2098,15 +2107,32 @@ html.human-mode .kf-row {
   justify-content: center;
   background: var(--bg-obsidian);
 }
+.load-preview-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0.72;
+}
+.load-screen.has-preview {
+  background: rgba(6, 10, 16, 0.76);
+}
 .load-screen[hidden],
 .load-screen-2d[hidden] { display: none; }
 .load-screen-box {
+  position: relative;
+  z-index: 1;
   width: min(320px, 78%);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 12px;
   text-align: center;
+  background: rgba(6, 11, 20, 0.84);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  border-radius: 12px;
+  padding: 18px 20px;
 }
 .load-screen-title {
   font-family: var(--mono);
