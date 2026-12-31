@@ -954,7 +954,7 @@ html.chrome-autohide.chrome-hidden .showcase-intro-bar {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 26px;
+    min-height: 30px;
     padding: 0 8px;
     border-radius: 999px;
     border: 1px solid rgba(56, 189, 248, 0.45);
@@ -972,8 +972,8 @@ html.chrome-autohide.chrome-hidden .showcase-intro-bar {
     padding: 0 8px;
   }
   .showcase-intro-dismiss {
-    width: 26px;
-    height: 26px;
+    width: 30px;
+    height: 30px;
     font-size: 14px;
   }
   #replayShimBanner .shim-links a {

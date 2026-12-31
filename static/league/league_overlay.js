@@ -326,9 +326,11 @@
         row.textContent = "";
         row.append(
           `${presetName} — ${pm.twistDesc}${mapName ? `, on ${mapName}` : ""}. Bonus match (outside Season 1). `,
-          el("a", { href: "league.html#exhibitionSec" }, "Season hub ↗"),
+          el("a", { href: "league.html#exhibitionSec" }, "Season"),
           " · ",
-          el("a", { href: "league.html#train" }, "Train your own AI →"),
+          el("a", { href: "rankings.html" }, "AI Ladder"),
+          " · ",
+          el("a", { href: "league.html#train" }, "Train"),
         );
       }
       const fullIntro = `${pm.shortLabel === "8v8" ? "8v8 tactical shooter" : presetName} · Chaos Exhibition`;
@@ -414,9 +416,11 @@
       row.textContent = "";
       row.append(
         `${label}, on ${match.map_name}. `,
-        el("a", { href: "league.html" }, "Season table ↗"),
+        el("a", { href: "league.html" }, "Season"),
         " · ",
-        el("a", { href: "league.html#train" }, "Train your own AI →"),
+        el("a", { href: "rankings.html" }, "AI Ladder"),
+        " · ",
+        el("a", { href: "league.html#train" }, "Train"),
       );
     }
 
@@ -1014,7 +1018,7 @@
     document.head.append(el("style", {}, css));
     const btn = document.getElementById("showcaseMatchupBtn");
     if (btn && !document.querySelector(".topbar .lg-link, #showcaseMatchupBtn + .lg-link")) {
-      btn.after(el("a", { class: "lg-link", href: "league.html", title: "Season table, results and knockout" }, "Season ↗"));
+      btn.after(el("a", { class: "lg-link", href: "league.html", title: "Season table, results and knockout" }, "Season"));
     }
     const banner = document.querySelector("#replayShimBanner .shim-head");
     if (banner && !document.querySelector("#replayShimBanner .lg-banner-row")) {
@@ -1083,13 +1087,18 @@
         { class: "sib-link sib-season", href: "league.html", "data-lg-intro": "1", "aria-label": "Season table and results" },
         "Season",
       );
+      const ladderLink = el(
+        "a",
+        { class: "sib-link sib-extra-desktop", href: "rankings.html", "data-lg-intro": "1", "aria-label": "AI Ladder Elo rankings" },
+        "AI Ladder",
+      );
       const trainLink = el(
         "a",
         { class: "sib-link sib-train", href: "league.html#train", "data-lg-intro": "1" },
-        el("span", { class: "sib-full" }, "Train your own AI →"),
+        el("span", { class: "sib-full" }, "Train"),
         el("span", { class: "sib-compact" }, "Train"),
       );
-      const nodes = [...quickJumps, seasonLink, trainLink];
+      const nodes = [...quickJumps, seasonLink, ladderLink, trainLink];
       if (anchor && anchor.parentNode === introLinks) {
         for (const node of nodes) introLinks.insertBefore(node, anchor);
       } else {
@@ -1106,8 +1115,9 @@
     const helpLinks = document.getElementById("helpDialogLinks");
     if (helpLinks && !helpLinks.querySelector('[data-lg-help="1"]')) {
       helpLinks.prepend(
-        el("a", { class: "dialog-foot-link", href: "league.html", "data-lg-help": "1" }, "Season ↗"),
-        el("a", { class: "dialog-foot-link", href: "league.html#train", "data-lg-help": "1" }, "Train your own AI →"),
+        el("a", { class: "dialog-foot-link", href: "league.html", "data-lg-help": "1" }, "Season"),
+        el("a", { class: "dialog-foot-link", href: "rankings.html", "data-lg-help": "1" }, "AI Ladder"),
+        el("a", { class: "dialog-foot-link", href: "league.html#train", "data-lg-help": "1" }, "Train"),
       );
     }
   }

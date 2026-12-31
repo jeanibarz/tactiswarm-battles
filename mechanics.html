@@ -29,6 +29,17 @@
   html { scroll-behavior: smooth; scroll-padding-top: 112px; }
   body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.55; -webkit-font-smoothing: antialiased; overflow-x: clip; }
   section.block, [id] { scroll-margin-top: 112px; }
+  .toc-nav { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .toc-nav a {
+    color: var(--muted); text-decoration: none; font-size: 12px; font-weight: 600;
+    padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); transition: 0.15s;
+  }
+  .toc-nav a:hover { color: var(--text); border-color: var(--blue); background: var(--card); }
+  @media (max-width: 640px) {
+    .toc-nav { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+    .toc-nav::-webkit-scrollbar { display: none; }
+    .toc-nav a { flex: 0 0 auto; white-space: nowrap; min-height: 44px; display: inline-flex; align-items: center; }
+  }
   header {
     position: sticky; top: 0; z-index: 40;
     background: rgba(8, 13, 22, 0.96); backdrop-filter: blur(10px);
@@ -179,10 +190,17 @@
       <small>Living visual manual synced with <code>sim/tactiswarm_core.c</code> · Interactive diagrams for players &amp; RL researchers</small>
     </div>
   </div>
-  <nav>
-    <a class="back" href="./">← Back to Arena</a>
-    <a class="back" href="./league.html">Season results</a>
-    <a class="back" href="./league.html#train">Train an AI</a>
+  <nav class="global-nav" aria-label="Site navigation">
+    <a class="back" href="./">← Arena</a>
+    <a class="back" href="./league.html">Season</a>
+    <a class="back" href="./rankings.html">AI Ladder</a>
+    <a class="back" href="./league.html#train">Train</a>
+    <a href="https://github.com/jeanibarz/tactiswarm-train" target="_blank" rel="noopener noreferrer">GitHub ↗<span class="sr-only"> (opens in new tab)</span></a>
+  </nav>
+</header>
+
+<main>
+  <nav class="toc-nav" aria-label="On this page">
     <a href="#roles" onclick="switchTab('live')">Roles &amp; Weapons</a>
     <a href="#combat-live" onclick="switchTab('live')">Damage &amp; Cones</a>
     <a href="#acoustics-live" onclick="switchTab('live')">Utility &amp; Sound</a>
@@ -190,9 +208,6 @@
     <a href="#rule-flags" onclick="switchTab('live')">Rule Flags</a>
     <a href="#rfc-m8" onclick="switchTab('rfc')" style="color:var(--purple);border-color:var(--purple);">Realism Overhaul Lab (Bit 12)</a>
   </nav>
-</header>
-
-<main>
   <div class="tabs">
     <button class="tab-btn active" id="tabBtnLive" onclick="switchTab('live')">Live Engine Mechanics (Current Simulator)</button>
     <button class="tab-btn rfc" id="tabBtnRfc" onclick="switchTab('rfc')">Realism Overhaul Lab (Live · Default ON Bit 12 · M1–M8 &amp; B1–B10)</button>

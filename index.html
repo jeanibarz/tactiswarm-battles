@@ -6,10 +6,10 @@
 <title>TactiSwarm League — a season of AI teams</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1322'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='bold' font-size='14' fill='%2338bdf8'%3ETS%3C/text%3E%3C/svg%3E" />
 <link rel="stylesheet" href="./static/ui/tokens.css?v=1" />
-<link rel="stylesheet" href="./static/ui/viewer_base.css?v=3" />
+<link rel="stylesheet" href="./static/ui/viewer_base.css?v=4" />
 <link rel="stylesheet" href="./static/ui/viewer_hud.css?v=4" />
 <link rel="stylesheet" href="./static/ui/viewer_drawer.css?v=2" />
-<link rel="stylesheet" href="./static/ui/viewer_mobile.css?v=3" />
+<link rel="stylesheet" href="./static/ui/viewer_mobile.css?v=4" />
 <link rel="stylesheet" href="./static/ui/viewer_broadcast.css?v=5" />
 <link rel="stylesheet" href="./static/ui/viewer_replay.css?v=4" />
 <script src="./static/ui/chord_guard.js?v=2" defer></script>
@@ -129,7 +129,7 @@
 <script src="./static/league/league_common.js?v=3"></script>
 <meta name="tactiswarm-live-v" content="shim=8923082cff64,worker=d75f1450e320,frameBuilder=66f909d4277d,simJs=099f00656dc0,simWasm=bbb681d6134b">
 <script src="./static/static_replay_shim.js?v=4"></script>
-<script src="./static/league/league_overlay.js?v=4"></script>
+<script src="./static/league/league_overlay.js?v=5"></script>
 <meta name="tactiswarm-live" content="1">
 </head>
 <body>
@@ -439,8 +439,8 @@
         <span class="sib-compact">AI 5v5 shooter</span>
       </span>
       <div class="showcase-intro-links" id="showcaseIntroLinks">
-        <a class="sib-link sib-extra-desktop" href="./mechanics.html" target="_blank" rel="noopener noreferrer">Game guide</a>
-        <a class="sib-link sib-extra-desktop" href="https://github.com/jeanibarz/tactiswarm-train" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+        <a class="sib-link sib-extra-desktop" href="./mechanics.html">Guide</a>
+        <a class="sib-link sib-extra-desktop" href="https://github.com/jeanibarz/tactiswarm-train" target="_blank" rel="noopener noreferrer">GitHub ↗<span class="sr-only"> (opens in new tab)</span></a>
         <button type="button" class="showcase-intro-dismiss" id="showcaseIntroDismiss" aria-label="Dismiss intro banner" title="Dismiss">×</button>
       </div>
     </div>
@@ -1083,32 +1083,52 @@
       <button type="button" class="dialog-close-btn" id="helpCloseBtn" aria-label="Close">×</button>
     </div>
     <div class="dialog-body">
-      <div class="dialog-col">
-        <h3>Spectator &amp; Global</h3>
-        <ul class="shortcut-list">
-          <li><span>2D Radar ↔ 2.5D Diorama</span><span class="kbd">V</span></li>
-          <li><span>Toggle Inspector Panel</span><span class="kbd">I</span></li>
-          <li><span>Mute / Enable Audio</span><span class="kbd">M</span></li>
-          <li><span>Mute / Unmute Caster Voice</span><span><span class="kbd">Shift</span>+<span class="kbd">M</span></span></li>
-          <li><span>Fog-of-War (X-Ray / Blue / Red)</span><span><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span></span></li>
-          <li><span>Operator Nameplates (Shift+N cycles)</span><span class="kbd">N</span></li>
-          <li><span>Auto-Cam Broadcast Focus (2.5D)</span><span class="kbd">A</span></li>
-          <li><span>Commentary Captions</span><span class="kbd">C</span></li>
-          <li><span>Radio Callout Bubbles</span><span class="kbd">B</span></li>
-          <li><span>Toggle Broadcast Gauges</span><span class="kbd">G</span></li>
-          <li><span>Moment Alerts On / Off</span><span class="kbd">Q</span></li>
-          <li><span>Display Mode (Broadcast / Tactical / Focus / Cinema)</span><span><span class="kbd">Shift</span>+<span class="kbd">1–4</span></span></li>
-          <li><span>Focus Mode / Cinema Mode</span><span><span class="kbd">H</span> / <span class="kbd">U</span></span></li>
-          <li><span>Fullscreen</span><span class="kbd">F</span></li>
-          <li><span>Display &amp; HUD Settings</span><span class="kbd">,</span></li>
-          <li><span>Play / Pause (Spectator)</span><span class="kbd">Space</span></li>
-          <li><span>Step ±1 Frame (±1s w/ Shift)</span><span><span class="kbd">[</span> <span class="kbd">]</span></span></li>
-          <li><span>Jump Prev / Next Event Marker</span><span><span class="kbd">Alt</span>+<span class="kbd">←</span> <span class="kbd">→</span></span></li>
-          <li><span>Jump to Live / Reset Camera</span><span><span class="kbd">L</span> / <span class="kbd">Home</span></span></li>
-          <li><span>Quick Reference Modal</span><span class="kbd">?</span></li>
-        </ul>
+      <div class="dialog-col dialog-col-full">
+        <div class="shortcut-groups">
+          <div>
+            <h3>Playback</h3>
+            <ul class="shortcut-list">
+              <li><span>Play / Pause (Spectator)</span><span class="kbd">Space</span></li>
+              <li><span>Step ±1 Frame</span><span><span class="kbd">[</span> <span class="kbd">]</span></span></li>
+              <li><span>Step ±1 Second</span><span><span class="kbd">Shift</span>+<span class="kbd">[</span> <span class="kbd">Shift</span>+<span class="kbd">]</span></span></li>
+              <li><span>Prev / Next Event Marker</span><span><span class="kbd">Alt</span>+<span class="kbd">←</span> <span class="kbd">Alt</span>+<span class="kbd">→</span></span></li>
+              <li><span>Jump to Live</span><span class="kbd">L</span></li>
+            </ul>
+          </div>
+          <div>
+            <h3>Camera</h3>
+            <ul class="shortcut-list">
+              <li><span>2D Radar ↔ 2.5D Diorama</span><span class="kbd">V</span></li>
+              <li><span>Reset Camera (or Slider Start)</span><span class="kbd">Home</span></li>
+              <li><span>Auto-Cam Focus (2.5D)</span><span class="kbd">A</span></li>
+              <li><span>Fullscreen</span><span class="kbd">F</span></li>
+            </ul>
+          </div>
+          <div>
+            <h3>HUD &amp; Panels</h3>
+            <ul class="shortcut-list">
+              <li><span>Inspector Panel (Info)</span><span class="kbd">I</span></li>
+              <li><span>Nameplates Toggle / Cycle</span><span><span class="kbd">N</span> / <span class="kbd">Shift</span>+<span class="kbd">N</span></span></li>
+              <li><span>Captions / Radio Bubbles</span><span><span class="kbd">C</span> / <span class="kbd">B</span></span></li>
+              <li><span>Broadcast Gauges / Moment Alerts</span><span><span class="kbd">G</span> / <span class="kbd">Q</span></span></li>
+              <li><span>Display Mode (Broadcast–Cinema)</span><span><span class="kbd">Shift</span>+<span class="kbd">1–4</span></span></li>
+              <li><span>Focus / Cinema (toggle; set ⇧3 / ⇧4)</span><span><span class="kbd">H</span> / <span class="kbd">U</span></span></li>
+              <li><span>Display &amp; HUD Settings</span><span class="kbd">,</span></li>
+              <li><span>Fog-of-War (X-Ray / Blue / Red)</span><span><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span></span></li>
+            </ul>
+          </div>
+          <div>
+            <h3>Audio &amp; Help</h3>
+            <ul class="shortcut-list">
+              <li><span>Mute / Enable Tactical Audio</span><span class="kbd">M</span></li>
+              <li><span>Mute / Unmute Caster Voice</span><span><span class="kbd">Shift</span>+<span class="kbd">M</span></span></li>
+              <li><span>Dismiss Top Layer / Exit</span><span class="kbd">Esc</span></li>
+              <li><span>Shortcuts &amp; Quick Reference</span><span class="kbd">?</span></li>
+            </ul>
+          </div>
+        </div>
       </div>
-      <div class="dialog-col" data-live-only>
+      <div class="dialog-col dialog-col-full" data-live-only>
         <h3>Human Drop-In (Red #1 · T)</h3>
         <ul class="shortcut-list">
           <li><span>Move 8-Way</span><span class="kbd">W A S D</span></li>
@@ -1130,8 +1150,8 @@
     <div class="dialog-foot">
       <span style="font-family:var(--mono);font-size:10px;color:var(--text-dim);">Right-drag pans 2.5D · Click operator to Follow</span>
       <div class="dialog-foot-links" id="helpDialogLinks">
-        <a class="dialog-foot-link" href="https://github.com/jeanibarz/tactiswarm-train" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
-        <a class="dialog-guide-link" id="guideLink" href="./mechanics.html" target="_blank" rel="noopener noreferrer">Mechanics Guide ↗</a>
+        <a class="dialog-foot-link" href="https://github.com/jeanibarz/tactiswarm-train" target="_blank" rel="noopener noreferrer">GitHub ↗<span class="sr-only"> (opens in new tab)</span></a>
+        <a class="dialog-guide-link" id="guideLink" href="./mechanics.html">Guide</a>
       </div>
     </div>
   </div>
