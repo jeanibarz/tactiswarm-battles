@@ -5,7 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>TactiSwarm League — a season of AI teams</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1322'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='bold' font-size='14' fill='%2338bdf8'%3ETS%3C/text%3E%3C/svg%3E" />
-<link rel="stylesheet" href="./static/ui/viewer.css?v=3" />
+<link rel="stylesheet" href="./static/ui/tokens.css?v=1" />
+<link rel="stylesheet" href="./static/ui/viewer_base.css?v=2" />
+<link rel="stylesheet" href="./static/ui/viewer_hud.css?v=3" />
+<link rel="stylesheet" href="./static/ui/viewer_drawer.css?v=2" />
+<link rel="stylesheet" href="./static/ui/viewer_mobile.css?v=2" />
+<link rel="stylesheet" href="./static/ui/viewer_broadcast.css?v=4" />
+<link rel="stylesheet" href="./static/ui/viewer_replay.css?v=4" />
+<script src="./static/ui/chord_guard.js?v=1" defer></script>
 <style>
   /* Compact scrollable grid for tactical map pool (small + large + custom) */
   #mapGrid.map-grid {
@@ -17,7 +24,7 @@
   }
   .map-card-size {
     font-family: var(--mono);
-    font-size: 7.5px;
+    font-size: 11px;
     font-weight: 800;
     letter-spacing: 0.02em;
     color: #fbbf24;
@@ -119,7 +126,7 @@
 <link rel="modulepreload" href="./static/diorama/autocam.js?v=4">
 <link rel="modulepreload" href="./static/vendor/three.module.min.js">
 <link rel="modulepreload" href="./static/diorama3d.js?v=38">
-<script src="./static/league/league_common.js?v=2"></script>
+<script src="./static/league/league_common.js?v=3"></script>
 <meta name="tactiswarm-live-v" content="shim=8923082cff64,worker=d75f1450e320,frameBuilder=66f909d4277d,simJs=099f00656dc0,simWasm=bbb681d6134b">
 <script src="./static/static_replay_shim.js?v=4"></script>
 <script src="./static/league/league_overlay.js?v=3"></script>
@@ -196,7 +203,7 @@
       </button>
       <div class="clock-block">
         <div class="clock-time" id="roundClock">35.0s</div>
-        <div class="clock-sub" id="roundPhase">ROUND 1 · LIVE</div>
+        <div class="clock-sub" id="roundPhase">ROUND 1</div>
       </div>
       <button type="button" class="team-block team-red" id="redTeamBlock" title="Red (T · Attack) — click for team &amp; model info">
         <div class="team-score red" id="redScore">0</div>
@@ -422,6 +429,7 @@
 
   <!-- CENTER ARENA VIEWPORT -->
   <main class="viewport" id="viewport">
+    <h1 class="sr-only">TactiSwarm 5v5 AI Match Viewer</h1>
     <div class="showcase-intro-bar" id="showcaseIntroBar" role="status" data-showcase-only>
       <span class="sib-text">
         <span class="sib-full">5v5 tactical shooter played by self-play AI teams</span>
@@ -447,7 +455,7 @@
         <section class="broadcast-gauges" id="broadcastGauges" aria-label="Broadcast gauges" hidden>
           <div class="bg-wp-row">
             <span class="bg-wp-pct blue" id="bgWpBluePct">50%</span>
-            <div class="bg-wp-bar" aria-label="Win probability bar">
+            <div class="bg-wp-bar" id="bgWpBar" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" aria-label="Blue win probability">
               <div class="bg-wp-fill blue" id="bgWpBlueFill" style="width:50%"></div>
               <div class="bg-wp-fill red" id="bgWpRedFill" style="width:50%"></div>
               <span class="bg-wp-mid" aria-hidden="true"></span>
@@ -851,7 +859,7 @@
             <span>TEAM COMMS RADIO</span>
             <span class="comms-net-badge" id="commsLogNetBadge">CLEAR</span>
           </div>
-          <div class="comms-log" id="commsLog" role="log" aria-live="off" aria-label="Team communication radio log"></div>
+          <div class="comms-log" id="commsLog" role="log" tabindex="0" aria-live="off" aria-label="Team communication radio log"></div>
         </div>
 
         <!-- Live Event Feed -->
@@ -1120,8 +1128,8 @@
 </dialog>
 
 <div class="replay-tooltip" id="replayTooltip" role="tooltip" hidden></div>
-<div id="humanFlashOverlay" aria-hidden="true" style="position:fixed;inset:0;pointer-events:none;z-index:8;background:#f8fbff;opacity:0;display:none;"></div>
-<div id="humanPunchOverlay" aria-hidden="true" style="position:fixed;inset:0;pointer-events:none;z-index:8;opacity:0;display:none;"></div>
+<div id="humanFlashOverlay" aria-hidden="true" style="position:fixed;inset:0;pointer-events:none;z-index:calc(var(--z-hud, 10) - 2);background:#f8fbff;opacity:0;display:none;"></div>
+<div id="humanPunchOverlay" aria-hidden="true" style="position:fixed;inset:0;pointer-events:none;z-index:calc(var(--z-hud, 10) - 2);opacity:0;display:none;"></div>
 
 <script type="module">
 import {
@@ -1555,6 +1563,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=3";
     gauges: {
       root: document.getElementById("broadcastGauges"),
       hideBtn: document.getElementById("bgHideBtn"),
+      wpBar: document.getElementById("bgWpBar"),
       wpBluePct: document.getElementById("bgWpBluePct"),
       wpRedPct: document.getElementById("bgWpRedPct"),
       wpBlueFill: document.getElementById("bgWpBlueFill"),
@@ -4666,11 +4675,14 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=3";
 
   // ================= BOOTSTRAP =================
   async function boot() {
-    isBooted = true;
-    initPreallocatedPools();
-    updateReplayBarUI();
-    resizeArena();
-    requestAnimationFrame(render);
+    if (!isBooted) {
+      isBooted = true;
+      initPreallocatedPools();
+      updateReplayBarUI();
+      resizeArena();
+      requestAnimationFrame(render);
+    }
+    bootingInto3D = wantInitial25D && !dioramaUnavailable && renderMode !== "2.5d";
     if (document.documentElement.dataset.liveUnavailable === "1") {
       bootingInto3D = false;
       setConnStatus("LIVE UNAVAILABLE", false);
@@ -4738,7 +4750,64 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=3";
       } else if (document.documentElement.dataset.mode === "showcase") {
         console.error("Showcase replay boot failed:", err);
         setConnStatus("REPLAY FAILED", false);
-        ui.engineBanner.textContent = "Failed to load recorded replay. Please refresh the page.";
+        const rec = window.TactiSwarmShowcase && typeof window.TactiSwarmShowcase.lastError === "function"
+          ? window.TactiSwarmShowcase.lastError()
+          : null;
+        if (ui.roundPhase) ui.roundPhase.textContent = "ROUND 1 · REPLAY";
+        if (typeof syncReplayControlsDisabled === "function") syncReplayControlsDisabled(true);
+        const msg = document.createElement("div");
+        msg.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;width:100%;";
+        const copy = document.createElement("span");
+        const detail = rec ? ` (${rec.asset}, ${rec.errorClass}, attempt ${rec.attempts})` : "";
+        copy.textContent = `Could not load recorded replay${detail}.`;
+        const actions = document.createElement("span");
+        actions.style.cssText = "display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px;";
+        const retryBtn = document.createElement("button");
+        retryBtn.type = "button";
+        retryBtn.id = "replayRetryBtn";
+        retryBtn.className = "topbar-btn active";
+        retryBtn.textContent = "Retry load";
+        retryBtn.addEventListener("click", () => {
+          retryBtn.disabled = true;
+          retryBtn.setAttribute("aria-busy", "true");
+          retryBtn.textContent = "Retrying…";
+          if (window.TactiSwarmShowcase && typeof window.TactiSwarmShowcase.retryBoot === "function") {
+            window.TactiSwarmShowcase.retryBoot().then(
+              () => {
+                ui.engineBanner.classList.remove("visible");
+                ui.engineBanner.textContent = "";
+                if (typeof syncReplayControlsDisabled === "function") syncReplayControlsDisabled(false);
+                boot();
+              },
+              () => {
+                const nextRec = window.TactiSwarmShowcase && typeof window.TactiSwarmShowcase.lastError === "function"
+                  ? window.TactiSwarmShowcase.lastError()
+                  : null;
+                const nextDetail = nextRec ? ` (${nextRec.asset}, ${nextRec.errorClass}, attempt ${nextRec.attempts})` : "";
+                copy.textContent = `Could not load recorded replay${nextDetail}.`;
+                retryBtn.disabled = false;
+                retryBtn.removeAttribute("aria-busy");
+                retryBtn.textContent = "Retry load";
+              }
+            );
+          } else {
+            location.reload();
+          }
+        });
+        actions.append(retryBtn);
+        const fbLinks = window.TactiSwarmShowcase && typeof window.TactiSwarmShowcase.fallbackLinks === "function"
+          ? window.TactiSwarmShowcase.fallbackLinks()
+          : [];
+        for (const item of fbLinks) {
+          if (!item || !item.href || !item.label) continue;
+          const a = document.createElement("a");
+          a.className = "topbar-btn";
+          a.href = String(item.href);
+          a.textContent = String(item.label);
+          actions.append(a);
+        }
+        msg.append(copy, actions);
+        ui.engineBanner.replaceChildren(msg);
         ui.engineBanner.classList.add("visible");
       } else {
         setConnStatus("SERVER OFFLINE", false);

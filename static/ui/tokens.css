@@ -1,0 +1,68 @@
+/* TactiSwarm shared UI design tokens — zero @import, subpath-safe via ./static/ui/tokens.css. */
+:root {
+  /* Layer scale (strictly ordered above legacy viewer chrome 10..20 and popovers 60..70) */
+  --z-canvas: 0;
+  --z-hud: 10;
+  --z-track: 20;
+  --z-overlay: 30;
+  --z-popover: 70;
+  --z-modal: 90;
+  --z-toast: 100;
+
+  /* WCAG AA >= 4.5:1 muted/dim text on #060a10 / #0c121e / #111a2b */
+  --ts-bg-obsidian: #060a10;
+  --ts-bg-panel: #0c121e;
+  --ts-bg-card: #111a2b;
+  --ts-border: #1c2a42;
+  --ts-border-hi: #2e4568;
+  --ts-text: #e2e8f0;
+  --ts-text-soft: #cbd5e1;
+  --ts-text-muted: #9eb1cc;
+  --ts-text-dim: #92a7c4;
+  --ts-accent: #38bdf8;
+  --ts-focus: #38bdf8;
+
+  /* Hit-target & type-floor tokens */
+  --ts-hit-desktop: 28px;
+  --ts-hit-touch: 44px;
+  --ts-type-micro: 11px;
+  --ts-type-label: 12px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Shared visible keyboard focus outline on scrollable data regions */
+.tablewrap:focus-visible,
+.matrix-wrap:focus-visible {
+  outline: 2px solid var(--ts-focus);
+  outline-offset: 2px;
+}
+
+/* Quiet skeleton shimmer for zero-CLS reservations (terminates when [aria-busy="false"]) */
+@keyframes ts-skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.ts-skel {
+  background: linear-gradient(90deg, #0e1624 25%, #17243b 50%, #0e1624 75%);
+  background-size: 200% 100%;
+  border: 1px solid var(--ts-border);
+  border-radius: 12px;
+  animation: ts-skeleton-shimmer 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ts-skel {
+    animation: none;
+    background: #0e1624;
+  }
+}

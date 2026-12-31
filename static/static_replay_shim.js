@@ -225,6 +225,7 @@
     pauseAt: NaN,
     keepMoment: false, // true when opened via a pinned ?t= link: preserve t=0 across battle switches
     keepByRound: false, // true when opened in ?match= mode on a league manifest: never drop back to K/N
+    matchMissed: false, // true when ?match= was absent from manifest: stay in k/N indexing
     seekMap: null, // last map update skipped over by a ?t= start (sent to each new stream)
     activeTopPlay: null, // sanitized manifest.top_plays entry active on the current clip
     speed: 1,
@@ -232,13 +233,89 @@
     sources: new Set(),
   };
 
-  async function loadJson(path) {
-    const res = await realFetch(new URL(path, BASE));
-    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
-    if (!path.endsWith(".gz")) return res.json();
-    // Decompress in the browser so any static host works (no Content-Encoding needed).
-    const stream = res.body.pipeThrough(new DecompressionStream("gzip"));
-    return new Response(stream).json();
+  let lastErrorReceipt = null;
+  let invalidMatchNotice = null;
+  let bootGeneration = 0;
+  let bootAbortController = null;
+  let noticeToastTimer = null;
+
+  function isTransientFetchError(err, status) {
+    if (typeof status === "number") {
+      return status === 429 || status >= 500;
+    }
+    return err instanceof TypeError || (err && err.name === "AbortError");
+  }
+
+  async function loadJson(path, opts = {}) {
+    const isBoot = Boolean(opts.isBoot);
+    const myBootGen = isBoot ? (opts.bootGen ?? bootGeneration) : null;
+    const callerSignal = opts.signal || null;
+    const maxRetries = opts.retries ?? 2;
+    const url = new URL(path, BASE);
+    let attempt = 0;
+    while (true) {
+      attempt += 1;
+      let ac = null;
+      let timer = null;
+      let onCallerAbort = null;
+      let timedOut = false;
+      try {
+        if (typeof AbortController === "function") {
+          ac = new AbortController();
+          if (callerSignal) {
+            if (callerSignal.aborted) {
+              const abortErr = new Error(`${path}: aborted`);
+              abortErr.name = "AbortError";
+              throw abortErr;
+            }
+            onCallerAbort = () => ac.abort();
+            callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+          }
+          timer = setTimeout(() => { timedOut = true; ac.abort(); }, 8000);
+        }
+        const res = await realFetch(url, ac ? { signal: ac.signal } : undefined);
+        if (!res.ok) {
+          const httpErr = new Error(`${path}: HTTP ${res.status}`);
+          httpErr.httpStatus = res.status;
+          throw httpErr;
+        }
+        let parsed;
+        if (!path.endsWith(".gz")) {
+          parsed = await res.json();
+        } else {
+          // Decompress in the browser so any static host works (no Content-Encoding needed).
+          const stream = res.body.pipeThrough(new DecompressionStream("gzip"));
+          parsed = await new Response(stream).json();
+        }
+        if (isBoot && myBootGen === bootGeneration) lastErrorReceipt = null;
+        return parsed;
+      } catch (err) {
+        if (callerSignal && callerSignal.aborted) throw err;
+        const status = err && typeof err.httpStatus === "number" ? err.httpStatus : null;
+        const transient = isTransientFetchError(err, status);
+        if (isBoot && myBootGen === bootGeneration) {
+          lastErrorReceipt = {
+            asset: path,
+            errorClass: status ? `HTTP ${status}` : (timedOut ? "Timeout" : (err && err.name ? err.name : "Error")),
+            status,
+            attempts: attempt,
+            transient,
+          };
+        }
+        const attemptLimit = (timedOut || (err && err.name === "AbortError")) ? Math.min(1, maxRetries) : maxRetries;
+        const staleBoot = isBoot && myBootGen !== bootGeneration;
+        if (!transient || attempt > attemptLimit || staleBoot) {
+          throw err;
+        }
+        const delayMs = 300 * 3 ** (attempt - 1);
+        await new Promise((r) => setTimeout(r, delayMs));
+      } finally {
+        if (timer) clearTimeout(timer);
+        if (callerSignal && onCallerAbort) {
+          try { callerSignal.removeEventListener("abort", onCallerAbort); } catch (_) {}
+        }
+      }
+    }
   }
 
   function shuffled(n) {
@@ -313,7 +390,7 @@
     const m = player.battle.meta;
     const battle = player.order[player.pos];
     const hasLeague = Boolean(player.manifest && player.manifest.league);
-    const byRound = hasLeague && (player.keepByRound || byRoundMode());
+    const byRound = hasLeague && !player.matchMissed && (player.keepByRound || byRoundMode());
     const exh = isExhibition(m);
     const exhList = exh ? exhibitionIndices(player.manifest) : [];
     const exhIdx = exh ? exhList.indexOf(battle) : -1;
@@ -456,7 +533,7 @@
     return { ...doc, baseUrl };
   }
 
-  async function fetchBattleData(battleIdx) {
+  async function fetchBattleData(battleIdx, opts = {}) {
     const meta = player.manifest.battles[battleIdx];
     if (!meta || !isSafeRelativePath(meta.file)) {
       throw new Error(`Unsafe battle file path: ${meta ? meta.file : meta}`);
@@ -465,7 +542,7 @@
       meta && typeof meta.voice_cues === "string" && isSafeRelativePath(meta.voice_cues)
         ? meta.voice_cues
         : "";
-    const bundlePromise = loadJson(`battles/${meta.file}`);
+    const bundlePromise = loadJson(`battles/${meta.file}`, opts);
     const cuesPromise = metaCuesRel ? fetchVoiceCues(metaCuesRel) : Promise.resolve(null);
     const [bundle, metaCuesDoc] = await Promise.all([bundlePromise, cuesPromise]);
     let cuesDoc = metaCuesDoc;
@@ -530,7 +607,7 @@
     }
   }
 
-  async function loadBattle(pos) {
+  async function loadBattle(pos, opts = {}) {
     const target = ((pos % player.order.length) + player.order.length) % player.order.length;
     const battleIdx = player.order[target];
     let dataPromise;
@@ -539,7 +616,7 @@
       prefetched = null;
     } else {
       prefetched = null;
-      dataPromise = fetchBattleData(battleIdx);
+      dataPromise = fetchBattleData(battleIdx, opts);
     }
     const { meta, bundle, voice } = await dataPromise;
     // Move only once the battle has loaded: a failed load keeps the battle on screen, so a
@@ -839,7 +916,7 @@
       const url = new URL(location.href);
       if (url.searchParams.get("battle") === String(battle)) return;
       const hasLeague = Boolean(player.manifest && player.manifest.league);
-      const byRound = hasLeague ? (player.keepByRound || byRoundMode(url.searchParams)) : false;
+      const byRound = hasLeague && !player.matchMissed ? (player.keepByRound || byRoundMode(url.searchParams)) : false;
       if (byRound && linkedBattle(url.searchParams, player.manifest) === battle) return;
       const named = byRound ? roundOf(player.manifest, battle) : null;
       if (named) {
@@ -978,8 +1055,16 @@
     return true;
   }
 
-  const ready = (async () => {
-    player.manifest = await loadJson("battles/manifest.json");
+  async function initShowcaseBoot() {
+    if (bootAbortController) {
+      try { bootAbortController.abort(); } catch (_) {}
+    }
+    const myGen = ++bootGeneration;
+    const ac = typeof AbortController === "function" ? new AbortController() : null;
+    bootAbortController = ac;
+    const bootOpts = { isBoot: true, bootGen: myGen, signal: ac ? ac.signal : null };
+    player.manifest = await loadJson("battles/manifest.json", bootOpts);
+    if (myGen !== bootGeneration) return;
     if (!player.manifest.battles || player.manifest.battles.length === 0) {
       throw new Error("No recorded battles in manifest");
     }
@@ -992,9 +1077,14 @@
     // battle on screen (and, being pinned, plays in manifest order from there).
     const q = new URLSearchParams(location.search);
     const byIndex = parseInt(q.get("battle"), 10);
+    const rawMatch = q.get("match");
     const pinned = q.has("battle") ? byIndex : linkedBattle(q, player.manifest);
+    const matchMissed = !q.has("battle") && Boolean(rawMatch) && !Number.isFinite(pinned);
+    player.matchMissed = matchMissed;
+    invalidMatchNotice = matchMissed ? `Match "${String(rawMatch).slice(0, 48)}" not found — showing available battle.` : null;
     player.keepMoment = Number.isFinite(pinned) && q.has("t");
-    player.keepByRound = Boolean(player.manifest.league) && byRoundMode(q);
+    // Preserve k/N indexing (never flip to R1/—) when ?match= missed!
+    player.keepByRound = Boolean(player.manifest.league) && byRoundMode(q) && !matchMissed;
     player.pauseAt = parseInt(q.get("pause_at"), 10);
     const inOrder = Number.isFinite(pinned) || Boolean(player.manifest.league);
     player.order = inOrder
@@ -1005,7 +1095,21 @@
       // Pick the season up where this visitor stopped watching.
       player.pos = window.TactiSwarmLeague.resumePos(player.manifest);
     }
-    await loadBattle(player.pos);
+    await loadBattle(player.pos, bootOpts);
+    if (myGen !== bootGeneration) return;
+    if (invalidMatchNotice) {
+      const toast = document.getElementById("viewerToast");
+      if (toast) {
+        toast.textContent = invalidMatchNotice;
+        toast.classList.add("visible");
+        if (noticeToastTimer) clearTimeout(noticeToastTimer);
+        noticeToastTimer = setTimeout(() => {
+          toast.classList.remove("visible");
+          noticeToastTimer = null;
+        }, 6000);
+      }
+      window.dispatchEvent(new CustomEvent("tactiswarm:showcase-notice", { detail: { message: invalidMatchNotice } }));
+    }
     const t = startSeconds(q);
     if (Number.isFinite(pinned) && Number.isFinite(t)) {
       const canSmart = !Number.isFinite(player.pauseAt);
@@ -1015,7 +1119,9 @@
       seekTo(effectiveT);
       if (matchedTp) emitTopPlayEvent(effectiveT);
     }
-  })();
+  }
+
+  let ready = initShowcaseBoot();
 
   // A link that opens this battle at this moment: the current address with ?battle=
   // set to the manifest index on screen and ?t= to whole seconds (rounded down, so
@@ -1033,7 +1139,7 @@
     const url = new URL(location.href);
     const battle = player.order[player.pos];
     const hasLeague = Boolean(player.manifest && player.manifest.league);
-    const byRound = hasLeague && (player.keepByRound || byRoundMode(url.searchParams));
+    const byRound = hasLeague && !player.matchMissed && (player.keepByRound || byRoundMode(url.searchParams));
     const named = byRound ? roundOf(player.manifest, battle) : null;
     if (named) {
       url.searchParams.set("match", named.match);
@@ -1083,7 +1189,17 @@
 
   // Small control surface for page scripts (the league overlay, the share button).
   window.TactiSwarmShowcase = {
-    ready,
+    get ready() { return ready; },
+    lastError: () => lastErrorReceipt,
+    invalidMatchNotice: () => invalidMatchNotice,
+    fallbackLinks: () => [
+      { label: "Season Hub", href: "./league.html" },
+      { label: "AI Ladder", href: "./rankings.html" },
+    ],
+    retryBoot: () => {
+      ready = initShowcaseBoot();
+      return ready;
+    },
     manifest: () => player.manifest,
     pos: () => player.pos,
     activeTopPlay: () => player.activeTopPlay,

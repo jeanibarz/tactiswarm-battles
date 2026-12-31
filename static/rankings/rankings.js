@@ -424,7 +424,7 @@
       h("div", { class: "chart-wrap" }, svg),
       h("details", { class: "fallback" },
         h("summary", {}, "Show frontier table fallback"),
-        h("div", { class: "tablewrap" },
+        h("div", { class: "tablewrap", tabindex: "0", role: "region", "aria-label": "Frontier ratings table fallback" },
           h("table", { class: "st" },
             h("thead", {}, h("tr", {}, ["Model", "Date", "Elo", "Rank score", "95% CI (local)"].map((t) => h("th", { scope: "col" }, t)))),
             h("tbody", {}, fallbackRows)))));
@@ -556,7 +556,7 @@
       h("div", { class: "chart-wrap" }, svg),
       h("details", { class: "fallback" },
         h("summary", {}, "Show training curve table fallback"),
-        h("div", { class: "tablewrap" },
+        h("div", { class: "tablewrap", tabindex: "0", role: "region", "aria-label": "Training curve table fallback" },
           h("table", { class: "st" },
             h("thead", {}, h("tr", {}, ["Lineage", "Step", "Elo", "SE_local", "Δ prev"].map((t) => h("th", { scope: "col" }, t)))),
             h("tbody", {}, fallbackRows)))));
@@ -622,7 +622,7 @@
           h("div", { class: "small muted" }, "Sorted by Confirmed/Anchor, Provisional, Unanchored using rank_score = Elo − 2·SE_local. Baseline (bot:tactical) is pinned outside competitive rank."))),
       bodyRows.length === 0
         ? h("div", { class: "small muted" }, "No rated entries on this track.")
-        : h("div", { class: "tablewrap" },
+        : h("div", { class: "tablewrap", tabindex: "0", role: "region", "aria-label": "Model Elo leaderboard" },
           h("table", { class: "st" },
             h("thead", {},
               h("tr", {},
@@ -700,7 +700,7 @@
         h("div", {},
           h("h2", { id: "pwTitle" }, `Head-to-head matrix (${ids.length}×${ids.length})`),
           h("div", { class: "small muted" }, `Capped at K ≤ 16 Confirmed/Anchor models. Cells show ΔElo ± 1.96·SE_diff and pooled W–D–L. Symbols: ▲ row stronger · ▼ row weaker · ≈ indistinguishable.${omittedNote}`))),
-      h("div", { class: "tablewrap matrix-wrap" },
+      h("div", { class: "tablewrap matrix-wrap", tabindex: "0", role: "region", "aria-label": "Head-to-head matchup matrix" },
         h("table", { class: "mx" }, h("thead", {}, headRow), h("tbody", {}, bodyRows))),
       h("div", { class: "mobile-h2h", "aria-label": "Compact head-to-head matchups" }, mobileItems));
   }

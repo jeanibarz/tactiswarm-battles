@@ -164,11 +164,34 @@ p { margin: 0; }
 label.toggle {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--warn-border);
+  background: rgba(245, 158, 11, 0.08);
   font-weight: 700;
   font-size: 13.5px;
   cursor: pointer;
   color: var(--text);
+}
+label.toggle input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--focus);
+  cursor: pointer;
+}
+/* Zero-CLS quiet skeleton reservation (terminates when #app sets aria-busy="false") */
+main#app[aria-busy="true"] .ts-skel-host[hidden] {
+  display: block;
+  min-height: 260px;
+  border-radius: 14px;
+  background: #0c121e;
+  border: 1px solid var(--line);
+}
+main#app[aria-busy="true"] #trackTabs.ts-skel-host[hidden] {
+  min-height: 42px;
+  border-radius: 10px;
 }
 
 .status-card { gap: 10px; border-color: var(--line2); }

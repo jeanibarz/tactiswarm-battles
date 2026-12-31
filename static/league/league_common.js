@@ -213,17 +213,64 @@
     return team.lineage || team.checkpoint || "learned";
   }
 
+  const ALLOWED_R2_ORIGIN = "https://replays.jean-ibarz.com";
+
   function safeReplayBaseUrl(raw) {
     if (typeof raw !== "string" || !raw) return null;
     if (/[\s\x00-\x1f\x7f-\x9f<>"'\\?#@]/.test(raw)) return null;
-    if (!raw.startsWith("https://")) return null;
+    if (!raw.startsWith("https://") || raw.startsWith("https:///")) return null;
+    if (/%2e/i.test(raw) || /%2f/i.test(raw) || /%5c/i.test(raw) || /%25/i.test(raw) || /%00/i.test(raw)) return null;
+    const afterScheme = raw.slice("https://".length);
+    const slashIdx = afterScheme.indexOf("/");
+    if (slashIdx !== -1 && afterScheme.slice(slashIdx).split("/").includes("..")) return null;
     try {
       const u = new URL(raw);
-      if (u.protocol !== "https:" || !u.host || u.username || u.password || u.search || u.hash) return null;
+      if (u.protocol !== "https:" || !u.hostname || u.username || u.password || u.search || u.hash) return null;
+      if (u.pathname.split("/").includes("..")) return null;
       return raw.endsWith("/") ? raw : `${raw}/`;
     } catch (_err) {
       return null;
     }
+  }
+
+  function _safeArchiveModelUrl(raw, pathRe) {
+    if (typeof raw !== "string" || !raw) return null;
+    if (/[\s\x00-\x1f\x7f-\x9f<>"'\\?#@%]/.test(raw)) return null;
+    if (!raw.startsWith("https://") || raw.startsWith("https:///")) return null;
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== "https:") return null;
+      if (u.origin !== ALLOWED_R2_ORIGIN || u.hostname.toLowerCase() !== "replays.jean-ibarz.com" || u.host.toLowerCase() !== "replays.jean-ibarz.com") return null;
+      if (u.port || u.username || u.password || u.search || u.hash) return null;
+      if (raw !== u.origin + u.pathname) return null;
+      const m = pathRe.exec(u.pathname);
+      if (!m || m[1].includes("..") || m[1].endsWith(".") || m[2].includes("..") || m[2].endsWith(".")) return null;
+      return u.href;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  const ARCHIVE_MODEL_ARTIFACT_RE = /^\/models\/([a-z0-9][a-z0-9._-]{2,80})\/([a-z0-9][a-z0-9._-]{0,120}\.(onnx|safetensors))$/;
+  const ARCHIVE_MODEL_META_RE = /^\/models\/([a-z0-9][a-z0-9._-]{2,80})\/([a-z0-9][a-z0-9._-]{0,120}\.meta\.json)$/;
+
+  function safeArchiveDownloadUrl(raw) {
+    return _safeArchiveModelUrl(raw, ARCHIVE_MODEL_ARTIFACT_RE);
+  }
+
+  function safeArchiveMetaUrl(raw) {
+    return _safeArchiveModelUrl(raw, ARCHIVE_MODEL_META_RE);
+  }
+
+  function safeSha256(raw) {
+    return typeof raw === "string" && /^[0-9a-f]{64}$/.test(raw) ? raw : null;
+  }
+
+  function formatBytesMB(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return null;
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${Math.round(bytes)} B`;
   }
 
   function formatSteps(steps) {
@@ -494,7 +541,9 @@
     isExhibition, leagueBattleCount,
     storageKey, loadProgress, saveProgress, markWatched, resumePos, expectedScore, index,
     filmedBattles, matchWatched, revealed, sidesHidden, sideName, standingsAt, stageLabel, ordinal, clock, reasonText,
-    teamDescriptor, modelAttribution, formatSteps, formatSnagRate, formatTrainedMaps, safeReplayBaseUrl, seasonContentSignature,
+    teamDescriptor, modelAttribution, formatSteps, formatSnagRate, formatTrainedMaps,
+    ALLOWED_R2_ORIGIN, safeReplayBaseUrl, safeArchiveDownloadUrl, safeArchiveMetaUrl, safeSha256, formatBytesMB,
+    seasonContentSignature,
     picksKey, loadPicks, savePicks, pickChance, pickPct, pickOpen, setPick, sealPicks, pickOutcome,
     pickemRecord, pickemScorecard,
   };

@@ -876,6 +876,10 @@ export function renderGaugesHud(els, state) {
   if (els.wpRedPct) els.wpRedPct.textContent = masked ? "FOG" : `${redPct}%`;
   if (els.wpBlueFill) els.wpBlueFill.style.width = `${masked ? 50 : bluePct}%`;
   if (els.wpRedFill) els.wpRedFill.style.width = `${masked ? 50 : redPct}%`;
+  if (els.wpBar && typeof els.wpBar.setAttribute === "function") {
+    els.wpBar.setAttribute("aria-valuenow", String(masked ? 50 : bluePct));
+    els.wpBar.setAttribute("aria-valuetext", masked ? "Fog of war" : `Blue ${bluePct}%, Red ${redPct}%`);
+  }
   if (els.wpSource) {
     els.wpSource.textContent = masked ? "FOG" : state.wpSource === "mc" ? "MC" : "WP";
   }

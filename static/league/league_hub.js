@@ -408,7 +408,7 @@
       })));
     return h("div", { style: "display:flex;flex-direction:column;gap:10px" },
       h("h2", { id: "gridTitle" }, "Results, team against team"),
-      h("div", { class: "tablewrap" }, h("table", { class: "xt", id: "resultsGrid", "aria-labelledby": "gridTitle" },
+      h("div", { class: "tablewrap", tabindex: "0", role: "region", "aria-label": "Team against team results grid" }, h("table", { class: "xt", id: "resultsGrid", "aria-labelledby": "gridTitle" },
         h("thead", {}, h("tr", {}, h("th", { scope: "col" }, h("span", { class: "sr-only" }, "Team")),
           order.map((id, j) => h("th", { scope: "col", title: name(id) },
             h("span", { "aria-hidden": "true" }, short[j]), h("span", { class: "sr-only" }, name(id)))))),
@@ -1190,12 +1190,17 @@
     reveal.addEventListener("change", () => {
       L.saveProgress(league, { ...L.loadProgress(league), reveal: reveal.checked });
       render(manifest);
-      if (activeHistoryCtrl) activeHistoryCtrl.render();
+      if (activeHistoryCtrl) {
+        if (!reveal.checked && typeof activeHistoryCtrl.resetArchiveReveal === "function") {
+          activeHistoryCtrl.resetArchiveReveal();
+        }
+        activeHistoryCtrl.render();
+      }
     });
     tableRow.replaceChildren(
       h("div", { style: "flex:2 1 640px;min-width:0;display:flex;flex-direction:column;gap:14px" },
         h("h2", {}, rev.tableDay > 0 ? `Standings after matchday ${rev.tableDay}` : "Teams, by starting rating"),
-        h("div", { class: "tablewrap" }, h("table", { class: "st" },
+        h("div", { class: "tablewrap", tabindex: "0", role: "region", "aria-label": "League standings table" }, h("table", { class: "st" },
           h("thead", {}, h("tr", {}, ["#", "Team · type", "Rating", "W–L", "Rounds ±", "Last 3"].map((t) => h("th", { scope: "col" }, t)))),
           tbody)),
         h("div", { class: "small muted" }, "Ranked by matches won, then rounds won minus lost, then rounds won, then rating. The top 4 reach the knockout."),
@@ -1243,8 +1248,13 @@
         window.history.replaceState(null, "", showHistory ? "#history" : window.location.pathname + window.location.search);
       }
       if (showHistory && historyCtrl) {
-        historyCtrl.load();
-        historyCtrl.render();
+        if (typeof historyCtrl.isLoaded === "function") {
+          if (!historyCtrl.isLoaded()) historyCtrl.load();
+          else historyCtrl.render();
+        } else {
+          historyCtrl.load();
+          historyCtrl.render();
+        }
       }
     };
     const onTabKey = (ev) => {

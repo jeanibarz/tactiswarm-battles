@@ -553,8 +553,10 @@ export function createReplayEngine(deps) {
     refreshTimelineRibbon(ctx);
   }
 
-  function syncReplayControlsDisabled() {
-    const locked = humanState.active;
+  let forcedControlsLocked = false;
+  function syncReplayControlsDisabled(forceLock) {
+    if (typeof forceLock === "boolean") forcedControlsLocked = forceLock;
+    const locked = humanState.active || forcedControlsLocked;
     if (ui.replayBar) {
       ui.replayBar.classList.toggle("human-locked", locked);
       ui.replayBar.classList.toggle("replay-active", !locked && replayState.active);
@@ -577,9 +579,12 @@ export function createReplayEngine(deps) {
     }
     if (ui.replayModeBadge) {
       ui.replayModeBadge.classList.remove("replay", "human", "paused");
-      if (locked) {
+      if (humanState.active) {
         ui.replayModeBadge.textContent = "LIVE · HUMAN";
         ui.replayModeBadge.classList.add("human");
+      } else if (forcedControlsLocked && document.documentElement.dataset.mode === "showcase") {
+        ui.replayModeBadge.textContent = "REPLAY";
+        ui.replayModeBadge.classList.add("paused");
       } else if (replayState.active) {
         ui.replayModeBadge.textContent = "REPLAY";
         ui.replayModeBadge.classList.add("replay");

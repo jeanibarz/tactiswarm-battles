@@ -6,6 +6,7 @@
 <title>TactiSwarm League — season hub</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1322'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='bold' font-size='14' fill='%2338bdf8'%3ETS%3C/text%3E%3C/svg%3E" />
 <meta name="description" content="One recorded season of a 5v5 tactical league between AI teams: results, table, knockout and replays.">
+<link rel="stylesheet" href="./static/ui/tokens.css?v=1">
 <style>
 :root{--bg:#060a10;--panel:#0c121e;--panel2:#111a2b;--line:#1c2a42;--line2:#2e4568;--text:#e2e8f0;--soft:#cbd5e1;--muted:#8ca0bc;
   --accent:#38bdf8;--focus:#f59e0b;--win:#34d399;--loss:#fda4af;--mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace}
@@ -89,6 +90,16 @@ p{margin:0}
 .hist-match-score{overflow-wrap:anywhere}
 .hist-match-elo{font-family:var(--mono);white-space:nowrap}
 .hist-mini-link{font:700 12px var(--mono);color:var(--accent);text-decoration:none;white-space:nowrap}
+.hist-dl-cell{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;max-width:100%}
+.hist-dl-cell.compact{margin-top:2px;padding-top:6px;border-top:1px solid var(--line);width:100%}
+.hist-dl-btn{font:700 11.5px/1.2 var(--mono);padding:5px 9px;border-radius:7px;border-color:rgba(56,189,248,.5);background:#0d2236;color:#bae6fd;max-width:100%;overflow-wrap:anywhere}
+.hist-dl-btn:hover{border-color:var(--accent);background:#12304b;color:#e0f2fe}
+.hist-dl-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0;max-width:100%}
+.hist-pickle-free{color:var(--win);border-color:rgba(52,211,153,.45);background:rgba(16,185,129,.1)}
+.hist-sha-btn{font:600 10.5px/1.25 var(--mono);color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:2px 6px;cursor:pointer;max-width:100%;overflow-wrap:anywhere;text-align:left}
+.hist-sha-btn:hover{border-color:var(--accent);color:var(--text)}
+.hist-sha-btn.copied{border-color:var(--win);color:var(--win);background:#0f2e24}
+.hist-dl-pending{font-family:var(--mono);overflow-wrap:anywhere}
 .hist-rounds-body{display:flex;flex-direction:column;gap:4px;padding:6px 12px 10px;border-top:1px solid var(--line);background:#080e18}
 .hist-round-line{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;font-size:12.5px;color:var(--soft)}
 @media (max-width:1080px){
@@ -246,6 +257,11 @@ footer.site-foot{max-width:1360px;margin:0 auto;padding:18px 32px 48px;border-to
 .exh-cta{margin-top:auto;padding-top:6px;font-size:13px;font-weight:700;color:#7dd3fc;min-height:28px;display:inline-flex;align-items:center}
 @media (prefers-reduced-motion:reduce){.train,.promptbar,.exh-card,.play,.exh-pill,.live-pill{transition:none}a.play:hover{transform:none}}
 #error{display:none;padding:24px;border:1px solid #fb7185;border-radius:12px}
+/* Zero-CLS quiet skeleton reservation: clears deterministically when #app sets aria-busy="false" */
+main#app[aria-busy="true"] #seasonSec { min-height: 220px; border-radius: 14px; background: #0c121e; border: 1px solid var(--line); }
+main#app[aria-busy="true"] #heroRow { min-height: 290px; border-radius: 16px; background: #0c121e; border: 1px solid var(--line); }
+main#app[aria-busy="true"] #tableRow { min-height: 360px; border-radius: 14px; background: #0c121e; border: 1px solid var(--line); }
+main#app[aria-busy="true"] #treeSec { min-height: 210px; border-radius: 14px; background: #0c121e; border: 1px solid var(--line); }
 @media (max-width:760px){header.top{padding:12px 16px;gap:10px}
   nav.top{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
   nav.top .btn{min-height:44px;justify-content:center;text-align:center;padding:8px 10px;font-size:13px;line-height:1.15}
@@ -377,8 +393,8 @@ footer.site-foot{max-width:1360px;margin:0 auto;padding:18px 32px 48px;border-to
   </div>
 </footer>
 <script src="./static/ui/analytics.js?v=1" defer></script>
-<script src="./static/league/league_common.js?v=2"></script>
-<script src="./static/league/league_history.js?v=1"></script>
-<script src="./static/league/league_hub.js?v=3"></script>
+<script src="./static/league/league_common.js?v=3"></script>
+<script src="./static/league/league_history.js?v=2"></script>
+<script src="./static/league/league_hub.js?v=4"></script>
 </body>
 </html>

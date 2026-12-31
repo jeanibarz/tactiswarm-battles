@@ -32,7 +32,7 @@
   .lg-model-chips{display:flex;flex-wrap:wrap;gap:3px;margin-top:2px}
   .lg-model-pill{display:inline-flex;align-items:center;font:600 9.5px/1.2 'JetBrains Mono',ui-monospace,monospace;color:#bae6fd;background:#0d2236;border:1px solid rgba(56,189,248,.35);border-radius:4px;padding:1px 5px;overflow-wrap:anywhere}
   .lg-spec-chip{display:inline-flex;align-items:center;font:600 9px/1.2 'JetBrains Mono',ui-monospace,monospace;color:#cbd5e1;background:#111a2b;border:1px solid #1c2a42;border-radius:4px;padding:1px 4px;white-space:nowrap}
-  .lg-veil{position:fixed;inset:0;z-index:9000;display:flex;align-items:center;justify-content:center;
+  .lg-veil{position:fixed;inset:0;z-index:var(--z-modal, 90);display:flex;align-items:center;justify-content:center;
     background:rgba(4,8,14,.62);padding:16px;box-sizing:border-box}
   .lg-card{width:min(560px,100%);max-height:calc(100dvh - 32px);overflow:auto;box-sizing:border-box;
     background:#0c121e;color:#e2e8f0;border:1px solid #2e4568;border-radius:16px;padding:18px 20px;
@@ -76,10 +76,10 @@
     color:#7dd3fc;border:1px solid #2e4568;cursor:pointer;white-space:nowrap}
   .lg-copy-btn:hover{border-color:#38bdf8;color:#bae6fd}
   .lg-copy-status{font:600 12px/1.2 Inter,system-ui,sans-serif;color:#8ca0bc}
-  .lg-toast{position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:8999;background:#0c121e;color:#e2e8f0;
+  .lg-toast{position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:var(--z-toast, 100);background:#0c121e;color:#e2e8f0;
     border:1px solid #2e4568;border-radius:10px;padding:8px 14px;font:600 13px/1.4 Inter,system-ui,sans-serif;
     box-shadow:0 10px 30px rgba(0,0,0,.4);pointer-events:none;max-width:calc(100vw - 32px)}
-  .lg-topplay-pill{position:fixed;left:14px;bottom:64px;z-index:8990;display:inline-flex;align-items:center;
+  .lg-topplay-pill{position:fixed;left:14px;bottom:64px;z-index:var(--z-overlay, 30);display:inline-flex;align-items:center;
     gap:8px;padding:5px 10px 5px 12px;border-radius:999px;background:rgba(12,18,30,.92);color:#f8fafc;
     border:1px solid rgba(245,158,11,.75);font:800 11px/1 'JetBrains Mono',ui-monospace,monospace;letter-spacing:.08em;
     text-transform:uppercase;box-shadow:0 8px 24px rgba(0,0,0,.45);backdrop-filter:blur(6px);pointer-events:auto;max-width:calc(100vw - 24px)}

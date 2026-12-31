@@ -307,6 +307,103 @@
       `${d >= 0 ? "+" : "−"}${Math.abs(d)}`);
   }
 
+  function buildDownloadControl(model, { compact = false } = {}) {
+    if (model && model.kind === "scripted") {
+      return h("span", { class: "muted small" }, "—");
+    }
+    const url = L.safeArchiveDownloadUrl(model && model.download_url);
+    const extMatch = url ? /\.(onnx|safetensors)$/.exec(url) : null;
+    const urlExt = extMatch ? extMatch[1] : null;
+    const rawFmt = model && typeof model.download_format === "string"
+      ? model.download_format.trim().toLowerCase()
+      : null;
+    const fmtValid = Boolean(rawFmt && rawFmt === urlExt);
+    const sha = L.safeSha256(model && model.download_sha256);
+    const rawBytes = model && model.download_bytes;
+    const sizeValid = Number.isInteger(rawBytes) && rawBytes > 0 && rawBytes <= 500 * 1024 * 1024;
+    const sizeLabel = sizeValid ? L.formatBytesMB(rawBytes) : null;
+
+    if (!url || !urlExt || !fmtValid || !sha || !sizeLabel) {
+      return h("span", { class: "small muted hist-dl-pending", "data-download-pending": "" },
+        compact ? "No download yet" : "Archive pending");
+    }
+
+    const fmtLabel = urlExt.toUpperCase();
+    const dlLink = h("a", {
+      class: "btn hist-dl-btn",
+      href: url,
+      rel: "noopener noreferrer",
+      download: true,
+      "data-download-link": "",
+    }, `Download .${urlExt}`);
+
+    const metaUrl = L.safeArchiveMetaUrl(model.download_meta_url);
+    const prefixMatch = /^(https:\/\/replays\.jean-ibarz\.com\/models\/[^/]+\/)/.exec(url);
+    const metaLink = prefixMatch && metaUrl && metaUrl.startsWith(prefixMatch[1])
+      ? h("a", { class: "hist-mini-link", href: metaUrl, rel: "noopener noreferrer", download: true }, "meta.json")
+      : null;
+
+    const metaRow = h("div", { class: "hist-dl-meta" },
+      h("span", { class: "spec-chip" }, `${fmtLabel} · ${sizeLabel}`),
+      h("span", { class: "spec-chip hist-pickle-free", "data-pickle-free": "" }, "pickle-free"),
+      metaLink);
+
+    let shaBtn = null;
+    {
+      const defaultLabel = `sha256: ${sha.slice(0, 8)}…${sha.slice(-6)}`;
+      let resetTimer = null;
+      shaBtn = h("button", {
+        type: "button",
+        class: "hist-sha-btn",
+        title: sha,
+        "data-sha256": sha,
+        "aria-label": `Copy SHA-256 ${sha}`,
+      }, defaultLabel);
+      shaBtn.addEventListener("click", async () => {
+        let ok = false;
+        try {
+          if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            await navigator.clipboard.writeText(sha);
+            ok = true;
+          }
+        } catch (_err) {
+          ok = false;
+        }
+        if (!ok) {
+          try {
+            if (document.body && typeof document.body.appendChild === "function") {
+              const ta = document.createElement("textarea");
+              ta.value = sha;
+              ta.setAttribute("readonly", "");
+              ta.style.position = "fixed";
+              ta.style.left = "-9999px";
+              ta.style.opacity = "0";
+              document.body.appendChild(ta);
+              ta.select();
+              ok = typeof document.execCommand === "function" && document.execCommand("copy");
+              ta.remove();
+            }
+          } catch (_err) {
+            ok = false;
+          }
+        }
+        shaBtn.textContent = ok ? "Copied" : "Select to copy";
+        if (shaBtn.classList && typeof shaBtn.classList.toggle === "function") {
+          shaBtn.classList.toggle("copied", ok);
+        }
+        if (resetTimer) clearTimeout(resetTimer);
+        resetTimer = setTimeout(() => {
+          shaBtn.textContent = defaultLabel;
+          if (shaBtn.classList && typeof shaBtn.classList.toggle === "function") {
+            shaBtn.classList.toggle("copied", false);
+          }
+        }, 1800);
+      });
+    }
+
+    return h("div", { class: `hist-dl-cell${compact ? " compact" : ""}` }, dlLink, metaRow, shaBtn);
+  }
+
   function createHistoryController(opts) {
     const container = opts.container;
     const getManifest = opts.getManifest || (() => null);
@@ -356,7 +453,7 @@
 
     function buildModelTableRows(filteredModels, hiddenLiveSeasonId) {
       if (!filteredModels.length) {
-        return [h("tr", {}, h("td", { colspan: "7", class: "muted small" }, "No models match this filter."))];
+        return [h("tr", {}, h("td", { colspan: "8", class: "muted small" }, "No models match this filter."))];
       }
       return filteredModels.map((m) => {
         const sum = visibleModelSummary(m, hiddenLiveSeasonId);
@@ -380,7 +477,8 @@
               : h("div", { class: "hist-cell-stack" },
                   h("span", {}, `${sum.matchesWon}–${sum.matchesLost}`, sum.championships > 0 ? ` · 🏆 ${sum.championships}` : ""),
                   h("span", { class: "small muted" }, `${sum.roundsWon}–${sum.roundsLost} rds`),
-                  Number.isFinite(sum.bestRating) ? h("span", { class: "small muted" }, `peak ${sum.bestRating}`) : null)));
+                  Number.isFinite(sum.bestRating) ? h("span", { class: "small muted" }, `peak ${sum.bestRating}`) : null)),
+          h("td", {}, buildDownloadControl(m)));
       });
     }
 
@@ -440,12 +538,48 @@
           rel: "noopener noreferrer",
         }, "Archived replays ↗");
       } else {
-        replayAction = h("span", { class: "pill", title: "Phase 2 Cloudflare R2 archive will host past .json.gz + .mp3 replay packs." },
-          "Summary archive (R2 replays Phase 2)");
+        replayAction = h("span", { class: "pill", title: "Cloudflare R2 replay pack upload is pending for this season." },
+          "Summary archive (R2 upload pending)");
       }
+
+      const modelsList = Array.isArray(modelsDoc && modelsDoc.models) ? modelsDoc.models : [];
+      const modelById = new Map();
+      const modelByCheckpoint = new Map();
+      const ckptCounts = new Map();
+      for (const m of modelsList) {
+        if (!m || typeof m !== "object") continue;
+        if (typeof m.id === "string" && m.id && !modelById.has(m.id)) {
+          modelById.set(m.id, m);
+        }
+        if (m.kind !== "scripted" && typeof m.checkpoint === "string" && m.checkpoint) {
+          ckptCounts.set(m.checkpoint, (ckptCounts.get(m.checkpoint) || 0) + 1);
+          if (!modelByCheckpoint.has(m.checkpoint)) modelByCheckpoint.set(m.checkpoint, m);
+        }
+      }
+      const matchModelForTeam = (t) => {
+        if (!t || t.kind === "scripted") return null;
+        // Mirror site_history._model_id_for_team() precedence exactly.
+        if (typeof t.checkpoint === "string" && t.checkpoint) {
+          const exact = modelById.get(t.checkpoint);
+          if (exact && exact.kind !== "scripted") return exact;
+          if (ckptCounts.get(t.checkpoint) === 1) {
+            return modelByCheckpoint.get(t.checkpoint) || null;
+          }
+          return null;
+        }
+        if (typeof t.lineage === "string" && t.lineage) {
+          const hit = modelById.get(t.lineage);
+          if (hit && hit.kind !== "scripted") return hit;
+          return null;
+        }
+        const teamKey = `team:${t.id || "unknown"}`;
+        const hit = modelById.get(teamKey);
+        return hit && hit.kind !== "scripted" ? hit : null;
+      };
 
       const rosterCards = h("div", { class: "roster-grid" }, teams.map((t) => {
         const attr = L.modelAttribution(t);
+        const matchedModel = matchModelForTeam(t);
         return h("div", { class: `roster-card${t.id === season.focus_team ? " focus" : ""}` },
           h("div", { class: "roster-head" },
             h("b", {}, t.name),
@@ -457,7 +591,8 @@
             attr.startRating != null
               ? h("span", { class: "spec-chip" }, `${attr.startRating}${!hideLiveSpoilers && attr.finalRating != null ? ` → ${attr.finalRating}` : ""} Elo`)
               : null,
-            attr.chips.filter((c) => c.key !== "sr").map((c) => h("span", { class: "spec-chip", title: c.title }, c.text))));
+            attr.chips.filter((c) => c.key !== "sr").map((c) => h("span", { class: "spec-chip", title: c.title }, c.text))),
+          t.kind !== "scripted" ? buildDownloadControl(matchedModel, { compact: true }) : null);
       }));
 
       if (hideLiveSpoilers) {
@@ -481,7 +616,7 @@
 
       const standings = Array.isArray(season.standings) ? season.standings : [];
       const standingsTable = standings.length
-        ? h("div", { class: "tablewrap" }, h("table", { class: "st" },
+        ? h("div", { class: "tablewrap", tabindex: "0", role: "region", "aria-label": "Season standings table" }, h("table", { class: "st" },
             h("thead", {}, h("tr", {}, ["#", "Team · model", "Start → Final", "W–L", "Rounds ±", "Last 3"].map((lbl) => h("th", { scope: "col" }, lbl)))),
             h("tbody", {}, standings.map((r) => {
               const t = teamById.get(r.team) || { id: r.team, name: r.team };
@@ -697,8 +832,8 @@
                 metricBtn("elo", "Final Elo"),
                 metricBtn("wr", "Eval WR %")))),
           chartSlot,
-          h("div", { class: "tablewrap" }, h("table", { class: "st hist-model-table" },
-            h("thead", {}, h("tr", {}, ["Model · lineage", "Team slot(s)", "First → last", "Eval (s23)", "Nano / snag", "Steps / SHA", "Archive W–L"].map((lbl) => h("th", { scope: "col" }, lbl)))),
+          h("div", { class: "tablewrap", tabindex: "0", role: "region", "aria-label": "Historical model metrics table" }, h("table", { class: "st hist-model-table" },
+            h("thead", {}, h("tr", {}, ["Model · lineage", "Team slot(s)", "First → last", "Eval (s23)", "Nano / snag", "Steps / SHA", "Archive W–L", "Download"].map((lbl) => h("th", { scope: "col" }, lbl)))),
             tableBody)),
           h("div", { class: "small muted" },
             hiddenLiveSeasonId
@@ -714,12 +849,21 @@
           detailSlot));
     }
 
-    return { load, render, matchesLiveSeason, visibleModelSummary };
+    function resetArchiveReveal() {
+      state.revealActiveInArchive = false;
+    }
+
+    function isLoaded() {
+      return loaded || loading;
+    }
+
+    return { load, render, matchesLiveSeason, visibleModelSummary, resetArchiveReveal, isLoaded };
   }
 
   window.TactiSwarmLeagueHistory = {
     createHistoryController,
     buildTimelineChart,
+    buildDownloadControl,
     matchesLiveSeason,
     visibleModelSummary,
   };

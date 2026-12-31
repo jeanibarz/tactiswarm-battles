@@ -73,7 +73,7 @@
   border: 1px solid rgba(245, 158, 11, 0.65);
   color: #fde68a;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.08em;
   white-space: nowrap;
@@ -105,7 +105,7 @@
 }
 .instant-replay-overlay .ir-kicker {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.09em;
   color: #cbd5e1;
@@ -136,7 +136,7 @@
 }
 .instant-replay-overlay .ir-ops {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 800;
   padding: 1px 6px;
   border-radius: 4px;
@@ -157,7 +157,7 @@
 }
 .instant-replay-overlay .ir-detail {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   color: #cbd5e1;
   overflow: hidden;
@@ -231,7 +231,7 @@
   border: 1px solid rgba(245, 158, 11, 0.38);
   color: #fde68a;
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
 }
 
@@ -297,7 +297,7 @@ body:has(.is-instant-replay) .lg-topplay-pill {
   }
   .instant-replay-overlay .ir-badge {
     padding: 3px 6px;
-    font-size: 9.5px;
+    font-size: 11px;
   }
   .instant-replay-overlay .ir-title {
     font-size: 12.5px;
