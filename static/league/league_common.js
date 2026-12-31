@@ -208,8 +208,153 @@
   }
 
   function teamDescriptor(team) {
+    if (!team) return "learned";
     if (team.kind === "scripted") return `scripted · ${team.bot}`;
     return team.lineage || team.checkpoint || "learned";
+  }
+
+  function safeReplayBaseUrl(raw) {
+    if (typeof raw !== "string" || !raw) return null;
+    if (/[\s\x00-\x1f\x7f-\x9f<>"'\\?#@]/.test(raw)) return null;
+    if (!raw.startsWith("https://")) return null;
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== "https:" || !u.host || u.username || u.password || u.search || u.hash) return null;
+      return raw.endsWith("/") ? raw : `${raw}/`;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function formatSteps(steps) {
+    if (!Number.isFinite(steps) || steps <= 0) return null;
+    if (steps >= 1e6) return `${(steps / 1e6).toFixed(1)}M`;
+    if (steps >= 1e3) return `${Math.round(steps / 1e3)}k`;
+    return String(Math.round(steps));
+  }
+
+  function formatSnagRate(val) {
+    if (!Number.isFinite(val) || val < 0) return null;
+    if (val === 0) return "0";
+    if (val < 0.001) return val.toExponential(1);
+    return val.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+  }
+
+  function formatTrainedMaps(maps) {
+    if (!Array.isArray(maps) || !maps.length) return null;
+    const nums = maps.filter((n) => Number.isInteger(n) && n >= 0);
+    if (!nums.length) return null;
+    const preview = nums.slice(0, 6).join(", ") + (nums.length > 6 ? `, … (+${nums.length - 6})` : "");
+    return { count: nums.length, short: `${nums.length} map${nums.length === 1 ? "" : "s"}`, full: `${nums.length} maps (${preview})` };
+  }
+
+  // Extract structured public model attribution metadata from a league or history team record.
+  // Gracefully returns null for optional fields absent in legacy manifests.
+  function modelAttribution(team) {
+    if (!team || typeof team !== "object") {
+      return {
+        kind: "learned", label: "unknown", checkpoint: null, lineage: null, bot: null,
+        startRating: null, finalRating: null, meanWrPct: null, heldoutWrPct: null,
+        vsBots: null, snagRate: null, nanoMedianMs: null, nanoP99Ms: null,
+        nanoPassesBudget: null, trainStep: null, gitSha: null, physicsEra: null,
+        trainedMaps: null, chips: [], tooltip: "",
+      };
+    }
+    const kind = team.kind === "scripted" ? "scripted" : "learned";
+    const bot = typeof team.bot === "string" && team.bot.trim() ? team.bot.trim() : null;
+    const checkpoint = typeof team.checkpoint === "string" && team.checkpoint.trim() ? team.checkpoint.trim() : null;
+    const lineage = typeof team.lineage === "string" && team.lineage.trim() ? team.lineage.trim() : null;
+    const startRating = Number.isFinite(team.start_rating) ? Math.round(team.start_rating) : null;
+    const finalRating = Number.isFinite(team.final_rating) ? Math.round(team.final_rating) : null;
+    const ev = team.eval && typeof team.eval === "object" ? team.eval : {};
+    const meanWrPct = Number.isFinite(ev.mean_win_rate_pct) ? Number(ev.mean_win_rate_pct) : null;
+    const heldoutWrPct = Number.isFinite(ev.heldout_mean_win_rate_pct) ? Number(ev.heldout_mean_win_rate_pct) : null;
+    const rawBots = ev.vs_bots_pct && typeof ev.vs_bots_pct === "object" ? ev.vs_bots_pct : null;
+    const vsBots = rawBots ? {
+      rush: Number.isFinite(rawBots.rush) ? Number(rawBots.rush) : null,
+      hold: Number.isFinite(rawBots.hold) ? Number(rawBots.hold) : null,
+      tactical: Number.isFinite(rawBots.tactical) ? Number(rawBots.tactical) : null,
+    } : null;
+    const hasVsBots = Boolean(vsBots && (vsBots.rush != null || vsBots.hold != null || vsBots.tactical != null));
+    const snagRate = Number.isFinite(ev.snag_4t_rate) ? Number(ev.snag_4t_rate) : null;
+    const nanoMedianMs = Number.isFinite(ev.cpu_b5_median_ms) ? Number(ev.cpu_b5_median_ms) : null;
+    const nanoP99Ms = Number.isFinite(ev.cpu_b5_p99_ms) ? Number(ev.cpu_b5_p99_ms) : null;
+    const nanoPassesBudget = typeof ev.nano_passes_budget === "boolean" ? ev.nano_passes_budget : null;
+    const trainStep = Number.isFinite(ev.train_step) && ev.train_step > 0 ? Math.round(ev.train_step) : null;
+    const gitSha = typeof ev.git_sha === "string" && ev.git_sha.trim() ? ev.git_sha.trim() : null;
+    const physicsEra = Number.isInteger(ev.physics_era) ? ev.physics_era : null;
+    const trainedMaps = formatTrainedMaps(team.trained_maps);
+    const label = kind === "scripted"
+      ? (bot ? `bot:${bot}` : "scripted")
+      : (checkpoint || lineage || "learned");
+
+    const chips = [];
+    if (kind === "scripted") {
+      if (bot) chips.push({ key: "bot", text: `bot:${bot}`, title: `Scripted baseline controller: ${bot}` });
+      if (startRating != null) chips.push({ key: "sr", text: `Elo ${startRating}`, title: "Starting Elo rating" });
+    } else {
+      if (meanWrPct != null) chips.push({ key: "wr", text: `s23 ${meanWrPct.toFixed(1)}%`, title: "Seed-23 mean win rate vs scripted bots" });
+      if (hasVsBots) {
+        const parts = [];
+        if (vsBots.rush != null) parts.push(`R ${vsBots.rush.toFixed(1)}`);
+        if (vsBots.hold != null) parts.push(`H ${vsBots.hold.toFixed(1)}`);
+        if (vsBots.tactical != null) parts.push(`T ${vsBots.tactical.toFixed(1)}`);
+        if (parts.length) chips.push({ key: "bots", text: parts.join(" / "), title: "eval_s23 win rate % vs Rush / Hold / Tactical bots" });
+      }
+      if (snagRate != null) chips.push({ key: "snag", text: `snag ${formatSnagRate(snagRate)}`, title: `4-tick movement snag rate: ${snagRate}` });
+      if (nanoMedianMs != null) {
+        chips.push({
+          key: "nano",
+          text: `${nanoMedianMs.toFixed(2)} ms`,
+          title: `CPU B=5 median inference latency${nanoP99Ms != null ? ` (p99 ${nanoP99Ms.toFixed(2)} ms)` : ""}${nanoPassesBudget === true ? " · passes <5ms budget" : nanoPassesBudget === false ? " · over 5ms budget" : ""}`,
+        });
+      }
+      const stepsStr = formatSteps(trainStep);
+      if (stepsStr) chips.push({ key: "step", text: stepsStr, title: `Training steps: ${trainStep.toLocaleString()}` });
+      if (gitSha) chips.push({ key: "sha", text: gitSha.slice(0, 8), title: `Model eval git SHA: ${gitSha}` });
+      if (trainedMaps) chips.push({ key: "maps", text: trainedMaps.short, title: `Trained maps: ${trainedMaps.full}` });
+    }
+
+    const tipLines = [];
+    if (kind === "scripted") {
+      tipLines.push(`Scripted bot: ${bot || "unknown"}`);
+      if (startRating != null) tipLines.push(`Start Elo: ${startRating}`);
+    } else {
+      if (checkpoint) tipLines.push(`Checkpoint: ${checkpoint}`);
+      if (lineage) tipLines.push(`Lineage: ${lineage}`);
+      if (meanWrPct != null) tipLines.push(`eval_s23 WR: ${meanWrPct.toFixed(1)}%`);
+      if (hasVsBots) {
+        const b = [
+          vsBots.rush != null ? `rush ${vsBots.rush.toFixed(1)}%` : null,
+          vsBots.hold != null ? `hold ${vsBots.hold.toFixed(1)}%` : null,
+          vsBots.tactical != null ? `tactical ${vsBots.tactical.toFixed(1)}%` : null,
+        ].filter(Boolean);
+        if (b.length) tipLines.push(`vs bots: ${b.join(" · ")}`);
+      }
+      if (heldoutWrPct != null) tipLines.push(`Held-out WR: ${heldoutWrPct.toFixed(1)}%`);
+      if (snagRate != null) tipLines.push(`snag_4t_rate: ${formatSnagRate(snagRate)}`);
+      if (nanoMedianMs != null) tipLines.push(`Nano CPU B=5 median: ${nanoMedianMs.toFixed(2)} ms`);
+      if (trainStep != null) tipLines.push(`train_step: ${trainStep.toLocaleString()}`);
+      if (gitSha) tipLines.push(`git_sha: ${gitSha}`);
+      if (startRating != null) tipLines.push(`start_rating: ${startRating}`);
+      if (trainedMaps) tipLines.push(`trained_maps: ${trainedMaps.full}`);
+      if (physicsEra != null) tipLines.push(`physics_era: ${physicsEra}`);
+    }
+
+    return {
+      kind, label, checkpoint, lineage, bot, startRating, finalRating,
+      meanWrPct, heldoutWrPct, vsBots: hasVsBots ? vsBots : null, snagRate,
+      nanoMedianMs, nanoP99Ms, nanoPassesBudget, trainStep, gitSha,
+      physicsEra, trainedMaps, chips, tooltip: tipLines.join("\n"),
+    };
+  }
+
+  function seasonContentSignature(manifest) {
+    const lg = manifest && manifest.league;
+    if (!lg || !Array.isArray(lg.teams) || !Array.isArray(lg.matches)) return "";
+    const teamKey = lg.teams.map((t) => `${t.id}:${t.kind === "scripted" ? "scripted" : "learned"}:${t.checkpoint || ""}:${t.bot || ""}:${t.start_rating ?? ""}`).join("|");
+    const matchKey = lg.matches.map((m) => `${m.id}:${m.winner || ""}:${(m.score && m.score[m.home]) ?? ""}-${(m.score && m.score[m.away]) ?? ""}:${(m.rounds || []).map((r) => `${r.n}${r.winner || ""}${r.ticks || 0}`).join(",")}`).join(";");
+    return `league:${lg.season ?? 1}:${lg.season_seed ?? ""}:${lg.champion || ""}::${teamKey}::${matchKey}`;
   }
 
   // --- Pick'Em (issue #390): the visitor calls each filmed match before it starts and is
@@ -349,7 +494,8 @@
     isExhibition, leagueBattleCount,
     storageKey, loadProgress, saveProgress, markWatched, resumePos, expectedScore, index,
     filmedBattles, matchWatched, revealed, sidesHidden, sideName, standingsAt, stageLabel, ordinal, clock, reasonText,
-    teamDescriptor, picksKey, loadPicks, savePicks, pickChance, pickPct, pickOpen, setPick, sealPicks, pickOutcome,
+    teamDescriptor, modelAttribution, formatSteps, formatSnagRate, formatTrainedMaps, safeReplayBaseUrl, seasonContentSignature,
+    picksKey, loadPicks, savePicks, pickChance, pickPct, pickOpen, setPick, sealPicks, pickOutcome,
     pickemRecord, pickemScorecard,
   };
 })();

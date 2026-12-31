@@ -36,6 +36,11 @@ export const VOICE_DURATION_CAP_PER_WORD_S = 0.55;
 export const VOICE_DURATION_CAP_PAD_S = 1.8;
 export const VOICE_DURATION_CAP_FALLBACK_S = 12.0;
 export const VOICE_CAP_FADE_S = 0.08;
+// Bounded post-round outro grace so finishing/concluding caster cues play before
+// match-end cards, next-game prompts, or Instant Replay cut in.
+export const DEFAULT_OUTRO_MAX_GRACE_S = 12.0;
+export const DEFAULT_OUTRO_CUE_GAP_S = 6.0;
+export const DEFAULT_OUTRO_SETTLE_S = 0.25;
 
 const SAFE_AUDIO_FILE_RE = /^[A-Za-z0-9._-]+\.(?:mp3|ogg|wav)$/;
 const MAX_HISTORY_ENTRIES = 120;
@@ -1180,6 +1185,83 @@ export function createVoiceScheduler({
     };
   }
 
+  function getOutroStatus({
+    simTimeS = lastSimTimeS,
+    baseEndTimeS = simTimeS,
+    speed = lastSpeed,
+    maxGraceS = DEFAULT_OUTRO_MAX_GRACE_S,
+    maxCueGapS = DEFAULT_OUTRO_CUE_GAP_S,
+  } = {}) {
+    const empty = (reason) => ({
+      shouldHold: false,
+      reason,
+      activeId: null,
+      pendingCueId: null,
+      remainingS: 0,
+      targetEndSimTimeS: Number.isFinite(simTimeS) && simTimeS >= 0 ? simTimeS : 0,
+    });
+    if (!cues.length) return empty("no_cues");
+    if (!Boolean(isMasterEnabled())) return empty("master_muted");
+    if (muted) return empty("voice_muted");
+    if (!Boolean(isAudioUnlocked())) return empty("locked");
+    const effSpeed = Number.isFinite(speed) && speed > 0 ? speed : 1.0;
+    if (effSpeed > maxSpeedForVoice) return empty("speed_too_high");
+
+    if (simTimeS === null || simTimeS === undefined || (typeof simTimeS === "string" && simTimeS.trim() === "")) {
+      return empty("invalid_time");
+    }
+    const curSimS = Number(simTimeS);
+    const rawBase = baseEndTimeS === undefined ? curSimS : baseEndTimeS;
+    if (rawBase === null || (typeof rawBase === "string" && rawBase.trim() === "")) {
+      return empty("invalid_time");
+    }
+    const baseS = Number(rawBase);
+    if (!Number.isFinite(curSimS) || curSimS < 0 || !Number.isFinite(baseS) || baseS < 0) {
+      return empty("invalid_time");
+    }
+
+    const effGraceS = Number.isFinite(maxGraceS) && maxGraceS > 0 ? maxGraceS : DEFAULT_OUTRO_MAX_GRACE_S;
+    const effGapS = Number.isFinite(maxCueGapS) && maxCueGapS >= 0 ? maxCueGapS : DEFAULT_OUTRO_CUE_GAP_S;
+    const graceEndS = baseS + effGraceS;
+    const rate = computeVoicePlaybackRate(effSpeed);
+
+    const speech = getActiveSpeech();
+    let cursorEndS = curSimS;
+    let activeId = null;
+    if (speech) {
+      activeId = speech.id;
+      const cueEnd = Number.isFinite(speech.cue && speech.cue.t_end) ? speech.cue.t_end : curSimS;
+      cursorEndS = Math.max(curSimS, curSimS + Math.max(0, speech.remainingS), cueEnd);
+    }
+
+    let pendingCueId = null;
+    for (let i = 0; i < cues.length; i++) {
+      const cue = cues[i];
+      if (handled.has(cue.id) || i <= highestStartedIdx) continue;
+      const ageS = curSimS - cue.t_start;
+      if (!speech && ageS > cueStaleThreshold(i)) continue;
+      if (cue.t_start > graceEndS + 1e-6) break;
+      if (cue.t_start > cursorEndS + effGapS + 1e-6) break;
+      if (pendingCueId === null) pendingCueId = cue.id;
+      const cueEnd = Number.isFinite(cue.t_end) ? cue.t_end : cue.t_start + (Number(cue.duration_s) || 0);
+      if (cueEnd > cursorEndS) cursorEndS = cueEnd;
+    }
+
+    if (!activeId && pendingCueId === null) {
+      return empty("done");
+    }
+    const targetEndSimTimeS = Math.min(graceEndS, Math.max(curSimS, cursorEndS));
+    const remainingS = Math.max(0, (targetEndSimTimeS - curSimS) / rate);
+    return {
+      shouldHold: true,
+      reason: activeId ? "active" : "pending_cue",
+      activeId,
+      pendingCueId,
+      remainingS: Math.round(remainingS * 1000) / 1000,
+      targetEndSimTimeS: Math.round(targetEndSimTimeS * 1000) / 1000,
+    };
+  }
+
   return {
     loadCues,
     resetPlayback,
@@ -1189,6 +1271,7 @@ export function createVoiceScheduler({
     getVolume,
     update,
     getActiveSpeech,
+    getOutroStatus,
     getDebugState,
     stop: () => {
       const hadState = Boolean(active || pausedClip);
@@ -1196,5 +1279,314 @@ export function createVoiceScheduler({
       pausedClip = null;
       if (hadState) onStateChange(getDebugState());
     },
+  };
+}
+
+const OUTRO_IMMEDIATE_BYPASS_REASONS = new Set([
+  "no_cues",
+  "master_muted",
+  "voice_muted",
+  "locked",
+  "speed_too_high",
+  "invalid_time",
+]);
+
+/**
+ * Pure post-round commentary outro grace controller (zero DOM).
+ *
+ * Holds post-match transitions (end-of-round card, next-game dialog, Instant Replay)
+ * while active or concluding voice cues finish within a bounded grace window.
+ *
+ * @param {{
+ *   getScheduler?: () => object | null,
+ *   maxGraceS?: number,
+ *   maxCueGapS?: number,
+ *   settleS?: number,
+ * }} [opts]
+ */
+export function createVoiceOutroController({
+  getScheduler = () => null,
+  maxGraceS = DEFAULT_OUTRO_MAX_GRACE_S,
+  maxCueGapS = DEFAULT_OUTRO_CUE_GAP_S,
+  settleS = DEFAULT_OUTRO_SETTLE_S,
+} = {}) {
+  const effMaxGraceS = Number.isFinite(maxGraceS) && maxGraceS > 0 ? maxGraceS : DEFAULT_OUTRO_MAX_GRACE_S;
+  const effMaxCueGapS = Number.isFinite(maxCueGapS) && maxCueGapS >= 0 ? maxCueGapS : DEFAULT_OUTRO_CUE_GAP_S;
+  const effDefaultSettleS = Number.isFinite(settleS) && settleS >= 0 ? settleS : DEFAULT_OUTRO_SETTLE_S;
+
+  let active = false;
+  let battleKey = "";
+  let completedBattleKey = "";
+  let pendingEnd = null;
+  let baseEndTimeS = 0;
+  let simTimeS = 0;
+  let pausedSimTimeS = null;
+  let pausedBattleKey = "";
+  let wallElapsedS = 0;
+  let settleAccumS = 0;
+  let speed = 1.0;
+  let status = null;
+
+  function takePendingEnd() {
+    const saved = pendingEnd;
+    pendingEnd = null;
+    return saved;
+  }
+
+  function reset(nextBattleKey = "") {
+    active = false;
+    battleKey = typeof nextBattleKey === "string" ? nextBattleKey : String(nextBattleKey ?? "");
+    completedBattleKey = "";
+    pendingEnd = null;
+    baseEndTimeS = 0;
+    simTimeS = 0;
+    pausedSimTimeS = null;
+    pausedBattleKey = "";
+    wallElapsedS = 0;
+    settleAccumS = 0;
+    speed = 1.0;
+    status = null;
+  }
+
+  function tryStart({
+    battleKey: key = "",
+    pendingEnd: nextPending = null,
+    simTimeS: startSimTimeS = 0,
+    speed: startSpeed = 1.0,
+    paused = false,
+    humanActive = false,
+    replayActive = false,
+    instantReplayActive = false,
+  } = {}) {
+    const sched = typeof getScheduler === "function" ? getScheduler() : null;
+    const normKey = typeof key === "string" ? key : String(key ?? "");
+    if (!sched || typeof sched.getOutroStatus !== "function") {
+      return { started: false, reason: "no_scheduler" };
+    }
+    if (active) return { started: false, reason: "already_active" };
+    if (normKey && completedBattleKey === normKey) return { started: false, reason: "already_done" };
+    if (paused) return { started: false, reason: "paused" };
+    if (humanActive) return { started: false, reason: "human_active" };
+    if (replayActive || instantReplayActive) return { started: false, reason: "replay_active" };
+
+    if (startSimTimeS === null || startSimTimeS === undefined || (typeof startSimTimeS === "string" && startSimTimeS.trim() === "")) {
+      return { started: false, reason: "invalid_time" };
+    }
+    const rawStart = Number(startSimTimeS);
+    if (!Number.isFinite(rawStart) || rawStart < 0) {
+      return { started: false, reason: "invalid_time" };
+    }
+    const resumedSimS =
+      pausedSimTimeS !== null && normKey && pausedBattleKey === normKey
+        ? Math.max(rawStart, pausedSimTimeS)
+        : rawStart;
+    const effSpeed = Number.isFinite(startSpeed) && startSpeed > 0 ? startSpeed : 1.0;
+
+    if (typeof sched.update === "function") {
+      sched.update({ simTimeS: resumedSimS, paused: false, speed: effSpeed });
+    }
+    const st = sched.getOutroStatus({
+      simTimeS: resumedSimS,
+      baseEndTimeS: resumedSimS,
+      speed: effSpeed,
+      maxGraceS: effMaxGraceS,
+      maxCueGapS: effMaxCueGapS,
+    });
+    if (!st || !st.shouldHold) {
+      pausedSimTimeS = null;
+      pausedBattleKey = "";
+      return { started: false, reason: st && st.reason ? st.reason : "done" };
+    }
+
+    active = true;
+    battleKey = normKey;
+    pendingEnd = nextPending ?? null;
+    baseEndTimeS = resumedSimS;
+    simTimeS = resumedSimS;
+    pausedSimTimeS = null;
+    pausedBattleKey = "";
+    wallElapsedS = 0;
+    settleAccumS = 0;
+    speed = effSpeed;
+    status = st;
+    return { started: true, ...st, simTimeS };
+  }
+
+  function tick({
+    dt = 0,
+    paused = false,
+    speed: nextSpeed = speed,
+    settleS: settleOverride,
+  } = {}) {
+    if (!active) return { active: false, action: "none", pendingEnd: null };
+    const sched = typeof getScheduler === "function" ? getScheduler() : null;
+    const effSpeed = Number.isFinite(nextSpeed) && nextSpeed > 0 ? nextSpeed : 1.0;
+    speed = effSpeed;
+
+    if (paused) {
+      if (sched && typeof sched.update === "function") {
+        sched.update({ simTimeS, paused: true, speed: effSpeed });
+      }
+      pausedSimTimeS = simTimeS;
+      pausedBattleKey = battleKey;
+      active = false;
+      pendingEnd = null;
+      status = null;
+      return { active: false, action: "paused", pendingEnd: null, pausedSimTimeS };
+    }
+
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    wallElapsedS += safeDt;
+    const rate = computeVoicePlaybackRate(effSpeed);
+    simTimeS += safeDt * rate;
+
+    if (wallElapsedS >= effMaxGraceS) {
+      if (sched && typeof sched.stop === "function") {
+        sched.stop();
+      }
+      completedBattleKey = battleKey;
+      pausedSimTimeS = null;
+      pausedBattleKey = "";
+      active = false;
+      status = null;
+      return { active: false, action: "timeout", pendingEnd: takePendingEnd() };
+    }
+
+    if (sched && typeof sched.update === "function") {
+      sched.update({ simTimeS, paused: false, speed: effSpeed });
+    }
+
+    if (!sched || typeof sched.getOutroStatus !== "function") {
+      completedBattleKey = battleKey;
+      active = false;
+      status = null;
+      return { active: false, action: "bypass", reason: "no_scheduler", pendingEnd: takePendingEnd() };
+    }
+
+    const st = sched.getOutroStatus({
+      simTimeS,
+      baseEndTimeS,
+      speed: effSpeed,
+      maxGraceS: effMaxGraceS,
+      maxCueGapS: effMaxCueGapS,
+    });
+    if (OUTRO_IMMEDIATE_BYPASS_REASONS.has(st.reason)) {
+      completedBattleKey = battleKey;
+      pausedSimTimeS = null;
+      pausedBattleKey = "";
+      active = false;
+      status = null;
+      return { active: false, action: "bypass", reason: st.reason, pendingEnd: takePendingEnd() };
+    }
+
+    if (st.shouldHold) {
+      settleAccumS = 0;
+      status = st;
+      return { active: true, action: "hold", simTimeS, status: st };
+    }
+
+    const effSettleS =
+      settleOverride !== undefined && Number.isFinite(Number(settleOverride)) && Number(settleOverride) >= 0
+        ? Number(settleOverride)
+        : effDefaultSettleS;
+    settleAccumS += safeDt;
+    status = st;
+    if (settleAccumS >= effSettleS) {
+      completedBattleKey = battleKey;
+      pausedSimTimeS = null;
+      pausedBattleKey = "";
+      active = false;
+      status = null;
+      return { active: false, action: "complete", pendingEnd: takePendingEnd() };
+    }
+    return { active: true, action: "settle", simTimeS, status: st };
+  }
+
+  function skip() {
+    if (!active) return { active: false, shouldHandoff: false, action: "none", pendingEnd: null };
+    const sched = typeof getScheduler === "function" ? getScheduler() : null;
+    if (sched && typeof sched.stop === "function") {
+      sched.stop();
+    }
+    completedBattleKey = battleKey;
+    pausedSimTimeS = null;
+    pausedBattleKey = "";
+    active = false;
+    status = null;
+    return { active: false, shouldHandoff: true, action: "skipped", pendingEnd: takePendingEnd() };
+  }
+
+  function abort({ keepPending = false } = {}) {
+    const hadPaused = pausedSimTimeS !== null || pausedBattleKey !== "";
+    if (!active && !hadPaused && (!pendingEnd || keepPending)) {
+      return { active: false, hasPendingEnd: pendingEnd !== null };
+    }
+    if (keepPending) {
+      if (battleKey && (active || hadPaused)) completedBattleKey = battleKey;
+      active = false;
+      pausedSimTimeS = null;
+      pausedBattleKey = "";
+      status = null;
+      return { active: false, hasPendingEnd: pendingEnd !== null };
+    }
+    active = false;
+    pendingEnd = null;
+    pausedSimTimeS = null;
+    pausedBattleKey = "";
+    status = null;
+    return { active: false, hasPendingEnd: false };
+  }
+
+  function shouldDeferEndCard({
+    battleKey: key = "",
+    simTimeS: curSimS = 0,
+    speed: curSpeed = 1.0,
+    paused = false,
+    humanActive = false,
+    replayActive = false,
+    instantReplayActive = false,
+  } = {}) {
+    if (active) return true;
+    if (paused || humanActive || replayActive || instantReplayActive) return false;
+    const normKey = typeof key === "string" ? key : String(key ?? "");
+    if (normKey && completedBattleKey === normKey) return false;
+    const sched = typeof getScheduler === "function" ? getScheduler() : null;
+    if (!sched || typeof sched.getOutroStatus !== "function") return false;
+    const st = sched.getOutroStatus({
+      simTimeS: curSimS,
+      baseEndTimeS: curSimS,
+      speed: curSpeed,
+      maxGraceS: effMaxGraceS,
+      maxCueGapS: effMaxCueGapS,
+    });
+    return Boolean(st && st.shouldHold);
+  }
+
+  function getState() {
+    return {
+      active,
+      battleKey,
+      completedBattleKey,
+      hasPendingEnd: pendingEnd !== null,
+      baseEndTimeS,
+      simTimeS,
+      pausedSimTimeS,
+      pausedBattleKey,
+      wallElapsedS,
+      settleAccumS,
+      speed,
+      status: status ? { ...status } : null,
+    };
+  }
+
+  return {
+    reset,
+    tryStart,
+    tick,
+    skip,
+    abort,
+    takePendingEnd,
+    shouldDeferEndCard,
+    getState,
   };
 }

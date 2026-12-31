@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>TactiSwarm League — a season of AI teams</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1322'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='bold' font-size='14' fill='%2338bdf8'%3ETS%3C/text%3E%3C/svg%3E" />
-<link rel="stylesheet" href="./static/ui/viewer.css?v=2" />
+<link rel="stylesheet" href="./static/ui/viewer.css?v=3" />
 <style>
   /* Compact scrollable grid for tactical map pool (small + large + custom) */
   #mapGrid.map-grid {
@@ -62,22 +62,22 @@
 <link rel="modulepreload" href="./static/broadcast/moments.js?v=1">
 <link rel="modulepreload" href="./static/broadcast/captions.js?v=1">
 <link rel="modulepreload" href="./static/broadcast/instant_replay.js?v=3">
-<link rel="modulepreload" href="./static/broadcast/voice.js?v=2">
+<link rel="modulepreload" href="./static/broadcast/voice.js?v=4">
 <link rel="modulepreload" href="./static/ui/team_comms.js?v=2">
 <link rel="modulepreload" href="./static/ui/comms_audio.js?v=2">
 <link rel="modulepreload" href="./static/broadcast/roster.js?v=1">
 <link rel="modulepreload" href="./static/broadcast/timeline.js?v=1">
 <link rel="modulepreload" href="./static/app/sfx_engine.js?v=1">
-<link rel="modulepreload" href="./static/app/settings.js?v=2">
+<link rel="modulepreload" href="./static/app/settings.js?v=3">
 <link rel="modulepreload" href="./static/app/map_bake.js?v=2">
-<link rel="modulepreload" href="./static/app/vfx_ingest.js?v=1">
+<link rel="modulepreload" href="./static/app/vfx_ingest.js?v=2">
 <link rel="modulepreload" href="./static/app/moments_ui.js?v=2">
-<link rel="modulepreload" href="./static/app/replay_engine.js?v=1">
+<link rel="modulepreload" href="./static/app/replay_engine.js?v=2">
 <link rel="modulepreload" href="./static/app/roster_ui.js?v=1">
 <link rel="modulepreload" href="./static/app/radar_2d.js?v=7">
 <link rel="modulepreload" href="./static/app/hud_state.js?v=1">
 <link rel="modulepreload" href="./static/app/network.js?v=1">
-<link rel="modulepreload" href="./static/app/dropin_input.js?v=2">
+<link rel="modulepreload" href="./static/app/dropin_input.js?v=3">
 <link rel="modulepreload" href="./static/diorama/common.js?v=25">
 <link rel="modulepreload" href="./static/diorama/post.js?v=27">
 <link rel="modulepreload" href="./static/diorama/vfx.js?v=39">
@@ -119,10 +119,10 @@
 <link rel="modulepreload" href="./static/diorama/autocam.js?v=4">
 <link rel="modulepreload" href="./static/vendor/three.module.min.js">
 <link rel="modulepreload" href="./static/diorama3d.js?v=38">
-<script src="./static/league/league_common.js?v=1"></script>
+<script src="./static/league/league_common.js?v=2"></script>
 <meta name="tactiswarm-live-v" content="shim=8923082cff64,worker=d75f1450e320,frameBuilder=66f909d4277d,simJs=099f00656dc0,simWasm=bbb681d6134b">
 <script src="./static/static_replay_shim.js?v=4"></script>
-<script src="./static/league/league_overlay.js?v=1"></script>
+<script src="./static/league/league_overlay.js?v=3"></script>
 <meta name="tactiswarm-live" content="1">
 </head>
 <body>
@@ -529,6 +529,11 @@
         <div class="round-banner" id="roundBanner" aria-live="polite">
           <div class="round-banner-title" id="roundBannerTitle">BLUE VICTORY</div>
           <div class="round-banner-sub" id="roundBannerSub">SITE A DETONATED</div>
+        </div>
+        <div class="voice-outro-pill" id="voiceOutroPill" role="status" aria-live="polite" hidden>
+          <span class="voice-outro-dot" aria-hidden="true"></span>
+          <span class="voice-outro-text">Caster wrapping up…</span>
+          <button type="button" class="voice-outro-skip" id="voiceOutroSkipBtn" aria-label="Skip concluding commentary" title="Skip commentary outro [Esc]">Skip</button>
         </div>
         <div class="moment-banner" id="momentBanner" role="status" aria-live="polite" aria-label="Broadcast moment banner" hidden></div>
       </div>
@@ -1197,13 +1202,14 @@ import {
   resolveInstantReplayFixedCamera,
 } from "./static/broadcast/instant_replay.js?v=3";
 import {
+  createVoiceOutroController,
   createVoiceScheduler,
   loadVoiceMuted,
   loadVoiceVolume,
   mergeVoiceDurationsIntoCommentary,
   saveVoiceMuted,
   saveVoiceVolume,
-} from "./static/broadcast/voice.js?v=2";
+} from "./static/broadcast/voice.js?v=4";
 import {
   CALLOUT_CATALOG,
   createCommsState,
@@ -1231,16 +1237,16 @@ import {
   mergeAndTierMarkers,
 } from "./static/broadcast/timeline.js?v=1";
 import { createSfxEngine } from "./static/app/sfx_engine.js?v=1";
-import { createSettingsController } from "./static/app/settings.js?v=2";
+import { createSettingsController } from "./static/app/settings.js?v=3";
 import { createMapBaker } from "./static/app/map_bake.js?v=2";
-import { createVfxIngest } from "./static/app/vfx_ingest.js?v=1";
+import { createVfxIngest } from "./static/app/vfx_ingest.js?v=2";
 import { createMomentsUi } from "./static/app/moments_ui.js?v=2";
-import { createReplayEngine } from "./static/app/replay_engine.js?v=1";
+import { createReplayEngine } from "./static/app/replay_engine.js?v=2";
 import { createRosterUi } from "./static/app/roster_ui.js?v=1";
 import { createRadar2D, resolvePosturePillY } from "./static/app/radar_2d.js?v=7";
 import { createHudStateController } from "./static/app/hud_state.js?v=1";
 import { createNetworkController } from "./static/app/network.js?v=1";
-import { createDropinInput } from "./static/app/dropin_input.js?v=2";
+import { createDropinInput } from "./static/app/dropin_input.js?v=3";
 (() => {
   "use strict";
 
@@ -1537,6 +1543,8 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=2";
     roundBanner: document.getElementById("roundBanner"),
     roundBannerTitle: document.getElementById("roundBannerTitle"),
     roundBannerSub: document.getElementById("roundBannerSub"),
+    voiceOutroPill: document.getElementById("voiceOutroPill"),
+    voiceOutroSkipBtn: document.getElementById("voiceOutroSkipBtn"),
     roundEndCard: document.getElementById("roundEndCard"),
     roundEndCardWrap: document.getElementById("roundEndCardWrap"),
     roundEndCardClose: document.getElementById("roundEndCardClose"),
@@ -1999,6 +2007,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=2";
   let showcaseHoldOffset = null;
   let voiceMuted = null;
   let voiceScheduler = null;
+  let voiceOutroController = null;
 
   // ================= MODULE DEPENDENCY CONTAINER =================
   let deferInitial2DBake = false;
@@ -2073,6 +2082,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=2";
     countUniqueTicks,
     createCommsAudio,
     createCommsState,
+    createVoiceOutroController,
     createVoiceScheduler,
     ctx,
     deadMarkers,
@@ -2396,6 +2406,8 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=2";
     set voiceMuted(v) { voiceMuted = v; },
     get voiceScheduler() { return voiceScheduler; },
     set voiceScheduler(v) { voiceScheduler = v; },
+    get voiceOutroController() { return voiceOutroController; },
+    set voiceOutroController(v) { voiceOutroController = v; },
     get winProbModel() { return winProbModel; },
     set winProbModel(v) { winProbModel = v; },
     get ws() { return ws; },
@@ -2406,6 +2418,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=2";
     get commsState() { return settingsCtrl.commsState; },
     // -- Cross-module function delegates (lazy wrappers; zero TDZ) --
     abortInstantReplay: (...args) => settingsCtrl.abortInstantReplay(...args),
+    abortVoiceOutro: (...args) => settingsCtrl.abortVoiceOutro(...args),
     addShake: (...args) => vfxIngest.addShake(...args),
     ammoCqbOn: (...args) => dropinInput.ammoCqbOn(...args),
     applyReplayFrame: (...args) => replayEngine.applyReplayFrame(...args),
@@ -2432,11 +2445,14 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=2";
     handleAudioToggle: (...args) => sfxEngine.handleAudioToggle(...args),
     handleVoiceToggle: (...args) => sfxEngine.handleVoiceToggle(...args),
     handoffInstantReplayEnd: (...args) => settingsCtrl.handoffInstantReplayEnd(...args),
+    handoffVoiceOutroEnd: (...args) => settingsCtrl.handoffVoiceOutroEnd(...args),
     hideReplayTooltip: (...args) => replayEngine.hideReplayTooltip(...args),
     hitTestOperatorAtWorld: (...args) => rosterUi.hitTestOperatorAtWorld(...args),
     invalidateGaugesAnalytics: (...args) => vfxIngest.invalidateGaugesAnalytics(...args),
     invalidateMomentState: (...args) => momentsUi.invalidateMomentState(...args),
     isKnifeTracer: (...args) => radar2D.isKnifeTracer(...args),
+    isVoiceOutroActive: (...args) => settingsCtrl.isVoiceOutroActive(...args),
+    isVoiceOutroBlockingCard: (...args) => settingsCtrl.isVoiceOutroBlockingCard(...args),
     jumpToEventMarker: (...args) => replayEngine.jumpToEventMarker(...args),
     liveEventCallsign: (...args) => vfxIngest.liveEventCallsign(...args),
     parseControllerFallback: (...args) => settingsCtrl.parseControllerFallback(...args),
@@ -2466,10 +2482,13 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=2";
     setTeamIdentity: (...args) => settingsCtrl.setTeamIdentity(...args),
     shouldRenderGhost: (...args) => rosterUi.shouldRenderGhost(...args),
     skipInstantReplay: (...args) => settingsCtrl.skipInstantReplay(...args),
+    skipVoiceOutro: (...args) => settingsCtrl.skipVoiceOutro(...args),
     stepReplay: (...args) => replayEngine.stepReplay(...args),
+    stepVoiceOutro: (...args) => settingsCtrl.stepVoiceOutro(...args),
     syncChrome: (...args) => settingsCtrl.syncChrome(...args),
     syncReplayControlsDisabled: (...args) => replayEngine.syncReplayControlsDisabled(...args),
     syncRosterHighlights: (...args) => rosterUi.syncRosterHighlights(...args),
+    takePendingVoiceOutroEnd: (...args) => settingsCtrl.takePendingVoiceOutroEnd(...args),
     toggleAutoCam: (...args) => settingsCtrl.toggleAutoCam(...args),
     toggleCaptions: (...args) => networkCtrl.toggleCaptions(...args),
     toggleFollowAgent: (...args) => rosterUi.toggleFollowAgent(...args),
@@ -2520,7 +2539,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=2";
   });
 
   settingsCtrl = createSettingsController(deps);
-  const { abortInstantReplay, applyDisplayVars, commsAudio, commsState, completeInstantReplay, computeInstantReplayCamForIdx, cycleSetting, emitHumanCallout, exhibitionInfoFromMeta, exitCinemaMode, exportCommentaryRatingsJsonl, handoffInstantReplayEnd, hydrateCommentary, parseControllerFallback, patchDisplay, persistDisplayState, refreshCaptionOverlay, refreshTeamCommsUI, resetDisplaySettings, setCommsWheelOpen, setDisplayMode, setTeamIdentity, skipInstantReplay, syncChrome, syncInstantReplayToggleUI, syncInstantReplayUi, toggleAutoCam, toggleModeShortcut, unlockInstantReplayCamera, updateAutoPip, updateCommentaryRatingsUI, yieldAutoCam } = settingsCtrl;
+  const { abortInstantReplay, abortVoiceOutro, applyDisplayVars, commsAudio, commsState, completeInstantReplay, computeInstantReplayCamForIdx, cycleSetting, emitHumanCallout, exhibitionInfoFromMeta, exitCinemaMode, exportCommentaryRatingsJsonl, handoffInstantReplayEnd, handoffVoiceOutroEnd, hydrateCommentary, isVoiceOutroActive, isVoiceOutroBlockingCard, parseControllerFallback, patchDisplay, persistDisplayState, refreshCaptionOverlay, refreshTeamCommsUI, resetDisplaySettings, setCommsWheelOpen, setDisplayMode, setTeamIdentity, skipInstantReplay, skipVoiceOutro, stepVoiceOutro, syncChrome, syncInstantReplayToggleUI, syncInstantReplayUi, syncVoiceOutroUi, takePendingVoiceOutroEnd, toggleAutoCam, toggleModeShortcut, unlockInstantReplayCamera, updateAutoPip, updateCommentaryRatingsUI, yieldAutoCam } = settingsCtrl;
 
   // ================= MATH HELPERS =================
   function lerp(a, b, t) { return a + (b - a) * t; }
@@ -2898,6 +2917,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=2";
       voiceCueCount: voiceScheduler ? voiceScheduler.getDebugState().cueCount : 0,
       voiceMuted,
       voiceActiveId: voiceScheduler ? voiceScheduler.getDebugState().activeId : null,
+      voiceOutroActive: voiceOutroController ? voiceOutroController.getState().active : false,
       voiceDucked: SFX.getSpeechDuckState().active,
       ratingsSummary: summarizeRatings(commentaryRatings),
       activeNameplateCount: renderMode === "2.5d" ? (dStats?.nameplateCount ?? 0) : last2DNameplateCount,
@@ -3188,6 +3208,9 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=2";
     if (typeof abortInstantReplay === "function") {
       abortInstantReplay({ resetBattleKey: nextBattleKey });
     }
+    if (typeof abortVoiceOutro === "function") {
+      abortVoiceOutro({ resetBattleKey: nextBattleKey });
+    }
     const origInit = Number(detail.origInitMapVersion) || 0;
     const remap = (mv) => base + Math.max(0, (Number(mv) || 0) - origInit);
     liveReplayBuf = [];
@@ -3419,7 +3442,10 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=2";
           replayState.playing = false;
           replayState.playAccum = 0;
           if (replayState.isInstantReplay) irFinished = true;
-          else if (instantReplayMachine.getState().hasPendingEnd) manualFinishedWithDeferred = true;
+          else if (
+            instantReplayMachine.getState().hasPendingEnd ||
+            Boolean(voiceOutroController && voiceOutroController.getState().hasPendingEnd)
+          ) manualFinishedWithDeferred = true;
           else updateReplayBarUI();
           break;
         }
@@ -3486,6 +3512,9 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=2";
     }
 
     const displayFrame = getDisplayFrame();
+    if (!loadHoldsMatch && typeof stepVoiceOutro === "function") {
+      stepVoiceOutro(dt, now);
+    }
     if (typeof refreshCaptionOverlay === "function") {
       refreshCaptionOverlay(displayFrame, now);
     }
@@ -3993,6 +4022,13 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=2";
       dismissRoundCard();
     });
   }
+  if (ui.voiceOutroSkipBtn) {
+    ui.voiceOutroSkipBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (e.detail > 0) ui.voiceOutroSkipBtn.blur();
+      skipVoiceOutro();
+    });
+  }
   if (ui.gauges && ui.gauges.hideBtn) {
     ui.gauges.hideBtn.addEventListener("click", (e) => {
       if (e.detail > 0) ui.gauges.hideBtn.blur();
@@ -4047,7 +4083,9 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=2";
     SFX.resetReplayTrackers();
     SFX.setTimeScale(1.0);
     clearReplayAudioDedupe();
-    abortInstantReplay({ resetBattleKey: e && e.detail ? (e.detail.battleId || (e.detail.meta && e.detail.meta.file) || `battle_${e.detail.pos ?? 0}`) : "" });
+    const nextBattleKey = e && e.detail ? (e.detail.battleId || (e.detail.meta && e.detail.meta.file) || `battle_${e.detail.pos ?? 0}`) : "";
+    abortInstantReplay({ resetBattleKey: nextBattleKey });
+    abortVoiceOutro({ resetBattleKey: nextBattleKey });
     if (e && e.detail && e.detail.meta && !e.detail.meta.league) {
       const detail = e.detail;
       const isExh = detail.meta.exhibition === true;

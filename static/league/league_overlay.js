@@ -29,6 +29,9 @@
   .lg-banner-row a{color:#7dd3fc;font-weight:600;text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
   .lg-banner-row a:hover{color:#bae6fd}
   .lg-banner-row a:focus-visible{outline:2px solid #e2e8f0;outline-offset:2px;border-radius:3px}
+  .lg-model-chips{display:flex;flex-wrap:wrap;gap:3px;margin-top:2px}
+  .lg-model-pill{display:inline-flex;align-items:center;font:600 9.5px/1.2 'JetBrains Mono',ui-monospace,monospace;color:#bae6fd;background:#0d2236;border:1px solid rgba(56,189,248,.35);border-radius:4px;padding:1px 5px;overflow-wrap:anywhere}
+  .lg-spec-chip{display:inline-flex;align-items:center;font:600 9px/1.2 'JetBrains Mono',ui-monospace,monospace;color:#cbd5e1;background:#111a2b;border:1px solid #1c2a42;border-radius:4px;padding:1px 4px;white-space:nowrap}
   .lg-veil{position:fixed;inset:0;z-index:9000;display:flex;align-items:center;justify-content:center;
     background:rgba(4,8,14,.62);padding:16px;box-sizing:border-box}
   .lg-card{width:min(560px,100%);max-height:calc(100dvh - 32px);overflow:auto;box-sizing:border-box;
@@ -218,7 +221,8 @@
   }
 
   function formatTeamModel(team) {
-    if (!team) return { model: "", modelPlain: "", modelFull: "", ckpt: "", kind: "learned" };
+    if (!team) return { model: "", modelPlain: "", modelFull: "", ckpt: "", kind: "learned", attr: null };
+    const attr = L() && typeof L().modelAttribution === "function" ? L().modelAttribution(team) : null;
     if (team.kind === "scripted") {
       const bot = String(team.bot || "scripted");
       const full = `Hand-coded bot (${bot})`;
@@ -228,6 +232,7 @@
         modelFull: full,
         ckpt: "",
         kind: "scripted",
+        attr,
       };
     }
     const lineage = String(team.lineage || "").trim();
@@ -241,6 +246,9 @@
     if (ev && Number.isFinite(ev.mean_win_rate_pct)) {
       plainParts.push(`${ev.mean_win_rate_pct.toFixed(1)}% vs bots`);
     }
+    if (ev && Number.isFinite(ev.cpu_b5_median_ms)) {
+      plainParts.push(`Nano ${ev.cpu_b5_median_ms.toFixed(2)} ms`);
+    }
     const fullParts = ckptTag ? [...plainParts, ckptTag] : plainParts;
     return {
       model: "Self-taught AI",
@@ -248,7 +256,31 @@
       modelFull: fullParts.join(" · "),
       ckpt: ckptTag,
       kind: "learned",
+      attr,
     };
+  }
+
+  function renderSideMetaEl(metaEl, modelInfo, elo, odds) {
+    if (!metaEl) return;
+    metaEl.textContent = "";
+    const attr = modelInfo && modelInfo.attr;
+    const eloPart = elo !== null ? `Elo ${elo}${odds !== null ? ` (${odds}%)` : ""}` : "";
+    if (!attr) {
+      metaEl.textContent = [modelInfo.modelPlain, eloPart, modelInfo.ckpt].filter(Boolean).join(" · ");
+      return;
+    }
+    const chips = el("div", { class: "lg-model-chips", title: attr.tooltip || "" });
+    chips.append(el("span", { class: "lg-spec-chip" }, attr.kind === "scripted" ? "Hand-coded bot" : "Self-taught AI"));
+    chips.append(el("span", { class: "lg-model-pill" }, attr.label));
+    if (attr.lineage && attr.lineage !== attr.label) {
+      chips.append(el("span", { class: "lg-spec-chip" }, attr.lineage));
+    }
+    if (eloPart) chips.append(el("span", { class: "lg-spec-chip" }, eloPart));
+    for (const c of attr.chips || []) {
+      if (c.key === "bot" || c.key === "sr") continue;
+      chips.append(el("span", { class: "lg-spec-chip", title: c.title || "" }, c.text));
+    }
+    metaEl.append(chips);
   }
 
   function onBattle(ev) {
@@ -397,17 +429,16 @@
       : null;
     const atkOdds = defOdds !== null ? (100 - defOdds) : null;
 
-    const formatMeta = (modelInfo, elo, odds) => {
-      const eloPart = elo !== null ? `Elo ${elo}${odds !== null ? ` (${odds}%)` : ""}` : "";
-      return [modelInfo.modelPlain, eloPart, modelInfo.ckpt].filter(Boolean).join(" · ");
-    };
     const blueMetaEl = document.querySelector("#replayShimBanner [data-k=blue-meta]");
-    if (blueMetaEl) {
-      blueMetaEl.textContent = formatMeta(defModel, defElo, defOdds);
-    }
+    renderSideMetaEl(blueMetaEl, defModel, defElo, defOdds);
     const redMetaEl = document.querySelector("#replayShimBanner [data-k=red-meta]");
-    if (redMetaEl) {
-      redMetaEl.textContent = formatMeta(atkModel, atkElo, atkOdds);
+    renderSideMetaEl(redMetaEl, atkModel, atkElo, atkOdds);
+    if (btn) {
+      const pairTip = [
+        defModel.ckpt ? `CT ${name(defId)}: ${defModel.ckpt}` : `CT ${name(defId)}: ${defModel.model}`,
+        atkModel.ckpt ? `T ${name(atkId)}: ${atkModel.ckpt}` : `T ${name(atkId)}: ${atkModel.model}`,
+      ].join(" · ");
+      btn.title = `${label} on ${match.map_name} · ${pairTip} — click for battle info`;
     }
 
     const identityDetail = {
@@ -554,7 +585,7 @@
     clearPendingCard();
     const isTopPlay = isOpenedAtTopPlay();
     endedFromTopPlay = isTopPlay;
-    const delayMs = detail && detail.instantReplayDone
+    const delayMs = detail && (detail.instantReplayDone || detail.outroDone)
       ? END_HOLD_AFTER_REPLAY_MS
       : (isTopPlay ? END_HOLD_TOP_PLAY_MS : END_HOLD_MS);
     pendingCardPos = pos;

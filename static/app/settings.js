@@ -20,6 +20,7 @@ export function createSettingsController(deps) {
     countUniqueTicks,
     createCommsAudio,
     createCommsState,
+    createVoiceOutroController,
     createVoiceScheduler,
     enterReplayMode,
     exitReplayMode,
@@ -41,6 +42,7 @@ export function createSettingsController(deps) {
     refreshBroadcastGauges,
     refreshKillFeed,
     refreshMomentBanner,
+    refreshRoundEndCard,
     refreshVoiceUI,
     renderCaptionOverlay,
     renderGaugesHud,
@@ -134,12 +136,169 @@ export function createSettingsController(deps) {
   syncInstantReplayToggleUI();
 
   let lastIrActiveBroadcast = false;
+  let lastVoiceOutroDeferCard = false;
   let pendingNextRetryTimer = null;
   function clearPendingNextRetry() {
     if (pendingNextRetryTimer !== null) {
       clearTimeout(pendingNextRetryTimer);
       pendingNextRetryTimer = null;
     }
+  }
+  function getEffectiveVoiceSpeed(frame) {
+    if (replayState.active && typeof replayState.speedOverride === "number" && Number.isFinite(replayState.speedOverride) && replayState.speedOverride > 0) {
+      return replayState.speedOverride;
+    }
+    if (deps.serverState && typeof deps.serverState.speed === "number" && Number.isFinite(deps.serverState.speed) && deps.serverState.speed > 0) {
+      return deps.serverState.speed;
+    }
+    if (frame && typeof frame.speed === "number" && Number.isFinite(frame.speed) && frame.speed > 0) {
+      return frame.speed;
+    }
+    return 1.0;
+  }
+  function getVoiceClockForFrame(frame, nowMs) {
+    if (!frame) return 0;
+    const buf = replayState.active ? replayState.frozenBuf : deps.liveReplayBuf;
+    const activeIdx = replayState.active
+      ? replayState.idx
+      : deps.showcasePrehydrated
+        ? Math.min(Math.max(0, buf.length - 1), deps.liveDisplayIdx + deps.showcaseHoldOffset)
+        : buf.length - 1;
+    const paused = replayState.active
+      ? !replayState.playing
+      : Boolean((deps.serverState && deps.serverState.paused) || frame.paused);
+    const interpAlpha = paused
+      ? 0
+      : replayState.active
+        ? clamp(Number.isFinite(replayState.playAccum) ? replayState.playAccum : 0, 0, 1)
+        : clamp((nowMs - deps.frameRecvMs) / Math.max(16, deps.tickMs), 0, 1);
+    return computeReplayClockSeconds({
+      frame,
+      buffer: buf,
+      activeIdx,
+      interpAlpha,
+      paused,
+      policyHz: POLICY_HZ,
+    });
+  }
+  function syncVoiceOutroUi() {
+    const st = deps.voiceOutroController ? deps.voiceOutroController.getState() : null;
+    const show = Boolean(st && st.active && !replayState.isInstantReplay);
+    if (ui.voiceOutroPill) {
+      ui.voiceOutroPill.hidden = !show;
+      if (show) {
+        ui.voiceOutroPill.dataset.reason = st.status && st.status.reason ? st.status.reason : "hold";
+      } else {
+        delete ui.voiceOutroPill.dataset.reason;
+      }
+    }
+    if (canvasFrame) canvasFrame.classList.toggle("is-voice-outro", show);
+    if (arenaStage && arenaStage !== canvasFrame) arenaStage.classList.toggle("is-voice-outro", show);
+  }
+  function isVoiceOutroActive() {
+    return Boolean(deps.voiceOutroController && deps.voiceOutroController.getState().active);
+  }
+  function isVoiceOutroBlockingCard(frame) {
+    if (!deps.voiceOutroController) return false;
+    const outroState = deps.voiceOutroController.getState();
+    if (outroState.active) return true;
+    if (!isShowcaseBoot || !frame || !frame.done) return false;
+    const paused = Boolean(replayState.active ? !replayState.playing : ((deps.serverState && deps.serverState.paused) || frame.paused));
+    const resumeSimS =
+      !paused &&
+      !humanState.active &&
+      !replayState.active &&
+      !replayState.isInstantReplay &&
+      !instantReplayMachine.getState().active &&
+      outroState.pausedSimTimeS !== null &&
+      outroState.pausedBattleKey === deps.instantReplayBattleKey
+        ? outroState.pausedSimTimeS
+        : null;
+    if (resumeSimS !== null && deps.voiceScheduler && typeof deps.voiceScheduler.getDebugState === "function") {
+      const dbg = deps.voiceScheduler.getDebugState();
+      if (dbg && dbg.pausedId && dbg.masterEnabled && !dbg.muted && dbg.unlocked) return true;
+    }
+    const rawSimS = getVoiceClockForFrame(frame, performance.now());
+    const simTimeS = resumeSimS !== null ? Math.max(rawSimS, resumeSimS) : rawSimS;
+    return deps.voiceOutroController.shouldDeferEndCard({
+      battleKey: deps.instantReplayBattleKey,
+      simTimeS,
+      speed: getEffectiveVoiceSpeed(frame),
+      paused,
+      humanActive: humanState.active,
+      replayActive: replayState.active,
+      instantReplayActive: replayState.isInstantReplay || instantReplayMachine.getState().active,
+    });
+  }
+  function abortVoiceOutro({ resetBattleKey = null, keepPending = false, stopAudio = false } = {}) {
+    if (!deps.voiceOutroController) return;
+    if (stopAudio && deps.voiceScheduler && typeof deps.voiceScheduler.stop === "function") {
+      deps.voiceScheduler.stop();
+    }
+    if (resetBattleKey !== null) {
+      deps.voiceOutroController.reset(resetBattleKey);
+      lastVoiceOutroDeferCard = false;
+    } else {
+      deps.voiceOutroController.abort({ keepPending });
+    }
+    syncVoiceOutroUi();
+    if (keepPending && !stopAudio) {
+      const df = getDisplayFrame();
+      if (df && df.done && typeof refreshRoundEndCard === "function") refreshRoundEndCard(df);
+    }
+  }
+  function takePendingVoiceOutroEnd() {
+    return deps.voiceOutroController ? deps.voiceOutroController.takePendingEnd() : null;
+  }
+  function skipVoiceOutro() {
+    if (!deps.voiceOutroController) return;
+    const res = deps.voiceOutroController.skip();
+    if (!res.shouldHandoff) return;
+    syncVoiceOutroUi();
+    handoffVoiceOutroEnd(res.pendingEnd);
+  }
+  function stepVoiceOutro(dt, nowMs) {
+    if (!deps.voiceOutroController) return;
+    const df = getDisplayFrame();
+    const paused = Boolean(
+      replayState.active
+        ? !replayState.playing
+        : ((deps.serverState && deps.serverState.paused) || (df && df.paused))
+    );
+    const st = deps.voiceOutroController.getState();
+    if (st.active) {
+      const res = deps.voiceOutroController.tick({
+        dt,
+        paused,
+        speed: getEffectiveVoiceSpeed(df),
+        settleS: (deps.prefersReducedMotion || testMode) ? 0 : undefined,
+      });
+      if (!res.active) {
+        syncVoiceOutroUi();
+        if (res.action === "paused") {
+          lastVoiceOutroDeferCard = false;
+          if (df && typeof refreshRoundEndCard === "function") refreshRoundEndCard(df);
+        } else if (res.pendingEnd) {
+          handoffVoiceOutroEnd(res.pendingEnd);
+        } else if (df && typeof refreshRoundEndCard === "function") {
+          lastVoiceOutroDeferCard = false;
+          refreshRoundEndCard(df);
+        }
+      } else {
+        syncVoiceOutroUi();
+      }
+      return;
+    }
+    if (df && df.done && !replayState.active && isShowcaseBoot) {
+      const blocking = isVoiceOutroBlockingCard(df);
+      if (blocking !== lastVoiceOutroDeferCard) {
+        lastVoiceOutroDeferCard = blocking;
+        if (typeof refreshRoundEndCard === "function") refreshRoundEndCard(df);
+      }
+    } else if (lastVoiceOutroDeferCard) {
+      lastVoiceOutroDeferCard = false;
+    }
+    void nowMs;
   }
   function syncInstantReplayUi() {
     const st = instantReplayMachine.getState();
@@ -178,7 +337,7 @@ export function createSettingsController(deps) {
     return filmed[filmed.length - 1] !== detail.battle;
   }
 
-  function handoffInstantReplayEnd(saved) {
+  function dispatchBattleEndHandoff(saved, flagKey, { revealEndCard = false } = {}) {
     if (!saved || !saved.detail) return;
     const S = window.TactiSwarmShowcase;
     if (!S) return;
@@ -187,9 +346,14 @@ export function createSettingsController(deps) {
     const proceed = window.dispatchEvent(
       new CustomEvent("tactiswarm:showcase-battle-end", {
         cancelable: true,
-        detail: { ...saved.detail, instantReplayDone: true },
+        detail: { ...saved.detail, [flagKey]: true },
       })
     );
+    if (revealEndCard && !replayState.isInstantReplay && !instantReplayMachine.getState().active) {
+      lastVoiceOutroDeferCard = false;
+      const df = getDisplayFrame();
+      if (df && typeof refreshRoundEndCard === "function") refreshRoundEndCard(df);
+    }
     if (proceed && typeof S.next === "function") {
       clearPendingNextRetry();
       S.next(1).catch((err) => {
@@ -202,6 +366,14 @@ export function createSettingsController(deps) {
         }, 3000);
       });
     }
+  }
+
+  function handoffInstantReplayEnd(saved) {
+    dispatchBattleEndHandoff(saved, "instantReplayDone");
+  }
+
+  function handoffVoiceOutroEnd(saved) {
+    dispatchBattleEndHandoff(saved, "outroDone", { revealEndCard: true });
   }
 
   function computeInstantReplayCamForIdx(idx) {
@@ -388,6 +560,9 @@ export function createSettingsController(deps) {
       speed: DEFAULT_INSTANT_REPLAY_SPEED,
     });
     if (!startRes.started) return false;
+    if (deps.voiceOutroController && deps.voiceOutroController.getState().active) {
+      abortVoiceOutro();
+    }
 
     deps.instantReplayBattleKey = battleKey;
     deps.instantReplayCamUnlocked = false;
@@ -470,6 +645,52 @@ export function createSettingsController(deps) {
       ev.preventDefault();
       ev.stopImmediatePropagation();
       return;
+    }
+    if (ev && ev.detail && ev.detail.outroDone !== true && isShowcaseBoot && deps.voiceOutroController) {
+      if (deps.voiceOutroController.getState().active) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        return;
+      }
+      const detail = (ev && ev.detail) || {};
+      const battleKey =
+        (detail.meta && detail.meta.file ? String(detail.meta.file) : "") ||
+        deps.instantReplayBattleKey ||
+        `battle_${detail.pos ?? 0}`;
+      const df = getDisplayFrame();
+      const paused = Boolean(
+        replayState.active
+          ? !replayState.playing
+          : ((deps.serverState && deps.serverState.paused) || (df && df.paused))
+      );
+      const frameSimS = getVoiceClockForFrame(df, performance.now());
+      const lastSchedS =
+        deps.voiceScheduler && typeof deps.voiceScheduler.getDebugState === "function"
+          ? deps.voiceScheduler.getDebugState().lastSimTimeS
+          : null;
+      const startSimS = Math.max(
+        Number.isFinite(frameSimS) ? frameSimS : 0,
+        Number.isFinite(lastSchedS) ? lastSchedS : 0
+      );
+      const outroStart = deps.voiceOutroController.tryStart({
+        battleKey,
+        pendingEnd: { detail, battleKey, pos: detail.pos },
+        simTimeS: startSimS,
+        speed: getEffectiveVoiceSpeed(df),
+        paused,
+        humanActive: humanState.active,
+        replayActive: replayState.active,
+        instantReplayActive: replayState.isInstantReplay || instantReplayMachine.getState().active,
+      });
+      if (outroStart && outroStart.started) {
+        deps.instantReplayBattleKey = battleKey;
+        lastVoiceOutroDeferCard = true;
+        if (typeof refreshRoundEndCard === "function" && df) refreshRoundEndCard(df);
+        syncVoiceOutroUi();
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        return;
+      }
     }
     if (!startInstantReplayForEvent(ev)) return;
     ev.preventDefault();
@@ -1146,12 +1367,17 @@ export function createSettingsController(deps) {
     initialMuted: deps.voiceMuted,
     initialVolume: savedVoiceVol !== null ? savedVoiceVol : 1.0,
   });
+  deps.voiceOutroController =
+    typeof createVoiceOutroController === "function"
+      ? createVoiceOutroController({ getScheduler: () => deps.voiceScheduler })
+      : null;
   window.__viewerVoiceDebug = () => ({
     ...deps.voiceScheduler.getDebugState(),
     sfxDuck: deps.SFX.getSpeechDuckState(),
     sfxVolume: deps.SFX.getVolume(),
     commsAudio: commsAudio.getDebugState(),
     activeCaptionId: deps.activeCaptionId,
+    outro: deps.voiceOutroController ? deps.voiceOutroController.getState() : null,
   });
   refreshVoiceUI();
 
@@ -1432,15 +1658,12 @@ export function createSettingsController(deps) {
     const paused = isReplay
       ? !replayState.playing
       : Boolean((deps.serverState && deps.serverState.paused) || frame.paused);
-    const voicePaused = isReplay
-      ? (!replayState.playing || Boolean(replayState.isInstantReplay))
-      : paused;
     const interpAlpha = paused
       ? 0
       : isReplay
         ? clamp(Number.isFinite(replayState.playAccum) ? replayState.playAccum : 0, 0, 1)
         : clamp((nowMs - deps.frameRecvMs) / Math.max(16, deps.tickMs), 0, 1);
-    const simTimeS = computeReplayClockSeconds({
+    const frameSimTimeS = computeReplayClockSeconds({
       frame,
       buffer: buf,
       activeIdx,
@@ -1448,6 +1671,30 @@ export function createSettingsController(deps) {
       paused,
       policyHz: POLICY_HZ,
     });
+    const outroState =
+      !isReplay && deps.voiceOutroController && typeof deps.voiceOutroController.getState === "function"
+        ? deps.voiceOutroController.getState()
+        : null;
+    const outroDoneForFrame = Boolean(
+      frame.done &&
+      outroState &&
+      deps.instantReplayBattleKey &&
+      outroState.completedBattleKey === deps.instantReplayBattleKey
+    );
+    const voicePaused = isReplay
+      ? (!replayState.playing || Boolean(replayState.isInstantReplay))
+      : (paused || outroDoneForFrame);
+    const simTimeS =
+      outroState && outroState.active && Number.isFinite(outroState.simTimeS)
+        ? outroState.simTimeS
+        : outroState &&
+            frame.done &&
+            outroState.pausedSimTimeS !== null &&
+            outroState.pausedBattleKey === deps.instantReplayBattleKey
+          ? outroState.pausedSimTimeS
+          : outroDoneForFrame && Number.isFinite(outroState.simTimeS)
+            ? Math.max(frameSimTimeS, outroState.simTimeS)
+            : frameSimTimeS;
 
     // Drive WebAudio voice scheduler on the exact replay clock even when visual captions are hidden.
     // Keep Play-of-the-Round Instant Replay voice-silent so 0.5x climax SFX stay unducked.
@@ -1638,6 +1885,7 @@ export function createSettingsController(deps) {
 
   return {
     abortInstantReplay,
+    abortVoiceOutro,
     applyDisplayVars,
     commsAudio,
     commsState,
@@ -1649,7 +1897,10 @@ export function createSettingsController(deps) {
     exitCinemaMode,
     exportCommentaryRatingsJsonl,
     handoffInstantReplayEnd,
+    handoffVoiceOutroEnd,
     hydrateCommentary,
+    isVoiceOutroActive,
+    isVoiceOutroBlockingCard,
     parseControllerFallback,
     patchDisplay,
     persistDisplayState,
@@ -1660,9 +1911,13 @@ export function createSettingsController(deps) {
     setDisplayMode,
     setTeamIdentity,
     skipInstantReplay,
+    skipVoiceOutro,
+    stepVoiceOutro,
     syncChrome,
     syncInstantReplayToggleUI,
     syncInstantReplayUi,
+    syncVoiceOutroUi,
+    takePendingVoiceOutroEnd,
     toggleAutoCam,
     toggleModeShortcut,
     unlockInstantReplayCamera,

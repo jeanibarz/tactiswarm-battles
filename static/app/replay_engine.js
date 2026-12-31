@@ -862,6 +862,9 @@ export function createReplayEngine(deps) {
 
   function enterReplayMode(targetIdx) {
     if (humanState.active) return;
+    if (!deps.instantReplayEntering && typeof deps.abortVoiceOutro === "function") {
+      deps.abortVoiceOutro({ keepPending: true });
+    }
     if (!deps.instantReplayEntering && replayState.isInstantReplay) abortInstantReplay();
     if (!replayState.active) {
       if (deps.liveReplayBuf.length === 0) return;
@@ -914,6 +917,15 @@ export function createReplayEngine(deps) {
       abortInstantReplay();
     }
     const deferredEnd = flushPendingEnd ? instantReplayMachine.takePendingEnd() : null;
+    if (flushPendingEnd && !deferredEnd && typeof deps.isVoiceOutroActive === "function" && deps.isVoiceOutroActive()) {
+      if (typeof deps.abortVoiceOutro === "function") {
+        deps.abortVoiceOutro({ keepPending: true, stopAudio: true });
+      }
+    }
+    const deferredOutroEnd =
+      flushPendingEnd && !deferredEnd && typeof deps.takePendingVoiceOutroEnd === "function"
+        ? deps.takePendingVoiceOutroEnd()
+        : null;
     replayState.speedOverride = null;
     if (!replayState.active) {
       if (unpause && deps.serverState && deps.serverState.paused) {
@@ -921,6 +933,9 @@ export function createReplayEngine(deps) {
       }
       updateReplayBarUI();
       if (deferredEnd) handoffInstantReplayEnd(deferredEnd);
+      else if (deferredOutroEnd && typeof deps.handoffVoiceOutroEnd === "function") {
+        deps.handoffVoiceOutroEnd(deferredOutroEnd);
+      }
       return;
     }
     replayState.active = false;
@@ -982,6 +997,9 @@ export function createReplayEngine(deps) {
     }
     deps.pipForceRedraw = true;
     if (deferredEnd) handoffInstantReplayEnd(deferredEnd);
+    else if (deferredOutroEnd && typeof deps.handoffVoiceOutroEnd === "function") {
+      deps.handoffVoiceOutroEnd(deferredOutroEnd);
+    }
   }
 
   function stepReplay(delta) {

@@ -174,6 +174,11 @@ export function createDropinInput(deps) {
         e.preventDefault();
         return;
       }
+      if (typeof deps.isVoiceOutroActive === "function" && deps.isVoiceOutroActive() && !document.querySelector(".lg-veil")) {
+        e.preventDefault();
+        if (typeof deps.skipVoiceOutro === "function") deps.skipVoiceOutro();
+        return;
+      }
       if (replayState.isInstantReplay && instantReplayMachine.getState().active && !document.querySelector(".lg-veil")) {
         e.preventDefault();
         skipInstantReplay();

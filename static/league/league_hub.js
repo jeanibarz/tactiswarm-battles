@@ -40,6 +40,69 @@
     return "Self-taught AI";
   }
 
+  function renderModelSpecDetails(t) {
+    const attr = L.modelAttribution(t);
+    if (attr.kind === "scripted") return null;
+    const rows = [];
+    if (attr.checkpoint) rows.push(["Checkpoint", attr.checkpoint]);
+    if (attr.lineage) rows.push(["Lineage", attr.lineage]);
+    if (attr.meanWrPct != null) rows.push(["eval_s23 WR", `${attr.meanWrPct.toFixed(1)}%`]);
+    if (attr.vsBots) {
+      const parts = [
+        attr.vsBots.rush != null ? `rush ${attr.vsBots.rush.toFixed(1)}%` : null,
+        attr.vsBots.hold != null ? `hold ${attr.vsBots.hold.toFixed(1)}%` : null,
+        attr.vsBots.tactical != null ? `tactical ${attr.vsBots.tactical.toFixed(1)}%` : null,
+      ].filter(Boolean);
+      if (parts.length) rows.push(["vs bots", parts.join(" · ")]);
+    }
+    if (attr.heldoutWrPct != null) rows.push(["Held-out WR", `${attr.heldoutWrPct.toFixed(1)}%`]);
+    if (attr.snagRate != null) rows.push(["snag_4t", L.formatSnagRate(attr.snagRate)]);
+    if (attr.nanoMedianMs != null) {
+      rows.push(["Nano B=5", `${attr.nanoMedianMs.toFixed(2)} ms${attr.nanoP99Ms != null ? ` (p99 ${attr.nanoP99Ms.toFixed(2)})` : ""}`]);
+    }
+    if (attr.trainStep != null) rows.push(["train_step", attr.trainStep.toLocaleString()]);
+    if (attr.gitSha) rows.push(["git_sha", attr.gitSha]);
+    if (attr.startRating != null) rows.push(["start_rating", String(attr.startRating)]);
+    if (attr.trainedMaps) rows.push(["trained_maps", attr.trainedMaps.full]);
+    if (!rows.length) return null;
+    return h("details", { class: "model-spec" },
+      h("summary", {}, "model specs"),
+      h("div", { class: "model-spec-grid" }, rows.map(([k, v]) => h("div", {}, h("b", {}, `${k}: `), String(v)))));
+  }
+
+  function renderRosterSection(league, focus) {
+    const sec = document.getElementById("rosterSec");
+    if (!sec) return;
+    const teams = Array.isArray(league.teams) ? league.teams : [];
+    if (!teams.length) {
+      sec.hidden = true;
+      sec.replaceChildren();
+      return;
+    }
+    sec.replaceChildren(
+      h("div", { style: "display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px" },
+        h("h2", { id: "rosterTitle" }, "Team → Model Roster"),
+        h("span", { class: "small muted" }, "Pre-season checkpoint specs & eval_s23 baselines (no match spoilers).")),
+      h("div", { class: "roster-grid" }, teams.map((t) => {
+        const attr = L.modelAttribution(t);
+        return h("div", { class: `roster-card${t.id === focus ? " focus" : ""}`, "data-roster-team": t.id },
+          h("div", { class: "roster-head" },
+            h("b", {}, t.name),
+            h("span", { class: "small muted" }, t.id === focus ? `${teamTypeLabel(t)} · followed` : teamTypeLabel(t))),
+          h("span", { class: "model-pill", title: attr.tooltip }, attr.label),
+          attr.lineage && attr.lineage !== attr.checkpoint
+            ? h("span", { class: "small muted hist-mono" }, `lineage: ${attr.lineage}`)
+            : null,
+          h("div", { class: "model-chips" },
+            attr.startRating != null ? h("span", { class: "spec-chip" }, `start ${attr.startRating}`) : null,
+            attr.chips.filter((c) => c.key !== "sr").map((c) => h("span", { class: "spec-chip", title: c.title }, c.text))),
+          attr.heldoutWrPct != null
+            ? h("div", { class: "small muted hist-mono" }, `held-out s23: ${attr.heldoutWrPct.toFixed(1)}%`)
+            : null);
+      })));
+    sec.hidden = false;
+  }
+
   // How the rounds the visitor may see ended (issue #297): every round of the matches in
   // `rev.shown` only, so an unwatched result is never counted. `rows` are the endings,
   // most frequent first, labelled by `L.reasonText`; `focus` counts the followed team's
@@ -783,6 +846,7 @@
   }
 
   let rerender = () => {};
+  let activeHistoryCtrl = null;
 
   function render(manifest) {
     rerender = (focusSel) => {
@@ -933,6 +997,7 @@
 
     // --- Followed team card.
     const ft = team(focus);
+    const ftAttr = L.modelAttribution(ft);
     const winRate = ft.eval && Number(ft.eval.mean_win_rate_pct);
     const ratings = [ft.start_rating, ...shownFocus.map((m) => m.rating_after[focus])];
     const lo = Math.min(...ratings) - 10;
@@ -947,9 +1012,13 @@
         svg("svg", { width: "52", height: "52", viewBox: "0 0 52 52", "aria-hidden": "true" },
           svg("polygon", { points: "26,3 46,14.5 46,37.5 26,49 6,37.5 6,14.5", fill: "none", stroke: FOCUS, "stroke-width": "3" }),
           svg("polygon", { points: "26,15 36,20.5 36,31.5 26,37 16,31.5 16,20.5", fill: FOCUS })),
-        h("div", { style: "display:flex;flex-direction:column;gap:4px" },
+        h("div", { style: "display:flex;flex-direction:column;gap:4px;min-width:0" },
           h("div", { style: "font-size:24px;font-weight:800" }, ft.name),
-          h("div", { class: "small muted" }, ft.kind === "scripted" ? teamTypeLabel(ft) : "Our best self-taught AI"))),
+          h("div", { class: "small muted" }, ft.kind === "scripted" ? teamTypeLabel(ft) : "Our best self-taught AI"),
+          h("span", { class: "model-pill", "data-focus-model": "", title: ftAttr.tooltip }, ftAttr.label))),
+      ftAttr.chips.length
+        ? h("div", { class: "model-chips" }, ftAttr.chips.map((c) => h("span", { class: "spec-chip", title: c.title }, c.text)))
+        : null,
       h("div", { class: "stats3" },
         h("div", {}, h("b", {}, String(Math.round(focusRating))), h("span", {}, `Rating (${delta >= 0 ? "+" : "−"}${Math.abs(delta)} this season)`)),
         h("div", {}, h("b", {}, rev.tableDay > 0 && fRow ? L.ordinal(fRow.position) : "—"), h("span", {}, "In the table")),
@@ -1093,13 +1162,26 @@
     const tableRow = document.getElementById("tableRow");
     const formHtml = (form) => h("span", { class: "form", style: `color:${form.length && form[form.length - 1] === "W" ? "var(--win)" : "var(--muted)"}` },
       form.slice(-3).join(" ") || "—");
-    const tbody = h("tbody", {}, rows.map((r) => h("tr", { class: r.team === focus ? "focus" : null },
-      h("td", { class: "n" }, String(r.position)),
-      h("th", { scope: "row" }, name(r.team), " ", h("span", { class: "desc" }, teamTypeLabel(team(r.team)) + (r.team === focus ? " · followed" : ""))),
-      h("td", { class: "n" }, String(Math.round(r.rating))),
-      h("td", { class: "n" }, `${r.won}–${r.lost}`),
-      h("td", { class: "n" }, `${r.round_diff > 0 ? "+" : r.round_diff < 0 ? "−" : ""}${Math.abs(r.round_diff)}`),
-      h("td", {}, formHtml(r.form)))));
+    const tbody = h("tbody", {}, rows.map((r) => {
+      const tm = team(r.team);
+      const attr = L.modelAttribution(tm);
+      return h("tr", { class: r.team === focus ? "focus" : null },
+        h("td", { class: "n" }, String(r.position)),
+        h("th", { scope: "row" },
+          h("div", { class: "team-cell" },
+            h("div", { class: "team-title-row" },
+              h("span", {}, name(r.team)),
+              h("span", { class: "desc" }, teamTypeLabel(tm) + (r.team === focus ? " · followed" : ""))),
+            h("div", { class: "model-chips" },
+              h("span", { class: "model-pill", title: attr.tooltip }, attr.label),
+              attr.meanWrPct != null ? h("span", { class: "spec-chip", title: "eval_s23 mean win rate vs bots" }, `${attr.meanWrPct.toFixed(1)}%`) : null,
+              attr.nanoMedianMs != null ? h("span", { class: "spec-chip", title: "Nano CPU B=5 median latency" }, `${attr.nanoMedianMs.toFixed(2)} ms`) : null),
+            renderModelSpecDetails(tm))),
+        h("td", { class: "n" }, String(Math.round(r.rating))),
+        h("td", { class: "n" }, `${r.won}–${r.lost}`),
+        h("td", { class: "n" }, `${r.round_diff > 0 ? "+" : r.round_diff < 0 ? "−" : ""}${Math.abs(r.round_diff)}`),
+        h("td", {}, formHtml(r.form)));
+    }));
     const elsewhere = rev.day > 0
       ? league.matches.filter((m) => m.matchday === rev.day && m.stage === "regular" && m.home !== focus && m.away !== focus)
       : [];
@@ -1108,6 +1190,7 @@
     reveal.addEventListener("change", () => {
       L.saveProgress(league, { ...L.loadProgress(league), reveal: reveal.checked });
       render(manifest);
+      if (activeHistoryCtrl) activeHistoryCtrl.render();
     });
     tableRow.replaceChildren(
       h("div", { style: "flex:2 1 640px;min-width:0;display:flex;flex-direction:column;gap:14px" },
@@ -1134,11 +1217,78 @@
           h("div", { class: "small" }, "Want to beat ", ft.name, "? ", h("a", { href: "#train" }, "Train your own AI →")),
           h("label", { class: "toggle" }, reveal, "Show every result (spoilers)"),
           h("div", { class: "small muted" }, "Results you have not watched yet stay hidden. Your progress is kept in this browser only."))));
+    renderRosterSection(league, focus);
+  }
+
+  function wireViewTabs(getManifest, historyCtrl) {
+    const tabSeason = document.getElementById("tabSeason");
+    const tabHistory = document.getElementById("tabHistory");
+    const seasonPanel = document.getElementById("seasonPanel");
+    const historyPanel = document.getElementById("historyPanel");
+    const topPlays = document.getElementById("topPlays");
+    if (!tabSeason || !tabHistory || !seasonPanel || !historyPanel) return;
+
+    const activate = (which, updateHash, moveFocus) => {
+      const showHistory = which === "history";
+      tabSeason.setAttribute("aria-selected", showHistory ? "false" : "true");
+      tabHistory.setAttribute("aria-selected", showHistory ? "true" : "false");
+      tabSeason.setAttribute("tabindex", showHistory ? "-1" : "0");
+      tabHistory.setAttribute("tabindex", showHistory ? "0" : "-1");
+      seasonPanel.hidden = showHistory;
+      historyPanel.hidden = !showHistory;
+      if (moveFocus) (showHistory ? tabHistory : tabSeason).focus();
+      if (topPlays && showHistory) topPlays.hidden = true;
+      else if (topPlays && !showHistory && getManifest()) render(getManifest());
+      if (updateHash && window.history && typeof window.history.replaceState === "function") {
+        window.history.replaceState(null, "", showHistory ? "#history" : window.location.pathname + window.location.search);
+      }
+      if (showHistory && historyCtrl) {
+        historyCtrl.load();
+        historyCtrl.render();
+      }
+    };
+    const onTabKey = (ev) => {
+      if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") {
+        ev.preventDefault();
+        const isHistory = tabHistory.getAttribute("aria-selected") === "true";
+        activate(isHistory ? "season" : "history", true, true);
+      } else if (ev.key === "Home") {
+        ev.preventDefault();
+        activate("season", true, true);
+      } else if (ev.key === "End") {
+        ev.preventDefault();
+        activate("history", true, true);
+      }
+    };
+    tabSeason.addEventListener("click", () => activate("season", true, false));
+    tabHistory.addEventListener("click", () => activate("history", true, false));
+    tabSeason.addEventListener("keydown", onTabKey);
+    tabHistory.addEventListener("keydown", onTabKey);
+    window.addEventListener("hashchange", () => {
+      const hash = (window.location.hash || "").toLowerCase();
+      if (hash === "#history" || hash === "#models") activate("history", false, false);
+      else if (hash === "#season" || hash === "#train" || hash === "#exhibitionsec") activate("season", false, false);
+    });
+    const initHash = (window.location.hash || "").toLowerCase();
+    if (initHash === "#history" || initHash === "#models") activate("history", false, false);
+    return activate;
   }
 
   async function main() {
     wireTrainCopy();
     const app = document.getElementById("app");
+    let loadedManifest = null;
+    let manifestSettled = false;
+    const historyPanel = document.getElementById("historyPanel");
+    const historyCtrl = window.TactiSwarmLeagueHistory && historyPanel
+      ? window.TactiSwarmLeagueHistory.createHistoryController({
+          container: historyPanel,
+          getManifest: () => loadedManifest,
+          isManifestSettled: () => manifestSettled,
+        })
+      : null;
+    activeHistoryCtrl = historyCtrl;
+    wireViewTabs(() => loadedManifest, historyCtrl);
     try {
       const liveProbe = probeLiveAvailable().catch(() => false);
       const manifestReq = fetch("battles/manifest.json", { cache: "no-cache" });
@@ -1147,9 +1297,17 @@
       if (!manifestRes.ok) throw new Error(`manifest: HTTP ${manifestRes.status}`);
       const manifest = await manifestRes.json();
       if (!manifest.league) throw new Error("this site has no league season");
+      loadedManifest = manifest;
+      manifestSettled = true;
       render(manifest);
-      window.addEventListener("storage", () => render(manifest)); // progress from the viewer tab
+      if (historyCtrl && historyPanel && !historyPanel.hidden) historyCtrl.render();
+      window.addEventListener("storage", () => {
+        render(manifest);
+        if (historyCtrl && historyPanel && !historyPanel.hidden) historyCtrl.render();
+      }); // progress from the viewer tab
     } catch (err) {
+      manifestSettled = true;
+      if (historyCtrl && historyPanel && !historyPanel.hidden) historyCtrl.render();
       console.error(err);
       document.getElementById("error").style.display = "block";
     } finally {

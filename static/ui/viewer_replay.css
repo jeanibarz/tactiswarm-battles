@@ -238,6 +238,7 @@
 /* Suppress competing transient overlays while instant replay owns the stage */
 .arena-stage.is-instant-replay #momentBanner,
 .arena-stage.is-instant-replay #roundBanner,
+.arena-stage.is-instant-replay #voiceOutroPill,
 .arena-stage.is-instant-replay #defuseMarginPill,
 .arena-stage.is-instant-replay #roundEndCardWrap,
 .arena-stage.is-instant-replay #captionOverlay {

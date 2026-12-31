@@ -563,6 +563,10 @@ export function createVfxIngest(deps) {
       hideRoundEndCard();
       return;
     }
+    if (typeof deps.isVoiceOutroBlockingCard === "function" && deps.isVoiceOutroBlockingCard(frame)) {
+      hideRoundEndCard();
+      return;
+    }
     const wide = window.innerWidth >= 900;
     const wantCard =
       deps.displayState.settings.roundSummary === "card" &&

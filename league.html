@@ -25,13 +25,83 @@ nav.top{display:flex;flex-wrap:wrap;gap:8px}
 .btn.nav-cta{border-color:var(--accent);color:var(--accent)}
 .btn.nav-cta:hover{background:#0d2a3d;color:#7dd3fc}
 .btn.big{font-size:15px;font-weight:800;padding:11px 18px;border-radius:12px;min-height:44px}
-main{max-width:1360px;margin:0 auto;padding:16px 32px 56px;display:flex;flex-direction:column;gap:16px}
-h1{margin:0;font-size:26px;line-height:1.15;font-weight:800}
+main{max-width:1360px;margin:0 auto;padding:14px 32px 56px;display:flex;flex-direction:column;gap:14px}
+h1{margin:0;font-size:23px;line-height:1.15;font-weight:800}
 h2{margin:0;font-size:22px}h3{margin:0;font-size:16px}
 p{margin:0}
-.lead{font-size:14.5px;line-height:1.4;color:var(--soft);max-width:none}
-.intro{display:flex;flex-direction:column;gap:12px;min-width:0}
-.intro-head{display:flex;flex-direction:column;gap:6px;min-width:0}
+.lead{font-size:13.5px;line-height:1.35;color:var(--soft);max-width:none}
+.intro{display:flex;flex-direction:column;gap:10px;min-width:0}
+.intro-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;min-width:0}
+.intro-copy{display:flex;flex-direction:column;gap:4px;flex:1 1 600px;min-width:0}
+.view-tabs{display:inline-flex;align-items:center;gap:3px;padding:3px;background:var(--panel);border:1px solid var(--line2);border-radius:10px;flex-shrink:0}
+.view-tab{font:700 12.5px/1 Inter,system-ui,sans-serif;padding:7px 12px;border-radius:7px;border:0;background:transparent;color:var(--muted);cursor:pointer;white-space:nowrap}
+.view-tab:hover{color:var(--text)}
+.view-tab[aria-selected="true"]{background:var(--accent);color:#06111c}
+.tab-panel[hidden]{display:none}
+#seasonPanel:not([hidden]){display:flex;flex-direction:column;gap:16px}
+#historyPanel:not([hidden]){display:flex;flex-direction:column;gap:16px}
+.team-cell{display:flex;flex-direction:column;gap:4px;min-width:0}
+.team-title-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
+.model-pill{display:inline-flex;align-items:center;max-width:100%;font:600 11px/1.25 var(--mono);color:#bae6fd;background:#0d2236;border:1px solid rgba(56,189,248,.35);border-radius:6px;padding:2px 6px;overflow-wrap:anywhere}
+.model-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:2px}
+.spec-chip{display:inline-flex;align-items:center;font:600 10.5px/1.2 var(--mono);color:var(--soft);background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:2px 6px;white-space:nowrap}
+.model-spec{margin-top:2px}
+.model-spec summary{cursor:pointer;font:600 11px/1.2 var(--mono);color:var(--muted);list-style:none;display:inline-flex;align-items:center;gap:4px}
+.model-spec summary:hover{color:var(--accent)}
+.model-spec summary::before{content:"▸";font-size:10px}
+.model-spec[open] summary::before{content:"▾"}
+.model-spec-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:4px 10px;margin-top:6px;padding:8px 10px;background:#09101c;border:1px solid var(--line);border-radius:8px;font:500 11px/1.35 var(--mono);color:var(--soft)}
+.model-spec-grid b{color:var(--muted);font-weight:600}
+.roster-sec{display:flex;flex-direction:column;gap:12px}
+.roster-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.roster-card{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:6px}
+.roster-card.focus{border-color:rgba(245,158,11,.65);background:#111b2a}
+.roster-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
+.hist-kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.hist-kpi-val{font:800 26px/1.15 var(--mono);color:var(--text)}
+.hist-section{gap:14px}
+.hist-section-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px}
+.hist-controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.hist-search,.hist-select{background:#0b111c;color:var(--text);border:1px solid var(--line2);border-radius:9px;padding:8px 11px;font:500 13px Inter,system-ui,sans-serif;min-width:210px}
+.hist-seg{display:inline-flex;background:#0b111c;border:1px solid var(--line2);border-radius:9px;padding:2px}
+.hist-seg-btn{font:700 12px/1 var(--mono);color:var(--muted);background:transparent;border:0;border-radius:7px;padding:7px 10px;cursor:pointer}
+.hist-seg-btn.active{background:var(--accent);color:#06111c}
+.hist-chart-wrap{display:flex;flex-direction:column;gap:8px;background:#09101c;border:1px solid var(--line);border-radius:12px;padding:12px}
+.hist-chart-svg{width:100%;height:auto;max-height:260px;display:block}
+.hist-legend{display:flex;flex-wrap:wrap;gap:6px 12px;font:600 11.5px var(--mono);color:var(--soft)}
+.hist-legend-item{display:inline-flex;align-items:center;gap:5px}
+.hist-swatch{width:10px;height:10px;border-radius:3px;flex-shrink:0}
+.hist-cell-stack{display:flex;flex-direction:column;gap:2px}
+.hist-mono{font-family:var(--mono)}
+.hist-subhead{font:700 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-top:4px}
+.hist-season-detail{display:flex;flex-direction:column;gap:12px}
+.hist-detail-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.hist-replay-btn{min-height:40px;padding:8px 14px;font-size:13px}
+.hist-delta-pos{color:var(--win);font-weight:700}
+.hist-delta-neg{color:var(--loss);font-weight:700}
+.hist-win-text{color:var(--win);font-weight:700}
+.hist-match-list{display:flex;flex-direction:column;gap:6px}
+.hist-match-row{background:#0b111c;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.hist-match-row summary{display:grid;grid-template-columns:76px minmax(90px,130px) minmax(0,1fr) auto auto;align-items:center;gap:8px 12px;padding:9px 12px;cursor:pointer;font-size:13.5px}
+.hist-match-row summary:hover{background:#0f192b}
+.hist-match-stage{font:700 11px var(--mono);color:var(--muted);text-transform:uppercase}
+.hist-match-map{font:500 12px var(--mono)}
+.hist-match-score{overflow-wrap:anywhere}
+.hist-match-elo{font-family:var(--mono);white-space:nowrap}
+.hist-mini-link{font:700 12px var(--mono);color:var(--accent);text-decoration:none;white-space:nowrap}
+.hist-rounds-body{display:flex;flex-direction:column;gap:4px;padding:6px 12px 10px;border-top:1px solid var(--line);background:#080e18}
+.hist-round-line{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;font-size:12.5px;color:var(--soft)}
+@media (max-width:1080px){
+  .roster-grid,.hist-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:760px){
+  .roster-grid,.hist-kpi-grid{grid-template-columns:minmax(0,1fr)}
+  .hist-search,.hist-select{width:100%;min-width:0}
+  .hist-match-row summary{grid-template-columns:64px minmax(0,1fr) auto;gap:4px 8px}
+  .hist-match-map,.hist-match-elo{display:none}
+  .view-tabs{width:100%}
+  .view-tab{flex:1 1 50%;text-align:center}
+}
 .row{display:flex;flex-wrap:wrap;gap:20px}
 .cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .card{min-width:0;background:rgba(12,18,30,.72);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:5px}
@@ -226,11 +296,18 @@ footer.site-foot{max-width:1360px;margin:0 auto;padding:18px 32px 48px;border-to
 <main id="app" aria-busy="true">
   <section class="intro">
     <div class="intro-head">
-      <h1>AI teams that taught themselves to fight, playing a full season</h1>
-      <p class="lead">Every team here is an AI. Two teams of 5 take turns attacking and defending a bomb site. Pick a match and watch it play out, round by round.</p>
+      <div class="intro-copy">
+        <h1>AI teams that taught themselves to fight, playing a full season</h1>
+        <p class="lead">Every team here is an AI. Two teams of 5 take turns attacking and defending a bomb site. Pick a match and watch it play out, round by round.</p>
+      </div>
+      <div class="view-tabs" role="tablist" aria-label="League views">
+        <button type="button" class="view-tab" id="tabSeason" role="tab" aria-selected="true" aria-controls="seasonPanel" tabindex="0">Current Season</button>
+        <button type="button" class="view-tab" id="tabHistory" role="tab" aria-selected="false" aria-controls="historyPanel" tabindex="-1">History &amp; Models</button>
+      </div>
     </div>
     <div id="topPlays" hidden></div>
   </section>
+  <div id="seasonPanel" class="tab-panel" role="tabpanel" aria-labelledby="tabSeason">
   <div id="error" role="alert">The season could not be loaded. <a href="./">Watch the recorded battles</a> instead.</div>
   <section class="row" id="heroRow"></section>
   <section aria-labelledby="howTitle">
@@ -245,6 +322,9 @@ footer.site-foot{max-width:1360px;margin:0 auto;padding:18px 32px 48px;border-to
   <section id="seasonSec" style="display:flex;flex-direction:column;gap:16px"></section>
   <section id="treeSec" aria-labelledby="treeTitle" style="display:flex;flex-direction:column;gap:14px"></section>
   <section class="row" id="tableRow" style="align-items:flex-start"></section>
+  <section id="rosterSec" class="roster-sec" aria-labelledby="rosterTitle" hidden></section>
+  </div>
+  <section id="historyPanel" class="tab-panel" role="tabpanel" aria-labelledby="tabHistory" hidden></section>
   <section class="train" id="train" aria-labelledby="trainTitle">
     <div class="train-head">
       <span class="kicker">BUILD &amp; COMPETE</span>
@@ -297,7 +377,8 @@ footer.site-foot{max-width:1360px;margin:0 auto;padding:18px 32px 48px;border-to
   </div>
 </footer>
 <script src="./static/ui/analytics.js?v=1" defer></script>
-<script src="./static/league/league_common.js?v=1"></script>
-<script src="./static/league/league_hub.js?v=2"></script>
+<script src="./static/league/league_common.js?v=2"></script>
+<script src="./static/league/league_history.js?v=1"></script>
+<script src="./static/league/league_hub.js?v=3"></script>
 </body>
 </html>
