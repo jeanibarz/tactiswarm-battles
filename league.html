@@ -153,6 +153,10 @@ p{margin:0}
 #topPlays{display:flex;flex-direction:column;gap:8px;min-width:0}#topPlays[hidden]{display:none}
 .top-plays-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;min-width:0}
 .top-plays-lead{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;min-width:0}
+.top-plays-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.plays-nav{display:none;align-items:center;gap:6px}
+.plays-nav-btn{min-width:44px;min-height:44px;padding:0 12px;border-radius:9px;border:1px solid var(--line2);background:var(--panel2);color:var(--text);font:700 13px var(--mono);cursor:pointer}
+.plays-nav-btn:disabled{opacity:.38;cursor:not-allowed}
 #bestPlay{padding:8px 14px;font-size:13px;border-radius:9px}
 .plays{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;min-width:0}
 .plays[data-count="1"]{grid-template-columns:minmax(0,420px)}
@@ -268,10 +272,12 @@ main#app[aria-busy="true"] #treeSec { min-height: 210px; border-radius: 14px; ba
   main{padding:16px 16px 48px;gap:18px}.hero,.side{padding:18px}.train{padding:18px}
   .cards{grid-template-columns:minmax(0,1fr)}
   #bestPlay{min-height:44px}
-  .plays,.plays[data-count]{display:flex;gap:10px;overflow-x:auto;padding:6px 6px 12px;margin:-6px -6px -6px;scroll-snap-type:x mandatory;scroll-padding-inline:6px;-webkit-overflow-scrolling:touch;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+  .plays-nav{display:inline-flex}
+  .plays,.plays[data-count]{display:flex;gap:10px;overflow-x:auto;touch-action:pan-x;padding:6px 18px 12px 6px;margin:-6px -6px -6px;scroll-snap-type:x mandatory;scroll-padding-inline:6px;-webkit-overflow-scrolling:touch;scrollbar-width:thin;scrollbar-color:var(--line2) transparent;-webkit-mask-image:linear-gradient(90deg,#000 0%,#000 88%,transparent 100%);mask-image:linear-gradient(90deg,#000 0%,#000 88%,transparent 100%)}
+  .plays.at-end{-webkit-mask-image:none;mask-image:none}
   .plays::-webkit-scrollbar{height:5px}
   .plays::-webkit-scrollbar-thumb{background:var(--line2);border-radius:999px}
-  .play{flex:0 0 min(244px,74vw);scroll-snap-align:start}
+  .play{flex:0 0 85vw;max-width:340px;scroll-snap-align:start}
   .exh-grid{grid-template-columns:minmax(0,1fr)}
   .train-steps{grid-template-columns:minmax(0,1fr)}.promptbar .btn{width:100%;justify-content:center}
   .vs{grid-template-columns:minmax(0,1fr);gap:8px;text-align:center}.vs .col,.vs .r{align-items:center;text-align:center}
@@ -372,8 +378,9 @@ main#app[aria-busy="true"] #treeSec { min-height: 210px; border-radius: 14px; ba
     <div class="train-meta">
       <span class="chip">CPU: tests &amp; replays</span>
       <span class="chip">RTX 3090: ~10–20 min / 5M steps</span>
-      <span class="chip">Today: local · Ladder upcoming</span>
+      <span class="chip">Local self-play · community uploads upcoming</span>
     </div>
+    <p class="small muted">Scale note: Season Elo tracks BO3/round results in this local league; AI Ladder reports separate anchored head-to-head ratings calibrated vs <code>bot:tactical = 1400</code>.</p>
     <div class="train-links">
       <a class="btn" href="./join.txt">Read join.txt ↗</a>
       <a class="btn" href="./rankings.html">AI Ladder (shows relative team strength)</a>
@@ -395,6 +402,6 @@ main#app[aria-busy="true"] #treeSec { min-height: 210px; border-radius: 14px; ba
 <script src="./static/ui/analytics.js?v=1" defer></script>
 <script src="./static/league/league_common.js?v=3"></script>
 <script src="./static/league/league_history.js?v=2"></script>
-<script src="./static/league/league_hub.js?v=4"></script>
+<script src="./static/league/league_hub.js?v=5"></script>
 </body>
 </html>

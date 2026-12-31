@@ -236,18 +236,20 @@
   position: relative;
   flex: 1;
   min-width: 80px;
-  height: 24px;
+  height: 32px;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 1px;
 }
 .replay-track-wrap::before {
   content: "";
   position: absolute;
   left: 6px;
   right: 6px;
-  top: 50%;
+  bottom: 9px;
   height: 4px;
-  transform: translateY(-50%);
+  transform: translateY(50%);
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.72);
   border: 1px solid rgba(148, 163, 184, 0.16);
@@ -259,10 +261,9 @@
   position: absolute;
   left: 6px;
   right: 6px;
-  top: 1px;
-  bottom: 1px;
+  bottom: 0;
   width: calc(100% - 12px);
-  height: calc(100% - 2px);
+  height: 18px;
   overflow: visible;
   pointer-events: none;
   z-index: 1;
@@ -297,34 +298,33 @@
 .replay-progress-fill {
   position: absolute;
   left: 6px;
-  top: 50%;
+  bottom: 9px;
   height: 4px;
   width: 0%;
   max-width: calc(100% - 12px);
-  transform: translateY(-50%);
+  transform: translateY(50%);
   border-radius: 999px;
   pointer-events: none;
   z-index: 2;
   background: linear-gradient(90deg, rgba(56, 189, 248, 0.55), rgba(251, 191, 36, 0.55));
 }
 .replay-ticks {
-  position: absolute;
-  left: 6px;
-  right: 6px;
-  top: 0;
-  bottom: 0;
+  position: relative;
+  margin: 0 6px;
+  height: 11px;
+  flex-shrink: 0;
   pointer-events: none;
-  /* Above #replaySlider (z-index 3) so the per-marker hitboxes receive clicks. */
+  /* Slim marker lane cleanly above #replaySlider so marker rects never overlap the slider rail. */
   z-index: 4;
 }
 .replay-tick {
   position: absolute;
-  top: 5px;
+  top: 1px;
   width: 2.5px;
-  height: 14px;
+  height: 9px;
   border-radius: 2px;
   transform: translateX(-50%);
-  opacity: 0.88;
+  opacity: 0.9;
   /* Clickable event marker: crisp 2.5px pill + 3px invisible hit padding each side. */
   pointer-events: auto;
   cursor: pointer;
@@ -335,9 +335,9 @@
   transition: transform 0.12s ease, opacity 0.12s ease, filter 0.12s ease;
 }
 .replay-tick[data-tier="2"] {
-  top: 3px;
+  top: 0;
   width: 3.5px;
-  height: calc(100% - 6px);
+  height: 11px;
   opacity: 0.96;
   z-index: 2;
 }
@@ -346,8 +346,8 @@
   position: absolute;
   left: 50%;
   top: -2px;
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 1px;
   background: inherit;
   border: 1px solid rgba(15, 23, 42, 0.78);
@@ -355,9 +355,9 @@
   pointer-events: none;
 }
 .replay-tick[data-tier="3"] {
-  top: 2px;
+  top: 0;
   width: 3px;
-  height: calc(100% - 4px);
+  height: 11px;
   opacity: 1;
   box-shadow: 0 0 8px rgba(251, 191, 36, 0.55);
   z-index: 3;
@@ -366,9 +366,9 @@
   content: "";
   position: absolute;
   left: 50%;
-  top: -5px;
-  width: 11px;
-  height: 11px;
+  top: -2px;
+  width: 9px;
+  height: 9px;
   background: #fde047;
   clip-path: polygon(50% 0%, 63% 37%, 100% 50%, 63% 63%, 50% 100%, 37% 63%, 0% 50%, 37% 37%);
   filter: drop-shadow(0 0 4px rgba(251, 191, 36, 0.85));
@@ -420,7 +420,8 @@
   z-index: 3;
   width: 100%;
   margin: 0;
-  height: 28px;
+  height: 18px;
+  flex-shrink: 0;
   background: transparent;
   -webkit-appearance: none;
   appearance: none;
@@ -976,30 +977,36 @@ html.human-mode .kf-row {
   max-width: calc(100% - var(--pip-w, 160px) - 36px);
 }
 
-/* Floating Showcase Unmute CTA Pill (inside #arenaTopCenter) */
+/* Suppressed on canvas so unmute prompt never occludes operators; cue lives in topbar dot + #audioCasterCue. */
 .sound-hint {
-  position: static;
-  transform: none;
-  pointer-events: auto;
+  display: none !important;
+}
+.audio-caster-cue {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  min-height: 32px;
-  padding: 6px 14px;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
   border-radius: 999px;
-  border: 1px solid rgba(251, 191, 36, 0.80);
-  background: rgba(10, 16, 27, 0.92);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  color: #fef3c7;
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
-  max-width: 100%;
+  flex-shrink: 0;
   cursor: pointer;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
-  transition: background 0.14s, border-color 0.14s, transform 0.14s, box-shadow 0.14s;
+}
+.audio-caster-cue:hover {
+  background: rgba(245, 158, 11, 0.24);
+  border-color: #fbbf24;
+}
+.audio-caster-cue[hidden] {
+  display: none;
+}
+@media (max-width: 1120px) {
+  .audio-caster-cue { display: none; }
 }
 .sound-hint:hover {
   background: rgba(245, 158, 11, 0.22);
@@ -1140,25 +1147,7 @@ html.human-mode .kf-row {
   flex-shrink: 0;
 }
 .bg-hide-btn {
-  pointer-events: auto;
-  width: 28px;
-  height: 28px;
-  min-width: 28px;
-  min-height: 28px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-dim);
-  font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-  display: inline-grid;
-  place-items: center;
-  opacity: 0.55;
-  transition: opacity 0.14s, color 0.14s, border-color 0.14s, background 0.14s;
-  flex-shrink: 0;
+  display: none;
 }
 .bg-hide-btn:hover {
   opacity: 1;
@@ -2160,9 +2149,5 @@ html.human-mode .kf-row {
 .load-screen-2d:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
   .load-screen-track i { transition: none; }
-}
-@media (max-width: 899px) {
-  .replay-bar { min-height: 0; height: auto; padding: 3px 6px; }
-  #replaySlider { height: 18px; }
 }
 

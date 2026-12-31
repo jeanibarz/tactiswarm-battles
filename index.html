@@ -6,13 +6,13 @@
 <title>TactiSwarm League — a season of AI teams</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b1322'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='bold' font-size='14' fill='%2338bdf8'%3ETS%3C/text%3E%3C/svg%3E" />
 <link rel="stylesheet" href="./static/ui/tokens.css?v=1" />
-<link rel="stylesheet" href="./static/ui/viewer_base.css?v=2" />
-<link rel="stylesheet" href="./static/ui/viewer_hud.css?v=3" />
+<link rel="stylesheet" href="./static/ui/viewer_base.css?v=3" />
+<link rel="stylesheet" href="./static/ui/viewer_hud.css?v=4" />
 <link rel="stylesheet" href="./static/ui/viewer_drawer.css?v=2" />
-<link rel="stylesheet" href="./static/ui/viewer_mobile.css?v=2" />
-<link rel="stylesheet" href="./static/ui/viewer_broadcast.css?v=4" />
+<link rel="stylesheet" href="./static/ui/viewer_mobile.css?v=3" />
+<link rel="stylesheet" href="./static/ui/viewer_broadcast.css?v=5" />
 <link rel="stylesheet" href="./static/ui/viewer_replay.css?v=4" />
-<script src="./static/ui/chord_guard.js?v=1" defer></script>
+<script src="./static/ui/chord_guard.js?v=2" defer></script>
 <style>
   /* Compact scrollable grid for tactical map pool (small + large + custom) */
   #mapGrid.map-grid {
@@ -59,7 +59,7 @@
 <meta name="twitter:image" content="https://www.jean-ibarz.com/tactiswarm/static/og-card.png">
 <meta name="twitter:image:alt" content="A 5v5 TactiSwarm League round replayed in the 2.5D browser viewer.">
 <link rel="modulepreload" href="./static/diorama/vlos.js?v=28">
-<link rel="modulepreload" href="./static/ui/chrome.js?v=1">
+<link rel="modulepreload" href="./static/ui/chrome.js?v=2">
 <link rel="modulepreload" href="./static/ui/display_modes.js?v=1">
 <link rel="modulepreload" href="./static/broadcast/callsigns.js?v=1">
 <link rel="modulepreload" href="./static/broadcast/killfeed.js?v=1">
@@ -74,7 +74,7 @@
 <link rel="modulepreload" href="./static/ui/comms_audio.js?v=2">
 <link rel="modulepreload" href="./static/broadcast/roster.js?v=1">
 <link rel="modulepreload" href="./static/broadcast/timeline.js?v=1">
-<link rel="modulepreload" href="./static/app/sfx_engine.js?v=1">
+<link rel="modulepreload" href="./static/app/sfx_engine.js?v=2">
 <link rel="modulepreload" href="./static/app/settings.js?v=3">
 <link rel="modulepreload" href="./static/app/map_bake.js?v=2">
 <link rel="modulepreload" href="./static/app/vfx_ingest.js?v=2">
@@ -84,7 +84,7 @@
 <link rel="modulepreload" href="./static/app/radar_2d.js?v=7">
 <link rel="modulepreload" href="./static/app/hud_state.js?v=1">
 <link rel="modulepreload" href="./static/app/network.js?v=1">
-<link rel="modulepreload" href="./static/app/dropin_input.js?v=3">
+<link rel="modulepreload" href="./static/app/dropin_input.js?v=4">
 <link rel="modulepreload" href="./static/diorama/common.js?v=25">
 <link rel="modulepreload" href="./static/diorama/post.js?v=27">
 <link rel="modulepreload" href="./static/diorama/vfx.js?v=39">
@@ -129,7 +129,7 @@
 <script src="./static/league/league_common.js?v=3"></script>
 <meta name="tactiswarm-live-v" content="shim=8923082cff64,worker=d75f1450e320,frameBuilder=66f909d4277d,simJs=099f00656dc0,simWasm=bbb681d6134b">
 <script src="./static/static_replay_shim.js?v=4"></script>
-<script src="./static/league/league_overlay.js?v=3"></script>
+<script src="./static/league/league_overlay.js?v=4"></script>
 <meta name="tactiswarm-live" content="1">
 </head>
 <body>
@@ -280,13 +280,13 @@
         <div class="popover-panel settings-popover" id="layersPopover" role="dialog" aria-label="Display and HUD settings" hidden>
           <div class="popover-title settings-head"><span>Display &amp; HUD</span><span class="settings-custom-badge" id="settingsCustomBadge" hidden>CUSTOM</span></div>
           <div class="settings-body">
-            <div class="settings-section-title">View Mode &amp; Screen</div>
-            <div class="mode-seg" role="group" aria-label="Display mode">
-              <button type="button" class="mode-seg-btn mode-opt active" data-ui-mode="broadcast" aria-pressed="true" title="Broadcast [Shift+1]">Broadcast</button>
-              <button type="button" class="mode-seg-btn mode-opt" data-ui-mode="tactical" aria-pressed="false" title="Tactical [Shift+2]">Tactical</button>
-              <button type="button" class="mode-seg-btn mode-opt" data-ui-mode="focus" aria-pressed="false" title="Focus [H]">Focus</button>
-              <button type="button" class="mode-seg-btn mode-opt" data-ui-mode="cinema" aria-pressed="false" title="Cinema [U]">Cinema</button>
+            <div class="settings-section-title mobile-only-section">Fog of War</div>
+            <div class="mode-seg mobile-only-section" role="group" aria-label="Fog of War perspective">
+              <button type="button" class="mode-seg-btn fow-opt active" data-view="xray" aria-pressed="true">X-Ray</button>
+              <button type="button" class="mode-seg-btn fow-opt" data-view="blue" aria-pressed="false">Blue</button>
+              <button type="button" class="mode-seg-btn fow-opt" data-view="red" aria-pressed="false">Red</button>
             </div>
+            <div class="settings-section-title">Screen &amp; Camera</div>
             <button type="button" class="popover-item on" id="autoCamToggle" data-setting="autoCam" title="Automatic broadcast camera that smoothly follows firefights &amp; bomb plays in 2.5D [A]" aria-pressed="true">
               <span>Auto-Cam Focus (2.5D)</span><span class="item-right"><kbd class="item-key">A</kbd><span class="item-state" data-state>ON</span></span>
             </button>
@@ -376,14 +376,17 @@
       <!-- 5. Unified Audio Split Control [🔊▾] -->
       <div class="popover-wrap">
         <div class="audio-split">
-          <button type="button" class="sfx-on" id="sfxToggle" aria-label="Toggle Sound" aria-pressed="true" title="Toggle Procedural WebAudio Tactical SFX [M]">
+          <button type="button" class="sfx-on" id="sfxToggle" aria-label="Mute tactical audio (M)" aria-pressed="false" title="Mute or enable tactical audio [M]">
             <svg class="icon-sfx-on" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
             <svg class="icon-sfx-off" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
           </button>
-          <button type="button" id="audioMenuBtn" aria-label="Audio Volume Settings" title="Volume &amp; Audio Status">▾</button>
+          <button type="button" id="audioMenuBtn" aria-label="Audio mixer settings" aria-haspopup="dialog" aria-expanded="false" aria-controls="audioPopover" title="Audio mixer &amp; status">▾</button>
         </div>
-        <div class="popover-panel" id="audioPopover" hidden>
+        <div class="popover-panel" id="audioPopover" role="dialog" aria-label="Audio mixer" hidden>
           <div class="popover-title"><span>Audio Mixer</span><span>Key M</span></div>
+          <button type="button" class="popover-item on" id="audioPopoverMuteBtn" aria-pressed="true" title="Mute or enable all tactical audio [M]">
+            <span>Master Audio</span><span class="item-right"><kbd class="item-key">M</kbd><span class="item-state" data-state>ON</span></span>
+          </button>
           <label class="vol-ctl" title="Sound effects volume (weapons, grenades, footsteps, bomb beep)">
             <span>SFX</span>
             <input type="range" id="sfxVolume" min="0" max="100" step="1" value="100" aria-label="Sound effects volume">
@@ -682,6 +685,7 @@
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
       </button>
       <span class="replay-time" id="replayTime">0.0/35.0s</span>
+      <button type="button" class="audio-caster-cue" id="audioCasterCue" hidden title="Click to enable AI casters &amp; tactical audio">Casters ready</button>
       <button type="button" class="replay-btn live-btn" id="replayLiveBtn" title="Jump to Live [L]">LIVE ⏭</button>
       <button type="button" class="replay-btn autocam-btn active" id="autoCamBtn" aria-pressed="true" title="Automatic Broadcast Camera Focus (2.5D) [A]">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
@@ -714,24 +718,26 @@
       </button>
     </div>
 
-    <!-- Mobile Quick-Action Bar (< 900px, >= 40px touch targets) -->
+    <!-- Mobile Quick-Action Bar (< 900px, exact 5 slots >= 44px touch targets) -->
     <div class="mobile-action-bar" id="mobileActionBar" role="toolbar" aria-label="Mobile Quick Actions">
       <button type="button" class="mob-btn" id="mobileViewBtn" aria-label="Switch 2D and 2.5D View">2.5D</button>
-      <button type="button" class="mob-btn" id="mobileFowBtn" aria-label="Fog of War">FOW</button>
-      <button type="button" class="mob-btn" id="mobileLayersBtn" aria-label="Display mode and HUD settings">⚙ HUD</button>
-      <button type="button" class="mob-btn sfx-on" id="mobileAudioBtn" aria-label="Toggle Sound" aria-pressed="true">
-        <svg class="icon-sfx-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
-        <svg class="icon-sfx-off" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+      <button type="button" class="mob-btn sfx-on" id="mobileAudioBtn" aria-label="Audio mixer" aria-haspopup="dialog" aria-expanded="false" aria-controls="audioPopover">
+        <svg class="icon-sfx-on" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+        <svg class="icon-sfx-off" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+        <span>Audio</span>
       </button>
-      <div class="mob-stepper" data-showcase-only>
-        <button type="button" id="mobilePrevBtn" data-showcase-prev aria-label="Previous battle">◀</button>
-        <span id="mobileShowcaseIdx">1/1</span>
-        <button type="button" id="mobileNextBtn" data-showcase-next aria-label="Next battle">▶</button>
-        <button type="button" id="mobileShareBtn" data-showcase-share aria-label="Copy link to this moment" title="Copy link to this moment"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></button>
-      </div>
+      <button type="button" class="mob-btn" id="mobileLayersBtn" aria-label="Display mode and HUD settings" aria-haspopup="dialog" aria-expanded="false" aria-controls="layersPopover">HUD</button>
+      <button type="button" class="mob-btn" id="mobileFowBtn" aria-label="Fog of War" data-live-only>FOW</button>
+      <button type="button" class="mob-btn" id="mobileMatchBtn" aria-label="Match switcher and details" data-showcase-only>Match</button>
       <button type="button" class="mob-btn" id="mobileSheetBtn" aria-expanded="false" aria-label="Open Inspector Drawer">
-        <span>▴</span><span id="mobileSheetLabel">Match</span>
+        <span id="mobileSheetLabel">Info</span>
       </button>
+      <div class="mob-stepper" data-showcase-only hidden aria-hidden="true">
+        <button type="button" id="mobilePrevBtn" data-showcase-prev tabindex="-1" aria-label="Previous battle">◀</button>
+        <span id="mobileShowcaseIdx">1/1</span>
+        <button type="button" id="mobileNextBtn" data-showcase-next tabindex="-1" aria-label="Next battle">▶</button>
+        <button type="button" id="mobileShareBtn" data-showcase-share tabindex="-1" aria-label="Copy link to this moment"></button>
+      </div>
     </div>
   </main>
 
@@ -770,8 +776,12 @@
           <div class="shim-row"><b class="red">RED (T)</b> <span data-k="red">…</span></div>
           <div class="shim-sub" data-k="red-meta"></div>
           <div class="shim-meta">
-            5v5 tactical shooter played by self-play AI teams, replayed in your browser. Press V for 2D radar.
+            5v5 tactical shooter played by self-play AI teams, replayed in your browser.<span class="desktop-key-copy"> Press V for 2D radar.</span>
             <a href="https://www.jean-ibarz.com/" target="_blank" rel="noopener noreferrer" title="Back to the CV">by Jean Ibarz</a>
+          </div>
+          <div class="rotate-cue" id="rotateCue" hidden>
+            <span>Rotate phone for widescreen arena</span>
+            <button type="button" id="rotateCueDismiss" aria-label="Dismiss rotate hint">×</button>
           </div>
           <div class="shim-links">
             <a href="./mechanics.html" target="_blank" rel="noopener noreferrer">Game guide</a>
@@ -1141,7 +1151,7 @@ import {
   isPointVisibleToSquad as isPointVisibleToSquadVlos,
   lowCoverOccludesZ,
 } from "./static/diorama/vlos.js?v=28";
-import { initChrome } from "./static/ui/chrome.js?v=1";
+import { initChrome } from "./static/ui/chrome.js?v=2";
 import {
   applyPreset,
   applySettingPatch,
@@ -1244,7 +1254,7 @@ import {
   lookupTimelineWpAtTick,
   mergeAndTierMarkers,
 } from "./static/broadcast/timeline.js?v=1";
-import { createSfxEngine } from "./static/app/sfx_engine.js?v=1";
+import { createSfxEngine } from "./static/app/sfx_engine.js?v=2";
 import { createSettingsController } from "./static/app/settings.js?v=3";
 import { createMapBaker } from "./static/app/map_bake.js?v=2";
 import { createVfxIngest } from "./static/app/vfx_ingest.js?v=2";
@@ -1254,7 +1264,7 @@ import { createRosterUi } from "./static/app/roster_ui.js?v=1";
 import { createRadar2D, resolvePosturePillY } from "./static/app/radar_2d.js?v=7";
 import { createHudStateController } from "./static/app/hud_state.js?v=1";
 import { createNetworkController } from "./static/app/network.js?v=1";
-import { createDropinInput } from "./static/app/dropin_input.js?v=3";
+import { createDropinInput } from "./static/app/dropin_input.js?v=4";
 (() => {
   "use strict";
 
@@ -1486,6 +1496,8 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=3";
     rosterBlueBar: document.getElementById("rosterBlueBar"),
     rosterRedBar: document.getElementById("rosterRedBar"),
     sfxToggle: document.getElementById("sfxToggle"),
+    audioPopoverMuteBtn: document.getElementById("audioPopoverMuteBtn"),
+    audioCasterCue: document.getElementById("audioCasterCue"),
     soundHint: document.getElementById("soundHint"),
     sfxVolume: document.getElementById("sfxVolume"),
     sfxVolumeVal: document.getElementById("sfxVolumeVal"),
@@ -1524,6 +1536,7 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=3";
     arenaSeedBadge: document.getElementById("arenaSeedBadge"),
     mobileViewBtn: document.getElementById("mobileViewBtn"),
     mobileAudioBtn: document.getElementById("mobileAudioBtn"),
+    mobileMatchBtn: document.getElementById("mobileMatchBtn"),
     fpsBadge: document.getElementById("fpsBadge"),
     connChip: document.getElementById("connChip"),
     mapChip: document.getElementById("mapChip"),
@@ -4067,10 +4080,31 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=3";
       setRenderMode(renderMode === "2.5d" ? "2d" : "2.5d");
     });
   }
-  if (ui.mobileAudioBtn) {
-    ui.mobileAudioBtn.addEventListener("click", (e) => {
-      if (e.detail > 0) ui.mobileAudioBtn.blur();
-      handleAudioToggle({ isTrusted: e.isTrusted });
+  if (ui.mobileMatchBtn) {
+    ui.mobileMatchBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) ui.mobileMatchBtn.blur();
+      chrome.closeAllPopovers(false);
+      chrome.setTab("match");
+      chrome.setDrawerOpen(true, { userAction: true });
+    });
+  }
+  if (ui.audioPopoverMuteBtn) {
+    ui.audioPopoverMuteBtn.addEventListener("click", (e) => {
+      if (e.detail > 0) ui.audioPopoverMuteBtn.blur();
+      // Pass isTrusted:false when muting so a suspended AudioContext never swallows the click to unlock.
+      handleAudioToggle({ isTrusted: sfxEnabled ? false : e.isTrusted });
+    });
+  }
+  if (ui.audioCasterCue) {
+    ui.audioCasterCue.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (e.detail > 0) ui.audioCasterCue.blur();
+      if (!e.isTrusted || testMode || muteMode) return;
+      if (sfxEnabled && SFX.isSupported() && !SFX.isRunning()) {
+        SFX.unlock();
+        refreshAudioUI();
+        setTimeout(refreshAudioUI, 80);
+      }
     });
   }
   window.addEventListener("tactiswarm:showcase-battle", (e) => {
@@ -4392,6 +4426,21 @@ import { createDropinInput } from "./static/app/dropin_input.js?v=3";
     });
   }
   const INTRO_DISMISS_KEY = "tactiswarm.introDismissed.v1";
+  const ROTATE_DISMISS_KEY = "tactiswarm.rotateDismissed.v1";
+  const rotateCue = document.getElementById("rotateCue");
+  const rotateCueDismiss = document.getElementById("rotateCueDismiss");
+  if (rotateCue) {
+    let dismissed = false;
+    try { dismissed = Boolean(window.sessionStorage && window.sessionStorage.getItem(ROTATE_DISMISS_KEY) === "1"); } catch (_) {}
+    rotateCue.hidden = dismissed;
+    if (rotateCueDismiss) {
+      rotateCueDismiss.addEventListener("click", (e) => {
+        e.stopPropagation();
+        rotateCue.hidden = true;
+        try { if (window.sessionStorage) window.sessionStorage.setItem(ROTATE_DISMISS_KEY, "1"); } catch (_) {}
+      });
+    }
+  }
   const introBar = document.getElementById("showcaseIntroBar");
   const introDismissBtn = document.getElementById("showcaseIntroDismiss");
   if (introBar) {

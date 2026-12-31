@@ -3572,9 +3572,18 @@ export function createSfxEngine(deps) {
     window.addEventListener(type, (e) => {
       if (!e.isTrusted || testMode || muteMode) return;
       if (type === "keydown" && e.code === "KeyM") return;
-      if (e.target && typeof e.target.closest === "function" && (e.target.closest("#sfxToggle") || e.target.closest("#mobileAudioBtn"))) return;
+      if (e.target && typeof e.target.closest === "function" && (e.target.closest("#sfxToggle") || e.target.closest("#mobileAudioBtn") || e.target.closest("#audioPopoverMuteBtn"))) return;
       if (deps.sfxEnabled && !SFX.isRunning()) SFX.unlock();
     }, { passive: true });
+  }
+
+  // Persist explicit user mute preference (bypassed under ?test=1, ?mute=1, ?sfx=1).
+  const MUTE_KEY = "tactiswarm-sfx-muted";
+  const forceAudioParamEarly = urlParams && (urlParams.get("sfx") === "1" || urlParams.get("sfx") === "true");
+  if (!testMode && !muteMode && !forceAudioParamEarly) {
+    try {
+      if (localStorage.getItem(MUTE_KEY) === "1") deps.sfxEnabled = false;
+    } catch (_) { /* storage unavailable */ }
   }
 
   // Broadcast caster voice mute preference (persisted in localStorage, bypassed in ?test=1).
@@ -3686,12 +3695,33 @@ export function createSfxEngine(deps) {
     if (ui.sfxToggle) {
       ui.sfxToggle.classList.toggle("sfx-on", deps.sfxEnabled);
       ui.sfxToggle.classList.toggle("sfx-suspended", suspended);
-      ui.sfxToggle.setAttribute("aria-pressed", String(deps.sfxEnabled));
+      ui.sfxToggle.setAttribute("aria-label", "Mute tactical audio (M)");
+      ui.sfxToggle.setAttribute("aria-pressed", String(!deps.sfxEnabled));
       ui.sfxToggle.title = !deps.sfxEnabled
-        ? "Sound muted — click or press [M] to unmute"
+        ? "Audio muted — click or press [M] to unmute"
         : suspended
           ? "Click to enable sound [M]"
-          : "Sound on — click or press [M] to mute";
+          : "Audio on — click or press [M] to mute";
+    }
+    if (ui.audioPopoverMuteBtn) {
+      ui.audioPopoverMuteBtn.classList.toggle("on", deps.sfxEnabled);
+      ui.audioPopoverMuteBtn.setAttribute("aria-pressed", String(deps.sfxEnabled));
+      const st = ui.audioPopoverMuteBtn.querySelector("[data-state]");
+      if (st) st.textContent = deps.sfxEnabled ? "ON" : "MUTED";
+    }
+    if (ui.audioCasterCue) {
+      const vState = deps.voiceScheduler ? deps.voiceScheduler.getDebugState() : null;
+      const showCue = Boolean(
+        typeof document !== "undefined" &&
+        document.documentElement &&
+        document.documentElement.dataset &&
+        document.documentElement.dataset.mode === "showcase" &&
+        suspended &&
+        vState &&
+        vState.hasVoice &&
+        !deps.voiceMuted
+      );
+      ui.audioCasterCue.hidden = !showCue;
     }
     if (ui.audioStatusLine) {
       ui.audioStatusLine.classList.toggle("suspended", suspended);
@@ -3699,19 +3729,22 @@ export function createSfxEngine(deps) {
       ui.audioStatusLine.textContent = !deps.sfxEnabled
         ? "Sound muted"
         : suspended
-          ? "Sound ready — click speaker to enable"
+          ? "Sound ready — press M or toggle Master Audio"
           : "Audio active";
     }
     if (ui.mobileAudioBtn) {
       ui.mobileAudioBtn.classList.toggle("sfx-on", deps.sfxEnabled);
       ui.mobileAudioBtn.classList.toggle("sfx-off", !deps.sfxEnabled);
       ui.mobileAudioBtn.classList.toggle("sfx-suspended", suspended);
-      ui.mobileAudioBtn.setAttribute("aria-pressed", String(deps.sfxEnabled));
+      ui.mobileAudioBtn.setAttribute(
+        "aria-label",
+        !deps.sfxEnabled ? "Audio mixer (muted)" : suspended ? "Audio mixer (tap to enable sound)" : "Audio mixer"
+      );
       ui.mobileAudioBtn.title = !deps.sfxEnabled
-        ? "Sound muted — tap to unmute"
+        ? "Audio muted — tap for audio mixer"
         : suspended
-          ? "Tap to enable sound"
-          : "Sound on — tap to mute";
+          ? "Tap for audio mixer & to enable sound"
+          : "Audio mixer";
     }
     const showSoundHint =
       document.documentElement.dataset.mode === "showcase" &&
@@ -3742,6 +3775,12 @@ export function createSfxEngine(deps) {
       }
     }
     deps.sfxEnabled = !deps.sfxEnabled;
+    if (!testMode && !muteMode && !forceAudioParamEarly) {
+      try {
+        if (!deps.sfxEnabled) localStorage.setItem(MUTE_KEY, "1");
+        else localStorage.removeItem(MUTE_KEY);
+      } catch (_) { /* storage unavailable */ }
+    }
     if (!deps.sfxEnabled) {
       SFX.stopFlashRing();
       SFX.setRoomToneActive(false);

@@ -853,7 +853,7 @@ html[data-mode="showcase"] .topbar .lg-link:focus-visible {
 }
 
 /* ---- Cinema mode: hide empty top band so zero chrome lingers ---- */
-html[data-ui-mode="cinema"] .arena-top-band:not(:has(#ruleChip[style*="inline"], #perfHud:not([hidden]), #soundHint:not([hidden]), #standingCmdPill:not([hidden]), #voiceOutroPill:not([hidden]))) {
+html[data-ui-mode="cinema"] .arena-top-band:not(:has(#ruleChip[style*="inline"], #perfHud:not([hidden]), #standingCmdPill:not([hidden]), #voiceOutroPill:not([hidden]))) {
   display: none;
 }
 
@@ -919,6 +919,18 @@ html[data-ui-mode="cinema"] .arena-top-band:not(:has(#ruleChip[style*="inline"],
   .broadcast-gauges {
     width: 100%;
     max-width: 100%;
+  }
+}
+@media (min-width: 1120px) and (max-width: 1280px) {
+  .topbar {
+    gap: 6px;
+    padding: 0 8px;
+  }
+  .scoreboard .team-id {
+    max-width: 116px;
+  }
+  #modeBtn {
+    min-width: 68px;
   }
 }
 @media (min-width: 1200px) {
@@ -1222,9 +1234,18 @@ html.is-fullscreen #fullscreenBtn .icon-fs-exit { display: inline; }
   max-height: min(78vh, 640px);
   padding: 0;
   gap: 0;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
 }
-.settings-head { padding: 9px 10px 6px; margin: 0; }
+#layersPopover.settings-popover[hidden] {
+  display: none;
+}
+.settings-head { padding: 9px 10px 6px; margin: 0; flex-shrink: 0; }
+.mobile-only-section { display: none; }
+@media (max-width: 899px) {
+  .mobile-only-section { display: block; }
+}
 .settings-custom-badge {
   padding: 1px 5px;
   border-radius: 3px;
@@ -1239,8 +1260,9 @@ html.is-fullscreen #fullscreenBtn .icon-fs-exit { display: inline; }
   flex-direction: column;
   gap: 4px;
   padding: 2px 8px 8px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
-  max-height: calc(min(78vh, 640px) - 78px);
   overscroll-behavior: contain;
 }
 .settings-section-title {
@@ -1261,6 +1283,15 @@ html.is-fullscreen #fullscreenBtn .icon-fs-exit { display: inline; }
   border-radius: 7px;
   border: 1px solid var(--border-dim);
   background: #070b12;
+}
+.mode-seg.mobile-only-section {
+  display: none;
+}
+@media (max-width: 899px) {
+  .mode-seg.mobile-only-section {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
 }
 .mode-seg-btn {
   height: 26px;
@@ -1296,8 +1327,11 @@ html.is-fullscreen #fullscreenBtn .icon-fs-exit { display: inline; }
   align-items: center;
   justify-content: space-between;
   padding: 7px 10px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 2;
   border-top: 1px solid var(--border-dim);
-  background: rgba(8, 13, 22, 0.9);
+  background: #0c121e;
 }
 .settings-reset-btn {
   padding: 4px 9px;

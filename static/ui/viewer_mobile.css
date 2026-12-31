@@ -689,11 +689,13 @@ html.chrome-autohide.chrome-hidden .showcase-intro-bar {
     display: none;
   }
 
-  /* Touch-friendly 44px transport row */
+  /* Touch-friendly 2-row transport bar: slim time line above, >=200px slider row */
   .replay-bar {
-    height: 44px;
-    padding: 0 6px;
-    gap: 5px;
+    height: auto;
+    min-height: 40px;
+    padding: 2px 6px;
+    gap: 1px 6px;
+    flex-wrap: wrap;
   }
   .replay-bar .replay-badge,
   .replay-bar .conn-chip,
@@ -708,61 +710,86 @@ html.chrome-autohide.chrome-hidden .showcase-intro-bar {
   }
   .replay-tick {
     width: 2px;
-    height: 10px;
-    top: 7px;
-    opacity: 0.75;
+    height: 9px;
+    top: 1px;
+    opacity: 0.85;
   }
   .replay-tick[data-tier="2"] {
-    width: 2px;
-    height: calc(100% - 8px);
-    top: 4px;
-    opacity: 0.94;
+    width: 2.5px;
+    height: 10px;
+    top: 0;
+    opacity: 0.95;
   }
   .replay-tick[data-tier="2"]::before {
     width: 4.5px;
     height: 4.5px;
     top: -1.5px;
   }
+  .replay-tick[data-tier="3"] {
+    height: 10px;
+  }
   .replay-tick[data-tier="3"]::before {
-    width: 9px;
-    height: 9px;
-    top: -4px;
+    width: 8px;
+    height: 8px;
+    top: -2px;
   }
   #replaySlider::-webkit-slider-thumb {
-    width: 8px;
-    height: 14px;
+    width: 10px;
+    height: 16px;
     margin-top: -5px;
   }
   #replaySlider::-moz-range-thumb {
-    width: 8px;
-    height: 14px;
+    width: 10px;
+    height: 16px;
   }
   .replay-bar #replayPlayBtn,
   .replay-bar #speedBtn {
-    min-width: 40px;
-    height: 36px;
+    min-width: 44px;
+    height: 30px;
     font-size: 12px;
   }
   .replay-time {
-    min-width: 58px;
+    order: -1;
+    flex: 0 0 100%;
+    min-width: 0;
     font-size: 11px;
+    line-height: 11px;
+    text-align: right;
+  }
+  .replay-track-wrap {
+    height: 30px;
+    min-width: 120px;
+    flex: 1 1 auto;
+  }
+  .replay-ticks {
+    height: 10px;
+  }
+  .replay-track-wrap::before,
+  .replay-progress-fill {
+    bottom: 9.5px;
+  }
+  .replay-ribbon {
+    height: 19px;
+  }
+  #replaySlider {
+    height: 19px;
   }
 
-  /* Touch-friendly 44px Mobile Quick-Action Bar (all targets >= 40x40px) */
+  /* Touch-friendly 5-slot Mobile Quick-Action Bar (all targets >= 44px tall & wide) */
   .mobile-action-bar {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     height: 44px;
     flex-shrink: 0;
     width: 100%;
   }
   .mob-btn {
-    flex: 1;
-    min-width: 40px;
-    min-height: 40px;
-    height: 40px;
-    padding: 0 4px;
+    flex: 1 1 0;
+    min-width: 44px;
+    min-height: 44px;
+    height: 44px;
+    padding: 0 6px;
     border-radius: 7px;
     border: 1px solid var(--border-dim);
     background: #0d1524;
@@ -773,7 +800,7 @@ html.chrome-autohide.chrome-hidden .showcase-intro-bar {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 3px;
+    gap: 4px;
     cursor: pointer;
     white-space: nowrap;
   }
@@ -826,56 +853,48 @@ html.chrome-autohide.chrome-hidden .showcase-intro-bar {
     border-color: rgba(251, 113, 133, 0.55);
   }
   .mob-stepper {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    height: 40px;
-    padding: 0 3px;
-    border-radius: 7px;
-    border: 1px solid var(--border-dim);
-    background: #070b12;
-    flex-shrink: 0;
+    display: none !important;
   }
-  .mob-stepper button {
-    min-width: 34px;
-    height: 34px;
-    border: none;
-    border-radius: 5px;
-    background: transparent;
-    color: var(--text-main);
-    font-family: var(--mono);
-    font-size: 11px;
-    font-weight: 800;
-    cursor: pointer;
-  }
-  .mob-stepper span {
-    font-family: var(--mono);
-    font-size: 11px;
-    font-weight: 800;
-    color: var(--text-muted);
-    padding: 0 2px;
-  }
-  /* On narrow phones the stepper's three buttons (prev, next, copy link) at 34px push
-     the Info button past the screen edge (360px always; 390px with a "10/12" index). */
-  @media (max-width: 420px) {
-    .mob-stepper button {
-      min-width: 28px;
-    }
-  }
-
   /* Anchor popovers cleanly above mobile bar */
   #layersPopover,
   #fowPopover,
   #audioPopover,
   #modePopover {
     position: fixed !important;
-    bottom: calc(56px + env(safe-area-inset-bottom)) !important;
+    bottom: calc(58px + env(safe-area-inset-bottom)) !important;
     top: auto !important;
     left: 8px !important;
     right: 8px !important;
     min-width: 0;
     max-width: calc(100vw - 16px);
     z-index: 70;
+  }
+  .rotate-cue {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    background: rgba(14, 165, 233, 0.12);
+    color: #bae6fd;
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+  .rotate-cue[hidden] { display: none; }
+  .rotate-cue button {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: #e0f2fe;
+    cursor: pointer;
+    font-size: 14px;
+  }
+  @media (min-width: 481px), (orientation: landscape) {
+    .rotate-cue { display: none !important; }
   }
 
   /* 60dvh Bottom Sheet Drawer */
@@ -1112,6 +1131,14 @@ html.chrome-autohide.chrome-hidden .showcase-intro-bar {
     max-width: 68px;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+}
+
+@media (pointer: coarse) {
+  .desktop-key-copy,
+  .pip-badge,
+  .item-key {
+    display: none !important;
   }
 }
 

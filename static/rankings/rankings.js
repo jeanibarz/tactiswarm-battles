@@ -270,19 +270,52 @@
     return { lo, hi };
   }
 
+  function isBotBaselinePoint(pt, byId) {
+    if (!pt) return false;
+    if (pt.kind === "bot" || pt.kind === "baseline" || pt.status === "Baseline") return true;
+    const id = String(pt.model_id || "");
+    if (/^bot:/i.test(id)) return true;
+    const entry = byId && byId.get(pt.model_id);
+    return Boolean(entry && (entry.kind === "bot" || entry.kind === "baseline" || entry.status === "Baseline"));
+  }
+
+  function stripDuplicateEraPrefix(label, era) {
+    const raw = String(label || "");
+    if (era == null || era === "") return raw;
+    const re = new RegExp(`^Era\\s+${String(era).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*[·:\\-–]?\\s*`, "i");
+    const stripped = raw.replace(re, "").trim();
+    return stripped || raw;
+  }
+
+  function shortBotLabel(pt) {
+    const raw = String(pt.name || pt.model_id || "bot").replace(/\s+Bot$/i, "").trim();
+    return raw.length > 22 ? `${raw.slice(0, 21)}…` : raw;
+  }
+
   function renderFrontierChart(track, guarded, tooltipEl) {
-    const pts = guarded.frontier.filter((pt) => finiteNum(pt.elo));
-    if (pts.length === 0) {
+    const allPts = guarded.frontier.filter((pt) => finiteNum(pt.elo));
+    const botRefs = allPts.filter((pt) => isBotBaselinePoint(pt, guarded.byId));
+    const aiPtsRaw = allPts.filter((pt) => !isBotBaselinePoint(pt, guarded.byId));
+    const datedAiPts = aiPtsRaw
+      .map((pt) => ({ pt, ts: Date.parse(String(pt.created_at || "")) }))
+      .filter((item) => Number.isFinite(item.ts))
+      .sort((a, b) => a.ts - b.ts);
+    const undatedAiPts = aiPtsRaw.filter((pt) => !Number.isFinite(Date.parse(String(pt.created_at || ""))));
+    const pts = [...datedAiPts.map((d) => d.pt), ...undatedAiPts];
+
+    if (pts.length === 0 && botRefs.length === 0) {
       return h("div", { class: "small muted" }, "No visible Confirmed frontier models on this track yet.");
     }
-    const W = 820;
-    const H = 290;
-    const M = { l: 64, r: 28, t: 22, b: 44 };
+    const W = 900;
+    const H = 300;
+    const hasBotLabels = botRefs.length > 0;
+    const hasAnyRefLabel = hasBotLabels || finiteNum(track.anchor_elo);
+    const M = { l: 64, r: hasBotLabels ? 210 : (hasAnyRefLabel ? 120 : 48), t: 24, b: 46 };
     const pw = W - M.l - M.r;
     const ph = H - M.t - M.b;
 
     const ys = [];
-    for (const pt of pts) {
+    for (const pt of allPts) {
       if (Array.isArray(pt.ci95_local) && finiteNum(pt.ci95_local[0]) && finiteNum(pt.ci95_local[1])) {
         ys.push(pt.ci95_local[0], pt.ci95_local[1]);
       } else {
@@ -292,8 +325,39 @@
     }
     if (finiteNum(track.anchor_elo)) ys.push(track.anchor_elo);
     const { lo: yLo, hi: yHi } = buildNiceScale(Math.min(...ys), Math.max(...ys));
-    const xAt = (i) => (pts.length === 1 ? M.l + pw / 2 : M.l + (i / (pts.length - 1)) * pw);
     const yAt = (v) => M.t + (1 - (v - yLo) / (yHi - yLo)) * ph;
+
+    // Proportional UTC time scale for dated AI points (no fabricated dates when timestamps are absent).
+    const useTimeAxis = datedAiPts.length > 0;
+    const tMin = useTimeAxis ? Math.min(...datedAiPts.map((d) => d.ts)) : 0;
+    const tMax = useTimeAxis ? Math.max(...datedAiPts.map((d) => d.ts)) : 1;
+    const tSpan = tMax === tMin ? 1 : tMax - tMin;
+    const plotPositions = new Map();
+    const polylinePts = useTimeAxis ? datedAiPts.map((d) => d.pt) : undatedAiPts;
+    if (datedAiPts.length === 1) {
+      plotPositions.set(datedAiPts[0].pt, M.l + pw / 2);
+    } else if (datedAiPts.length > 1) {
+      const xs = datedAiPts.map((item) => M.l + ((item.ts - tMin) / tSpan) * pw);
+      for (let i = 1; i < xs.length; i++) {
+        if (xs[i] - xs[i - 1] < 10) xs[i] = xs[i - 1] + 10;
+      }
+      if (xs[xs.length - 1] > W - M.r) {
+        xs[xs.length - 1] = W - M.r;
+        for (let i = xs.length - 2; i >= 0; i--) {
+          if (xs[i + 1] - xs[i] < 10) xs[i] = Math.max(M.l, xs[i + 1] - 10);
+        }
+      }
+      datedAiPts.forEach((item, i) => plotPositions.set(item.pt, xs[i]));
+    }
+    if (!useTimeAxis) {
+      undatedAiPts.forEach((pt, idx) => {
+        plotPositions.set(pt, undatedAiPts.length === 1 ? M.l + pw / 2 : M.l + (idx / (undatedAiPts.length - 1)) * pw);
+      });
+    } else if (undatedAiPts.length > 0) {
+      // Keep undated points off the proportional UTC time axis to prevent backwards polyline jumps.
+      undatedAiPts.forEach((pt) => plotPositions.set(pt, null));
+    }
+    const xAtPt = (pt) => plotPositions.get(pt);
 
     const svg = svgEl(
       "svg",
@@ -306,7 +370,7 @@
       svgEl(
         "desc",
         { id: "frontierDesc" },
-        `Confirmed model Elo with 95% local confidence bars and rank_score (Elo - 2 SE_local) on ${track.label}. Axis resets per physics era.`
+        `Confirmed learned model Elo with 95% local confidence bars and rank_score (Elo - 2 SE_local) plotted over UTC date. Scripted bots appear solely as dashed horizontal baselines. Axis resets per physics era.`
       )
     );
 
@@ -318,29 +382,75 @@
         svgEl("line", { x1: M.l, x2: W - M.r, y1: yy, y2: yy, stroke: "#1c2a42", "stroke-width": 1 }),
         svgEl(
           "text",
-          { x: M.l - 10, y: yy + 4, fill: "#8ca0bc", "font-size": 11, "font-family": "var(--mono)", "text-anchor": "end" },
+          { x: M.l - 10, y: yy + 4, fill: "#94a3b8", "font-size": 11, "font-family": "var(--mono)", "text-anchor": "end" },
           val.toFixed(0)
         )
       );
     }
 
+    // Horizontal dashed reference lines for anchor and scripted bots (never joined into AI polyline).
+    const refLines = [];
     if (finiteNum(track.anchor_elo)) {
-      const ay = yAt(track.anchor_elo);
+      refLines.push({
+        label: `anchor ${fmtNum(track.anchor_elo, 0)}`,
+        elo: track.anchor_elo,
+        stroke: "#38bdf8",
+        textFill: "#7dd3fc",
+        dash: "5 5",
+      });
+    }
+    const botPalette = ["#f59e0b", "#cbd5e1", "#a78bfa", "#fbbf24"];
+    botRefs.forEach((bot, bi) => {
+      refLines.push({
+        label: `${shortBotLabel(bot)} (${fmtNum(bot.elo, 0)})`,
+        elo: bot.elo,
+        stroke: botPalette[bi % botPalette.length],
+        textFill: "#e2e8f0",
+        dash: "3 4",
+      });
+    });
+    const refSorted = refLines.map((rl) => ({ ...rl, y: yAt(rl.elo), ly: yAt(rl.elo) })).sort((a, b) => a.ly - b.ly);
+    for (let i = 1; i < refSorted.length; i++) {
+      if (refSorted[i].ly - refSorted[i - 1].ly < 13) refSorted[i].ly = refSorted[i - 1].ly + 13;
+    }
+    if (refSorted.length > 0 && refSorted[refSorted.length - 1].ly > H - M.b) {
+      const shift = refSorted[refSorted.length - 1].ly - (H - M.b);
+      for (const rl of refSorted) rl.ly -= shift;
+    }
+    if (refSorted.length > 0 && refSorted[0].ly < M.t) {
+      const shiftDown = M.t - refSorted[0].ly;
+      for (const rl of refSorted) rl.ly = Math.min(H - M.b, rl.ly + shiftDown);
+    }
+    refSorted.forEach((rl) => {
       svg.append(
         svgEl("line", {
           x1: M.l,
           x2: W - M.r,
-          y1: ay,
-          y2: ay,
-          stroke: "#38bdf8",
-          "stroke-dasharray": "5 5",
-          "stroke-width": 1.2,
-          opacity: 0.65,
+          y1: rl.y,
+          y2: rl.y,
+          stroke: rl.stroke,
+          "stroke-dasharray": rl.dash,
+          "stroke-width": 1.25,
+          opacity: 0.72,
         })
       );
-    }
+      if (hasAnyRefLabel) {
+        svg.append(
+          svgEl(
+            "text",
+            { x: W - M.r + 8, y: rl.ly + 4, fill: rl.textFill, "font-size": 10.5, "font-family": "var(--mono)", "text-anchor": "start" },
+            rl.label
+          )
+        );
+      }
+    });
 
-    const linePts = pts.map((pt, i) => `${xAt(i).toFixed(1)},${yAt(finiteNum(pt.rank_score) ? pt.rank_score : pt.elo).toFixed(1)}`);
+    const linePts = polylinePts
+      .map((pt) => {
+        const x = xAtPt(pt);
+        return x == null ? null : `${x.toFixed(1)},${yAt(finiteNum(pt.rank_score) ? pt.rank_score : pt.elo).toFixed(1)}`;
+      })
+      .filter(Boolean);
     if (linePts.length > 1) {
       svg.append(
         svgEl("polyline", {
@@ -352,8 +462,12 @@
       );
     }
 
-    pts.forEach((pt, i) => {
-      const cx = xAt(i);
+    // Deduplicated unique UTC date ticks with generous spacing so labels never overlap or clip.
+    const drawnTicks = [];
+    const seenDates = new Set();
+    polylinePts.forEach((pt) => {
+      const cx = xAtPt(pt);
+      if (cx == null) return;
       const cy = yAt(pt.elo);
       if (Array.isArray(pt.ci95_local) && finiteNum(pt.ci95_local[0]) && finiteNum(pt.ci95_local[1])) {
         svg.append(
@@ -378,7 +492,8 @@
           })
         );
       }
-      const label = `${pt.name || pt.model_id} · ${fmtDate(pt.created_at)} · Elo ${fmtNum(pt.elo, 1)} · rank_score ${fmtNum(pt.rank_score, 1)} · SE_local ${fmtNum(pt.se_local, 1)}`;
+      const dateTxt = fmtDate(pt.created_at);
+      const label = `${pt.name || pt.model_id} · ${dateTxt} · Elo ${fmtNum(pt.elo, 1)} · rank_score ${fmtNum(pt.rank_score, 1)} · SE_local ${fmtNum(pt.se_local, 1)}`;
       const dot = svgEl("circle", {
         cx,
         cy,
@@ -395,32 +510,52 @@
       dot.addEventListener("mouseenter", showTip);
       dot.addEventListener("focus", showTip);
       dot.addEventListener("click", showTip);
+      dot.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); showTip(); }
+      });
       svg.append(dot);
-      if (pts.length <= 10 || i === 0 || i === pts.length - 1 || i % Math.ceil(pts.length / 6) === 0) {
-        svg.append(
-          svgEl(
-            "text",
-            { x: cx, y: H - 14, fill: "#8ca0bc", "font-size": 10.5, "font-family": "var(--mono)", "text-anchor": "middle" },
-            fmtDate(pt.created_at) !== "—" ? fmtDate(pt.created_at) : (pt.name || pt.model_id).slice(0, 10)
-          )
-        );
+      if (dateTxt !== "—" && !seenDates.has(dateTxt)) {
+        const lastTickX = drawnTicks.length ? drawnTicks[drawnTicks.length - 1] : -Infinity;
+        if (cx - lastTickX >= 76) {
+          seenDates.add(dateTxt);
+          drawnTicks.push(cx);
+          svg.append(
+            svgEl(
+              "text",
+              { x: cx, y: H - 14, fill: "#94a3b8", "font-size": 10.5, "font-family": "var(--mono)", "text-anchor": "middle" },
+              dateTxt
+            )
+          );
+        }
       }
     });
 
-    const fallbackRows = pts.map((pt) =>
-      h("tr", {},
-        h("td", {}, pt.name || pt.model_id),
-        h("td", { class: "n" }, fmtDate(pt.created_at)),
-        h("td", { class: "n" }, fmtNum(pt.elo, 1)),
-        h("td", { class: "n" }, fmtNum(pt.rank_score, 1)),
-        h("td", { class: "n" }, Array.isArray(pt.ci95_local) ? `${fmtNum(pt.ci95_local[0], 0)}..${fmtNum(pt.ci95_local[1], 0)}` : "—"))
-    );
+    const fallbackRows = [
+      ...pts.map((pt) =>
+        h("tr", {},
+          h("td", {}, pt.name || pt.model_id),
+          h("td", { class: "n" }, fmtDate(pt.created_at)),
+          h("td", { class: "n" }, fmtNum(pt.elo, 1)),
+          h("td", { class: "n" }, fmtNum(pt.rank_score, 1)),
+          h("td", { class: "n" }, Array.isArray(pt.ci95_local) ? `${fmtNum(pt.ci95_local[0], 0)}..${fmtNum(pt.ci95_local[1], 0)}` : "—"))
+      ),
+      ...botRefs.map((pt) =>
+        h("tr", { class: "baseline-row" },
+          h("td", {}, `${pt.name || pt.model_id} (baseline)`),
+          h("td", { class: "n" }, "ref"),
+          h("td", { class: "n" }, fmtNum(pt.elo, 1)),
+          h("td", { class: "n" }, "—"),
+          h("td", { class: "n" }, "—"))
+      ),
+    ];
 
     return h("div", { style: "display:flex;flex-direction:column;gap:10px" },
       h("div", { class: "chart-legend" },
         h("span", { class: "legend-item" }, h("span", { class: "legend-swatch", style: "background:#38bdf8" }), "Elo ± 95% CI (local)"),
         h("span", { class: "legend-item" }, h("span", { class: "legend-swatch", style: "background:#34d399" }), "rank_score (Elo − 2·SE_local)"),
+        botRefs.length > 0 ? h("span", { class: "legend-item" }, h("span", { class: "legend-swatch", style: "background:#f59e0b" }), "Scripted bot baselines") : null,
         h("span", { class: "muted small" }, `Era ${track.physics_era} axis (hard reset across physics eras)`)),
+      pts.length === 0 ? h("div", { class: "small muted" }, "No dated Confirmed AI models on this track yet; dashed lines show scripted baselines.") : null,
       h("div", { class: "chart-wrap" }, svg),
       h("details", { class: "fallback" },
         h("summary", {}, "Show frontier table fallback"),
@@ -695,11 +830,12 @@
     const omittedNote = omittedCount > 0
       ? " Season 1 teams are omitted until revealed."
       : "";
+    const visibleTotalEntries = guarded.entries.filter((e) => !e.hidden).length;
     return h("section", { class: "panel", id: "pairwiseCard", "aria-labelledby": "pwTitle" },
       h("div", { class: "section-head" },
         h("div", {},
           h("h2", { id: "pwTitle" }, `Head-to-head matrix (${ids.length}×${ids.length})`),
-          h("div", { class: "small muted" }, `Capped at K ≤ 16 Confirmed/Anchor models. Cells show ΔElo ± 1.96·SE_diff and pooled W–D–L. Symbols: ▲ row stronger · ▼ row weaker · ≈ indistinguishable.${omittedNote}`))),
+          h("div", { class: "small muted" }, `Showing ${ids.length} of ${visibleTotalEntries} visible entries (Confirmed/Anchor models only, capped at K ≤ 16). Cells show ΔElo ± 1.96·SE_diff and pooled W–D–L. Symbols: ▲ row stronger · ▼ row weaker · ≈ indistinguishable.${omittedNote}`))),
       h("div", { class: "tablewrap matrix-wrap", tabindex: "0", role: "region", "aria-label": "Head-to-head matchup matrix" },
         h("table", { class: "mx" }, h("thead", {}, headRow), h("tbody", {}, bodyRows))),
       h("div", { class: "mobile-h2h", "aria-label": "Compact head-to-head matchups" }, mobileItems));
@@ -769,7 +905,7 @@
           tabindex: tid === activeId ? "0" : "-1",
         },
         h("span", { class: "era-badge" }, `Era ${t.physics_era ?? "?"}`),
-        h("span", {}, t.label || tid));
+        h("span", {}, stripDuplicateEraPrefix(t.label || tid, t.physics_era)));
         btn.addEventListener("click", () => {
           state.selectedTrackId = tid;
           renderState(state);

@@ -109,9 +109,18 @@
 
   const L = () => window.TactiSwarmLeague;
   const name = (id) => (idx.teams.get(id) || { name: id }).name;
-  const DEFAULT_INTRO_FULL = "5v5 tactical shooter · Self-taught AI vs hand-coded bots";
+  const DEFAULT_INTRO_FULL = "5v5 tactical shooter · Self-play AI teams";
   const DEFAULT_INTRO_COMPACT = "AI 5v5 shooter";
-  const DEFAULT_SHIM_META_LEAD = "5v5 tactical shooter played by self-play AI teams, replayed in your browser. Press V for 2D radar.\n            ";
+
+  function introSubtitleForTeams(defTeam, atkTeam) {
+    const k1 = defTeam && defTeam.kind === "scripted" ? "scripted" : (defTeam ? "learned" : "");
+    const k2 = atkTeam && atkTeam.kind === "scripted" ? "scripted" : (atkTeam ? "learned" : "");
+    if (k1 === "learned" && k2 === "learned") return "5v5 tactical shooter · Self-taught AI vs self-taught AI";
+    if (k1 === "scripted" && k2 === "scripted") return "5v5 tactical shooter · Hand-coded bots";
+    if (k1 && k2) return "5v5 tactical shooter · Self-taught AI vs hand-coded bots";
+    return DEFAULT_INTRO_FULL;
+  }
+  const DEFAULT_SHIM_META_LEAD = "5v5 tactical shooter played by self-play AI teams, replayed in your browser.\n            ";
 
   function isExhibition(meta) {
     return Boolean(meta && meta.exhibition === true);
@@ -303,8 +312,8 @@
       setShimHeadPrefix("Exhibition Battle ");
       setShimMetaLead(
         pm.shortLabel === "8v8"
-          ? "8v8 Chaos Exhibition played by self-play AI teams, replayed in your browser. Press V for 2D radar. "
-          : "Chaos Exhibition played by self-play AI teams, replayed in your browser. Press V for 2D radar. "
+          ? "8v8 Chaos Exhibition played by self-play AI teams, replayed in your browser. "
+          : "Chaos Exhibition played by self-play AI teams, replayed in your browser. "
       );
       const btn = document.getElementById("showcaseMatchupBtn");
       if (btn) {
@@ -416,6 +425,7 @@
     const atkId = round && round.attacker ? round.attacker : match.home;
     const defTeam = idx.teams.get(defId);
     const atkTeam = idx.teams.get(atkId);
+    setIntroCopy(introSubtitleForTeams(defTeam, atkTeam), DEFAULT_INTRO_COMPACT);
     const defModel = formatTeamModel(defTeam);
     const atkModel = formatTeamModel(atkTeam);
     const defElo = match.rating_before && Number.isFinite(match.rating_before[defId])

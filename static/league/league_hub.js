@@ -620,34 +620,71 @@
     return cards;
   }
 
+  let topPlaysCleanup = null;
   function topPlaysStrip(manifest, idx, rev, current, name) {
     const box = document.getElementById("topPlays");
     if (!box) return;
+    if (typeof topPlaysCleanup === "function") {
+      topPlaysCleanup();
+      topPlaysCleanup = null;
+    }
     const cards = topPlayCards(manifest, idx, rev, current);
     if (!cards.length) {
       box.hidden = true;
       box.replaceChildren();
       return;
     }
+    const playsEl = h("div", { class: "plays", "data-count": String(cards.length) }, cards.map((c) => {
+      const meta = [];
+      if (c.mapName) meta.push(h("span", { class: "play-map" }, `on ${c.mapName}`));
+      if (c.match) meta.push(h("span", { class: "play-teams" }, `${name(c.match.home)} vs ${name(c.match.away)}`));
+      return h("a", { class: "play", href: c.href, "data-tier": String(c.tier) },
+        h("div", { class: "play-head" },
+          h("span", { class: "title" }, c.title),
+          c.tier >= 3 ? h("span", { class: "play-tier" }, "TOP PLAY") : null),
+        h("span", { class: "kicker" }, c.label),
+        meta.length ? h("div", { class: "play-meta" }, meta) : null,
+        h("div", { class: "play-foot" },
+          h("span", { class: "play-cta" }, "Watch play →")));
+    }));
+    const prevBtn = h("button", { type: "button", class: "plays-nav-btn", id: "playsPrevBtn", "aria-label": "Previous top plays", disabled: true }, "Prev");
+    const nextBtn = h("button", { type: "button", class: "plays-nav-btn", id: "playsNextBtn", "aria-label": "Next top plays", disabled: cards.length <= 1 }, "Next");
+    const syncNav = () => {
+      const maxScroll = Math.max(0, playsEl.scrollWidth - playsEl.clientWidth);
+      prevBtn.disabled = playsEl.scrollLeft <= 2;
+      nextBtn.disabled = maxScroll <= 2 || playsEl.scrollLeft >= maxScroll - 2;
+      playsEl.classList.toggle("at-end", nextBtn.disabled);
+    };
+    const scrollByCard = (dir) => {
+      const firstCard = playsEl.querySelector(".play");
+      const step = firstCard ? Math.max(200, firstCard.getBoundingClientRect().width + 10) : 280;
+      const reduced = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      playsEl.scrollBy({ left: dir * step, behavior: reduced ? "auto" : "smooth" });
+    };
+    prevBtn.addEventListener("click", () => scrollByCard(-1));
+    nextBtn.addEventListener("click", () => scrollByCard(1));
+    playsEl.addEventListener("scroll", syncNav, { passive: true });
+    let ro = null;
+    if (typeof window !== "undefined") window.addEventListener("resize", syncNav, { passive: true });
+    if (typeof ResizeObserver === "function") {
+      ro = new ResizeObserver(syncNav);
+      ro.observe(playsEl);
+    }
+    topPlaysCleanup = () => {
+      if (typeof window !== "undefined") window.removeEventListener("resize", syncNav);
+      if (ro) ro.disconnect();
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(syncNav);
+
     box.replaceChildren(
       h("div", { class: "top-plays-head" },
         h("div", { class: "top-plays-lead" },
           h("h2", { id: "topPlaysTitle" }, "Top Plays of the Season"),
           h("span", { class: "small muted" }, "Opens a few seconds early · unwatched matches show no team names.")),
-        h("a", { class: "btn primary", id: "bestPlay", href: cards[0].href }, "▶ Watch the best play")),
-      h("div", { class: "plays", "data-count": String(cards.length) }, cards.map((c) => {
-        const meta = [];
-        if (c.mapName) meta.push(h("span", { class: "play-map" }, `on ${c.mapName}`));
-        if (c.match) meta.push(h("span", { class: "play-teams" }, `${name(c.match.home)} vs ${name(c.match.away)}`));
-        return h("a", { class: "play", href: c.href, "data-tier": String(c.tier) },
-          h("div", { class: "play-head" },
-            h("span", { class: "title" }, c.title),
-            c.tier >= 3 ? h("span", { class: "play-tier" }, "TOP PLAY") : null),
-          h("span", { class: "kicker" }, c.label),
-          meta.length ? h("div", { class: "play-meta" }, meta) : null,
-          h("div", { class: "play-foot" },
-            h("span", { class: "play-cta" }, "Watch play →")));
-      })));
+        h("div", { class: "top-plays-actions" },
+          h("div", { class: "plays-nav", role: "group", "aria-label": "Browse top plays" }, prevBtn, nextBtn),
+          h("a", { class: "btn primary", id: "bestPlay", href: cards[0].href }, "▶ Watch the best play"))),
+      playsEl);
     box.hidden = false;
   }
 

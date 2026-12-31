@@ -17,6 +17,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; }
 body {
   background: var(--bg);
@@ -381,17 +382,18 @@ table.mx {
   color: var(--muted);
   font-size: 11px;
 }
-.mx thead th:first-child { position: sticky; left: 0; z-index: 2; text-align: left; }
+.mx thead th:first-child { text-align: left; }
 .mx th[scope="row"] {
-  position: sticky;
-  left: 0;
-  z-index: 1;
   background: var(--panel);
   text-align: left;
   color: var(--text);
   max-width: 170px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+@media (min-width: 641px) {
+  .mx thead th:first-child { position: sticky; left: 0; z-index: 2; background: var(--panel); box-shadow: 1px 0 0 var(--line); }
+  .mx th[scope="row"] { position: sticky; left: 0; z-index: 1; background: var(--panel); box-shadow: 1px 0 0 var(--line); }
 }
 .mx td.self { background: #0f1726; color: var(--muted); }
 .mx td.pos { background: rgba(16, 185, 129, 0.12); color: var(--win); }
@@ -438,6 +440,7 @@ footer.site-foot {
   header.top { padding: 12px 16px; }
   nav.top { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   nav.top .btn { width: 100%; min-height: 44px; padding: 8px 10px; font-size: 13px; }
+  nav.top .btn.primary { grid-column: 1 / -1; }
   main { padding: 16px 16px 40px; }
   h1 { font-size: 24px; }
   .panel { padding: 14px 14px; }

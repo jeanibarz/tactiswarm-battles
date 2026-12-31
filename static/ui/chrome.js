@@ -27,6 +27,7 @@ const POPOVER_PAIRS = [
   ["speedBtn", "speedPopover"],
   ["mobileFowBtn", "fowPopover"],
   ["mobileLayersBtn", "layersPopover"],
+  ["mobileAudioBtn", "audioPopover"],
 ];
 
 export function initChrome({ onAction = () => {} } = {}) {
@@ -54,6 +55,28 @@ export function initChrome({ onAction = () => {} } = {}) {
   const cinemaExitPill = document.getElementById("cinemaExitPill");
   const roundEndCardWrap = document.getElementById("roundEndCardWrap");
   const arenaStage = document.getElementById("arenaStage");
+  const topbarNode = document.querySelector(".topbar");
+  const introBarNode = document.getElementById("showcaseIntroBar");
+
+  function getTopbarBottom() {
+    let bottom = 52;
+    if (topbarNode && typeof topbarNode.getBoundingClientRect === "function") {
+      bottom = Math.max(bottom, topbarNode.getBoundingClientRect().bottom);
+    }
+    if (introBarNode && !introBarNode.hidden && typeof introBarNode.getBoundingClientRect === "function") {
+      const ir = introBarNode.getBoundingClientRect();
+      if (ir.height > 0) bottom = Math.max(bottom, ir.bottom);
+    }
+    return Math.ceil(bottom + 6);
+  }
+
+  function syncTopbarBottom() {
+    const bottom = getTopbarBottom();
+    if (root && root.style && typeof root.style.setProperty === "function") {
+      root.style.setProperty("--topbar-bottom", `${bottom}px`);
+    }
+    if (activePopover && activePopover.panel) clampPopoverPosition(activePopover.panel);
+  }
 
   // UI-only persistence (`tactiswarm.ui.v2`, migrating from `tactiswarm.ui.v1`), bypassed under ?test=1
   function readJsonStorage(key) {
@@ -137,7 +160,20 @@ export function initChrome({ onAction = () => {} } = {}) {
     if (!panel) return;
     panel.style.left = "";
     panel.style.right = "";
+    panel.style.top = "";
+    panel.style.maxHeight = "";
     if (window.innerWidth < 900) return; // Mobile CSS anchors popovers cleanly above bottom bar
+    const isUp = Boolean(panel.closest && panel.closest(".popover-up"));
+    if (!isUp) {
+      const minTop = getTopbarBottom();
+      const parentRect = panel.offsetParent && typeof panel.offsetParent.getBoundingClientRect === "function"
+        ? panel.offsetParent.getBoundingClientRect()
+        : { top: 0 };
+      const relTop = Math.max(6, Math.round(minTop - parentRect.top));
+      panel.style.top = `${relTop}px`;
+      const availH = Math.max(180, Math.floor(window.innerHeight - minTop - 64));
+      panel.style.maxHeight = `${availH}px`;
+    }
     const r = panel.getBoundingClientRect();
     const vw = window.innerWidth;
     if (r.right > vw - 8) {
@@ -150,6 +186,22 @@ export function initChrome({ onAction = () => {} } = {}) {
       panel.style.right = "auto";
       panel.style.left = `${Math.round(8 - parentLeft)}px`;
     }
+  }
+
+  function focusFirstPopoverItem() {
+    if (!activePopover || !activePopover.panel) return false;
+    const guard = typeof window !== "undefined" ? window.TactiSwarmChordGuard : null;
+    if (guard && typeof guard.focusFirstPopoverItem === "function") {
+      return guard.focusFirstPopoverItem(activePopover.panel);
+    }
+    const candidates = activePopover.panel.querySelectorAll(
+      'button:not([disabled]):not([hidden]), a[href]:not([hidden]), input:not([disabled]):not([hidden]), select:not([disabled]):not([hidden])'
+    );
+    for (const first of candidates) {
+      if (typeof first.getClientRects === "function" && first.getClientRects().length === 0) continue;
+      try { first.focus(); return true; } catch (_) { return false; }
+    }
+    return false;
   }
 
   function closeAllPopovers(restoreFocus = false) {
@@ -192,6 +244,9 @@ export function initChrome({ onAction = () => {} } = {}) {
   for (const { trigger, panel } of popoverPairs) {
     trigger.setAttribute("aria-expanded", "false");
     trigger.setAttribute("aria-controls", panel.id);
+    if (panel.getAttribute("role") === "dialog") {
+      trigger.setAttribute("aria-haspopup", "dialog");
+    }
     trigger.addEventListener("click", (e) => {
       e.stopPropagation();
       if (e.detail > 0) trigger.blur();
@@ -208,8 +263,10 @@ export function initChrome({ onAction = () => {} } = {}) {
   }
 
   // Single capture-phase outside-click isolator: dismissing an open popover
-  // consumes the pointerdown so it never shoots, selects a follow target,
-  // switches 2.5D->2D via PiP, or starts a right-drag pan.
+  // consumes primary-button pointerdown and its trailing click so it never
+  // shoots, selects a follow target, switches 2.5D->2D via PiP, or clicks through.
+  let suppressPointerId = null;
+  const clearOutsideSuppress = () => { suppressPointerId = null; };
   window.addEventListener(
     "pointerdown",
     (e) => {
@@ -221,6 +278,26 @@ export function initChrome({ onAction = () => {} } = {}) {
         }
       }
       closeAllPopovers(false);
+      suppressPointerId = e.button === 0 ? (e.pointerId ?? "primary") : null;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    true
+  );
+  window.addEventListener("pointercancel", clearOutsideSuppress, true);
+  window.addEventListener("contextmenu", clearOutsideSuppress, true);
+  window.addEventListener("pointerup", () => {
+    if (suppressPointerId !== null) setTimeout(clearOutsideSuppress, 80);
+  }, true);
+  window.addEventListener(
+    "click",
+    (e) => {
+      if (suppressPointerId === null) return;
+      if (e.pointerId !== undefined && suppressPointerId !== "primary" && e.pointerId !== suppressPointerId) {
+        clearOutsideSuppress();
+        return;
+      }
+      clearOutsideSuppress();
       e.preventDefault();
       e.stopPropagation();
     },
@@ -433,7 +510,18 @@ export function initChrome({ onAction = () => {} } = {}) {
     const stageRo = new ResizeObserver(() => syncHudDensity());
     stageRo.observe(arenaStage);
   }
+  if (typeof ResizeObserver === "function") {
+    const barRo = new ResizeObserver(() => syncTopbarBottom());
+    if (topbarNode) barRo.observe(topbarNode);
+    if (introBarNode) barRo.observe(introBarNode);
+  }
+  if (typeof MutationObserver === "function" && introBarNode) {
+    const introMo = new MutationObserver(() => syncTopbarBottom());
+    introMo.observe(introBarNode, { attributes: true, attributeFilter: ["hidden", "style", "class"] });
+  }
   window.addEventListener("resize", syncHudDensity, { passive: true });
+  window.addEventListener("resize", syncTopbarBottom, { passive: true });
+  syncTopbarBottom();
 
   // 3-Tab Inspector Drawer & Mobile 60dvh Bottom Sheet
   const tabButtons = Array.from(document.querySelectorAll(".drawer-tab[data-tab]"));
@@ -593,7 +681,14 @@ export function initChrome({ onAction = () => {} } = {}) {
   }
   window.addEventListener("resize", handleViewportMobileCross, { passive: true });
 
+  const escapeStack = typeof window !== "undefined" && window.TactiSwarmChordGuard && typeof window.TactiSwarmChordGuard.createEscapeStack === "function"
+    ? window.TactiSwarmChordGuard.createEscapeStack()
+    : null;
+
   function dismissTopLayer() {
+    if (escapeStack) {
+      return escapeStack.runTop();
+    }
     if (helpDialog && helpDialog.open) {
       helpDialog.close();
       return true;
@@ -611,6 +706,37 @@ export function initChrome({ onAction = () => {} } = {}) {
       return true;
     }
     return false;
+  }
+
+  if (escapeStack) {
+    escapeStack.push("roundCard", () => {
+      if (roundEndCardWrap && !roundEndCardWrap.hidden) {
+        onAction({ type: "dismissRoundCard" });
+        return true;
+      }
+      return false;
+    });
+    escapeStack.push("mobileDrawer", () => {
+      if (window.innerWidth < 900 && drawerOpen) {
+        setDrawerOpen(false, { focusReturn: true });
+        return true;
+      }
+      return false;
+    });
+    escapeStack.push("popover", () => {
+      if (activePopover) {
+        closeAllPopovers(true);
+        return true;
+      }
+      return false;
+    });
+    escapeStack.push("helpDialog", () => {
+      if (helpDialog && helpDialog.open) {
+        helpDialog.close();
+        return true;
+      }
+      return false;
+    });
   }
 
   function sync(snapshot = {}) {
@@ -704,6 +830,8 @@ export function initChrome({ onAction = () => {} } = {}) {
     sync,
     dismissTopLayer,
     hasOpenOverlay,
+    hasOpenPopover: () => Boolean(activePopover),
+    focusFirstPopoverItem,
     openHelp,
     openSettingsPopover,
     toggleFullscreen,

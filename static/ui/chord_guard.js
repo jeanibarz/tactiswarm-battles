@@ -1,5 +1,4 @@
-// Minimal shared keyboard chord-guard & Home-precedence helper (Wave 1 seed).
-// Extended in Wave 2 with the full LIFO Escape stack and popover focus-return.
+// Shared keyboard chord-guard, Home-precedence helper, and LIFO Escape stack.
 (() => {
   "use strict";
 
@@ -49,11 +48,56 @@
     return "reset-camera";
   }
 
+  function focusFirstPopoverItem(panel) {
+    if (!panel || typeof panel.querySelectorAll !== "function") return false;
+    const candidates = panel.querySelectorAll(
+      'button:not([disabled]):not([hidden]), a[href]:not([hidden]), input:not([disabled]):not([hidden]), select:not([disabled]):not([hidden]), [tabindex]:not([tabindex="-1"]):not([hidden])'
+    );
+    for (const el of candidates) {
+      if (typeof el.getClientRects === "function" && el.getClientRects().length === 0) continue;
+      if (typeof el.focus !== "function") continue;
+      try {
+        el.focus();
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  function createEscapeStack() {
+    const entries = [];
+    return {
+      push(id, handler) {
+        if (!id || typeof handler !== "function") return;
+        const idx = entries.findIndex((e) => e.id === id);
+        if (idx >= 0) entries.splice(idx, 1);
+        entries.push({ id, handler });
+      },
+      remove(id) {
+        const idx = entries.findIndex((e) => e.id === id);
+        if (idx >= 0) entries.splice(idx, 1);
+      },
+      runTop(event) {
+        for (let i = entries.length - 1; i >= 0; i--) {
+          if (entries[i].handler(event)) return true;
+        }
+        return false;
+      },
+      size() {
+        return entries.length;
+      },
+    };
+  }
+
   window.TactiSwarmChordGuard = {
     isEditableTarget,
     isInteractiveActivationTarget,
     shouldIgnoreSingleKey,
     canRunPlaybackChord,
     homeTargetAction,
+    focusFirstPopoverItem,
+    createEscapeStack,
   };
 })();

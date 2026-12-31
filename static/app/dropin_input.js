@@ -116,7 +116,11 @@ export function createDropinInput(deps) {
     document.querySelectorAll(".fow-opt[data-view]").forEach((b) => {
       const isMatch = b.dataset.view === deps.viewMode;
       b.classList.toggle("active", isMatch);
-      b.setAttribute("aria-checked", String(isMatch));
+      if (b.getAttribute("role") === "menuitemradio") {
+        b.setAttribute("aria-checked", String(isMatch));
+      } else {
+        b.setAttribute("aria-pressed", String(isMatch));
+      }
     });
     // Clear opposing-team follow lock when switching into honest-view Fog of War
     if (deps.followAgentId !== null && deps.viewMode !== "xray") {
@@ -152,12 +156,17 @@ export function createDropinInput(deps) {
   }
 
   window.addEventListener("keydown", (e) => {
+    const chordGuard = typeof window !== "undefined" ? window.TactiSwarmChordGuard : null;
     if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) {
       if (e.code === "Escape") {
         e.preventDefault();
         try { document.activeElement.blur(); } catch (_) {}
+        return;
       }
-      return;
+      // Allow Home precedence when #replaySlider itself is focused
+      if (e.code !== "Home" || document.activeElement?.id !== "replaySlider") {
+        return;
+      }
     }
     if (document.activeElement && document.activeElement.isContentEditable) return;
 
@@ -202,6 +211,40 @@ export function createDropinInput(deps) {
       if (exitCinemaMode()) e.preventDefault();
       return;
     }
+    // Home precedence BEFORE overlay suppression:
+    // (1) focused #replaySlider -> seek 0.0s, (2) open popover -> focus first item, (3) else -> 2.5D camera reset
+    if (e.code === "Home" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const ae = document.activeElement;
+      const sliderFocused = Boolean(ae && ae.id === "replaySlider");
+      const popoverOpen = typeof chrome.hasOpenPopover === "function" ? chrome.hasOpenPopover() : false;
+      const helpOpen = Boolean(document.getElementById("helpDialog")?.open);
+      const action = chordGuard && typeof chordGuard.homeTargetAction === "function"
+        ? chordGuard.homeTargetAction({ sliderFocused, popoverOpen })
+        : (sliderFocused ? "seek-start" : popoverOpen ? "focus-first" : "reset-camera");
+      if (action === "seek-start" && ae) {
+        e.preventDefault();
+        if (!ae.disabled) {
+          ae.value = "0";
+          try { ae.dispatchEvent(new Event("input", { bubbles: true })); } catch (_) {}
+        }
+        return;
+      }
+      if (action === "focus-first" && !helpOpen) {
+        e.preventDefault();
+        if (typeof chrome.focusFirstPopoverItem === "function") chrome.focusFirstPopoverItem();
+        return;
+      }
+      if (chrome.hasOpenOverlay() || document.querySelector(".lg-veil")) return;
+      if (deps.followAgentId !== null) setFollowTarget(null);
+      if (replayState.isInstantReplay && !deps.instantReplayCamUnlocked) unlockInstantReplayCamera();
+      else if (deps.autoCamEnabled) yieldAutoCam();
+      if (deps.renderMode === "2.5d" && deps.diorama) {
+        e.preventDefault();
+        try { deps.diorama.resetCamera(); } catch (_) {}
+      }
+      return;
+    }
+
     // Suppress game/global shortcuts while any overlay (help dialog, popover, or league card) is open
     if (chrome.hasOpenOverlay() || document.querySelector(".lg-veil")) return;
 
@@ -246,20 +289,15 @@ export function createDropinInput(deps) {
       }
       return;
     }
-    // Global [Home] resets 2.5D camera framing and unlocks follow
-    if (e.code === "Home" && !e.repeat) {
-      if (deps.followAgentId !== null) setFollowTarget(null);
-      if (replayState.isInstantReplay && !deps.instantReplayCamUnlocked) unlockInstantReplayCamera();
-      else if (deps.autoCamEnabled) yieldAutoCam();
-      if (deps.renderMode === "2.5d" && deps.diorama) {
-        e.preventDefault();
-        try { deps.diorama.resetCamera(); } catch (_) {}
-      }
-      return;
-    }
-
     // Spectator-only shortcuts (when !humanState.active)
     if (!humanState.active) {
+      const canPlayChord = () => {
+        const sl = document.getElementById("replaySlider");
+        if (!sl) return true;
+        const maxVal = Number(sl.max);
+        if (Number.isFinite(maxVal) && maxVal > 0) return true;
+        return Array.isArray(deps.liveReplayBuf) && deps.liveReplayBuf.length > 0;
+      };
       // [Shift+1..4] Display mode presets: Broadcast / Tactical / Focus / Cinema
       const presetDigit = ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(e.code);
       if (presetDigit >= 0 && e.shiftKey && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -304,11 +342,13 @@ export function createDropinInput(deps) {
       }
       if ((e.code === "ArrowLeft" || e.code === "ArrowRight") && e.altKey && !e.ctrlKey && !e.metaKey) {
         e.preventDefault(); // Alt+Left is browser Back
+        if (!canPlayChord()) return;
         jumpToEventMarker(e.code === "ArrowLeft" ? -1 : 1);
         return;
       }
       if ((e.code === "BracketLeft" || e.code === "ArrowLeft") && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
+        if (!canPlayChord()) return;
         stepReplay(e.shiftKey ? -20 : -1);
         return;
       }
@@ -321,6 +361,7 @@ export function createDropinInput(deps) {
           }
         }
         e.preventDefault();
+        if (!canPlayChord()) return;
         stepReplay(e.shiftKey ? 20 : 1);
         return;
       }
@@ -338,10 +379,14 @@ export function createDropinInput(deps) {
       }
       if (e.code === "Space" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (chrome.hasOpenOverlay()) return;
+        if (chordGuard && typeof chordGuard.shouldIgnoreSingleKey === "function" && chordGuard.shouldIgnoreSingleKey(e)) {
+          return;
+        }
         const ae = document.activeElement;
         if (ae && ae.matches && ae.matches('button, a, [role="button"], [role="tab"], [role="switch"], [role="menuitem"], input, select, textarea')) {
           return;
         }
+        if (!canPlayChord()) return;
         e.preventDefault();
         togglePlayPause();
         return;
