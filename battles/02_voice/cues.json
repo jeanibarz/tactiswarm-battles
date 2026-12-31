@@ -6,80 +6,53 @@
  "bitrate": "64k",
  "voice_version": "v2",
  "synthesis_mode": "voice_clone",
- "total_audio_s": 31.109,
- "total_bytes": 254568,
+ "total_audio_s": 16.797,
+ "total_bytes": 138081,
  "cues": [
   {
    "id": "r1_l001",
    "file": "r1_l001.mp3",
-   "t_start": 0.8,
-   "duration_s": 4.96,
-   "speaker": "colour",
-   "emotion": "calm",
-   "bytes": 40365
+   "t_start": 13.7,
+   "duration_s": 1.837,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 15597
   },
   {
    "id": "r1_l002",
    "file": "r1_l002.mp3",
-   "t_start": 14.3,
-   "duration_s": 2.015,
+   "t_start": 15.87,
+   "duration_s": 3.28,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 16941
+   "bytes": 26925
   },
   {
    "id": "r1_l003",
    "file": "r1_l003.mp3",
-   "t_start": 16.47,
-   "duration_s": 4.48,
-   "speaker": "pbp",
-   "emotion": "hype",
-   "bytes": 36525
+   "t_start": 19.06,
+   "duration_s": 5.6,
+   "speaker": "colour",
+   "emotion": "calm",
+   "bytes": 45549
   },
   {
    "id": "r1_l004",
    "file": "r1_l004.mp3",
-   "t_start": 22.05,
-   "duration_s": 2.8,
+   "t_start": 35.0,
+   "duration_s": 2.64,
    "speaker": "pbp",
-   "emotion": "hype",
-   "bytes": 23085
+   "emotion": "calm",
+   "bytes": 21741
   },
   {
    "id": "r1_l005",
    "file": "r1_l005.mp3",
-   "t_start": 24.47,
-   "duration_s": 2.94,
-   "speaker": "pbp",
-   "emotion": "hype",
-   "bytes": 24237
-  },
-  {
-   "id": "r1_l006",
-   "file": "r1_l006.mp3",
-   "t_start": 27.25,
-   "duration_s": 3.36,
-   "speaker": "pbp",
-   "emotion": "hype",
-   "bytes": 27501
-  },
-  {
-   "id": "r1_l007",
-   "file": "r1_l007.mp3",
-   "t_start": 30.83,
-   "duration_s": 2.074,
-   "speaker": "pbp",
-   "emotion": "hype",
-   "bytes": 17325
-  },
-  {
-   "id": "r1_l008",
-   "file": "r1_l008.mp3",
-   "t_start": 32.72,
-   "duration_s": 8.48,
-   "speaker": "pbp",
-   "emotion": "hype",
-   "bytes": 68589
+   "t_start": 38.19,
+   "duration_s": 3.44,
+   "speaker": "colour",
+   "emotion": "calm",
+   "bytes": 28269
   }
  ]
 }
