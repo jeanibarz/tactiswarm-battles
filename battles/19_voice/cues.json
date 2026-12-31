@@ -6,62 +6,80 @@
  "bitrate": "64k",
  "voice_version": "v2",
  "synthesis_mode": "voice_clone",
- "total_audio_s": 23.238,
- "total_bytes": 190158,
+ "total_audio_s": 30.334,
+ "total_bytes": 248232,
  "cues": [
   {
    "id": "r1_l001",
    "file": "r1_l001.mp3",
    "t_start": 0.8,
-   "duration_s": 4.8,
+   "duration_s": 5.154,
    "speaker": "colour",
    "emotion": "calm",
-   "bytes": 39021
+   "bytes": 42093
   },
   {
    "id": "r1_l002",
    "file": "r1_l002.mp3",
-   "t_start": 13.6,
-   "duration_s": 3.27,
-   "speaker": "colour",
-   "emotion": "calm",
-   "bytes": 26925
+   "t_start": 7.25,
+   "duration_s": 2.252,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 18669
   },
   {
    "id": "r1_l003",
    "file": "r1_l003.mp3",
-   "t_start": 16.76,
-   "duration_s": 1.728,
+   "t_start": 9.42,
+   "duration_s": 3.76,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 14637
+   "bytes": 30765
   },
   {
    "id": "r1_l004",
    "file": "r1_l004.mp3",
-   "t_start": 19.38,
-   "duration_s": 3.76,
-   "speaker": "pbp",
-   "emotion": "hype",
-   "bytes": 30765
+   "t_start": 13.0,
+   "duration_s": 3.687,
+   "speaker": "colour",
+   "emotion": "calm",
+   "bytes": 30189
   },
   {
    "id": "r1_l005",
    "file": "r1_l005.mp3",
-   "t_start": 23.34,
-   "duration_s": 5.92,
-   "speaker": "colour",
-   "emotion": "tense",
-   "bytes": 48045
+   "t_start": 17.49,
+   "duration_s": 1.481,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 12525
   },
   {
    "id": "r1_l006",
    "file": "r1_l006.mp3",
-   "t_start": 38.55,
-   "duration_s": 3.76,
+   "t_start": 19.95,
+   "duration_s": 4.24,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 30765
+   "bytes": 34605
+  },
+  {
+   "id": "r1_l007",
+   "file": "r1_l007.mp3",
+   "t_start": 23.91,
+   "duration_s": 6.64,
+   "speaker": "colour",
+   "emotion": "tense",
+   "bytes": 53805
+  },
+  {
+   "id": "r1_l008",
+   "file": "r1_l008.mp3",
+   "t_start": 39.2,
+   "duration_s": 3.12,
+   "speaker": "pbp",
+   "emotion": "hype",
+   "bytes": 25581
   }
  ]
 }
