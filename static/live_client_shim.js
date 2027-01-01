@@ -18,7 +18,7 @@
     worker: "./static/live_worker.js?v=d75f1450e320",
     frameBuilder: "./static/live_frame_builder.js?v=8747f6432420",
     simJs: "./static/wasm/sim.js?v=099f00656dc0",
-    simWasm: "./static/wasm/sim.wasm?v=72b196d9cf3c",
+    simWasm: "./static/wasm/sim.wasm?v=fc7b7b1e5f34",
   };
   const LIVE_VERSION_META_NAME = "tactiswarm-live-v";
   const SAFE_VERSION_TOKEN_RE = /^[A-Za-z0-9._-]{1,64}$/;

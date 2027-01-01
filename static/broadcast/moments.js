@@ -1371,36 +1371,53 @@ export function extractRoundMoments(rawFrames, options = {}) {
     if (cs) {
       const op = opState.get(cs.agentId);
       if (op) {
+        const killsDuring = Math.max(0, op.kills - cs.killsAtStart);
         const nEnemies = cs.initialEnemies;
-        let cTitle = "CLUTCH";
-        let cTier = 1;
+        let cTitle = null;
+        let cTier = 0;
         if (teamSize >= 2 && op.kills >= teamSize) {
           cTitle = "CLUTCH ACE";
           cTier = 3;
         } else if (teamSize >= 2 && nEnemies >= teamSize) {
-          cTitle = "IMPOSSIBLE CLUTCH";
-          cTier = 3;
+          // Match src/broadcast/facts/storylines.py (#1598): never award IMPOSSIBLE CLUTCH
+          // to a dead player or a 0-kill detonation; preserve CLUTCH for surviving 1vN defuses
+          // and multi-kill dead-on-detonate plays.
+          if (op.survived && killsDuring >= 1) {
+            cTitle = "IMPOSSIBLE CLUTCH";
+            cTier = 3;
+          } else if ((op.survived && winReasonLabel.toLowerCase() === "defuse") || killsDuring >= 1) {
+            cTitle = "CLUTCH";
+            cTier = 3;
+          }
+        } else if (!op.survived && killsDuring === 0) {
+          cTitle = null;
         } else if (nEnemies >= THRESHOLDS.CLUTCH_T3_MIN_ENEMIES) {
           cTitle = "CLUTCH";
           cTier = 3;
         } else if (nEnemies >= THRESHOLDS.CLUTCH_T2_MIN_ENEMIES) {
           cTitle = "CLUTCH";
           cTier = 2;
+        } else {
+          cTitle = "CLUTCH";
+          cTier = 1;
         }
-        pushMoment({
-          title: cTitle,
-          tier: cTier,
-          operators: [op.name],
-          team: winner,
-          tick: lastTick,
-          evidence: {
-            versus: nEnemies,
-            label: `1v${nEnemies}`,
-            kills_during_clutch: Math.max(0, op.kills - cs.killsAtStart),
-            round_kills: op.kills,
-            win_reason: winReasonLabel,
-          },
-        });
+        if (cTitle !== null) {
+          pushMoment({
+            title: cTitle,
+            tier: cTier,
+            operators: [op.name],
+            team: winner,
+            tick: lastTick,
+            evidence: {
+              versus: nEnemies,
+              label: `1v${nEnemies}`,
+              kills_during_clutch: killsDuring,
+              round_kills: op.kills,
+              survived: op.survived,
+              win_reason: winReasonLabel,
+            },
+          });
+        }
       }
     }
   }

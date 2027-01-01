@@ -10,18 +10,19 @@
    "bot": null,
    "first_seen_season_id": "s1-2026-12-31-490a57ea",
    "first_seen_at": "2026-12-31",
-   "last_seen_season_id": "s1-2026-12-31-490a57ea",
+   "last_seen_season_id": "s1-2026-12-31-6b1986b2",
    "last_seen_at": "2026-12-31",
-   "seasons_count": 1,
+   "seasons_count": 2,
    "team_slots": [
-    "pathfinders"
+    "pathfinders",
+    "marksmen"
    ],
    "championships": 1,
    "record": {
-    "matches_won": 6,
-    "matches_lost": 3,
-    "rounds_won": 14,
-    "rounds_lost": 11
+    "matches_won": 11,
+    "matches_lost": 7,
+    "rounds_won": 25,
+    "rounds_lost": 22
    },
    "eval": {
     "eval_file": "eval_s23_latest.json",
@@ -42,7 +43,7 @@
     "cpu_b5_p99_ms": 7.81
    },
    "start_rating": 2051,
-   "latest_rating": 2005,
+   "latest_rating": 1964,
    "best_rating": 2005,
    "trained_maps": null,
    "history": [
@@ -65,6 +66,26 @@
      "rounds_lost": 11,
      "position": 3,
      "champion": true
+    },
+    {
+     "season_id": "s1-2026-12-31-6b1986b2",
+     "recorded_on": "2026-12-31",
+     "seen_at": "2026-12-31",
+     "kind": "league",
+     "team": "marksmen",
+     "team_name": "Marksmen",
+     "start_rating": 2051,
+     "final_rating": 1964,
+     "mean_win_rate_pct": 97.7,
+     "train_step": 40632320,
+     "cpu_b5_median_ms": 3.95,
+     "snag_4t_rate": 0.0,
+     "matches_won": 5,
+     "matches_lost": 4,
+     "rounds_won": 11,
+     "rounds_lost": 11,
+     "position": 3,
+     "champion": false
     }
    ]
   },
@@ -76,18 +97,19 @@
    "bot": null,
    "first_seen_season_id": "s1-2026-12-31-490a57ea",
    "first_seen_at": "2026-12-31",
-   "last_seen_season_id": "s1-2026-12-31-490a57ea",
+   "last_seen_season_id": "s1-2026-12-31-6b1986b2",
    "last_seen_at": "2026-12-31",
-   "seasons_count": 1,
+   "seasons_count": 2,
    "team_slots": [
-    "hivemind"
+    "hivemind",
+    "spearhead"
    ],
-   "championships": 0,
+   "championships": 1,
    "record": {
-    "matches_won": 8,
-    "matches_lost": 1,
-    "rounds_won": 16,
-    "rounds_lost": 5
+    "matches_won": 16,
+    "matches_lost": 2,
+    "rounds_won": 33,
+    "rounds_lost": 11
    },
    "eval": {
     "eval_file": "eval_s23_latest.json",
@@ -108,8 +130,8 @@
     "cpu_b5_p99_ms": 1.54
    },
    "start_rating": 1784,
-   "latest_rating": 1857,
-   "best_rating": 1857,
+   "latest_rating": 1867,
+   "best_rating": 1867,
    "trained_maps": null,
    "history": [
     {
@@ -131,6 +153,26 @@
      "rounds_lost": 5,
      "position": 1,
      "champion": false
+    },
+    {
+     "season_id": "s1-2026-12-31-6b1986b2",
+     "recorded_on": "2026-12-31",
+     "seen_at": "2026-12-31",
+     "kind": "league",
+     "team": "spearhead",
+     "team_name": "Spearhead",
+     "start_rating": 1784,
+     "final_rating": 1867,
+     "mean_win_rate_pct": 90.1,
+     "train_step": 0,
+     "cpu_b5_median_ms": 0.86,
+     "snag_4t_rate": 0.0,
+     "matches_won": 8,
+     "matches_lost": 1,
+     "rounds_won": 17,
+     "rounds_lost": 6,
+     "position": 2,
+     "champion": true
     }
    ]
   },
@@ -218,67 +260,67 @@
    ]
   },
   {
-   "id": "fast_gen6_v1_s42_latest.pt",
-   "checkpoint": "fast_gen6_v1_s42_latest.pt",
-   "lineage": "fast_gen6_v1",
+   "id": "fast_gen7b_grpo_s42_latest.pt",
+   "checkpoint": "fast_gen7b_grpo_s42_latest.pt",
+   "lineage": "fast_gen7b_grpo",
    "kind": "learned",
    "bot": null,
-   "first_seen_season_id": "s1-2026-12-31-490a57ea",
+   "first_seen_season_id": "s1-2026-12-31-6b1986b2",
    "first_seen_at": "2026-12-31",
-   "last_seen_season_id": "s1-2026-12-31-490a57ea",
+   "last_seen_season_id": "s1-2026-12-31-6b1986b2",
    "last_seen_at": "2026-12-31",
    "seasons_count": 1,
    "team_slots": [
-    "ironclad"
+    "hivemind"
    ],
    "championships": 0,
    "record": {
-    "matches_won": 6,
-    "matches_lost": 3,
-    "rounds_won": 14,
-    "rounds_lost": 7
+    "matches_won": 7,
+    "matches_lost": 2,
+    "rounds_won": 15,
+    "rounds_lost": 6
    },
    "eval": {
     "eval_file": "eval_s23_latest.json",
-    "git_sha": "0d87f7dfeb18",
-    "train_step": 40632320,
+    "git_sha": "b2cdbf3d6ecf",
+    "train_step": 0,
     "physics_era": 7,
     "resolved_rule_flags": 82638848,
     "is_legacy_physics": false,
     "nano_passes_budget": true,
-    "mean_win_rate_pct": 89.6,
+    "mean_win_rate_pct": 88.8,
     "vs_bots_pct": {
-     "hold": 87.5,
-     "rush": 89.8,
-     "tactical": 91.4
+     "hold": 90.6,
+     "rush": 92.2,
+     "tactical": 83.6
     },
     "snag_4t_rate": 0.0,
-    "cpu_b5_median_ms": 0.9,
-    "cpu_b5_p99_ms": 1.37
+    "cpu_b5_median_ms": 1.38,
+    "cpu_b5_p99_ms": 2.46
    },
-   "start_rating": 1774,
-   "latest_rating": 1805,
-   "best_rating": 1805,
+   "start_rating": 1760,
+   "latest_rating": 1816,
+   "best_rating": 1816,
    "trained_maps": null,
    "history": [
     {
-     "season_id": "s1-2026-12-31-490a57ea",
+     "season_id": "s1-2026-12-31-6b1986b2",
      "recorded_on": "2026-12-31",
      "seen_at": "2026-12-31",
      "kind": "league",
-     "team": "ironclad",
-     "team_name": "Ironclad",
-     "start_rating": 1774,
-     "final_rating": 1805,
-     "mean_win_rate_pct": 89.6,
-     "train_step": 40632320,
-     "cpu_b5_median_ms": 0.9,
+     "team": "hivemind",
+     "team_name": "Hivemind",
+     "start_rating": 1760,
+     "final_rating": 1816,
+     "mean_win_rate_pct": 88.8,
+     "train_step": 0,
+     "cpu_b5_median_ms": 1.38,
      "snag_4t_rate": 0.0,
-     "matches_won": 6,
-     "matches_lost": 3,
-     "rounds_won": 14,
-     "rounds_lost": 7,
-     "position": 2,
+     "matches_won": 7,
+     "matches_lost": 2,
+     "rounds_won": 15,
+     "rounds_lost": 6,
+     "position": 1,
      "champion": false
     }
    ]
@@ -291,18 +333,19 @@
    "bot": null,
    "first_seen_season_id": "s1-2026-12-31-490a57ea",
    "first_seen_at": "2026-12-31",
-   "last_seen_season_id": "s1-2026-12-31-490a57ea",
+   "last_seen_season_id": "s1-2026-12-31-6b1986b2",
    "last_seen_at": "2026-12-31",
-   "seasons_count": 1,
+   "seasons_count": 2,
    "team_slots": [
-    "spearhead"
+    "spearhead",
+    "pathfinders"
    ],
    "championships": 0,
    "record": {
-    "matches_won": 5,
-    "matches_lost": 4,
-    "rounds_won": 12,
-    "rounds_lost": 11
+    "matches_won": 10,
+    "matches_lost": 8,
+    "rounds_won": 24,
+    "rounds_lost": 20
    },
    "eval": {
     "eval_file": "eval_s23_latest.json",
@@ -323,7 +366,7 @@
     "cpu_b5_p99_ms": 1.69
    },
    "start_rating": 1765,
-   "latest_rating": 1774,
+   "latest_rating": 1765,
    "best_rating": 1774,
    "trained_maps": null,
    "history": [
@@ -346,6 +389,112 @@
      "rounds_lost": 11,
      "position": 4,
      "champion": false
+    },
+    {
+     "season_id": "s1-2026-12-31-6b1986b2",
+     "recorded_on": "2026-12-31",
+     "seen_at": "2026-12-31",
+     "kind": "league",
+     "team": "pathfinders",
+     "team_name": "Pathfinders",
+     "start_rating": 1765,
+     "final_rating": 1765,
+     "mean_win_rate_pct": 89.1,
+     "train_step": 40632320,
+     "cpu_b5_median_ms": 0.87,
+     "snag_4t_rate": 0.0,
+     "matches_won": 5,
+     "matches_lost": 4,
+     "rounds_won": 12,
+     "rounds_lost": 9,
+     "position": 4,
+     "champion": false
+    }
+   ]
+  },
+  {
+   "id": "fast_gen6_v1_s42_latest.pt",
+   "checkpoint": "fast_gen6_v1_s42_latest.pt",
+   "lineage": "fast_gen6_v1",
+   "kind": "learned",
+   "bot": null,
+   "first_seen_season_id": "s1-2026-12-31-490a57ea",
+   "first_seen_at": "2026-12-31",
+   "last_seen_season_id": "s1-2026-12-31-6b1986b2",
+   "last_seen_at": "2026-12-31",
+   "seasons_count": 2,
+   "team_slots": [
+    "ironclad"
+   ],
+   "championships": 0,
+   "record": {
+    "matches_won": 10,
+    "matches_lost": 6,
+    "rounds_won": 23,
+    "rounds_lost": 15
+   },
+   "eval": {
+    "eval_file": "eval_s23_latest.json",
+    "git_sha": "0d87f7dfeb18",
+    "train_step": 40632320,
+    "physics_era": 7,
+    "resolved_rule_flags": 82638848,
+    "is_legacy_physics": false,
+    "nano_passes_budget": true,
+    "mean_win_rate_pct": 89.6,
+    "vs_bots_pct": {
+     "hold": 87.5,
+     "rush": 89.8,
+     "tactical": 91.4
+    },
+    "snag_4t_rate": 0.0,
+    "cpu_b5_median_ms": 0.9,
+    "cpu_b5_p99_ms": 1.37
+   },
+   "start_rating": 1774,
+   "latest_rating": 1764,
+   "best_rating": 1805,
+   "trained_maps": null,
+   "history": [
+    {
+     "season_id": "s1-2026-12-31-490a57ea",
+     "recorded_on": "2026-12-31",
+     "seen_at": "2026-12-31",
+     "kind": "league",
+     "team": "ironclad",
+     "team_name": "Ironclad",
+     "start_rating": 1774,
+     "final_rating": 1805,
+     "mean_win_rate_pct": 89.6,
+     "train_step": 40632320,
+     "cpu_b5_median_ms": 0.9,
+     "snag_4t_rate": 0.0,
+     "matches_won": 6,
+     "matches_lost": 3,
+     "rounds_won": 14,
+     "rounds_lost": 7,
+     "position": 2,
+     "champion": false
+    },
+    {
+     "season_id": "s1-2026-12-31-6b1986b2",
+     "recorded_on": "2026-12-31",
+     "seen_at": "2026-12-31",
+     "kind": "league",
+     "team": "ironclad",
+     "team_name": "Ironclad",
+     "start_rating": 1774,
+     "final_rating": 1764,
+     "mean_win_rate_pct": 89.6,
+     "train_step": 40632320,
+     "cpu_b5_median_ms": 0.9,
+     "snag_4t_rate": 0.0,
+     "matches_won": 4,
+     "matches_lost": 3,
+     "rounds_won": 9,
+     "rounds_lost": 8,
+     "position": 5,
+     "champion": false
     }
    ]
   },
@@ -357,22 +506,22 @@
    "bot": "tactical",
    "first_seen_season_id": "s1-2026-12-31-490a57ea",
    "first_seen_at": "2026-12-31",
-   "last_seen_season_id": "s1-2026-12-31-490a57ea",
+   "last_seen_season_id": "s1-2026-12-31-6b1986b2",
    "last_seen_at": "2026-12-31",
-   "seasons_count": 1,
+   "seasons_count": 2,
    "team_slots": [
     "tacticians"
    ],
    "championships": 0,
    "record": {
-    "matches_won": 2,
-    "matches_lost": 5,
-    "rounds_won": 6,
-    "rounds_lost": 12
+    "matches_won": 4,
+    "matches_lost": 10,
+    "rounds_won": 14,
+    "rounds_lost": 24
    },
    "eval": null,
    "start_rating": 1400,
-   "latest_rating": 1419,
+   "latest_rating": 1415,
    "best_rating": 1419,
    "trained_maps": null,
    "history": [
@@ -395,6 +544,26 @@
      "rounds_lost": 12,
      "position": 7,
      "champion": false
+    },
+    {
+     "season_id": "s1-2026-12-31-6b1986b2",
+     "recorded_on": "2026-12-31",
+     "seen_at": "2026-12-31",
+     "kind": "league",
+     "team": "tacticians",
+     "team_name": "Tacticians",
+     "start_rating": 1400,
+     "final_rating": 1415,
+     "mean_win_rate_pct": null,
+     "train_step": null,
+     "cpu_b5_median_ms": null,
+     "snag_4t_rate": null,
+     "matches_won": 2,
+     "matches_lost": 5,
+     "rounds_won": 8,
+     "rounds_lost": 12,
+     "position": 6,
+     "champion": false
     }
    ]
   },
@@ -406,22 +575,22 @@
    "bot": "hold",
    "first_seen_season_id": "s1-2026-12-31-490a57ea",
    "first_seen_at": "2026-12-31",
-   "last_seen_season_id": "s1-2026-12-31-490a57ea",
+   "last_seen_season_id": "s1-2026-12-31-6b1986b2",
    "last_seen_at": "2026-12-31",
-   "seasons_count": 1,
+   "seasons_count": 2,
    "team_slots": [
     "bunker"
    ],
    "championships": 0,
    "record": {
-    "matches_won": 2,
-    "matches_lost": 5,
-    "rounds_won": 7,
-    "rounds_lost": 12
+    "matches_won": 3,
+    "matches_lost": 11,
+    "rounds_won": 12,
+    "rounds_lost": 25
    },
    "eval": null,
    "start_rating": 1400,
-   "latest_rating": 1418,
+   "latest_rating": 1387,
    "best_rating": 1418,
    "trained_maps": null,
    "history": [
@@ -444,6 +613,26 @@
      "rounds_lost": 12,
      "position": 6,
      "champion": false
+    },
+    {
+     "season_id": "s1-2026-12-31-6b1986b2",
+     "recorded_on": "2026-12-31",
+     "seen_at": "2026-12-31",
+     "kind": "league",
+     "team": "bunker",
+     "team_name": "Bunker",
+     "start_rating": 1400,
+     "final_rating": 1387,
+     "mean_win_rate_pct": null,
+     "train_step": null,
+     "cpu_b5_median_ms": null,
+     "snag_4t_rate": null,
+     "matches_won": 1,
+     "matches_lost": 6,
+     "rounds_won": 5,
+     "rounds_lost": 13,
+     "position": 7,
+     "champion": false
     }
    ]
   },
@@ -455,22 +644,22 @@
    "bot": "rush",
    "first_seen_season_id": "s1-2026-12-31-490a57ea",
    "first_seen_at": "2026-12-31",
-   "last_seen_season_id": "s1-2026-12-31-490a57ea",
+   "last_seen_season_id": "s1-2026-12-31-6b1986b2",
    "last_seen_at": "2026-12-31",
-   "seasons_count": 1,
+   "seasons_count": 2,
    "team_slots": [
     "blitz"
    ],
    "championships": 0,
    "record": {
     "matches_won": 0,
-    "matches_lost": 7,
-    "rounds_won": 4,
-    "rounds_lost": 14
+    "matches_lost": 14,
+    "rounds_won": 6,
+    "rounds_lost": 28
    },
    "eval": null,
    "start_rating": 1400,
-   "latest_rating": 1359,
+   "latest_rating": 1356,
    "best_rating": 1359,
    "trained_maps": null,
    "history": [
@@ -490,6 +679,26 @@
      "matches_won": 0,
      "matches_lost": 7,
      "rounds_won": 4,
+     "rounds_lost": 14,
+     "position": 8,
+     "champion": false
+    },
+    {
+     "season_id": "s1-2026-12-31-6b1986b2",
+     "recorded_on": "2026-12-31",
+     "seen_at": "2026-12-31",
+     "kind": "league",
+     "team": "blitz",
+     "team_name": "Blitz",
+     "start_rating": 1400,
+     "final_rating": 1356,
+     "mean_win_rate_pct": null,
+     "train_step": null,
+     "cpu_b5_median_ms": null,
+     "snag_4t_rate": null,
+     "matches_won": 0,
+     "matches_lost": 7,
+     "rounds_won": 2,
      "rounds_lost": 14,
      "position": 8,
      "champion": false

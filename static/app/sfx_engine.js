@@ -2768,7 +2768,7 @@ export function createSfxEngine(deps) {
         return true;
       };
 
-      const isEnemyVictimAt = (x1, y1) => {
+      const nearestVictimAt = (x1, y1) => {
         let nearest = null;
         let bestD = 1.6;
         for (let k = 0; k < agents.length; k++) {
@@ -2781,7 +2781,126 @@ export function createSfxEngine(deps) {
             nearest = ag;
           }
         }
-        return !nearest || nearest.team !== hAg.team;
+        return nearest;
+      };
+
+      // CS2-realistic hybrid hit-confirm parity (mirrors sim/core_ballistics.inc):
+      // allow confirm ONLY on direct LOS OR close acoustic dink/kill (dist <= 12.0 m).
+      // Minor residual gaps when frame omits fields: prone LOW_COVER z-height & B4 muzzle_reveal.
+      const hcTiles = (map && map.tiles) || (frame && frame.tiles) || null;
+      const hcMapW = (map && (map.w || map.width)) || (frame && (frame.map_w || frame.width)) || (typeof MAP_W === "number" ? MAP_W : 64);
+      const hcMapH = (map && (map.h || map.height)) || (frame && (frame.map_h || frame.height)) || (typeof MAP_H === "number" ? MAP_H : 64);
+      const hcRuleFlags = Number.isFinite(frame.rule_flags) ? (frame.rule_flags >>> 0) : 0;
+      const hcSmokeCqb = (hcRuleFlags & (1 << 21)) !== 0;
+      const hcLegacyFlash = (hcRuleFlags & (1 << 30)) !== 0;
+      const hcBaseVr = Number.isFinite(frame.vision_range) ? frame.vision_range : 200.0;
+      const hcBlind = hAg.blind_ticks || 0;
+      const hcEffVr = hcBlind > 0
+        ? (hcLegacyFlash || hcBlind >= 12
+          ? 3.0
+          : 3.0 + (Math.min(hcBaseVr, 26.0) - 3.0) * Math.pow((12 - hcBlind) / 12, 2))
+        : hcBaseVr;
+      const hcRoleBonus = hAg.role === 2 ? 20.0 : 0.0;
+      const hcFovDeg = Math.max(10.0, Math.min(360.0, (Number.isFinite(frame.fov_deg) ? frame.fov_deg : 100.0) + hcRoleBonus));
+      const hcCosHalfFov = Math.cos((hcFovDeg * 0.5) * Math.PI / 180.0);
+
+      // Exact Amanatides-Woo integer DDA (mirrors raycast_tiles so <0.25m corner grazes match C99).
+      const tileBlocksVisionForHc = (x0, y0, x1, y1) => {
+        if (!hcTiles || !hcTiles.length) return false;
+        const dx = x1 - x0;
+        const dy = y1 - y0;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= 1e-4) return false;
+        const ux = dx / dist;
+        const uy = dy / dist;
+        let mapX = Math.floor(x0);
+        let mapY = Math.floor(y0);
+        const deltaX = Math.abs(ux) > 1e-7 ? Math.abs(1 / ux) : 1e30;
+        const deltaY = Math.abs(uy) > 1e-7 ? Math.abs(1 / uy) : 1e30;
+        const stepX = ux < 0 ? -1 : 1;
+        const stepY = uy < 0 ? -1 : 1;
+        let sideX = ux < 0 ? (x0 - mapX) * deltaX : (mapX + 1 - x0) * deltaX;
+        let sideY = uy < 0 ? (y0 - mapY) * deltaY : (mapY + 1 - y0) * deltaY;
+        const lim = Math.max(0, dist - 1e-3);
+        for (let iter = 0; iter < 512; iter++) {
+          let t;
+          if (sideX < sideY) {
+            t = sideX;
+            sideX += deltaX;
+            mapX += stepX;
+          } else {
+            t = sideY;
+            sideY += deltaY;
+            mapY += stepY;
+          }
+          if (t >= lim) break;
+          if (mapX < 0 || mapY < 0 || mapX >= hcMapW || mapY >= hcMapH) return true;
+          const tv = hcTiles[mapY * hcMapW + mapX] || 0;
+          if (tv === T_WALL || tv === 2 || tv === T_DOOR) return true;
+        }
+        return false;
+      };
+
+      const smokeBlocksLosForHc = (x0, y0, x1, y1) => {
+        const smokes = frame.smokes;
+        if (!Array.isArray(smokes) || smokes.length === 0) return false;
+        const dx = x1 - x0;
+        const dy = y1 - y0;
+        const len2 = dx * dx + dy * dy;
+        if (len2 <= 1e-8) return false;
+        const len = Math.sqrt(len2);
+        const intervals = [];
+        for (let i = 0; i < smokes.length; i++) {
+          const sm = smokes[i];
+          if (!sm || sm.active === false || !Number.isFinite(sm.x) || !Number.isFinite(sm.y)) continue;
+          const r = Number.isFinite(sm.r) ? sm.r : (Number.isFinite(sm.radius) ? sm.radius : 0);
+          if (r <= 0) continue;
+          const ux = dx / len;
+          const uy = dy / len;
+          const ocx = x0 - sm.x;
+          const ocy = y0 - sm.y;
+          const b = ocx * ux + ocy * uy;
+          const c = ocx * ocx + ocy * ocy - r * r;
+          const disc = b * b - c;
+          if (disc <= 0) continue;
+          const sd = Math.sqrt(disc);
+          const t0 = Math.max(0, -b - sd);
+          const t1 = Math.min(len, -b + sd);
+          if (t1 > t0) {
+            if (!hcSmokeCqb) return true;
+            intervals.push([t0, t1]);
+          }
+        }
+        if (intervals.length === 0) return false;
+        intervals.sort((a, b) => a[0] - b[0]);
+        let chord = 0;
+        let cur0 = intervals[0][0];
+        let cur1 = intervals[0][1];
+        for (let i = 1; i < intervals.length; i++) {
+          if (intervals[i][0] <= cur1) {
+            cur1 = Math.max(cur1, intervals[i][1]);
+          } else {
+            chord += cur1 - cur0;
+            cur0 = intervals[i][0];
+            cur1 = intervals[i][1];
+          }
+        }
+        chord += cur1 - cur0;
+        return chord > 2.20;
+      };
+
+      const hasDirectLosForHitConfirm = (x1, y1) => {
+        const dx = x1 - hAg.x;
+        const dy = y1 - hAg.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > hcEffVr) return false;
+        if (dist >= 1e-4 && Number.isFinite(hAg.aim) && hcFovDeg < 360.0) {
+          const dot = (Math.cos(hAg.aim) * dx + Math.sin(hAg.aim) * dy) / dist;
+          if (dot < hcCosHalfFov) return false;
+        }
+        if (tileBlocksVisionForHc(hAg.x, hAg.y, x1, y1)) return false;
+        if (smokeBlocksLosForHc(hAg.x, hAg.y, x1, y1)) return false;
+        return true;
       };
 
       let hitEnemy = false;
@@ -2792,7 +2911,12 @@ export function createSfxEngine(deps) {
         const hk = ev.hit_kind || 0;
         if (hk !== 3 && hk !== 4 && hk !== 6) continue;
         if (!isPlayersTracer(ev)) continue;
-        if (!isEnemyVictimAt(ev.x1, ev.y1)) continue;
+        const victim = nearestVictimAt(ev.x1, ev.y1);
+        if (victim && victim.team === hAg.team) continue;
+        const dist = Math.hypot(ev.x1 - hAg.x, ev.y1 - hAg.y);
+        const isVictimKill = Boolean(victim && killedIds.has(victim.id));
+        const closeAcoustic = dist <= 12.0 && (hk === 6 || isVictimKill);
+        if (!closeAcoustic && !hasDirectLosForHitConfirm(ev.x1, ev.y1)) continue;
         hitEnemy = true;
         if (hk === 4 || hk === 6) hitCrit = true;
       }
