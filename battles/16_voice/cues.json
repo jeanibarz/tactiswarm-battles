@@ -6,98 +6,44 @@
  "bitrate": "64k",
  "voice_version": "v2",
  "synthesis_mode": "voice_clone",
- "total_audio_s": 39.165,
- "total_bytes": 320514,
+ "total_audio_s": 13.535,
+ "total_bytes": 111156,
  "cues": [
   {
    "id": "r1_l001",
    "file": "r1_l001.mp3",
    "t_start": 0.8,
-   "duration_s": 5.28,
+   "duration_s": 4.96,
    "speaker": "colour",
    "emotion": "calm",
-   "bytes": 42861
+   "bytes": 40365
   },
   {
    "id": "r1_l002",
    "file": "r1_l002.mp3",
-   "t_start": 11.7,
-   "duration_s": 1.951,
+   "t_start": 18.6,
+   "duration_s": 2.015,
    "speaker": "pbp",
    "emotion": "hype",
-   "bytes": 16365
+   "bytes": 16941
   },
   {
    "id": "r1_l003",
    "file": "r1_l003.mp3",
-   "t_start": 14.05,
-   "duration_s": 3.76,
-   "speaker": "pbp",
-   "emotion": "hype",
-   "bytes": 30765
-  },
-  {
-   "id": "r1_l004",
-   "file": "r1_l004.mp3",
-   "t_start": 19.35,
-   "duration_s": 4.16,
-   "speaker": "pbp",
-   "emotion": "hype",
-   "bytes": 34029
-  },
-  {
-   "id": "r1_l005",
-   "file": "r1_l005.mp3",
-   "t_start": 23.31,
-   "duration_s": 4.174,
-   "speaker": "colour",
-   "emotion": "calm",
-   "bytes": 34221
-  },
-  {
-   "id": "r1_l006",
-   "file": "r1_l006.mp3",
-   "t_start": 27.13,
-   "duration_s": 3.68,
-   "speaker": "pbp",
-   "emotion": "hype",
-   "bytes": 30189
-  },
-  {
-   "id": "r1_l007",
-   "file": "r1_l007.mp3",
-   "t_start": 32.05,
-   "duration_s": 4.56,
-   "speaker": "pbp",
-   "emotion": "hype",
-   "bytes": 37101
-  },
-  {
-   "id": "r1_l008",
-   "file": "r1_l008.mp3",
-   "t_start": 40.65,
+   "t_start": 20.45,
    "duration_s": 3.52,
    "speaker": "pbp",
    "emotion": "hype",
    "bytes": 28845
   },
   {
-   "id": "r1_l009",
-   "file": "r1_l009.mp3",
-   "t_start": 44.25,
-   "duration_s": 2.96,
-   "speaker": "pbp",
-   "emotion": "hype",
-   "bytes": 24429
-  },
-  {
-   "id": "r1_l010",
-   "file": "r1_l010.mp3",
-   "t_start": 47.83,
-   "duration_s": 5.12,
+   "id": "r1_l004",
+   "file": "r1_l004.mp3",
+   "t_start": 25.18,
+   "duration_s": 3.04,
    "speaker": "colour",
-   "emotion": "calm",
-   "bytes": 41709
+   "emotion": "hype",
+   "bytes": 25005
   }
  ]
 }

@@ -308,7 +308,31 @@
           throw err;
         }
         const delayMs = 300 * 3 ** (attempt - 1);
-        await new Promise((r) => setTimeout(r, delayMs));
+        await new Promise((resolve, reject) => {
+          let onAbort = null;
+          const sleepTimer = setTimeout(() => {
+            if (callerSignal && onAbort) {
+              try { callerSignal.removeEventListener("abort", onAbort); } catch (_) {}
+            }
+            resolve();
+          }, delayMs);
+          if (callerSignal) {
+            if (callerSignal.aborted) {
+              clearTimeout(sleepTimer);
+              const abortErr = new Error(`${path}: aborted`);
+              abortErr.name = "AbortError";
+              reject(abortErr);
+              return;
+            }
+            onAbort = () => {
+              clearTimeout(sleepTimer);
+              const abortErr = new Error(`${path}: aborted`);
+              abortErr.name = "AbortError";
+              reject(abortErr);
+            };
+            callerSignal.addEventListener("abort", onAbort, { once: true });
+          }
+        });
       } finally {
         if (timer) clearTimeout(timer);
         if (callerSignal && onCallerAbort) {
@@ -992,16 +1016,23 @@
   // navigation started schedules none, so the retry never pulls the player elsewhere.
   let nextRetryTimer = null;
   let navGeneration = 0;
+  let navAbortController = null;
+  function abortNavFetch() {
+    if (navAbortController) {
+      try { navAbortController.abort(); } catch (_) {}
+      navAbortController = null;
+    }
+  }
   function cancelNextRetry() {
     if (nextRetryTimer) clearTimeout(nextRetryTimer);
     nextRetryTimer = null;
   }
   function advanceAfterBattleEnd(attempt) {
-    const load = nextBattle();
+    const load = nextBattle(1, { retries: 0 });
     const generation = navGeneration;
     load.catch((err) => {
-      console.error("Next battle failed to load:", err);
       if (generation !== navGeneration) return;
+      console.error("Next battle failed to load:", err);
       const delay = Math.min(30000, 3000 * 2 ** Math.min(attempt, 4));
       nextRetryTimer = setTimeout(() => {
         nextRetryTimer = null;
@@ -1010,16 +1041,26 @@
     });
   }
 
-  async function nextBattle(delta = 1) {
-    navGeneration++;
+  async function nextBattle(delta = 1, opts = {}) {
+    const gen = ++navGeneration;
     cancelNextRetry();
+    abortNavFetch();
     cancelPrefetchSchedule();
     await ready;
+    if (gen !== navGeneration) return;
     stopTimer();
     player.paused = false;
     player.pauseAt = NaN;
     player.activeTopPlay = null;
-    await loadBattle(player.pos + delta);
+    const ac = typeof AbortController === "function" ? new AbortController() : null;
+    navAbortController = ac;
+    const loadOpts = ac ? { ...opts, signal: ac.signal } : { ...opts };
+    try {
+      await loadBattle(player.pos + delta, loadOpts);
+    } finally {
+      if (navAbortController === ac) navAbortController = null;
+    }
+    if (gen !== navGeneration) return;
     emit("map", { ...currentInitMap(), reason: "init" });
     emit("state", { type: "state", state: currentState() });
     startTimer();
@@ -1028,6 +1069,7 @@
   async function jumpToBattle(battleIdx, seconds, opts = {}) {
     const gen = ++navGeneration;
     cancelNextRetry();
+    abortNavFetch();
     cancelPrefetchSchedule();
     await ready;
     if (gen !== navGeneration) return false;
