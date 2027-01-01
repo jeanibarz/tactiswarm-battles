@@ -13,7 +13,7 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 Inter,system-ui,-apple-system,'Segoe UI',sans-serif}
 a{color:var(--accent)}a:hover{color:#7dd3fc}
-a:focus-visible,button:focus-visible,[tabindex]:focus-visible,input:focus-visible{outline:3px solid var(--text);outline-offset:3px}
+a:focus-visible,button:focus-visible,select:focus-visible,[tabindex]:focus-visible,input:focus-visible{outline:3px solid var(--text);outline-offset:3px}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 header.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;padding:16px 32px;border-bottom:1px solid var(--line);background:var(--panel)}
 .brand{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -44,7 +44,33 @@ body:has(#historyPanel:not([hidden])) #train{display:none}
 #seasonPanel:not([hidden]){display:flex;flex-direction:column;gap:16px}
 #historyPanel:not([hidden]){display:flex;flex-direction:column;gap:16px}
 .team-cell{display:flex;flex-direction:column;gap:4px;min-width:0}
-.team-title-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px}
+.team-title-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.follow-btn{display:inline-flex;align-items:center;gap:4px;min-height:26px;padding:3px 9px;border-radius:999px;border:1px solid var(--line2);background:var(--panel2);color:var(--soft);font:700 11px/1.1 Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap;flex-shrink:0;transition:border-color .15s,background-color .15s,color .15s}
+.follow-btn:hover{border-color:var(--focus);color:var(--text)}
+.follow-btn[aria-pressed="true"]{border-color:var(--focus);background:rgba(245,158,11,.16);color:#fde68a}
+.team-title-row .follow-btn{margin-left:auto}
+.follow-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px}
+.follow-head-controls{display:flex;align-items:center;gap:6px;min-width:0}
+.follow-select{min-height:28px;max-width:168px;padding:3px 8px;border-radius:8px;border:1px solid var(--line2);background:#0b111c;color:var(--text);font:600 12px/1.2 Inter,system-ui,sans-serif;cursor:pointer}
+.follow-select:hover{border-color:var(--accent)}
+.follow-clear-btn{display:inline-flex;align-items:center;justify-content:center;min-width:26px;min-height:26px;padding:0 7px;border-radius:8px;border:1px solid rgba(245,158,11,.55);background:rgba(245,158,11,.12);color:#fde68a;font:700 12px/1 Inter,system-ui,sans-serif;cursor:pointer}
+.follow-clear-btn:hover{background:rgba(245,158,11,.24);color:#fef3c7}
+.follow-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:9px 12px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.follow-toolbar.is-active{border-color:rgba(245,158,11,.5)}
+.follow-toolbar-left{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.follow-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 8px 4px 10px;border-radius:999px;border:1px solid rgba(245,158,11,.6);background:rgba(245,158,11,.14);color:#fde68a;font:700 12px/1.2 Inter,system-ui,sans-serif}
+.follow-pill button{display:inline-flex;align-items:center;justify-content:center;min-width:22px;min-height:22px;border:0;border-radius:999px;background:rgba(245,158,11,.2);color:#fef3c7;font:800 12px/1 Inter,system-ui,sans-serif;cursor:pointer;padding:0}
+.follow-pill button:hover{background:rgba(245,158,11,.36)}
+.follow-seg{display:inline-flex;background:#0b111c;border:1px solid var(--line2);border-radius:9px;padding:2px}
+.follow-seg-btn{min-height:28px;padding:4px 10px;border:0;border-radius:7px;background:transparent;color:var(--muted);font:700 12px/1.1 Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+.follow-seg-btn:hover{color:var(--text)}
+.follow-seg-btn[aria-pressed="true"]{background:var(--accent);color:#06111c}
+.follow-record-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:13px;color:var(--soft)}
+.tile.is-followed{border-color:rgba(245,158,11,.78);background:#121d2d}
+.tile.is-followed .kicker::before{content:"★ ";color:var(--focus)}
+.tile.is-dimmed{background:#080d16;border-color:#152033}
+.tile.is-dimmed .opp{color:var(--soft)}
+.tile.is-result-only{border-style:dashed;border-color:var(--line)}
 .model-pill{display:inline-flex;align-items:center;max-width:100%;font:600 11px/1.25 var(--mono);color:#bae6fd;background:#0d2236;border:1px solid rgba(56,189,248,.35);border-radius:6px;padding:2px 6px;overflow-wrap:anywhere}
 .model-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:2px}
 #seasonPill{min-width:196px;min-height:24px;display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}
@@ -262,7 +288,7 @@ footer.site-foot{max-width:1360px;margin:0 auto;padding:18px 32px 48px;border-to
 .exh-desc{font-size:13.5px;color:var(--soft);line-height:1.4}
 .exh-meta{font:600 12px var(--mono);color:var(--muted);overflow-wrap:anywhere}
 .exh-cta{margin-top:auto;padding-top:6px;font-size:13px;font-weight:700;color:#7dd3fc;min-height:28px;display:inline-flex;align-items:center}
-@media (prefers-reduced-motion:reduce){.train,.promptbar,.exh-card,.play,.exh-pill,.live-pill{transition:none}a.play:hover{transform:none}}
+@media (prefers-reduced-motion:reduce){.train,.promptbar,.exh-card,.play,.exh-pill,.live-pill,.follow-btn{transition:none}a.play:hover{transform:none}}
 #error{display:none;padding:24px;border:1px solid #fb7185;border-radius:12px}
 /* Zero-CLS quiet skeleton reservation: clears deterministically when #app sets aria-busy="false" */
 main#app[aria-busy="true"] #topPlays:not([hidden]) { min-height: 112px; }
@@ -280,6 +306,11 @@ main#app[aria-busy="true"] #treeSec { min-height: 250px; border-radius: 14px; ba
   nav.top .btn{min-height:44px;justify-content:center;text-align:center;padding:8px 10px;font-size:13px;line-height:1.15}
   nav.top .btn.primary{grid-column:1 / -1}
   .view-tab{min-height:44px;padding:10px 14px}
+  .follow-btn,.follow-clear-btn,.follow-select,.follow-seg-btn{min-height:44px}
+  .follow-pill button{min-width:44px;min-height:44px}
+  .follow-toolbar{padding:10px 12px}
+  .follow-seg{width:100%}
+  .follow-seg-btn{flex:1 1 50%;text-align:center}
   label.toggle{min-height:44px;padding:4px 0}
   .pick{min-height:44px}
   main{padding:14px 16px calc(48px + env(safe-area-inset-bottom));gap:18px}.hero,.side{padding:18px}.train{padding:18px}
@@ -417,8 +448,8 @@ main#app[aria-busy="true"] #treeSec { min-height: 250px; border-radius: 14px; ba
   </div>
 </footer>
 <script src="./static/ui/analytics.js?v=1" defer></script>
-<script src="./static/league/league_common.js?v=3"></script>
+<script src="./static/league/league_common.js?v=4"></script>
 <script src="./static/league/league_history.js?v=3"></script>
-<script src="./static/league/league_hub.js?v=7"></script>
+<script src="./static/league/league_hub.js?v=8"></script>
 </body>
 </html>

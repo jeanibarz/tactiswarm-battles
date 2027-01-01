@@ -98,6 +98,16 @@
     return m ? m[1] : raw;
   }
 
+  function isScriptedBotEntry(e) {
+    if (!e) return false;
+    return (
+      e.kind === "bot" ||
+      e.kind === "baseline" ||
+      e.status === "Baseline" ||
+      /^bot:/i.test(String(e.model_id || ""))
+    );
+  }
+
   function sortEntries(entries) {
     const list = Array.isArray(entries) ? [...entries] : [];
     list.sort((a, b) => {
@@ -115,7 +125,9 @@
     const competitive = list.filter((e) => e.status !== "Baseline" && e.status !== "Disconnected");
     const baseline = list.filter((e) => e.status === "Baseline");
     const disconnected = list.filter((e) => e.status === "Disconnected");
-    return { all: list, competitive, baseline, disconnected };
+    const learned = list.filter((e) => e.status !== "Disconnected" && !isScriptedBotEntry(e));
+    const bots = list.filter((e) => e.status !== "Disconnected" && isScriptedBotEntry(e));
+    return { all: list, competitive, baseline, disconnected, learned, bots };
   }
 
   function season1Keys(manifest) {
@@ -164,7 +176,7 @@
     const isHiddenLineage = (lin) =>
       typeof lin === "string" && lineages.has(lin.trim().toLowerCase());
     const isHiddenEntry = (entry) => {
-      if (!entry || entry.kind === "bot" || entry.kind === "baseline" || entry.status === "Baseline") {
+      if (!entry || isScriptedBotEntry(entry)) {
         return false;
       }
       if (isHiddenLineage(entry.lineage)) return true;
@@ -186,6 +198,94 @@
     if (finiteNum(lo) && lo > 0) return "▲";
     if (finiteNum(hi) && hi < 0) return "▼";
     return "≈";
+  }
+
+  function cellEmpiricalStats(cell) {
+    const w = finiteNum(cell && cell.w) ? cell.w : 0;
+    const d = finiteNum(cell && cell.d) ? cell.d : 0;
+    const l = finiteNum(cell && cell.l) ? cell.l : 0;
+    const n = w + d + l;
+    if (n <= 0) {
+      return { w, d, l, n: 0, wr: null, wrPct: null, empElo: null, empCapped: false, divergence: null, diverges: false };
+    }
+    const wr = (w + 0.5 * d) / n;
+    const empCapped = wr === 0 || wr === 1;
+    const wrClamped = Math.min(0.995, Math.max(0.005, wr));
+    const empElo = 400 * Math.log10(wrClamped / (1 - wrClamped));
+    const divergence = finiteNum(cell && cell.delta_elo) ? Math.abs(cell.delta_elo - empElo) : null;
+    const diverges = divergence != null && divergence > 30;
+    return { w, d, l, n, wr, wrPct: Math.round(wr * 100), empElo, empCapped, divergence, diverges };
+  }
+
+  function isNonTransitiveTrack(track) {
+    if (!track) return false;
+    return Boolean(track.non_transitive_warning) || (finiteNum(track.phi_overdisp) && track.phi_overdisp > 1.2);
+  }
+
+  function detectLeagueMismatch(track, doc, manifest) {
+    const league = manifest && manifest.league;
+    if (!league || !Array.isArray(league.teams)) return null;
+    const learnedTeams = league.teams.filter((t) => t && t.kind !== "scripted");
+    if (learnedTeams.length === 0) return null;
+
+    const trackEra = finiteNum(track && track.physics_era) ? track.physics_era : null;
+    const leagueEras = [...new Set(
+      learnedTeams
+        .map((t) => (t.eval && finiteNum(t.eval.physics_era) ? t.eval.physics_era : null))
+        .filter((era) => era != null)
+    )].sort((a, b) => a - b);
+
+    const seasonLabel = league.season != null ? `Season ${league.season}` : "Active Season";
+    const allTracks = doc && doc.tracks && typeof doc.tracks === "object" ? Object.entries(doc.tracks) : [];
+    const matchingTrack = leagueEras.length === 1
+      ? allTracks.find(([, t]) => t && finiteNum(t.physics_era) && t.physics_era === leagueEras[0])
+      : null;
+
+    const mismatchedEras = trackEra != null ? leagueEras.filter((era) => era !== trackEra) : [];
+    const trackMatchesAny = trackEra != null && leagueEras.includes(trackEra);
+    if (mismatchedEras.length > 0) {
+      return {
+        kind: "era_mismatch",
+        trackEra,
+        leagueEras,
+        mismatchedEras,
+        trackMatchesAny,
+        seasonLabel,
+        generatedAt: doc && typeof doc.generated_at === "string" ? doc.generated_at : "",
+        matchingTrackId: !trackMatchesAny && matchingTrack ? matchingTrack[0] : null,
+      };
+    }
+
+    if (leagueEras.length > 0 && trackEra != null && leagueEras.every((era) => era === trackEra)) {
+      const { lineages, stems } = season1Keys(manifest);
+      if (lineages.size === 0 && stems.size === 0) return null;
+      const entries = Array.isArray(track && track.entries) ? track.entries : [];
+      const hasMatch = entries.some((e) => {
+        if (!e || isScriptedBotEntry(e)) return false;
+        if (typeof e.lineage === "string" && lineages.has(e.lineage.trim().toLowerCase())) return true;
+        const fields = [e.model_id, e.name].filter((s) => typeof s === "string").map((s) => s.toLowerCase());
+        for (const stem of stems) {
+          if (fields.some((f) => f === stem || f.includes(stem))) return true;
+        }
+        for (const lin of lineages) {
+          if (fields.some((f) => f === lin || f.includes(lin))) return true;
+        }
+        return false;
+      });
+      if (!hasMatch) {
+        return {
+          kind: "teams_missing",
+          trackEra,
+          leagueEras,
+          mismatchedEras: [],
+          trackMatchesAny: true,
+          seasonLabel,
+          generatedAt: doc && typeof doc.generated_at === "string" ? doc.generated_at : "",
+          matchingTrackId: null,
+        };
+      }
+    }
+    return null;
   }
 
   function formatOutcomeCounts(track) {
@@ -714,17 +814,34 @@
             h("tbody", {}, fallbackRows)))));
   }
 
+  function renderHowToReadGuide() {
+    const items = [
+      ["Elo [95% CI local]", "Anchored side-aware Bradley-Terry rating (Tactical Bot = 1400). The bracket shows the 95% confidence interval with anchor rungs held fixed."],
+      ["Rank score (Elo − 2·SE_local)", "Conservative ordering metric used to sort tiers. Smaller-sample snapshots have larger SE_local, so a high-Elo snapshot with fewer games can rank below a steadier model."],
+      ["SE anchor", "Absolute-scale standard error relative to the pinned 1400 anchor (combines local error and anchor propagation)."],
+      ["Peer W–D–L (n)", "Pooled wins–draws–losses and total games (n) across all opponents in the fit. Sample sizes and opponent subsets vary widely across models."],
+      ["Bot WR ref", "Win rate against all 4 scripted reference bots (including Tactical Bot), separate from Peer W–D–L."],
+      ["Global ΔElo vs direct H2H %", "Matrix cells report global BT-MLE ΔElo ± 1.96·SE_diff inferred from the full graph, not just the isolated pair. An amber * marks cells where BT ΔElo differs from raw H2H win% by >30 Elo."],
+      ["Learned AI vs Scripted bots", "Learned models are separated from deterministic scripted baseline bots, which serve as fixed-behavior measuring sticks."],
+    ];
+    return h("details", { class: "guide-box", id: "howToReadGuide" },
+      h("summary", {}, "How to read these numbers"),
+      h("dl", { class: "guide-grid" },
+        items.map(([term, desc]) => h("div", {}, h("dt", {}, term), h("dd", {}, desc)))));
+  }
+
   function renderLeaderboardCard(guarded) {
     const groups = sortEntries(guarded.entries);
     const hasHidden = guarded.hiddenCount > 0;
     // Never reveal a hidden entry's status (e.g. Disconnected) by placing it inside status buckets.
-    const visibleComp = groups.competitive.filter((e) => !e.hidden);
-    const visibleBase = groups.baseline.filter((e) => !e.hidden);
+    const visibleLearned = groups.learned.filter((e) => !e.hidden);
+    const visibleBots = groups.bots.filter((e) => !e.hidden);
     const visibleDisc = groups.disconnected.filter((e) => !e.hidden);
     const hiddenAll = groups.all.filter((e) => e.hidden);
-    const makeRow = (e, extraCls = "") => {
+
+    const makeRow = (e) => {
       if (e.hidden) {
-        return h("tr", { class: `masked-row ${extraCls}`.trim(), "data-hidden": "1" },
+        return h("tr", { class: "masked-row", "data-hidden": "1" },
           h("td", { class: "n" }, "—"),
           h("th", { scope: "row" },
             h("span", { class: "model-name" }, "Hidden Season 1 team"),
@@ -736,54 +853,117 @@
           h("td", { class: "n" }, "—"),
           h("td", { class: "n" }, "—"));
       }
-      const wdl = e.peer_wdl ? `${e.peer_wdl.w || 0}–${e.peer_wdl.d || 0}–${e.peer_wdl.l || 0}` : "—";
+      const isBot = isScriptedBotEntry(e);
+      const isBaseline = e.status === "Baseline";
+      const rowClasses = [];
+      if (isBot) rowClasses.push("bot-row");
+      if (isBaseline) rowClasses.push("baseline-row");
+
+      let wdlNode = "—";
+      if (e.peer_wdl) {
+        const w = finiteNum(e.peer_wdl.w) ? e.peer_wdl.w : 0;
+        const d = finiteNum(e.peer_wdl.d) ? e.peer_wdl.d : 0;
+        const l = finiteNum(e.peer_wdl.l) ? e.peer_wdl.l : 0;
+        const n = w + d + l;
+        wdlNode = h("span", {},
+          `${w}–${d}–${l} `,
+          h("span", { class: "wdl-n" }, `(n=${n.toLocaleString("en-US")})`));
+      }
       const ciLocal = Array.isArray(e.ci95_local) && finiteNum(e.ci95_local[0])
         ? `${fmtNum(e.elo, 0)} [${fmtNum(e.ci95_local[0], 0)}..${fmtNum(e.ci95_local[1], 0)}]`
         : fmtNum(e.elo, 0);
+      const eloDisplay = isBaseline ? `${fmtNum(e.elo, 1)} (anchor)` : ciLocal;
       const subParts = [];
       if (e.lineage) subParts.push(e.lineage);
       if (finiteNum(e.train_step)) subParts.push(`step ${fmtStep(e.train_step)}`);
-      if (!subParts.length) subParts.push(e.kind || "model");
+      if (!subParts.length) subParts.push(isBot ? "scripted bot" : (e.kind || "model"));
       const rankTxt = hasHidden ? "—" : (e.rank != null ? String(e.rank) : "—");
-      return h("tr", { class: extraCls || null, "data-status": e.status },
+      return h("tr", { class: rowClasses.join(" ") || null, "data-status": e.status, "data-kind": isBot ? "bot" : "model" },
         h("td", { class: "n" }, rankTxt),
         h("th", { scope: "row" },
           h("span", { class: "model-name" }, e.display_name),
           h("span", { class: "model-sub" }, subParts.join(" · "))),
         h("td", {},
-          buildStatusBadge(e.status),
+          h("div", { class: "badge-stack" },
+            buildStatusBadge(e.status),
+            isBot && !isBaseline ? h("span", { class: "badge bot-kind" }, "Scripted bot") : null),
           e.ruleset_tag ? h("div", {}, h("span", { class: "badge tag" }, e.ruleset_tag)) : null),
-        h("td", { class: "n" }, e.status === "Baseline" ? "—" : fmtNum(e.rank_score, 1)),
-        h("td", { class: "n" }, ciLocal),
-        h("td", { class: "n" }, e.status === "Baseline" ? "0.0 (ref)" : fmtNum(e.se_anchor, 1)),
-        h("td", { class: "n" }, wdl),
+        h("td", { class: "n" }, isBaseline ? "—" : fmtNum(e.rank_score, 1)),
+        h("td", { class: "n" }, eloDisplay),
+        h("td", { class: "n" }, isBaseline ? "0.0 (anchor)" : fmtNum(e.se_anchor, 1)),
+        h("td", { class: "n" }, wdlNode),
         h("td", { class: "n" }, finiteNum(e.bot_wr_ref) ? `${(e.bot_wr_ref * 100).toFixed(1)}%` : "—"));
     };
 
-    const bodyRows = [
-      ...visibleComp.map((e) => makeRow(e)),
+    const dividerRow = (label, note) =>
+      h("tr", { class: "group-divider" },
+        h("th", { scope: "rowgroup", colspan: "8" },
+          label,
+          note ? h("span", { class: "group-note" }, note) : null));
+
+    const tbodies = [];
+    const aiRows = [
+      ...visibleLearned.map((e) => makeRow(e)),
       ...hiddenAll.map((e) => makeRow(e)),
-      ...visibleBase.map((e) => makeRow(e, "baseline-row")),
-      ...visibleDisc.map((e) => makeRow(e)),
+    ];
+    if (aiRows.length > 0) {
+      const showAiDivider = visibleBots.length > 0 || visibleDisc.length > 0;
+      tbodies.push(
+        h("tbody", { "aria-label": "Learned AI models" },
+          showAiDivider
+            ? dividerRow("Learned AI models", "Competitive models sorted by tier and rank_score = Elo − 2·SE_local")
+            : null,
+          aiRows)
+      );
+    }
+    if (visibleBots.length > 0) {
+      tbodies.push(
+        h("tbody", { "aria-label": "Scripted bot baselines" },
+          dividerRow(
+            "Scripted bot baselines",
+            hasHidden
+              ? "Deterministic reference bots included for calibration (Tactical Bot = 1400 anchor). Ranks hidden while spoiler guard is active."
+              : "Deterministic reference bots included for calibration (Tactical Bot = 1400 anchor). # retains full-ladder rank."
+          ),
+          visibleBots.map((e) => makeRow(e)))
+      );
+    }
+    if (visibleDisc.length > 0) {
+      tbodies.push(
+        h("tbody", { "aria-label": "Disconnected entries" },
+          dividerRow("Disconnected entries", "No connected game path to the 1400 anchor."),
+          visibleDisc.map((e) => makeRow(e)))
+      );
+    }
+
+    const columns = [
+      ["#", "Competitive rank ordered by Rank score within status tier (hidden while Season 1 spoiler guard is active)."],
+      ["Model · Lineage", "Model display name, training lineage, and checkpoint step."],
+      ["Status", "Confidence tier: Confirmed/Anchor (well-connected), Provisional (wider SE), Unanchored, Disconnected, or Baseline (fixed 1400 anchor)."],
+      ["Rank score", "Conservative ordering metric: Elo − 2·SE_local. Low-game snapshots with wide SE can rank below steadier models."],
+      ["Elo [95% CI local]", "Anchored side-aware BT-MLE rating with 95% confidence interval (anchor rungs held fixed)."],
+      ["SE anchor", "Standard error relative to the pinned Tactical Bot = 1400 anchor (includes anchor uncertainty)."],
+      ["Peer W–D–L (n)", "Pooled win–draw–loss record and total games (n) across opponents in the fit. Sample sizes and opponent subsets vary."],
+      ["Bot WR ref", "Reference win rate against all 4 scripted bots (including pinned Tactical Bot)."],
     ];
 
     return h("section", { class: "panel", id: "leaderboardCard", "aria-labelledby": "lbTitle" },
       h("div", { class: "section-head" },
         h("div", {},
           h("h2", { id: "lbTitle" }, "Leaderboard"),
-          h("div", { class: "small muted" }, "Sorted by Confirmed/Anchor, Provisional, Unanchored using rank_score = Elo − 2·SE_local. Baseline (bot:tactical) is pinned outside competitive rank."))),
-      bodyRows.length === 0
+          h("div", { class: "small muted" }, "Sorted by Confirmed/Anchor, Provisional, Unanchored using rank_score = Elo − 2·SE_local. Learned AI models are grouped above scripted bot baselines (bot:tactical = 1400 anchor)."))),
+      renderHowToReadGuide(),
+      tbodies.length === 0
         ? h("div", { class: "small muted" }, "No rated entries on this track.")
         : h("div", { class: "tablewrap", tabindex: "0", role: "region", "aria-label": "Model Elo leaderboard" },
           h("table", { class: "st" },
             h("thead", {},
               h("tr", {},
-                ["#", "Model · Lineage", "Status", "Rank score", "Elo [95% CI local]", "SE anchor", "Peer W–D–L", "Bot WR ref"].map((t) =>
-                  h("th", { scope: "col" }, t)))),
-            h("tbody", {}, bodyRows))));
+                columns.map(([label, tip]) => h("th", { scope: "col", title: tip }, label)))),
+            tbodies)));
   }
 
-  function renderPairwiseCard(guarded) {
+  function renderPairwiseCard(guarded, track) {
     const rawIds = Array.isArray(guarded.pairwiseIds) ? guarded.pairwiseIds : [];
     const cells = guarded.pairwiseCells;
     // Omit hidden Season 1 teams entirely from the matrix and mobile list while spoiler-guarded
@@ -798,30 +978,80 @@
             ? "Season 1 teams are omitted until revealed. At least two visible Confirmed or Anchor entries are needed to render pairwise differences."
             : "At least two Confirmed or Anchor entries are needed to render pairwise differences."));
     }
+    const hasHidden = guarded.hiddenCount > 0;
     const labelOf = (id) => {
       const e = guarded.byId.get(id);
       return e ? e.display_name : id;
     };
+    const rankTxtOf = (id) => {
+      if (hasHidden) return null;
+      const e = guarded.byId.get(id);
+      return e && e.rank != null ? `#${e.rank}` : "—";
+    };
+    const buildShortColLabels = (colIds) => {
+      const cleaned = colIds.map((id) => labelOf(id).replace(/\s+Bot$/i, "").trim());
+      const lengths = cleaned.map(() => 8);
+      for (let pass = 0; pass < 32; pass++) {
+        const labels = cleaned.map((name, i) => (name.length > lengths[i] ? `${name.slice(0, lengths[i] - 1)}…` : name));
+        const byText = new Map();
+        labels.forEach((lbl, i) => {
+          if (!byText.has(lbl)) byText.set(lbl, []);
+          byText.get(lbl).push(i);
+        });
+        let bumped = false;
+        for (const idxs of byText.values()) {
+          if (idxs.length > 1) {
+            for (const i of idxs) {
+              if (lengths[i] < cleaned[i].length) {
+                lengths[i] = Math.min(cleaned[i].length, lengths[i] + 4);
+                bumped = true;
+              }
+            }
+          }
+        }
+        if (!bumped) return new Map(colIds.map((id, i) => [id, labels[i]]));
+      }
+      return new Map(colIds.map((id, i) => [id, cleaned[i]]));
+    };
+    const shortLabels = hasHidden ? buildShortColLabels(ids) : null;
+    const rankedLabelOf = (id) => {
+      const rk = rankTxtOf(id);
+      return rk ? `${rk} ${labelOf(id)}` : labelOf(id);
+    };
 
     const headRow = h("tr", {},
       h("th", { scope: "col" }, "Row vs Col"),
-      ids.map((colId, ci) => h("th", { scope: "col", title: `#${ci + 1} ${labelOf(colId)}`, "aria-label": `#${ci + 1} ${labelOf(colId)}` }, `#${ci + 1}`)));
+      ids.map((colId) => {
+        const fullLabel = rankedLabelOf(colId);
+        const colText = hasHidden ? shortLabels.get(colId) : rankTxtOf(colId);
+        return h("th", { scope: "col", title: fullLabel, "aria-label": fullLabel }, colText);
+      }));
 
-    const bodyRows = ids.map((rowId, ri) =>
+    let divergentCount = 0;
+    const bodyRows = ids.map((rowId) =>
       h("tr", {},
-        h("th", { scope: "row", title: `#${ri + 1} ${labelOf(rowId)}` }, `#${ri + 1} ${labelOf(rowId)}`),
+        h("th", { scope: "row", title: rankedLabelOf(rowId) }, rankedLabelOf(rowId)),
         ids.map((colId) => {
           if (rowId === colId) return h("td", { class: "self" }, "—");
           const rowObj = hasOwn(cells, rowId) ? cells[rowId] : null;
           const cell = rowObj && hasOwn(rowObj, colId) ? rowObj[colId] : null;
           if (!cell) return h("td", { class: "even" }, "—");
           const sym = cellSymbol(cell);
-          const cls = sym === "▲" ? "pos" : sym === "▼" ? "neg" : "even";
+          const emp = cellEmpiricalStats(cell);
+          if (emp.diverges) divergentCount += 1;
+          const cls = `${sym === "▲" ? "pos" : sym === "▼" ? "neg" : "even"}${emp.diverges ? " divergent" : ""}`;
           const half = finiteNum(cell.se_diff) ? 1.96 * cell.se_diff : null;
           const diffTxt = `${sym} ${fmtSigned(cell.delta_elo, 0)}${half != null ? ` ±${half.toFixed(0)}` : ""}`;
-          return h("td", { class: cls },
-            diffTxt,
-            h("span", { class: "cell-wdl" }, `${cell.w || 0}–${cell.d || 0}–${cell.l || 0}`));
+          const wdlTxt = `${emp.w}–${emp.d}–${emp.l}${emp.wrPct != null ? ` (${emp.wrPct}%)` : ""}`;
+          const rawEloTxt = emp.empElo != null ? `${fmtSigned(emp.empElo, 0)} Elo${emp.empCapped ? " (capped)" : ""}` : "";
+          const tip = emp.diverges
+            ? `Global BT ΔElo vs direct H2H % (non-transitive / pooled fit): BT ${fmtSigned(cell.delta_elo, 1)}${half != null ? ` ±${half.toFixed(0)}` : ""} vs H2H ${emp.w}–${emp.d}–${emp.l} (${(emp.wr * 100).toFixed(1)}%, raw ${rawEloTxt}; gap ${emp.divergence.toFixed(0)} Elo)`
+            : `BT ΔElo ${fmtSigned(cell.delta_elo, 1)}${half != null ? ` ±${half.toFixed(0)}` : ""} · direct H2H ${emp.w}–${emp.d}–${emp.l}${emp.wr != null ? ` (${(emp.wr * 100).toFixed(1)}%, raw ${rawEloTxt})` : ""}`;
+          return h("td", { class: cls, title: tip, "aria-label": `${rankedLabelOf(rowId)} vs ${rankedLabelOf(colId)}: ${tip}` },
+            h("span", { class: "cell-delta" },
+              diffTxt,
+              emp.diverges ? h("span", { class: "cell-div", "aria-hidden": "true" }, "*") : null),
+            h("span", { class: "cell-wdl" }, wdlTxt));
         })));
 
     const mobileItems = [];
@@ -833,19 +1063,32 @@
         const cell = rowObj && hasOwn(rowObj, b) ? rowObj[b] : null;
         if (!cell) continue;
         const sym = cellSymbol(cell);
+        const emp = cellEmpiricalStats(cell);
         const half = finiteNum(cell.se_diff) ? 1.96 * cell.se_diff : null;
+        const wdlTxt = `W–D–L ${emp.w}–${emp.d}–${emp.l}${emp.wrPct != null ? ` (${emp.wrPct}%)` : ""}`;
+        const divTip = "Global BT ΔElo vs direct H2H % (non-transitive / pooled fit)";
         mobileItems.push(
-          h("div", { class: "mobile-h2h-item" },
+          h("div", { class: "mobile-h2h-item", title: emp.diverges ? divTip : null },
             h("div", { class: "mobile-h2h-head" },
-              h("span", {}, `${labelOf(a)} vs ${labelOf(b)}`),
-              h("span", { class: "mono" }, `${sym} ${fmtSigned(cell.delta_elo, 0)}${half != null ? ` ±${half.toFixed(0)}` : ""}`)),
-            h("div", { class: "small muted mono" }, `W–D–L ${cell.w || 0}–${cell.d || 0}–${cell.l || 0}`))
+              h("span", {}, `${rankedLabelOf(a)} vs ${rankedLabelOf(b)}`),
+              h("span", { class: "mono" },
+                `${sym} ${fmtSigned(cell.delta_elo, 0)}${half != null ? ` ±${half.toFixed(0)}` : ""}${emp.diverges ? " *" : ""}`)),
+            h("div", { class: "small muted mono" }, wdlTxt),
+            emp.diverges
+              ? h("div", { class: "mobile-h2h-div" }, `* Direct H2H implies ${fmtSigned(emp.empElo, 0)} Elo${emp.empCapped ? " (capped)" : ""} (global BT vs pooled fit)`)
+              : null)
         );
       }
     }
 
     const omittedNote = omittedCount > 0
       ? " Season 1 teams are omitted until revealed."
+      : "";
+    const headerNote = hasHidden
+      ? " Ranks omitted while Season 1 spoiler guard is active."
+      : " Headers use true Leaderboard # rank (snapshots not in the pairwise fit are omitted).";
+    const divNote = divergentCount > 0 || isNonTransitiveTrack(track)
+      ? " * marks cells where global BT ΔElo differs from direct H2H win% by >30 Elo (non-transitive / pooled fit)."
       : "";
     const visibleTotalEntries = guarded.entries.filter((e) => !e.hidden).length;
     const matrixWrap = h("div", { class: "tablewrap matrix-wrap", tabindex: "0", role: "region", "aria-label": "Head-to-head matchup matrix" },
@@ -862,7 +1105,7 @@
       h("div", { class: "section-head" },
         h("div", {},
           h("h2", { id: "pwTitle" }, `Head-to-head matrix (${ids.length}×${ids.length})`),
-          h("div", { class: "small muted" }, `Showing ${ids.length} of ${visibleTotalEntries} visible entries (Confirmed/Anchor models only, capped at K ≤ 16). Cells show ΔElo ± 1.96·SE_diff and pooled W–D–L. Symbols: ▲ row stronger · ▼ row weaker · ≈ indistinguishable.${omittedNote}`)),
+          h("div", { class: "small muted" }, `Showing ${ids.length} of ${visibleTotalEntries} visible entries (Confirmed/Anchor models & bots, capped at K ≤ 16). Cells show global BT ΔElo ± 1.96·SE_diff and direct W–D–L (win%). Symbols: ▲ row stronger · ▼ row weaker · ≈ indistinguishable.${headerNote}${divNote}${omittedNote}`)),
         h("span", { class: "matrix-scroll-hint", "aria-hidden": "true" }, "Scroll matrix →")),
       matrixShell,
       h("div", { class: "mobile-h2h", "aria-label": "Compact head-to-head matchups" }, mobileItems));
@@ -963,29 +1206,62 @@
       ? Object.entries(track.beta_t_by_map).map(([m, v]) => `${m}: ${fmtSigned(v, 0)}`).join(" · ")
       : "";
     const metaBoxes = [
-      h("div", { class: "stat-box" },
+      h("div", { class: "stat-box", title: "Pinned baseline model held fixed at 1400 Elo to set the absolute scale." },
         h("span", { class: "kicker" }, "Anchor"),
         h("span", { class: "val" }, `${fmtNum(track.anchor_elo, 0)}`),
         h("span", { class: "sub" }, track.anchor_id || "—")),
-      h("div", { class: "stat-box" },
+      h("div", { class: "stat-box", title: "Estimated side advantage (Attack vs Defend) in Elo points, pooled and per map." },
         h("span", { class: "kicker" }, "T-Attack Offset β_T"),
         h("span", { class: "val" }, `${fmtSigned(track.beta_t_elo, 1)} ± ${fmtNum(track.beta_t_se, 1)}`),
         h("span", { class: "sub" }, mapBetaText || "pooled")),
-      h("div", { class: "stat-box" },
+      h("div", { class: "stat-box", title: "Deviance goodness-of-fit; ~1.0 means well-calibrated BT assumptions. φ = √max(1, G²/df) inflates uncertainty bars." },
         h("span", { class: "kicker" }, "Fit (G² / df · φ)"),
         h("span", { class: "val" }, `${fmtNum(track.g2_df, 2)} · φ=${fmtNum(track.phi_overdisp, 2)}`),
         h("span", { class: "sub" }, `AI-only: ${fmtNum(track.g2_df_ai, 2)}`)),
-      h("div", { class: "stat-box" },
+      h("div", { class: "stat-box", title: "Decisive wins, mutual-wipe ties, truncated rounds, and double losses (truncated and double-loss rounds are excluded from the fit)." },
         h("span", { class: "kicker" }, "Outcomes (4-way)"),
         h("span", { class: "val" }, `${outcomes.decisive ?? "—"} dec · ${outcomes.ties ?? "—"} tie`),
         h("span", { class: "sub" }, `${outcomes.truncated} trunc · ${outcomes.doubleLoss} dbl (${(outcomes.doubleLossRate * 100).toFixed(1)}%)`)),
     ];
 
     const warnings = [];
-    if (track.non_transitive_warning) {
+    const mismatch = detectLeagueMismatch(track, doc, manifest);
+    if (mismatch) {
+      const updatedTxt = mismatch.generatedAt ? ` (updated ${fmtDate(mismatch.generatedAt)})` : "";
+      const eraListTxt = mismatch.leagueEras.map((e) => `Era ${e}`).join(" / ");
+      const mismatchListTxt = mismatch.mismatchedEras.map((e) => `Era ${e}`).join(" / ");
+      const eraText = mismatch.kind === "era_mismatch"
+        ? (mismatch.trackMatchesAny
+            ? `This view shows Era ${mismatch.trackEra}${updatedTxt}, while other ${mismatch.seasonLabel} models run on ${mismatchListTxt} — ratings are never mixed across physics eras.`
+            : `Showing archived Era ${mismatch.trackEra} ladder${updatedTxt}. ${mismatch.seasonLabel} models run on a separate ${eraListTxt} physics/ruleset track${mismatch.matchingTrackId ? " — switch tabs to view that axis." : " pending a full anchored sweep, so ratings are never mixed on one Elo axis."}`)
+        : `${mismatch.seasonLabel} models are not yet represented on this Era ${mismatch.trackEra} track${updatedTxt} (pending an anchored sweep).`;
+      const actionEl = mismatch.matchingTrackId
+        ? (() => {
+            const btn = h("button", { type: "button", class: "btn" }, `Switch to ${eraListTxt}`);
+            btn.addEventListener("click", () => {
+              state.selectedTrackId = mismatch.matchingTrackId;
+              renderState(state);
+              const activeTab = document.querySelector('#trackTabs [aria-selected="true"]');
+              if (activeTab) activeTab.focus();
+            });
+            return btn;
+          })()
+        : h("a", { class: "btn", href: "./league.html" }, `Open ${mismatch.seasonLabel}`);
       warnings.push(
-        h("div", { class: "banner warn-banner", role: "alert" },
-          h("span", {}, `Non-transitivity / overdispersion warning: G²/df = ${fmtNum(track.g2_df, 2)} > 1.50. Uncertainty bars are inflated by φ = ${fmtNum(track.phi_overdisp, 2)}.`))
+        h("div", { class: "banner era-banner", id: "eraMismatchBanner", role: "region", "aria-label": "Physics era mismatch notice" },
+          h("div", { class: "banner-body" },
+            h("strong", {}, mismatch.kind === "era_mismatch" ? (mismatch.trackMatchesAny ? "Mixed-era season." : "Era mismatch — archived ladder.") : "Season track pending."),
+            h("span", {}, eraText)),
+          actionEl)
+      );
+    }
+    if (isNonTransitiveTrack(track)) {
+      const g2Part = finiteNum(track.g2_df) ? `G²/df = ${fmtNum(track.g2_df, 2)}, ` : "";
+      warnings.push(
+        h("div", { class: "banner warn-banner", id: "nonTransitiveBanner", role: "alert" },
+          h("div", { class: "banner-body" },
+            h("strong", {}, "Non-transitivity / overdispersion warning:"),
+            h("span", {}, `Matchups show rock-paper-scissors cycles or uneven variance (${g2Part}φ = ${fmtNum(track.phi_overdisp, 2)}). Global BT ΔElo can disagree with direct head-to-head win% — compare the W–D–L (%) inside each matrix cell. Confidence intervals are inflated by φ = ${fmtNum(track.phi_overdisp, 2)}.`)))
       );
     }
     if (outcomes.truncated > 0 || outcomes.doubleLossRate > 0.05) {
@@ -1062,7 +1338,7 @@
         chartBody,
         tooltipEl),
       renderLeaderboardCard(guarded),
-      renderPairwiseCard(guarded)
+      renderPairwiseCard(guarded, track)
     );
   }
 
@@ -1135,12 +1411,16 @@
 
   window.TactiSwarmRankings = {
     isValidRankingsDoc,
+    isScriptedBotEntry,
     sortEntries,
     season1Keys,
     isSeason1Revealed,
     buildHiddenMatcher,
     applySpoilerGuard,
     cellSymbol,
+    cellEmpiricalStats,
+    isNonTransitiveTrack,
+    detectLeagueMismatch,
     formatOutcomeCounts,
   };
   if (typeof document !== "undefined") main();

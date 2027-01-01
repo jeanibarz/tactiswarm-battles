@@ -374,9 +374,21 @@
     return compact.length > 14 ? compact.slice(0, 13) + "…" : compact;
   }
 
-  function setStepNavLabels(byRound) {
-    const prevLabel = byRound ? "Previous round" : "Previous battle";
-    const nextLabel = byRound ? "Next round" : "Next battle";
+  function setStepNavLabels(byRound, followInfo) {
+    let prevLabel = byRound ? "Previous round" : "Previous battle";
+    let nextLabel = byRound ? "Next round" : "Next battle";
+    if (!byRound && followInfo && followInfo.total > 0) {
+      const tName = followInfo.teamName;
+      if (followInfo.onTeam) {
+        const nextIdx = ((followInfo.index + 1) % followInfo.total) + 1;
+        const prevIdx = ((followInfo.index - 1 + followInfo.total) % followInfo.total) + 1;
+        prevLabel = `Previous ${tName} match (${prevIdx}/${followInfo.total})`;
+        nextLabel = `Next ${tName} match (${nextIdx}/${followInfo.total})`;
+      } else {
+        prevLabel = `Previous ${tName} match`;
+        nextLabel = `Next ${tName} match (${followInfo.total} filmed)`;
+      }
+    }
     document.querySelectorAll("[data-showcase-prev], #replayShimBanner [data-k=prev]").forEach((btn) => {
       btn.title = prevLabel;
       btn.setAttribute("aria-label", prevLabel);
@@ -385,6 +397,118 @@
       btn.title = nextLabel;
       btn.setAttribute("aria-label", nextLabel);
     });
+  }
+
+  function activeLeagueIdx() {
+    if (!player.manifest || !player.manifest.league || !window.TactiSwarmLeague) return null;
+    return window.TactiSwarmLeague.index(player.manifest);
+  }
+
+  function activeFollowRev(lgIdx) {
+    if (!lgIdx || !window.TactiSwarmLeague) return null;
+    return window.TactiSwarmLeague.revealed(lgIdx, window.TactiSwarmLeague.loadProgress(lgIdx.league));
+  }
+
+  function activeTeamBattles() {
+    if (!player.followedTeam) return null;
+    const lgIdx = activeLeagueIdx();
+    if (!lgIdx) return null;
+    return window.TactiSwarmLeague.teamBattles(lgIdx, player.followedTeam, activeFollowRev(lgIdx));
+  }
+
+  function activeFollowInfo(battle) {
+    if (!player.followedTeam) return null;
+    const lgIdx = activeLeagueIdx();
+    if (!lgIdx) return null;
+    const team = lgIdx.teams.get(player.followedTeam);
+    if (!team) return null;
+    const rev = activeFollowRev(lgIdx);
+    const battles = window.TactiSwarmLeague.teamBattles(lgIdx, player.followedTeam, rev);
+    const index = battles.indexOf(battle);
+    return {
+      teamId: player.followedTeam,
+      teamName: team.name || player.followedTeam,
+      battles,
+      index,
+      total: battles.length,
+      onTeam: index >= 0,
+    };
+  }
+
+  function setFollowedTeam(teamId) {
+    const lgIdx = activeLeagueIdx();
+    if (!lgIdx || !window.TactiSwarmLeague) {
+      player.followedTeam = null;
+      return null;
+    }
+    const clean = teamId == null || teamId === ""
+      ? null
+      : window.TactiSwarmLeague.normalizeTeamId(String(teamId), lgIdx);
+    if (teamId != null && teamId !== "" && !clean) return player.followedTeam || null;
+    window.TactiSwarmLeague.saveFollowedTeam(clean, lgIdx);
+    player.followedTeam = clean;
+    if (player.battle) {
+      syncBattleUrl(player.order[player.pos]);
+      refreshFollowChrome();
+      schedulePrefetchNext();
+    } else {
+      window.TactiSwarmLeague.syncTeamUrl(clean);
+    }
+    window.dispatchEvent(new CustomEvent("tactiswarm:showcase-follow-change", {
+      detail: { teamId: clean, followInfo: player.battle ? activeFollowInfo(player.order[player.pos]) : null },
+    }));
+    return clean;
+  }
+
+  function refreshFollowChrome() {
+    if (!player.battle) return null;
+    const m = player.battle.meta;
+    const battle = player.order[player.pos];
+    const hasLeague = Boolean(player.manifest && player.manifest.league);
+    const byRound = hasLeague && !player.matchMissed && (player.keepByRound || byRoundMode());
+    const exh = isExhibition(m);
+    const exhList = exh ? exhibitionIndices(player.manifest) : [];
+    const exhIdx = exh ? exhList.indexOf(battle) : -1;
+    const exhPos = exhIdx >= 0 ? exhIdx + 1 : 0;
+    const exhTotal = exhList.length;
+    const named = byRound ? roundOf(player.manifest, battle) : null;
+    const followInfo = activeFollowInfo(battle);
+    const inTeamFilter = Boolean(followInfo && followInfo.onTeam && followInfo.total > 0 && !exh && !byRound);
+    const pillText = exh
+      ? (exhPos > 0 ? `EXH ${exhPos}/${exhTotal}` : "EXH")
+      : byRound
+        ? (named ? `R${named.round}` : "—")
+        : inTeamFilter
+          ? `${followInfo.index + 1}/${followInfo.total}`
+          : `${player.pos + 1}/${player.order.length}`;
+    const bannerIdxText = exh
+      ? (exhPos > 0 ? `· ${exhPos}/${exhTotal}` : "")
+      : byRound
+        ? (named ? `· Round ${named.round}` : "")
+        : pillText;
+    const pillTitle = exh
+      ? (exhPos > 0 ? `Exhibition ${exhPos} of ${exhTotal}` : "Exhibition battle")
+      : byRound
+        ? (named ? `Round ${named.round}` : "Exhibition battle")
+        : inTeamFilter
+          ? `${followInfo.teamName} match ${followInfo.index + 1} of ${followInfo.total} (battle ${player.pos + 1}/${player.order.length})`
+          : `Battle ${player.pos + 1} of ${player.order.length}`;
+    const pillAria = exh || byRound || inTeamFilter ? pillTitle : null;
+    const bannerEl = document.getElementById("replayShimBanner");
+    if (bannerEl) {
+      const idxEl = bannerEl.querySelector("[data-k=idx]");
+      if (idxEl) idxEl.textContent = bannerIdxText;
+    }
+    for (const id of ["showcaseIdx", "mobileShowcaseIdx"]) {
+      const node = document.getElementById(id);
+      if (!node) continue;
+      node.textContent = pillText;
+      node.title = pillTitle;
+      if (pillAria) node.setAttribute("aria-label", pillAria);
+      else node.removeAttribute("aria-label");
+    }
+    setStepNavLabels(byRound, followInfo);
+    return { m, battle, exh, followInfo };
   }
 
   function isExhibition(meta) {
@@ -410,39 +534,13 @@
   }
 
   function updateBanner() {
-    if (!player.battle) return;
-    const m = player.battle.meta;
-    const battle = player.order[player.pos];
-    const hasLeague = Boolean(player.manifest && player.manifest.league);
-    const byRound = hasLeague && !player.matchMissed && (player.keepByRound || byRoundMode());
-    const exh = isExhibition(m);
-    const exhList = exh ? exhibitionIndices(player.manifest) : [];
-    const exhIdx = exh ? exhList.indexOf(battle) : -1;
-    const exhPos = exhIdx >= 0 ? exhIdx + 1 : 0;
-    const exhTotal = exhList.length;
-    const named = byRound ? roundOf(player.manifest, battle) : null;
-    const pillText = exh
-      ? (exhPos > 0 ? `EXH ${exhPos}/${exhTotal}` : "EXH")
-      : byRound
-        ? (named ? `R${named.round}` : "—")
-        : `${player.pos + 1}/${player.order.length}`;
-    const bannerIdxText = exh
-      ? (exhPos > 0 ? `· ${exhPos}/${exhTotal}` : "")
-      : byRound
-        ? (named ? `· Round ${named.round}` : "")
-        : pillText;
-    const pillTitle = exh
-      ? (exhPos > 0 ? `Exhibition ${exhPos} of ${exhTotal}` : "Exhibition battle")
-      : byRound
-        ? (named ? `Round ${named.round}` : "Exhibition battle")
-        : `Battle ${player.pos + 1} of ${player.order.length}`;
-    const pillAria = exh || byRound ? pillTitle : null;
+    const info = refreshFollowChrome();
+    if (!info) return;
+    const { m, battle, exh, followInfo } = info;
     const el = document.getElementById("replayShimBanner");
     if (el) {
-      const idxEl = el.querySelector("[data-k=idx]");
       const blueEl = el.querySelector("[data-k=blue]");
       const redEl = el.querySelector("[data-k=red]");
-      if (idxEl) idxEl.textContent = bannerIdxText;
       if (blueEl) blueEl.textContent = m.blue_label;
       if (redEl) redEl.textContent = m.red_label;
       const blueMetaEl = el.querySelector("[data-k=blue-meta]");
@@ -450,15 +548,6 @@
       if (blueMetaEl) blueMetaEl.textContent = "";
       if (redMetaEl) redMetaEl.textContent = "";
     }
-    for (const id of ["showcaseIdx", "mobileShowcaseIdx"]) {
-      const node = document.getElementById(id);
-      if (!node) continue;
-      node.textContent = pillText;
-      node.title = pillTitle;
-      if (pillAria) node.setAttribute("aria-label", pillAria);
-      else node.removeAttribute("aria-label");
-    }
-    setStepNavLabels(byRound);
     const matchupBtn = document.getElementById("showcaseMatchupBtn");
     if (matchupBtn) {
       const pairing = `${compactCheckpointName(m.blue_label)} vs ${compactCheckpointName(m.red_label)}`;
@@ -476,6 +565,7 @@
       new CustomEvent("tactiswarm:showcase-battle", {
         detail: {
           pos: player.pos,
+          battle,
           total: player.order.length,
           meta: m,
           state: player.battle.state || null,
@@ -491,6 +581,8 @@
           voice: player.battle.voice || null,
           winProbMc: player.battle.win_prob_mc || null,
           topPlay: player.activeTopPlay || null,
+          followedTeam: player.followedTeam || null,
+          followInfo,
           battleId: m && m.file ? String(m.file) : `battle_${player.pos}`,
         },
       })
@@ -607,8 +699,13 @@
     if (!player.manifest || !player.battle || player.order.length <= 1) return;
     if (!Array.isArray(player.battle.steps) || player.battle.steps.length === 0) return;
     if (Number.isFinite(player.pauseAt)) return;
-    const nextPos = (player.pos + 1) % player.order.length;
-    const nextIdx = player.order[nextPos];
+    const lgIdx = activeLeagueIdx();
+    const teamStep = player.followedTeam && lgIdx && window.TactiSwarmLeague
+      ? window.TactiSwarmLeague.stepTeamBattle(player.manifest, player.order[player.pos], player.followedTeam, 1, activeFollowRev(lgIdx))
+      : null;
+    const nextIdx = teamStep && teamStep.battle !== null
+      ? teamStep.battle
+      : player.order[(player.pos + 1) % player.order.length];
     if (prefetched && prefetched.battleIdx === nextIdx) return;
     const promise = fetchBattleData(nextIdx);
     prefetched = { battleIdx: nextIdx, promise };
@@ -938,10 +1035,21 @@
     try {
       if (!window.history || typeof window.history.replaceState !== "function") return;
       const url = new URL(location.href);
-      if (url.searchParams.get("battle") === String(battle)) return;
+      const wantTeam = player.followedTeam || null;
+      const teamMatchesUrl = (url.searchParams.get("team") || null) === wantTeam;
       const hasLeague = Boolean(player.manifest && player.manifest.league);
       const byRound = hasLeague && !player.matchMissed ? (player.keepByRound || byRoundMode(url.searchParams)) : false;
-      if (byRound && linkedBattle(url.searchParams, player.manifest) === battle) return;
+      const sameBattle = byRound
+        ? linkedBattle(url.searchParams, player.manifest) === battle
+        : url.searchParams.get("battle") === String(battle);
+      if (sameBattle && teamMatchesUrl) return;
+      if (sameBattle) {
+        // Only the followed team changed/normalized: never clobber ?t=, ?battle=, or ?match=.
+        if (wantTeam) url.searchParams.set("team", wantTeam);
+        else url.searchParams.delete("team");
+        window.history.replaceState(window.history.state, "", url.href);
+        return;
+      }
       const named = byRound ? roundOf(player.manifest, battle) : null;
       if (named) {
         url.searchParams.set("match", named.match);
@@ -952,6 +1060,8 @@
         url.searchParams.delete("match");
         url.searchParams.delete("round");
       }
+      if (wantTeam) url.searchParams.set("team", wantTeam);
+      else url.searchParams.delete("team");
       // ?t= is the start moment of the battle it was shared with, not of this one.
       // Leaving a league match for a non-league battle in ?match= mode also keeps t=0
       // so reloading never clears `openedAtMoment` (issue #422).
@@ -1028,7 +1138,9 @@
     nextRetryTimer = null;
   }
   function advanceAfterBattleEnd(attempt) {
-    const load = nextBattle(1, { retries: 0 });
+    // Non-final rounds of a match advance directly to the next filmed round of the same match
+    // (never wrapping backward via stepTeamBattle on a directly opened hidden playoff match).
+    const load = nextBattle(1, { retries: 0, ignoreFollow: true });
     const generation = navGeneration;
     load.catch((err) => {
       if (generation !== navGeneration) return;
@@ -1055,12 +1167,34 @@
     const ac = typeof AbortController === "function" ? new AbortController() : null;
     navAbortController = ac;
     const loadOpts = ac ? { ...opts, signal: ac.signal } : { ...opts };
+    let targetPos = player.pos + delta;
+    let followStepDetail = null;
+    if (delta !== 0 && !opts.ignoreFollow && player.followedTeam && window.TactiSwarmLeague) {
+      const lgIdx = activeLeagueIdx();
+      const step = window.TactiSwarmLeague.stepTeamBattle(
+        player.manifest,
+        player.order[player.pos],
+        player.followedTeam,
+        delta,
+        activeFollowRev(lgIdx)
+      );
+      if (step && step.battle !== null) {
+        const idxInOrder = player.order.indexOf(step.battle);
+        if (idxInOrder >= 0) {
+          targetPos = idxInOrder;
+          followStepDetail = { teamId: player.followedTeam, ...step };
+        }
+      }
+    }
     try {
-      await loadBattle(player.pos + delta, loadOpts);
+      await loadBattle(targetPos, loadOpts);
     } finally {
       if (navAbortController === ac) navAbortController = null;
     }
     if (gen !== navGeneration) return;
+    if (followStepDetail) {
+      window.dispatchEvent(new CustomEvent("tactiswarm:showcase-follow-step", { detail: followStepDetail }));
+    }
     emit("map", { ...currentInitMap(), reason: "init" });
     emit("state", { type: "state", state: currentState() });
     startTimer();
@@ -1132,10 +1266,35 @@
     player.order = inOrder
       ? Array.from({ length: player.manifest.battles.length }, (_, i) => i)
       : shuffled(player.manifest.battles.length);
+    player.followedTeam = null;
+    if (player.manifest.league && window.TactiSwarmLeague) {
+      player.followedTeam = window.TactiSwarmLeague.resolveFollowedTeam(
+        window.TactiSwarmLeague.index(player.manifest),
+        location.search
+      );
+    }
     if (Number.isFinite(pinned)) player.pos = Math.min(Math.max(pinned, 0), player.order.length - 1);
     else if (player.manifest.league && window.TactiSwarmLeague) {
-      // Pick the season up where this visitor stopped watching.
-      player.pos = window.TactiSwarmLeague.resumePos(player.manifest);
+      if (player.followedTeam) {
+        const lgIdx = window.TactiSwarmLeague.index(player.manifest);
+        const fBattles = window.TactiSwarmLeague.teamBattles(
+          lgIdx,
+          player.followedTeam,
+          activeFollowRev(lgIdx)
+        );
+        if (fBattles.length > 0) {
+          const done = window.TactiSwarmLeague.loadProgress(player.manifest.league).done;
+          const nextForTeam = fBattles.find((b) => b > done);
+          const pick = nextForTeam !== undefined ? nextForTeam : fBattles[0];
+          const posInOrder = player.order.indexOf(pick);
+          player.pos = posInOrder >= 0 ? posInOrder : window.TactiSwarmLeague.resumePos(player.manifest);
+        } else {
+          player.pos = window.TactiSwarmLeague.resumePos(player.manifest);
+        }
+      } else {
+        // Pick the season up where this visitor stopped watching.
+        player.pos = window.TactiSwarmLeague.resumePos(player.manifest);
+      }
     }
     await loadBattle(player.pos, bootOpts);
     if (myGen !== bootGeneration) return;
@@ -1235,7 +1394,7 @@
     lastError: () => lastErrorReceipt,
     invalidMatchNotice: () => invalidMatchNotice,
     fallbackLinks: () => [
-      { label: "Season Hub", href: "./league.html" },
+      { label: "Season Hub", href: window.TactiSwarmLeague && player.followedTeam ? window.TactiSwarmLeague.withTeamParam("./league.html", player.followedTeam) : "./league.html" },
       { label: "AI Ladder", href: "./rankings.html" },
     ],
     retryBoot: () => {
@@ -1245,7 +1404,10 @@
     manifest: () => player.manifest,
     pos: () => player.pos,
     activeTopPlay: () => player.activeTopPlay,
-    next: (delta = 1) => nextBattle(delta),
+    followedTeam: () => player.followedTeam || null,
+    setFollowedTeam,
+    teamBattles: activeTeamBattles,
+    next: (delta = 1, opts = {}) => nextBattle(delta, opts),
     jumpToBattle,
     // Keep the match on its opening frame while the page is still loading (true), then let it play (false).
     hold: (on) => {

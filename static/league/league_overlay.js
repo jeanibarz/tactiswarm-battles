@@ -90,7 +90,17 @@
     padding:2px 4px;border-radius:999px}
   .lg-topplay-pill button:hover{color:#f8fafc;background:rgba(148,163,184,.2)}
   .lg-topplay-pill button:focus-visible{outline:2px solid #e2e8f0;outline-offset:1px}
-  @media (max-width:899px){.lg-topplay-pill{left:50%;bottom:108px;transform:translateX(-50%)}}
+  .lg-follow-bar{display:flex;flex-direction:column;gap:4px;margin:4px 0 2px;font-size:11px;color:#cbd5e1}
+  .lg-follow-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+  .lg-follow-lbl{font:700 11px/1 'JetBrains Mono',ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:#9eb1cc}
+  .lg-follow-select{min-height:26px;max-width:150px;padding:2px 6px;border-radius:6px;border:1px solid #2e4568;background:#0a101b;color:#e2e8f0;font:600 11px/1.2 Inter,system-ui,sans-serif;cursor:pointer}
+  .lg-follow-select:hover{border-color:#38bdf8}
+  .lg-follow-select:focus-visible,.lg-follow-action:focus-visible{outline:2px solid #e2e8f0;outline-offset:2px}
+  .lg-follow-action{min-height:26px;padding:2px 8px;border-radius:6px;border:1px solid rgba(245,158,11,.55);background:rgba(245,158,11,.14);color:#fde68a;font:700 11px/1.1 Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+  .lg-follow-action:hover{background:rgba(245,158,11,.26)}
+  .lg-follow-note{font-size:11px;color:#fde68a;line-height:1.35}
+  .lg-side-followed{position:relative;border-bottom-color:#f59e0b;box-shadow:inset 0 -2.5px 0 #f59e0b;background-image:linear-gradient(to top,rgba(245,158,11,.16),transparent 62%)}
+  @media (max-width:899px){.lg-topplay-pill{left:50%;bottom:108px;transform:translateX(-50%)}.lg-follow-select,.lg-follow-action{min-height:44px}}
   `;
 
   let idx = null;
@@ -111,6 +121,117 @@
 
   const L = () => window.TactiSwarmLeague;
   const name = (id) => (idx.teams.get(id) || { name: id }).name;
+  const currentFollow = () => {
+    const sc = window.TactiSwarmShowcase;
+    if (sc && typeof sc.followedTeam === "function") return sc.followedTeam();
+    return idx && L() && typeof L().resolveFollowedTeam === "function" ? L().resolveFollowedTeam(idx) : null;
+  };
+  const leagueHref = (href) => (L() && typeof L().withTeamParam === "function" ? L().withTeamParam(href, currentFollow()) : href);
+  const seasonHref = () => leagueHref("league.html");
+  const refreshLeagueLinks = () => {
+    if (typeof document === "undefined") return;
+    document.querySelectorAll('a[data-lg-season-link="1"]').forEach((a) => {
+      const base = a.getAttribute("data-lg-base-href") || "league.html";
+      a.setAttribute("href", leagueHref(base));
+    });
+  };
+  const isByRoundUrl = () => {
+    try {
+      const q = new URLSearchParams(window.location.search);
+      return !q.has("battle") && q.has("match");
+    } catch (_err) {
+      return false;
+    }
+  };
+  const currentFollowRev = () => (idx && L() ? L().revealed(idx, L().loadProgress(idx.league)) : null);
+  const stripFollowPrefix = (title) => String(title || "").replace(/^Following .+?\s+—\s+/, "");
+  const clearFollowSideBadges = () => {
+    if (typeof document === "undefined") return;
+    for (const id of ["blueTeamBlock", "redTeamBlock"]) {
+      const blk = document.getElementById(id);
+      if (!blk) continue;
+      blk.classList.remove("lg-side-followed");
+      if (blk.dataset && blk.dataset.lgFollowed) {
+        blk.title = stripFollowPrefix(blk.title);
+        delete blk.dataset.lgFollowed;
+      }
+    }
+  };
+  const updateFollowSideBadge = (defId, atkId) => {
+    clearFollowSideBadges();
+    const followed = currentFollow();
+    if (!followed || typeof document === "undefined") return;
+    const apply = (blockId, label) => {
+      const blk = document.getElementById(blockId);
+      if (!blk) return;
+      blk.classList.add("lg-side-followed");
+      if (blk.dataset) blk.dataset.lgFollowed = followed;
+      blk.title = `Following ${label} — ${stripFollowPrefix(blk.title) || "click for team & model info"}`;
+    };
+    if (defId === followed) apply("blueTeamBlock", name(defId));
+    if (atkId === followed) apply("redTeamBlock", name(atkId));
+  };
+  const updateFollowBar = (battleIdx) => {
+    if (typeof document === "undefined" || !idx) return;
+    const bar = document.querySelector("#replayShimBanner .lg-follow-bar");
+    if (!bar) return;
+    const followed = currentFollow();
+    const sel = bar.querySelector("[data-lg-follow-select]");
+    if (sel && sel.value !== (followed || "")) sel.value = followed || "";
+    const topActions = bar.querySelector("[data-lg-follow-top-actions]");
+    if (topActions) topActions.textContent = "";
+    const extra = bar.querySelector("[data-lg-follow-extra]");
+    if (!extra) return;
+    extra.textContent = "";
+    extra.hidden = true;
+    if (!followed) return;
+    const rev = currentFollowRev();
+    const byRound = isByRoundUrl();
+    const battles = L().teamBattles(idx, followed, rev);
+    const tName = name(followed);
+    const onTeam = Number.isInteger(battleIdx) && battles.includes(battleIdx);
+    const allBtn = el("button", { type: "button", class: "lg-follow-action", "data-lg-follow-clear": "1" }, "All");
+    allBtn.addEventListener("click", () => {
+      if (window.TactiSwarmShowcase && typeof window.TactiSwarmShowcase.setFollowedTeam === "function") {
+        window.TactiSwarmShowcase.setFollowedTeam(null);
+      }
+    });
+    if (topActions) topActions.append(allBtn);
+    extra.hidden = false;
+    if (battles.length === 0) {
+      extra.append(el("span", { class: "lg-follow-note" }, `No filmed matches for ${tName} in this export.`));
+      return;
+    }
+    if (!onTeam) {
+      const curEntry = Number.isInteger(battleIdx) ? idx.battleOf.get(battleIdx) : null;
+      const playingFollowed = Boolean(curEntry && curEntry.match && (curEntry.match.home === followed || curEntry.match.away === followed));
+      if (playingFollowed) {
+        extra.append(el("span", { class: "lg-follow-note" }, `Following ${tName}`));
+        return;
+      }
+      const jumpBtn = el("button", { type: "button", class: "lg-follow-action", "data-lg-follow-jump": "1" }, `Next ${tName} →`);
+      jumpBtn.addEventListener("click", () => {
+        const sc = window.TactiSwarmShowcase;
+        if (!sc) return;
+        const step = L().stepTeamBattle(sc.manifest(), battleIdx, followed, 1, rev);
+        if (step.battle !== null && typeof sc.jumpToBattle === "function") {
+          sc.jumpToBattle(step.battle, 0).catch(console.error);
+        }
+      });
+      extra.append(
+        el("span", { class: "lg-follow-note" }, `Following ${tName} (viewing another battle)`),
+        jumpBtn
+      );
+      return;
+    }
+    if (byRound) {
+      // Spoiler guard: never reveal battle position/total count in ?match=&round= mode.
+      extra.append(el("span", { class: "lg-follow-note" }, `Following ${tName}`));
+      return;
+    }
+    const posIdx = battles.indexOf(battleIdx) + 1;
+    extra.append(el("span", { class: "lg-follow-note" }, `Following ${tName} · match ${posIdx}/${battles.length}`));
+  };
   const DEFAULT_INTRO_FULL = "5v5 tactical shooter · Self-play AI teams";
   const DEFAULT_INTRO_COMPACT = "AI 5v5 shooter";
 
@@ -384,13 +505,16 @@
         row.textContent = "";
         row.append(
           `${presetName} — ${pm.twistDesc}${mapName ? `, on ${mapName}` : ""}. Bonus match (outside Season 1). `,
-          el("a", { href: "league.html#exhibitionSec" }, "Season"),
+          el("a", { href: leagueHref("league.html#exhibitionSec"), "data-lg-season-link": "1", "data-lg-base-href": "league.html#exhibitionSec" }, "Season"),
           " · ",
           el("a", { href: "rankings.html" }, "AI Ladder"),
           " · ",
-          el("a", { href: "league.html#train" }, "Train"),
+          el("a", { href: leagueHref("league.html#train"), "data-lg-season-link": "1", "data-lg-base-href": "league.html#train" }, "Train"),
         );
       }
+      clearFollowSideBadges();
+      refreshLeagueLinks();
+      updateFollowBar(Number.isInteger(detail.battle) ? detail.battle : detail.pos);
       const fullIntro = `${pm.shortLabel === "8v8" ? "8v8 tactical shooter" : presetName} · Chaos Exhibition`;
       const compactIntro = pm.shortLabel === "8v8" ? "AI 8v8 chaos" : `EXH · ${pm.shortLabel}`;
       setIntroCopy(fullIntro, compactIntro);
@@ -436,6 +560,9 @@
     if (!pointer) {
       const row = document.querySelector("#replayShimBanner .lg-banner-row");
       if (row) row.textContent = "";
+      clearFollowSideBadges();
+      refreshLeagueLinks();
+      updateFollowBar(Number.isInteger(detail.battle) ? detail.battle : detail.pos);
       return;
     }
     const match = idx.matches.get(pointer.match);
@@ -474,17 +601,19 @@
       row.textContent = "";
       row.append(
         `${label}, on ${match.map_name}. `,
-        el("a", { href: "league.html" }, "Season"),
+        el("a", { href: seasonHref(), "data-lg-season-link": "1", "data-lg-base-href": "league.html" }, "Season"),
         " · ",
         el("a", { href: "rankings.html" }, "AI Ladder"),
         " · ",
-        el("a", { href: "league.html#train" }, "Train"),
+        el("a", { href: leagueHref("league.html#train"), "data-lg-season-link": "1", "data-lg-base-href": "league.html#train" }, "Train"),
       );
     }
 
     // Emit presentation-oriented Blue (CT / defender) & Red (T / attacker) identity + model + spoiler-safe pre-match ELO.
     const defId = round && round.defender ? round.defender : match.away;
     const atkId = round && round.attacker ? round.attacker : match.home;
+    refreshLeagueLinks();
+    updateFollowBar(Number.isInteger(detail.battle) ? detail.battle : detail.pos);
     const defTeam = idx.teams.get(defId);
     const atkTeam = idx.teams.get(atkId);
     setIntroCopy(introSubtitleForTeams(defTeam, atkTeam), DEFAULT_INTRO_COMPACT);
@@ -545,6 +674,8 @@
     };
     window.__tactiswarmTeamIdentity = identityDetail;
     window.dispatchEvent(new CustomEvent("tactiswarm:team-identity", { detail: identityDetail }));
+    // Apply after team-identity so settings.js updates blk.title before we prepend "Following <Team> — ".
+    updateFollowSideBadge(defId, atkId);
   }
 
   function clearPendingCard() {
@@ -674,13 +805,34 @@
     cardPrevFocus = null;
   }
 
-  function continueSeason() {
-    closeCard();
-    window.TactiSwarmShowcase.next(1).catch(console.error);
+  function hasHiddenMatchAhead(rev, pos) {
+    if (!rev || !idx || !idx.league || !Array.isArray(idx.league.matches)) return false;
+    return idx.league.matches.some((m) => (
+      L().isMatchHiddenFromFollow(idx, m, rev) && L().filmedBattles(m).some((b) => b > pos)
+    ));
   }
 
   function nextMatchAfter(pos) {
-    const total = window.TactiSwarmShowcase.manifest().battles.length;
+    const manifest = window.TactiSwarmShowcase.manifest();
+    const total = manifest.battles.length;
+    const followed = currentFollow();
+    const allTeamBattles = followed ? L().teamBattles(idx, followed) : [];
+    if (followed && allTeamBattles.length > 0) {
+      const rev = currentFollowRev();
+      const fBattles = L().teamBattles(idx, followed, rev);
+      const nextBattle = fBattles.find((b) => b > pos);
+      if (nextBattle !== undefined) {
+        const nb = idx.battleOf.get(nextBattle);
+        return nb ? nb.match : null;
+      }
+      // Spoiler-free check: depends ONLY on whether any hidden filmed match exists ahead,
+      // never on whether the followed team secretly appears in it (0-bit oracle).
+      const leagueTotal = L().leagueBattleCount(manifest);
+      if (hasHiddenMatchAhead(rev, pos) && pos + 1 < leagueTotal && idx.battleOf.get(pos + 1)) {
+        return idx.battleOf.get(pos + 1).match;
+      }
+      return null;
+    }
     const nb = idx.battleOf.get(pos + 1);
     if (pos + 1 >= total || !nb) return null;
     return nb.match;
@@ -801,19 +953,19 @@
       const nextBtn = el("button", { type: "button", class: "lg-primary" }, "Next Chaos");
       nextBtn.addEventListener("click", () => {
         closeCard();
-        window.TactiSwarmShowcase.next(nextExhBattle - pos).catch(console.error);
+        window.TactiSwarmShowcase.next(nextExhBattle - pos, { ignoreFollow: true }).catch(console.error);
       });
       actions.append(nextBtn);
     }
     const againBtn = el("button", { type: "button", class: "lg-secondary" }, "Watch again");
     againBtn.addEventListener("click", () => {
       closeCard();
-      window.TactiSwarmShowcase.next(0).catch(console.error);
+      window.TactiSwarmShowcase.next(0, { ignoreFollow: true }).catch(console.error);
     });
     actions.append(
       againBtn,
-      el("a", { href: `./?battle=${L().resumePos(manifest)}`, class: "lg-secondary" }, "Season 1"),
-      el("a", { href: "league.html#exhibitionSec", class: "lg-secondary" }, "Season hub"),
+      el("a", { href: leagueHref(`./?battle=${L().resumePos(manifest)}`), class: "lg-secondary" }, "Season 1"),
+      el("a", { href: leagueHref("league.html#exhibitionSec"), class: "lg-secondary" }, "Season hub"),
     );
     const lines = [
       el("div", { class: "lg-kicker" }, `EXHIBITION COMPLETE · ${presetName.toUpperCase()}${mapName ? ` · ${mapName}` : ""}`),
@@ -894,7 +1046,7 @@
           title: p.title,
           tier,
           rawT: p.t,
-          href: `./?battle=${p.battle}&t=${Math.max(0, Math.floor(p.t - PLAY_LEAD_S))}`,
+          href: leagueHref(`./?battle=${p.battle}&t=${Math.max(0, Math.floor(p.t - PLAY_LEAD_S))}`),
         };
       }
     }
@@ -933,7 +1085,11 @@
   function showCard(match, pos) {
     closeCard();
     const league = idx.league;
-    const focus = league.focus_team;
+    const activeFollow = currentFollow();
+    const focus = activeFollow || league.focus_team;
+    const rev = L().revealed(idx, L().loadProgress(league));
+    const followBattles = activeFollow ? L().teamBattles(idx, activeFollow, rev) : [];
+    const nextFollowBattle = activeFollow ? followBattles.find((b) => b > pos) : undefined;
     const winner = match.winner;
     const loser = match.loser;
     const lines = [];
@@ -948,14 +1104,14 @@
     lines.push(el("div", { class: "lg-kicker" }, `${L().stageLabel(match)} · ${match.map_name}`), score,
       el("div", { class: "lg-headline" }, headline));
     let goBtn = null;
+    let nextBtnLabel = "Watch next";
     // Picking or copying stops the countdown, so the card is not pulled away mid-action; the
-    // label still starts with "Watch next" and the button still moves on.
+    // label keeps the active button text and still moves on.
     const pause = () => {
       if (countdown) clearInterval(countdown);
       countdown = null;
-      if (goBtn) goBtn.textContent = "Watch next";
+      if (goBtn) goBtn.textContent = nextBtnLabel;
     };
-    const rev = L().revealed(idx, L().loadProgress(league));
     const verdict = pickVerdict(match, rev);
     if (verdict) lines.push(verdict);
     const pickemSummary = pickemSummaryRow(league, rev, pause);
@@ -996,8 +1152,17 @@
       // A final whose teams would give away unwatched semi results: "Winner of semi 1 vs ...".
       const hidden = L().sidesHidden(idx, next, rev);
       const side = (id) => L().sideName(idx, next, id, hidden);
-      goBtn = el("button", { type: "button", class: "lg-primary" }, fromTopPlay ? "Watch next" : `Watch next (${COUNTDOWN_S})`);
-      goBtn.addEventListener("click", continueSeason);
+      const advancePlain = hidden || (Boolean(activeFollow) && nextFollowBattle === undefined);
+      const nextBtnBase = !advancePlain && activeFollow && nextFollowBattle !== undefined && !isByRoundUrl()
+        ? `Next ${name(activeFollow)} (${followBattles.indexOf(nextFollowBattle) + 1}/${followBattles.length})`
+        : (!advancePlain && activeFollow && nextFollowBattle !== undefined ? `Next ${name(activeFollow)}` : "Watch next");
+      const advance = () => {
+        closeCard();
+        window.TactiSwarmShowcase.next(1, advancePlain ? { ignoreFollow: true } : {}).catch(console.error);
+      };
+      nextBtnLabel = nextBtnBase;
+      goBtn = el("button", { type: "button", class: "lg-primary" }, fromTopPlay ? nextBtnBase : `${nextBtnBase} (${COUNTDOWN_S})`);
+      goBtn.addEventListener("click", advance);
       lines.push(el("div", { class: "lg-next" },
         el("div", { class: "lg-kicker" }, "Next up"),
         el("div", { style: "font-weight:800;font-size:16px" }, `${L().stageLabel(next)}: ${side(next.home)} vs ${side(next.away)}`),
@@ -1011,10 +1176,34 @@
         let left = COUNTDOWN_S;
         countdown = setInterval(() => {
           left -= 1;
-          if (goBtn) goBtn.textContent = `Watch next (${left})`;
-          if (left <= 0) continueSeason();
+          if (goBtn) goBtn.textContent = `${nextBtnBase} (${left})`;
+          if (left <= 0) advance();
         }, 1000);
       }
+    } else if (activeFollow && followBattles.length > 0 && nextFollowBattle === undefined && pos + 1 < L().leagueBattleCount(window.TactiSwarmShowcase.manifest())) {
+      const tName = name(activeFollow);
+      lines.push(el("div", { class: "lg-next", style: `border-color:${FOCUS}` },
+        el("div", { class: "lg-kicker" }, `End of ${tName}'s filmed matches`),
+        el("div", { style: "font-weight:800;font-size:16px" },
+          isByRoundUrl()
+            ? `You reached the end of ${tName}'s filmed matches.`
+            : `You reached the end of ${tName}'s schedule (${followBattles.length}/${followBattles.length}).`)));
+      const replayTeam = el("button", { type: "button", class: "lg-primary" }, `Replay ${tName}`);
+      replayTeam.addEventListener("click", () => {
+        closeCard();
+        if (typeof window.TactiSwarmShowcase.jumpToBattle === "function") {
+          window.TactiSwarmShowcase.jumpToBattle(followBattles[0], 0).catch(console.error);
+        }
+      });
+      const watchAll = el("button", { type: "button", class: "lg-secondary" }, "Watch all battles");
+      watchAll.addEventListener("click", () => {
+        closeCard();
+        if (typeof window.TactiSwarmShowcase.setFollowedTeam === "function") {
+          window.TactiSwarmShowcase.setFollowedTeam(null);
+        }
+        window.TactiSwarmShowcase.next(1, { ignoreFollow: true }).catch(console.error);
+      });
+      actions.append(replayTeam, watchAll);
     } else {
       const champ = league.champion;
       lines.push(el("div", { class: "lg-next", style: `border-color:${FOCUS}` },
@@ -1023,7 +1212,7 @@
       const again = el("button", { type: "button", class: "lg-primary" }, "Watch again from the start");
       again.addEventListener("click", () => {
         closeCard();
-        window.TactiSwarmShowcase.next(-pos).catch(console.error); // loop back to battle 0, not an exhibition
+        window.TactiSwarmShowcase.next(-pos, { ignoreFollow: true }).catch(console.error); // loop back to battle 0, not an exhibition
       });
       actions.append(again);
       const exhList = exhibitionPositions(window.TactiSwarmShowcase.manifest());
@@ -1031,7 +1220,7 @@
         const tryExh = el("button", { type: "button", class: "lg-secondary" }, "Try Chaos Exhibition");
         tryExh.addEventListener("click", () => {
           closeCard();
-          window.TactiSwarmShowcase.next(exhList[0] - pos).catch(console.error);
+          window.TactiSwarmShowcase.next(exhList[0] - pos, { ignoreFollow: true }).catch(console.error);
         });
         actions.append(tryExh);
       }
@@ -1056,7 +1245,7 @@
       });
       actions.append(replayLink);
     }
-    actions.append(el("a", { href: "league.html", class: "lg-secondary" }, "Season table"));
+    actions.append(el("a", { href: seasonHref(), class: "lg-secondary", "data-lg-season-link": "1", "data-lg-base-href": "league.html" }, "Season table"));
     lines.push(actions);
 
     const box = el("div", { class: "lg-card", role: "dialog", "aria-modal": "true", "aria-label": "Match result" }, ...lines);
@@ -1085,7 +1274,7 @@
       const shown = rev.shown.has(m.id);
       if (!shown && !(Number.isInteger(at.round.n) && at.round.n >= 1 && at.round.n <= 2)) continue;
       const leadT = Math.max(0, Math.floor(p.t - PLAY_LEAD_S));
-      const href = `./?${shown ? `battle=${p.battle}` : `match=${encodeURIComponent(m.id)}&round=${at.round.n}`}&t=${leadT}`;
+      const href = leagueHref(`./?${shown ? `battle=${p.battle}` : `match=${encodeURIComponent(m.id)}&round=${at.round.n}`}&t=${leadT}`);
       const stage = L().stageLabel(m);
       const cleanTitle = p.title.trim();
       const tooltip = shown
@@ -1116,7 +1305,7 @@
     const compactLabel = knownKey ? pm.shortLabel : "Chaos";
     return {
       battle,
-      href: `./?battle=${battle}`,
+      href: leagueHref(`./?battle=${battle}`),
       fullLabel,
       compactLabel,
       ariaLabel: `${fullLabel}: ${presetName} exhibition`,
@@ -1130,11 +1319,39 @@
     document.head.append(el("style", {}, css));
     const btn = document.getElementById("showcaseMatchupBtn");
     if (btn && !document.querySelector(".topbar .lg-link, #showcaseMatchupBtn + .lg-link")) {
-      btn.after(el("a", { class: "lg-link", href: "league.html", title: "Season table, results and knockout" }, "Season"));
+      btn.after(el("a", {
+        class: "lg-link",
+        href: seasonHref(),
+        "data-lg-season-link": "1",
+        "data-lg-base-href": "league.html",
+        title: "Season table, results and knockout",
+      }, "Season"));
     }
     const banner = document.querySelector("#replayShimBanner .shim-head");
     if (banner && !document.querySelector("#replayShimBanner .lg-banner-row")) {
       banner.after(el("div", { class: "lg-banner-row" }));
+    }
+    const bannerRow = document.querySelector("#replayShimBanner .lg-banner-row");
+    if (bannerRow && !document.querySelector("#replayShimBanner .lg-follow-bar")) {
+      const sel = el("select", {
+        class: "lg-follow-select",
+        "data-lg-follow-select": "1",
+        "aria-label": "Follow a team in the league",
+      }, el("option", { value: "" }, "All teams"));
+      for (const t of idx.league.teams) {
+        sel.append(el("option", { value: t.id }, t.name));
+      }
+      sel.addEventListener("change", () => {
+        if (window.TactiSwarmShowcase && typeof window.TactiSwarmShowcase.setFollowedTeam === "function") {
+          window.TactiSwarmShowcase.setFollowedTeam(sel.value || null);
+        }
+      });
+      bannerRow.after(el("div", { class: "lg-follow-bar", role: "group", "aria-label": "Follow team" },
+        el("div", { class: "lg-follow-row" },
+          el("span", { class: "lg-follow-lbl" }, "Follow"),
+          sel,
+          el("span", { "data-lg-follow-top-actions": "1", style: "display:contents" })),
+        el("div", { class: "lg-follow-row", "data-lg-follow-extra": "1", hidden: "" })));
     }
     const introBar = document.getElementById("showcaseIntroBar");
     const introLinks = document.getElementById("showcaseIntroLinks");
@@ -1171,6 +1388,8 @@
             href: topPlay.href,
             "data-lg-intro": "1",
             "data-lg-quickjump": "top-play",
+            "data-lg-season-link": "1",
+            "data-lg-base-href": L().withTeamParam(topPlay.href, null),
             title: topPlay.tooltip,
             "aria-label": topPlay.ariaLabel,
           },
@@ -1187,6 +1406,8 @@
             href: exhJump.href,
             "data-lg-intro": "1",
             "data-lg-quickjump": "chaos",
+            "data-lg-season-link": "1",
+            "data-lg-base-href": L().withTeamParam(exhJump.href, null),
             title: exhJump.tooltip,
             "aria-label": exhJump.ariaLabel,
           },
@@ -1196,7 +1417,14 @@
       }
       const seasonLink = el(
         "a",
-        { class: "sib-link sib-season", href: "league.html", "data-lg-intro": "1", "aria-label": "Season table and results" },
+        {
+          class: "sib-link sib-season",
+          href: seasonHref(),
+          "data-lg-intro": "1",
+          "data-lg-season-link": "1",
+          "data-lg-base-href": "league.html",
+          "aria-label": "Season table and results",
+        },
         "Season",
       );
       const ladderLink = el(
@@ -1206,7 +1434,13 @@
       );
       const trainLink = el(
         "a",
-        { class: "sib-link sib-train", href: "league.html#train", "data-lg-intro": "1" },
+        {
+          class: "sib-link sib-train",
+          href: leagueHref("league.html#train"),
+          "data-lg-intro": "1",
+          "data-lg-season-link": "1",
+          "data-lg-base-href": "league.html#train",
+        },
         el("span", { class: "sib-full" }, "Train"),
         el("span", { class: "sib-compact" }, "Train"),
       );
@@ -1220,17 +1454,59 @@
     const sheetLinks = document.getElementById("sheetLinks");
     if (sheetLinks && !sheetLinks.querySelector("a")) {
       sheetLinks.append(
-        el("a", { class: "sheet-pill-link", href: "league.html", "aria-label": "Season table and results" }, "Season"),
-        el("a", { class: "sheet-pill-link", href: "league.html#train", "aria-label": "Train your own AI team" }, "Train"),
+        el("a", { class: "sheet-pill-link", href: seasonHref(), "data-lg-season-link": "1", "data-lg-base-href": "league.html", "aria-label": "Season table and results" }, "Season"),
+        el("a", { class: "sheet-pill-link", href: leagueHref("league.html#train"), "data-lg-season-link": "1", "data-lg-base-href": "league.html#train", "aria-label": "Train your own AI team" }, "Train"),
       );
     }
     const helpLinks = document.getElementById("helpDialogLinks");
     if (helpLinks && !helpLinks.querySelector('[data-lg-help="1"]')) {
       helpLinks.prepend(
-        el("a", { class: "dialog-foot-link", href: "league.html", "data-lg-help": "1" }, "Season"),
+        el("a", { class: "dialog-foot-link", href: seasonHref(), "data-lg-help": "1", "data-lg-season-link": "1", "data-lg-base-href": "league.html" }, "Season"),
         el("a", { class: "dialog-foot-link", href: "rankings.html", "data-lg-help": "1" }, "AI Ladder"),
-        el("a", { class: "dialog-foot-link", href: "league.html#train", "data-lg-help": "1" }, "Train"),
+        el("a", { class: "dialog-foot-link", href: leagueHref("league.html#train"), "data-lg-help": "1", "data-lg-season-link": "1", "data-lg-base-href": "league.html#train" }, "Train"),
       );
+    }
+  }
+
+  function onFollowChange(ev) {
+    if (!idx) return;
+    const sc = window.TactiSwarmShowcase;
+    if (!sc) return;
+    const pos = sc.pos();
+    const manifest = sc.manifest();
+    const meta = manifest && manifest.battles ? manifest.battles[pos] : null;
+    const battleIdx = ev && ev.detail && ev.detail.followInfo && Number.isInteger(ev.detail.followInfo.index) && ev.detail.followInfo.index >= 0
+      ? ev.detail.followInfo.battles[ev.detail.followInfo.index]
+      : pos;
+    refreshLeagueLinks();
+    updateFollowBar(battleIdx);
+    if (meta && meta.league) {
+      const m = idx.matches.get(meta.league.match);
+      const r = m && Array.isArray(m.rounds) ? m.rounds[meta.league.round - 1] : null;
+      if (m) updateFollowSideBadge(r && r.defender ? r.defender : m.away, r && r.attacker ? r.attacker : m.home);
+    } else {
+      clearFollowSideBadges();
+    }
+  }
+
+  function onFollowStep(ev) {
+    if (!idx) return;
+    const d = ev && ev.detail;
+    if (!d || !d.teamId || !Number.isInteger(d.total) || d.total < 1) return;
+    const tName = name(d.teamId);
+    const byRound = isByRoundUrl();
+    if (!d.onTeam) {
+      showToast(byRound ? `Jumping to ${tName}` : `Jumping to ${tName} match ${d.index + 1}/${d.total}`);
+    } else if (d.wrapped) {
+      if (byRound) {
+        showToast(d.index === 0
+          ? `End of ${tName}'s filmed matches — back to start`
+          : `Start of ${tName}'s filmed matches — jumped to end`);
+      } else {
+        showToast(d.index === 0
+          ? `End of ${tName}'s filmed matches — back to 1/${d.total}`
+          : `Start of ${tName}'s filmed matches — jumped to ${d.total}/${d.total}`);
+      }
     }
   }
 
@@ -1238,6 +1514,8 @@
   window.addEventListener("tactiswarm:showcase-battle-end", onBattleEnd);
   window.addEventListener("tactiswarm:showcase-topplay", onTopPlayEvent);
   window.addEventListener("tactiswarm:instant-replay-state", onInstantReplayState);
+  window.addEventListener("tactiswarm:showcase-follow-change", onFollowChange);
+  window.addEventListener("tactiswarm:showcase-follow-step", onFollowStep);
   window.addEventListener("keydown", onPendingCancelKey);
   document.addEventListener("click", onUserInspectClick, true);
   const start = () => {

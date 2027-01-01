@@ -11,6 +11,7 @@
   "use strict";
 
   const STAGE_LABEL = { semi: "Semi-final", final: "Final", third: "3rd place" };
+  const FOLLOW_KEY = "tactiswarm-league:follow-team";
 
   function storageKey(league) {
     return `tactiswarm-league:${league.season}:${league.season_seed}:${league.recorded_on || ""}`;
@@ -39,15 +40,30 @@
     }
   }
 
-  // A page opened on a moment link (?t=: a Top Play on the hub, or a shared clip) or on a
-  // match-round link (?match= without ?battle=) can start ahead of the visitor's progress.
+  function hasSavedFollow() {
+    try {
+      const raw = window.localStorage.getItem(FOLLOW_KEY);
+      // Guard against corrupt JSON or test mocks whose getItem ignores the storage key.
+      return typeof raw === "string" && /^[a-z0-9][a-z0-9._\s-]*$/i.test(raw.trim());
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  let followActivated = false;
+
+  // A page opened on a moment link (?t=: a Top Play on the hub, or a shared clip), on a
+  // match-round link (?match= without ?battle=), on a team-follow link (?team=), or with
+  // a persisted/mid-session followed team can jump ahead of the visitor's progress.
   // Watching on from there must not count the season as watched up to that battle, or the
-  // hub would show every earlier result: on such a page, progress only moves to the next
-  // battle in order.
+  // hub would show every earlier result: on such a page, progress only moves in order.
   const openedAtMoment = (() => {
     try {
       const q = new URLSearchParams(window.location.search);
-      return q.has("t") || (q.has("match") && !q.has("battle"));
+      return q.has("t")
+        || (q.has("match") && !q.has("battle"))
+        || q.has("team")
+        || hasSavedFollow();
     } catch (_err) {
       return false; // no page address (tests): a normal page
     }
@@ -82,7 +98,8 @@
       }
       if (hasListedBattles && !listed) return progress;
     }
-    if (pos > progress.done && (!openedAtMoment || pos === progress.done + 1)) {
+    const inOrderOnly = openedAtMoment || followActivated || hasSavedFollow();
+    if (pos > progress.done && (!inOrderOnly || pos === progress.done + 1)) {
       progress.done = pos;
       saveProgress(league, progress);
     }
@@ -537,6 +554,224 @@
     ].join("\n");
   }
 
+  // --- Follow any team (localStorage + ?team=<id_or_slug>) ---
+
+  function _teamSlug(raw) {
+    return String(raw || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  }
+
+  function normalizeTeamId(raw, idx) {
+    if (typeof raw !== "string") return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (!idx || !(idx.teams instanceof Map)) return trimmed;
+    if (idx.teams.has(trimmed)) return trimmed;
+    const lower = trimmed.toLowerCase();
+    const slug = _teamSlug(trimmed);
+    for (const [id, team] of idx.teams.entries()) {
+      if (String(id).toLowerCase() === lower) return id;
+      if (slug && _teamSlug(id) === slug) return id;
+      if (team && typeof team.name === "string") {
+        if (team.name.trim().toLowerCase() === lower) return id;
+        if (slug && _teamSlug(team.name) === slug) return id;
+      }
+    }
+    return null;
+  }
+
+  function loadFollowedTeam(idx) {
+    try {
+      const raw = window.localStorage.getItem(FOLLOW_KEY);
+      if (!raw) return null;
+      return normalizeTeamId(raw, idx);
+    } catch (_err) {
+      return null; // storage blocked or unavailable
+    }
+  }
+
+  function saveFollowedTeam(teamId, idx) {
+    const clean = teamId == null || teamId === "" ? null : normalizeTeamId(String(teamId), idx);
+    if (teamId != null && teamId !== "" && !clean) return null;
+    if (clean) followActivated = true;
+    try {
+      if (clean) window.localStorage.setItem(FOLLOW_KEY, clean);
+      else window.localStorage.removeItem(FOLLOW_KEY);
+    } catch (_err) {
+      /* private mode or full storage */
+    }
+    return clean;
+  }
+
+  function followedTeamFromUrl(search, idx) {
+    try {
+      const rawSearch = search !== undefined ? search : (typeof window !== "undefined" && window.location ? window.location.search : "");
+      const q = new URLSearchParams(rawSearch);
+      if (!q.has("team")) return { present: false, team: null };
+      return { present: true, team: normalizeTeamId(q.get("team"), idx) };
+    } catch (_err) {
+      return { present: false, team: null };
+    }
+  }
+
+  function resolveFollowedTeam(idx, search) {
+    const fromUrl = followedTeamFromUrl(search, idx);
+    if (fromUrl.present) {
+      // Valid ?team=<id> becomes the active persisted choice; invalid/empty ?team= is ignored safely.
+      if (fromUrl.team) saveFollowedTeam(fromUrl.team, idx);
+      return fromUrl.team;
+    }
+    return loadFollowedTeam(idx);
+  }
+
+  function withTeamParam(href, teamId) {
+    if (typeof href !== "string" || !href) return href;
+    const clean = typeof teamId === "string" ? teamId.trim() : "";
+    const hashIdx = href.indexOf("#");
+    const hash = hashIdx >= 0 ? href.slice(hashIdx) : "";
+    const noHash = hashIdx >= 0 ? href.slice(0, hashIdx) : href;
+    const qIdx = noHash.indexOf("?");
+    const base = qIdx >= 0 ? noHash.slice(0, qIdx) : noHash;
+    const params = new URLSearchParams(qIdx >= 0 ? noHash.slice(qIdx + 1) : "");
+    if (clean) {
+      if (params.get("team") === clean) return href;
+      params.set("team", clean);
+    } else {
+      if (!params.has("team")) return href;
+      params.delete("team");
+    }
+    const qs = params.toString();
+    return `${base}${qs ? `?${qs}` : ""}${hash}`;
+  }
+
+  function syncTeamUrl(teamId) {
+    try {
+      if (typeof window === "undefined" || !window.history || typeof window.history.replaceState !== "function") return;
+      const url = new URL(window.location.href);
+      const clean = typeof teamId === "string" ? teamId.trim() : "";
+      if (clean) {
+        if (url.searchParams.get("team") === clean) return;
+        url.searchParams.set("team", clean);
+      } else {
+        if (!url.searchParams.has("team")) return;
+        url.searchParams.delete("team");
+      }
+      window.history.replaceState(window.history.state, "", url.href);
+    } catch (_err) {
+      /* sandboxed or file:// page */
+    }
+  }
+
+  function teamMatches(idx, teamId) {
+    if (!idx || !teamId || !idx.league || !Array.isArray(idx.league.matches)) return [];
+    return idx.league.matches.filter((m) => m && (m.home === teamId || m.away === teamId));
+  }
+
+  function isKnockoutOpen(idx, rev) {
+    if (!rev) return true;
+    const regularDays = Array.isArray(idx.league && idx.league.standings_after) ? idx.league.standings_after.length : 0;
+    return Boolean(
+      rev.all
+      || rev.day >= regularDays
+      || (idx.league && Array.isArray(idx.league.matches)
+        && idx.league.matches.some((x) => x && x.stage !== "regular" && filmedBattles(x).some((b) => b <= rev.done)))
+    );
+  }
+
+  function isMatchHiddenFromFollow(idx, m, rev) {
+    if (!rev || !m) return false;
+    return (m.stage !== "regular" && !isKnockoutOpen(idx, rev)) || sidesHidden(idx, m, rev);
+  }
+
+  function teamBattles(idx, teamId, rev) {
+    const out = [];
+    const seen = new Set();
+    for (const m of teamMatches(idx, teamId)) {
+      if (isMatchHiddenFromFollow(idx, m, rev)) continue;
+      for (const b of filmedBattles(m)) {
+        if (!seen.has(b)) {
+          seen.add(b);
+          out.push(b);
+        }
+      }
+    }
+    return out.sort((a, b) => a - b);
+  }
+
+  function stepTeamBattle(manifest, currentBattle, teamId, delta, rev) {
+    const idx = manifest && manifest.league ? index(manifest) : null;
+    const battles = idx && teamId ? teamBattles(idx, teamId, rev) : [];
+    if (!battles.length) {
+      return { battle: null, index: -1, total: 0, onTeam: false, wrapped: false };
+    }
+    const curIdx = battles.indexOf(currentBattle);
+    const step = Number.isInteger(delta) ? delta : 1;
+    if (curIdx >= 0) {
+      if (step === 0) {
+        return { battle: battles[curIdx], index: curIdx, total: battles.length, onTeam: true, wrapped: false };
+      }
+      const raw = curIdx + step;
+      const targetIdx = ((raw % battles.length) + battles.length) % battles.length;
+      return {
+        battle: battles[targetIdx],
+        index: targetIdx,
+        total: battles.length,
+        onTeam: true,
+        wrapped: raw < 0 || raw >= battles.length,
+      };
+    }
+    let targetIdx = 0;
+    let wrapped = false;
+    if (step > 0) {
+      const nextIdx = battles.findIndex((b) => b > currentBattle);
+      if (nextIdx >= 0) targetIdx = nextIdx;
+      else {
+        targetIdx = 0;
+        wrapped = true;
+      }
+    } else if (step < 0) {
+      let prevIdx = -1;
+      for (let i = battles.length - 1; i >= 0; i--) {
+        if (battles[i] < currentBattle) {
+          prevIdx = i;
+          break;
+        }
+      }
+      if (prevIdx >= 0) targetIdx = prevIdx;
+      else {
+        targetIdx = battles.length - 1;
+        wrapped = true;
+      }
+    }
+    return { battle: battles[targetIdx], index: targetIdx, total: battles.length, onTeam: false, wrapped };
+  }
+
+  function teamRecord(idx, rev, teamId) {
+    const matches = teamMatches(idx, teamId);
+    const visibleMatches = rev ? matches.filter((m) => !isMatchHiddenFromFollow(idx, m, rev)) : matches;
+    const shown = matches.filter((m) => rev && rev.shown && rev.shown.has(m.id));
+    let won = 0;
+    let lost = 0;
+    let draws = 0;
+    for (const m of shown) {
+      if (m.winner === teamId) won += 1;
+      else if (m.winner) lost += 1;
+      else draws += 1;
+    }
+    const filmedMatches = visibleMatches.filter((m) => filmedBattles(m).length > 0);
+    return {
+      matchesTotal: visibleMatches.length,
+      matchesShown: shown.length,
+      matchesFilmed: filmedMatches.length,
+      filmedBattlesCount: teamBattles(idx, teamId, rev).length,
+      won,
+      lost,
+      draws,
+      remaining: Math.max(0, visibleMatches.length - shown.length),
+      regular: matches.filter((m) => m.stage === "regular"),
+      playoff: matches.filter((m) => m.stage !== "regular"),
+    };
+  }
+
   window.TactiSwarmLeague = {
     isExhibition, leagueBattleCount,
     storageKey, loadProgress, saveProgress, markWatched, resumePos, expectedScore, index,
@@ -546,5 +781,7 @@
     seasonContentSignature,
     picksKey, loadPicks, savePicks, pickChance, pickPct, pickOpen, setPick, sealPicks, pickOutcome,
     pickemRecord, pickemScorecard,
+    FOLLOW_KEY, normalizeTeamId, loadFollowedTeam, saveFollowedTeam, followedTeamFromUrl, resolveFollowedTeam,
+    withTeamParam, syncTeamUrl, isKnockoutOpen, isMatchHiddenFromFollow, teamMatches, teamBattles, stepTeamBattle, teamRecord,
   };
 })();

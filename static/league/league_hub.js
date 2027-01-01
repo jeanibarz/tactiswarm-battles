@@ -30,7 +30,44 @@
     return node;
   };
 
-  const watchHref = (battle) => `./?battle=${battle}`;
+  let followedTeam = null;
+  let matchFilter = "team";
+  let currentSetFollow = () => {};
+
+  const watchHref = (battle) => L.withTeamParam(`./?battle=${battle}`, followedTeam);
+
+  function followButton(teamId, teamName, scope) {
+    const active = followedTeam === teamId;
+    const btn = h("button", {
+      type: "button",
+      class: "follow-btn",
+      "data-follow-team": teamId,
+      "data-follow-scope": scope,
+      "aria-pressed": active ? "true" : "false",
+      "aria-label": active ? `Stop following ${teamName}` : `Follow ${teamName}`,
+      title: active ? `Stop following ${teamName}` : `Follow ${teamName}'s matches`,
+    }, active ? "★ Following" : "☆ Follow");
+    const esc = (s) => (typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(s) : String(s).replace(/["\\]/g, "\\$&"));
+    btn.addEventListener("click", () => {
+      currentSetFollow(active ? null : teamId, `[data-follow-scope="${esc(scope)}"][data-follow-team="${esc(teamId)}"]`);
+    });
+    return btn;
+  }
+
+  function followSelect(teams, id, ariaLabel) {
+    const sel = h("select", {
+      class: "follow-select",
+      id,
+      "aria-label": ariaLabel,
+    },
+    h("option", { value: "", selected: !followedTeam ? true : null }, "All teams"),
+    teams.map((t) => h("option", { value: t.id, selected: followedTeam === t.id ? true : null }, t.name)));
+    sel.value = followedTeam || "";
+    sel.addEventListener("change", () => {
+      currentSetFollow(sel.value || null, `#${id}`);
+    });
+    return sel;
+  }
 
   function teamTypeLabel(t) {
     if (t && t.kind === "scripted") {
@@ -88,7 +125,8 @@
         return h("div", { class: `roster-card${t.id === focus ? " focus" : ""}`, "data-roster-team": t.id },
           h("div", { class: "roster-head" },
             h("b", {}, t.name),
-            h("span", { class: "small muted" }, t.id === focus ? `${teamTypeLabel(t)} · followed` : teamTypeLabel(t))),
+            followButton(t.id, t.name, "roster")),
+          h("span", { class: "small muted" }, t.id === focus ? `${teamTypeLabel(t)} · followed` : teamTypeLabel(t)),
           h("span", { class: "model-pill", title: attr.tooltip }, attr.label),
           attr.lineage && attr.lineage !== attr.checkpoint
             ? h("span", { class: "small muted hist-mono" }, `lineage: ${attr.lineage}`)
@@ -610,8 +648,11 @@
         battle: p.battle,
         title: p.title,
         tier: Number.isInteger(p.tier) ? p.tier : 1,
-        href: `./?${shown ? `battle=${p.battle}` : `match=${encodeURIComponent(m.id)}&round=${at.round.n}`}`
-          + `&t=${Math.max(0, Math.floor(p.t - PLAY_LEAD_S))}`,
+        href: L.withTeamParam(
+          `./?${shown ? `battle=${p.battle}` : `match=${encodeURIComponent(m.id)}&round=${at.round.n}`}`
+            + `&t=${Math.max(0, Math.floor(p.t - PLAY_LEAD_S))}`,
+          followedTeam
+        ),
         label: shown ? `${L.stageLabel(m)} · Round ${at.round.n}` : L.stageLabel(m),
         mapName: typeof m.map_name === "string" ? m.map_name.trim() : "",
         match: shown ? m : null,
@@ -900,21 +941,36 @@
     const rev = L.revealed(idx, progress);
     const total = L.leagueBattleCount(manifest);
     const exhCount = exhibitionEntries(manifest).length;
-    const focus = league.focus_team;
+    const isExplicitFollow = Boolean(followedTeam && idx.teams.has(followedTeam));
+    if (followedTeam && !isExplicitFollow) followedTeam = null;
+    currentSetFollow = (nextId, focusSel) => {
+      const clean = nextId == null || nextId === "" ? null : L.normalizeTeamId(String(nextId), idx);
+      L.saveFollowedTeam(clean, idx);
+      L.syncTeamUrl(clean);
+      followedTeam = clean;
+      matchFilter = "team";
+      rerender(focusSel);
+    };
+    const focus = isExplicitFollow ? followedTeam : league.focus_team;
     const team = (id) => idx.teams.get(id) || { id, name: id };
     const name = (id) => team(id).name;
     const regularDays = league.standings_after.length;
     const regularDone = rev.all || rev.day >= regularDays;
     const tps = (league.rules && league.rules.ticks_per_second) || 20;
+    const followedBattles = isExplicitFollow ? L.teamBattles(idx, followedTeam, rev) : [];
+    const nextUnwatchedFollowed = isExplicitFollow ? followedBattles.find((b) => b > progress.done) : null;
     const nextBattle = progress.done + 1 < total ? Math.max(0, progress.done + 1) : null;
-    const current = nextBattle != null ? idx.battleOf.get(nextBattle) : null;
+    const heroBattle = isExplicitFollow && nextUnwatchedFollowed != null ? nextUnwatchedFollowed : nextBattle;
+    const current = heroBattle != null ? idx.battleOf.get(heroBattle) : null;
+    const seasonCurrent = nextBattle != null ? idx.battleOf.get(nextBattle) : null;
     const rows = L.standingsAt(league, rev.tableDay);
     const rowOf = (id) => rows.find((r) => r.team === id);
     const isNewMap = new Map(league.maps.map((m) => [m.map_id, m.new_for_focus === true]));
-    const focusMatches = league.matches.filter((m) => m.home === focus || m.away === focus);
+    const focusMatches = L.teamMatches(idx, focus);
     const shownFocus = focusMatches.filter((m) => rev.shown.has(m.id));
     const lastShownFocus = shownFocus[shownFocus.length - 1];
     const focusRating = lastShownFocus ? lastShownFocus.rating_after[focus] : team(focus).start_rating;
+    const focusRec = L.teamRecord(idx, rev, focus);
     const learned = league.teams.filter((t) => t.kind === "learned");
     const scripted = league.teams.filter((t) => t.kind === "scripted");
 
@@ -924,7 +980,11 @@
       `${league.teams.length} teams. ${learned.length} are AI teams that learned by playing against themselves; ` +
       `${scripted.length} follow fixed scripts (${scripted.map((t) => `${t.name}: ${t.bot}`).join(", ")}).`;
     const watchTop = document.getElementById("watchTop");
-    if (nextBattle == null) {
+    if (isExplicitFollow && followedBattles.length > 0) {
+      const target = nextUnwatchedFollowed != null ? nextUnwatchedFollowed : followedBattles[0];
+      watchTop.textContent = nextUnwatchedFollowed != null ? `Watch ${name(focus)}` : `Replay ${name(focus)}`;
+      watchTop.href = watchHref(target);
+    } else if (nextBattle == null) {
       watchTop.textContent = "Watch the season again";
       watchTop.href = watchHref(0);
     } else {
@@ -951,13 +1011,13 @@
       const tiles = [];
       for (const r of m.rounds) {
         if (!Number.isInteger(r.battle)) continue;
-        if (r.battle < nextBattle) {
+        if (r.battle < heroBattle) {
           if (r.winner in before) before[r.winner] += 1;
           tiles.push(h("div", { class: "round" },
             h("span", { class: "k" }, `Round ${r.n} · ${nm(r.attacker)} attack`),
             h("span", { style: `font-weight:700;color:${r.winner === focus ? FOCUS : "var(--text)"}` },
               r.winner ? `${nm(r.winner)} won · ${L.reasonText(r.win_reason)} ${L.clock(r.ticks, tps)}` : "Draw")));
-        } else if (r.battle === nextBattle) {
+        } else if (r.battle === heroBattle) {
           tiles.push(h("div", { class: "round now" },
             h("span", { class: "k" }, `Round ${r.n} · ${nm(r.attacker)} attack`),
             h("span", { style: "font-weight:700;color:var(--accent)" }, "Up next")));
@@ -970,12 +1030,19 @@
           h("span", { class: "k" }, `Round ${n} · if needed`),
           h("span", { class: "muted", style: "font-weight:600" }, attacker ? `${nm(attacker)} would attack` : "Sides drawn by lot")));
       }
+      // Spoiler guard: when jumping straight to a later matchday (e.g. following a team
+      // whose first filmed match is on MD2+), hide m.rating_before-derived odds & Pick'Em
+      // percentages until prior matchdays are revealed so unrevealed Elo shifts never leak.
+      const ratingsAhead = !rev.all && (m.stage === "regular" ? m.matchday > rev.tableDay + 1 : rev.tableDay < regularDays);
       const p = L.expectedScore(m.rating_before[m.home], m.rating_before[m.away]);
       const pct = Math.round(p * 100);
       // Placeholders are longer than team names: a smaller size keeps them on one line.
       const nameStyle = (id) => (hidden ? "font-size:22px" : id === focus ? `color:${FOCUS}` : "");
       const sub = (id) => (hidden ? (id === m.home ? "1st v 4th" : "2nd v 3rd") : posText(id));
-      const started = before[m.home] + before[m.away] > 0 || m.rounds.some((r) => r.battle != null && r.battle < nextBattle);
+      const started = before[m.home] + before[m.away] > 0 || m.rounds.some((r) => r.battle != null && r.battle < heroBattle);
+      const primaryCtaLabel = isExplicitFollow && nextUnwatchedFollowed != null
+        ? (started ? `Continue ${name(focus)}` : `Watch ${name(focus)}`)
+        : (started ? "Continue the match" : "Watch the match");
       // A <div>, not a link: the Pick'Em buttons inside it must not navigate (issue #390).
       heroRow.append(h("div", { class: "hero" },
         h("div", { style: "display:flex;flex-wrap:wrap;align-items:center;gap:10px" },
@@ -987,18 +1054,22 @@
             h("div", { class: "score" }, `${before[m.home]} `, h("span", {}, ":"), ` ${before[m.away]}`),
             h("div", { class: "sub" }, `ROUND ${shownRounds} NEXT`)),
           h("div", { class: "col r" }, h("div", { class: "name", style: nameStyle(m.away) }, nm(m.away)), h("div", { class: "sub" }, sub(m.away)))),
-        // The win chance comes from the two teams' ratings: left out while they are hidden.
-        hidden ? h("div", { class: "small muted" }, "Both teams stay hidden until the match starts, so the semi-final results are not given away.") : h("div", { style: "display:flex;flex-direction:column;gap:8px" },
-          h("div", { class: "sub", style: "display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;font:600 12px var(--mono);color:var(--muted)" },
-            h("span", {}, "Chance to win, before the match (from ratings)"), h("span", {}, `${pct}% · ${100 - pct}%`)),
-          // Hivemind's share in its colour; the opponent's in grey.
-          h("div", { class: "bar", role: "img", "aria-label": `${name(m.home)} ${pct}%, ${name(m.away)} ${100 - pct}%` },
-            h("div", { style: `width:${pct}%;background:${m.home === focus ? FOCUS : "#94a3b8"}` }),
-            h("div", { style: `flex:1;background:${m.away === focus ? FOCUS : "#475569"}` }))),
-        hidden ? null : pickRow(idx, m, rev, nm),
+        // The win chance comes from the two teams' ratings: left out while teams or prior ratings are hidden.
+        hidden
+          ? h("div", { class: "small muted" }, "Both teams stay hidden until the match starts, so the semi-final results are not given away.")
+          : ratingsAhead
+            ? h("div", { class: "small muted", "data-ratings-hidden": "" }, "Pre-match win odds appear once earlier matchdays are revealed.")
+            : h("div", { style: "display:flex;flex-direction:column;gap:8px" },
+                h("div", { class: "sub", style: "display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;font:600 12px var(--mono);color:var(--muted)" },
+                  h("span", {}, "Chance to win, before the match (from ratings)"), h("span", {}, `${pct}% · ${100 - pct}%`)),
+                // Followed team's share in its colour; the opponent's in grey.
+                h("div", { class: "bar", role: "img", "aria-label": `${name(m.home)} ${pct}%, ${name(m.away)} ${100 - pct}%` },
+                  h("div", { style: `width:${pct}%;background:${m.home === focus ? FOCUS : "#94a3b8"}` }),
+                  h("div", { style: `flex:1;background:${m.away === focus ? FOCUS : "#475569"}` }))),
+        hidden || ratingsAhead ? null : pickRow(idx, m, rev, nm),
         h("div", { class: "rounds" }, tiles),
         h("div", { class: "hero-actions" },
-          h("a", { class: "btn primary big", href: watchHref(nextBattle) }, started ? "Continue the match" : "Watch the match"),
+          h("a", { class: "btn primary big", href: watchHref(heroBattle) }, primaryCtaLabel),
           liveAvailable ? livePillLink() : null,
           exhCount > 0
             ? h("a", { class: "exh-pill", href: "#exhibitionSec", "data-exhibition-anchor": "" },
@@ -1045,15 +1116,35 @@
     const delta = Math.round(focusRating - ft.start_rating);
     const fRow = rowOf(focus);
     heroRow.append(h("div", { class: "side" },
-      h("div", { class: "kicker" }, "Following"),
+      h("div", { class: "follow-head" },
+        h("div", { class: "kicker" }, "Following"),
+        h("div", { class: "follow-head-controls" },
+          followSelect(league.teams, "heroFollowSelect", "Follow a team"),
+          isExplicitFollow
+            ? (() => {
+                const clr = h("button", {
+                  type: "button",
+                  class: "follow-clear-btn",
+                  id: "heroFollowClear",
+                  "aria-label": `Stop following ${ft.name}`,
+                  title: `Stop following ${ft.name}`,
+                }, "×");
+                clr.addEventListener("click", () => currentSetFollow(null, "#heroFollowSelect"));
+                return clr;
+              })()
+            : null)),
       h("div", { style: "display:flex;align-items:center;gap:14px" },
         svg("svg", { width: "52", height: "52", viewBox: "0 0 52 52", "aria-hidden": "true" },
           svg("polygon", { points: "26,3 46,14.5 46,37.5 26,49 6,37.5 6,14.5", fill: "none", stroke: FOCUS, "stroke-width": "3" }),
           svg("polygon", { points: "26,15 36,20.5 36,31.5 26,37 16,31.5 16,20.5", fill: FOCUS })),
         h("div", { style: "display:flex;flex-direction:column;gap:4px;min-width:0" },
           h("div", { style: "font-size:24px;font-weight:800" }, ft.name),
-          h("div", { class: "small muted" }, ft.kind === "scripted" ? teamTypeLabel(ft) : "Our best self-taught AI"),
+          h("div", { class: "small muted" }, ft.kind === "scripted" ? teamTypeLabel(ft) : (focus === league.focus_team ? "Our best self-taught AI" : "Self-taught AI")),
           h("span", { class: "model-pill", "data-focus-model": "", title: ftAttr.tooltip }, ftAttr.label))),
+      isExplicitFollow && followedBattles.length === 0
+        ? h("div", { class: "small muted", "data-follow-empty": "" },
+            `No filmed matches for ${ft.name} in this export — results update as you watch the season.`)
+        : null,
       ftAttr.chips.length
         ? h("div", { class: "model-chips" }, ftAttr.chips.map((c) => h("span", { class: "spec-chip", title: c.title }, c.text)))
         : null,
@@ -1077,27 +1168,39 @@
     // --- Chaos exhibition strip (non-league bonus battles).
     exhibitionStrip(manifest);
 
-    // --- The followed team's season, match by match.
+    // --- The followed team's season (or full schedule when "All matches" is toggled).
     const seasonSec = document.getElementById("seasonSec");
     const regularFocus = focusMatches.filter((m) => m.stage === "regular");
     const playoffFocus = focusMatches.filter((m) => m.stage !== "regular");
     const finalMatch = league.matches.find((m) => m.stage === "final");
-    const tileMatches = [...regularFocus];
-    if (regularDone || (current && current.match.stage !== "regular")) {
+    const showAllMatches = matchFilter === "all";
+    const knockoutOpened = regularDone || Boolean(seasonCurrent && seasonCurrent.match.stage !== "regular");
+    const teamTileMatches = [...regularFocus];
+    if (knockoutOpened) {
       // A final or 3rd-place tile of the followed team, before its semi is watched, would
       // tell which of the two it reached: the generic final tile below stands in for it.
-      tileMatches.push(...playoffFocus.filter((m) => !L.sidesHidden(idx, m, rev)));
-      if (finalMatch && !tileMatches.includes(finalMatch)) tileMatches.push(finalMatch);
+      teamTileMatches.push(...playoffFocus.filter((m) => !L.sidesHidden(idx, m, rev)));
+      if (finalMatch && !teamTileMatches.includes(finalMatch)) teamTileMatches.push(finalMatch);
     }
+    const allTileMatches = league.matches.filter((m) => {
+      if (m.stage === "regular") return true;
+      return knockoutOpened;
+    });
+    const tileMatches = showAllMatches ? allTileMatches : teamTileMatches;
     const tiles = tileMatches.map((m) => {
       const hidden = L.sidesHidden(idx, m, rev);
-      const opp = hidden ? null : m.home === focus ? m.away : m.away === focus ? m.home : null;
+      const involvesFocus = !hidden && (m.home === focus || m.away === focus);
+      const opp = !showAllMatches && !hidden ? (m.home === focus ? m.away : m.away === focus ? m.home : null) : null;
       const shown = rev.shown.has(m.id);
-      const isCurrent = current && current.match.id === m.id;
-      const first = L.filmedBattles(m)[0];
+      const filmed = L.filmedBattles(m);
+      const first = filmed[0];
+      const isCurrent = Boolean(current && current.match.id === m.id && Number.isInteger(first));
       let chip;
       let cls = "tile";
       let cta = null;
+      if (isExplicitFollow && involvesFocus) cls += " is-followed";
+      if (isExplicitFollow && showAllMatches && !involvesFocus) cls += " is-dimmed";
+      if (!filmed.length) cls += " is-result-only";
       if (shown) {
         if (opp) {
           const w = m.winner === focus;
@@ -1105,14 +1208,14 @@
         } else {
           chip = h("span", { class: "res" }, `${name(m.winner)} won ${m.score[m.winner]}–${m.score[m.loser]}`);
         }
-        cta = "Result and replays →";
+        cta = filmed.length ? "Result and replays →" : "Result only";
       } else if (isCurrent) {
         cls += " next";
         chip = h("span", { class: "res next" }, "Up next");
         cta = "Watch →";
       } else {
         cls += " later";
-        chip = h("span", { class: "res" }, "Later");
+        chip = h("span", { class: "res" }, filmed.length ? "Later" : "Result only");
       }
       const body = [
         h("span", { class: "kicker" }, L.stageLabel(m)),
@@ -1122,9 +1225,11 @@
         chip,
         cta ? h("span", { class: "cta" }, cta) : null,
       ];
-      return cta && Number.isInteger(first) ? h("a", { class: cls, href: watchHref(first) }, body) : h("div", { class: cls }, body);
+      return cta && Number.isInteger(first)
+        ? h("a", { class: cls, href: watchHref(first), "data-match-id": m.id }, body)
+        : h("div", { class: cls, "data-match-id": m.id }, body);
     });
-    if (!regularDone && !(current && current.match.stage !== "regular")) {
+    if (!knockoutOpened) {
       tiles.push(h("div", { class: "tile later" },
         h("span", { class: "kicker" }, "Knockout"),
         h("span", { class: "opp" }, "Semi-finals and final"),
@@ -1133,18 +1238,95 @@
     }
     const shownRegular = regularFocus.filter((m) => rev.shown.has(m.id));
     const wonRegular = shownRegular.filter((m) => m.winner === focus).length;
+    // Spoiler guard: never leak unrevealed playoff reach in the match count or record line.
+    const visibleFocusMatches = teamTileMatches.filter((m) => !L.sidesHidden(idx, m, rev) && (m.home === focus || m.away === focus));
+    const visibleFilmedMatches = visibleFocusMatches.filter((m) => L.filmedBattles(m).length > 0).length;
+    const onlyBtn = h("button", {
+      type: "button",
+      class: "follow-seg-btn",
+      id: "filterOnlyTeam",
+      "aria-pressed": !showAllMatches ? "true" : "false",
+    }, `Only ${ft.name} (${visibleFocusMatches.length})`);
+    onlyBtn.addEventListener("click", () => {
+      matchFilter = "team";
+      rerender("#filterOnlyTeam");
+    });
+    const allBtn = h("button", {
+      type: "button",
+      class: "follow-seg-btn",
+      id: "filterAllMatches",
+      "aria-pressed": showAllMatches ? "true" : "false",
+    }, `All matches (${allTileMatches.length})`);
+    allBtn.addEventListener("click", () => {
+      matchFilter = "all";
+      rerender("#filterAllMatches");
+    });
+    const toolbar = h("div", {
+      class: `follow-toolbar${isExplicitFollow ? " is-active" : ""}`,
+      role: "region",
+      "aria-label": "Team schedule filter",
+    },
+    h("div", { class: "follow-toolbar-left" },
+      followSelect(league.teams, "scheduleFollowSelect", "Filter season schedule by team"),
+      isExplicitFollow
+        ? h("span", { class: "follow-pill", "data-following-pill": followedTeam },
+            `Following: ${ft.name}`,
+            (() => {
+              const x = h("button", {
+                type: "button",
+                id: "scheduleFollowClear",
+                "aria-label": `Stop following ${ft.name}`,
+                title: "Show all teams",
+              }, "×");
+              x.addEventListener("click", () => currentSetFollow(null, "#scheduleFollowSelect"));
+              return x;
+            })())
+        : h("span", { class: "small muted" }, `Season focus: ${ft.name} — pick any team to follow.`)),
+    h("div", { class: "follow-seg", role: "group", "aria-label": "Match list filter" }, onlyBtn, allBtn));
+
+    const visibleRemaining = visibleFocusMatches.filter((m) => !rev.shown.has(m.id)).length;
+    const recordParts = [
+      `${focusRec.won} won · ${focusRec.lost} lost · ${visibleRemaining} to reveal`,
+      `${visibleFilmedMatches} filmed`,
+    ];
+    if (isExplicitFollow && knockoutOpened && focusRec.playoff.some((m) => !L.sidesHidden(idx, m, rev))) {
+      recordParts.push(`includes ${focusRec.playoff.filter((m) => !L.sidesHidden(idx, m, rev)).length} knockout`);
+    }
+    const hasPlayoffTile = teamTileMatches.some((m) => m.stage !== "regular");
+    const scheduleHeading = showAllMatches
+      ? `All matches · ${allTileMatches.length} scheduled`
+      : hasPlayoffTile
+        ? `Season schedule · ${teamTileMatches.length} matches`
+        : `Regular season · ${regularFocus.length} matches`;
+    const scheduleSummary = showAllMatches
+      ? (isExplicitFollow ? `${ft.name}'s matches highlighted · ${recordParts.join(" · ")}` : `${rev.shown.size} revealed · ${allTileMatches.length - rev.shown.size} hidden`)
+      : hasPlayoffTile
+        ? `${focusRec.won} won · ${focusRec.lost} lost · ${visibleRemaining} to watch`
+        : `${wonRegular} won · ${shownRegular.length - wonRegular} lost · ${regularFocus.length - shownRegular.length} to watch`;
     seasonSec.replaceChildren(
       h("div", { style: "display:flex;flex-direction:column;gap:8px" },
-        h("h2", {}, `${ft.name}'s season, match by match`),
+        h("h2", {}, showAllMatches ? "Full season schedule" : `${ft.name}'s season, match by match`),
         h("p", { class: "muted", style: "max-width:820px" },
-          `${ft.name} plays every other team once, one match per matchday, each on a different map. The first team to win 2 rounds wins the match; a drawn round counts for nobody, and after ${(league.rules && league.rules.max_rounds) || 5} rounds the team ahead (then on kills) takes it.`),
+          showAllMatches
+            ? `Every scheduled match across the season. ${isExplicitFollow ? `${ft.name}'s matches are highlighted. ` : ""}Matches without video show results once their matchday is revealed.`
+            : `${ft.name} plays every other team once, one match per matchday, each on a different map. The first team to win 2 rounds wins the match; a drawn round counts for nobody, and after ${(league.rules && league.rules.max_rounds) || 5} rounds the team ahead (then on kills) takes it.`),
         [...isNewMap.values()].some(Boolean)
           ? h("div", { class: "small muted", style: "display:flex;flex-wrap:wrap;align-items:center;gap:8px" },
               h("span", { class: "chip" }, "New map"), `${ft.name} never trained on this map, so it tests what it learned rather than what it memorised.`)
           : null),
+      toolbar,
+      isExplicitFollow
+        ? h("div", { class: "follow-record-line", "data-follow-record": "" },
+            h("b", {}, `${ft.name}`),
+            h("span", {}, `${focusRec.won}–${focusRec.lost} revealed · ${visibleFilmedMatches} filmed match${visibleFilmedMatches === 1 ? "" : "es"}`),
+            visibleFilmedMatches > 0 && (nextUnwatchedFollowed != null || followedBattles.length > 0)
+              ? h("a", { class: "cta", href: watchHref(nextUnwatchedFollowed != null ? nextUnwatchedFollowed : followedBattles[0]) },
+                  nextUnwatchedFollowed != null ? `Watch ${ft.name}'s next match →` : `Replay ${ft.name}'s matches →`)
+              : null)
+        : null,
       h("div", { style: "display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px" },
-        h("h3", {}, `Regular season · ${regularFocus.length} matches`),
-        h("span", { class: "small muted" }, `${wonRegular} won · ${shownRegular.length - wonRegular} lost · ${regularFocus.length - shownRegular.length} to watch`)),
+        h("h3", {}, scheduleHeading),
+        h("span", { class: "small muted" }, scheduleSummary)),
       h("div", { class: "tiles" }, tiles));
 
     // --- Knockout tree.
@@ -1209,7 +1391,8 @@
           h("div", { class: "team-cell" },
             h("div", { class: "team-title-row" },
               h("span", {}, name(r.team)),
-              h("span", { class: "desc" }, teamTypeLabel(tm) + (r.team === focus ? " · followed" : ""))),
+              h("span", { class: "desc" }, teamTypeLabel(tm) + (r.team === focus ? " · followed" : "")),
+              followButton(r.team, name(r.team), "table")),
             h("div", { class: "model-chips" },
               h("span", { class: "model-pill", title: attr.tooltip }, attr.label),
               attr.meanWrPct != null ? h("span", { class: "spec-chip", title: "eval_s23 mean win rate vs bots" }, `${attr.meanWrPct.toFixed(1)}%`) : null,
@@ -1250,7 +1433,7 @@
         elsewhere.length ? h("div", { class: "list" }, elsewhere.map((m) => h("div", {},
           h("span", {}, `${name(m.home)} `, h("b", {}, `${m.score[m.home]}–${m.score[m.away]}`), ` ${name(m.away)}`),
           h("span", { class: "small muted", style: "font-family:var(--mono)" }, m.featured ? "filmed" : "result only")))) : null,
-        h("div", { class: "small muted" }, `Only ${ft.name}'s matches and the final are filmed; the other matches are recorded for the table.`),
+        h("div", { class: "small muted" }, `Only ${name(league.focus_team)}'s matches and the final are filmed; the other matches are recorded for the table.`),
         endingsBox(idx, rev, focus, ft.name),
         favouritesBox(idx, rev),
         pickemBox(idx, rev),
@@ -1371,12 +1554,19 @@
       if (!manifest.league) throw new Error("this site has no league season");
       loadedManifest = manifest;
       manifestSettled = true;
+      followedTeam = L.resolveFollowedTeam(L.index(manifest));
+      matchFilter = "team";
       render(manifest);
       if (historyCtrl && historyPanel && !historyPanel.hidden) historyCtrl.render();
-      window.addEventListener("storage", () => {
+      window.addEventListener("storage", (ev) => {
+        if (!ev || ev.key === null || ev.key === L.FOLLOW_KEY) {
+          followedTeam = L.loadFollowedTeam(L.index(manifest));
+          L.syncTeamUrl(followedTeam);
+          matchFilter = "team";
+        }
         render(manifest);
         if (historyCtrl && historyPanel && !historyPanel.hidden) historyCtrl.render();
-      }); // progress from the viewer tab
+      }); // progress or followed team from the viewer tab
     } catch (err) {
       manifestSettled = true;
       if (historyCtrl && historyPanel && !historyPanel.hidden) historyCtrl.render();
